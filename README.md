@@ -39,7 +39,7 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-![Browser GUI: PPC Tokyo run1 RTK coloured by error vs the reference, over OpenStreetMap](docs/web_app_plot_map.png)
+![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 
 The fastest command-line run uses the published runtime image; no local build is
 needed:
