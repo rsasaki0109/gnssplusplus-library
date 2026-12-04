@@ -353,6 +353,20 @@ struct PPPEnvOverrides {
     // while the position is still seed-quality. Default false (the
     // MRTKLIB v0.5.1 GPS+QZSS filter, bit-identical).
     bool clas_galileo = false;
+    // GNSS_PPP_CLAS_MAXDIFFP_POSITION_ONLY: when exactly "1", the kinematic
+    // CLAS maxdiffp watchdog (filter more than 10 m from SPP for more than
+    // five epochs) moves only the position states to the SPP seed, as
+    // MRTKLIB's ppp_rtk_pos() does. Velocity, acceleration, ambiguity and
+    // ionosphere states are kept. Default false: the parity path tears the
+    // whole filter down (bit-identical).
+    bool clas_maxdiffp_position_only = false;
+    // GNSS_PPP_CLAS_RESET_KEEP_VELOCITY: when exactly "1", a full kinematic
+    // CLAS filter reset (FLOATCNT, maxdiffp, too few satellites) keeps the
+    // velocity states and their covariance and restores them when the filter
+    // is re-initialized from the SPP seed, if that happens within 2 s.
+    // Ambiguity and ionosphere states are still cleared. Default false
+    // (velocity restarts at zero, bit-identical).
+    bool clas_reset_keep_velocity = false;
     // GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA: MRTKLIB F-test significance level in
     // percent (0.1, 0.5, 1, 5, 10 or 20) for a kinematic CLAS fix that would
     // start a FIX segment, i.e. the previous epoch published no FIX. Fixes

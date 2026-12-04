@@ -315,6 +315,10 @@ PPPEnvOverrides PPPEnvOverrides::fromEnvironment() {
     overrides.clas_post_reset_quarantine_max_nfix =
         envIntOr("GNSS_PPP_CLAS_POST_RESET_QUARANTINE_MAX_NFIX", 7);
     overrides.clas_galileo = envExactOne("GNSS_PPP_CLAS_GALILEO");
+    overrides.clas_maxdiffp_position_only =
+        envExactOne("GNSS_PPP_CLAS_MAXDIFFP_POSITION_ONLY");
+    overrides.clas_reset_keep_velocity =
+        envExactOne("GNSS_PPP_CLAS_RESET_KEEP_VELOCITY");
     {
         const double first_fix_alpha_pct =
             envDoubleOr("GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA", 0.0);

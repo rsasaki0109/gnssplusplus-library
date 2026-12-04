@@ -571,6 +571,19 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
     // then initializes position from the current SPP solution and recreates
     // ionosphere/ambiguity states. Persistent OSR continuity contexts are not
     // part of x and intentionally survive this reset.
+    auto stash_clas_velocity = [&]() {
+        if (!pppEnvOverrides().clas_reset_keep_velocity || !filter_initialized_ ||
+            filter_state_.vel_index < 0 ||
+            filter_state_.vel_index + 2 >= filter_state_.state.size()) {
+            return;
+        }
+        const int vi = filter_state_.vel_index;
+        clas_carried_velocity_ = filter_state_.state.segment<3>(vi);
+        clas_carried_velocity_covariance_ =
+            filter_state_.covariance.block<3, 3>(vi, vi);
+        clas_carried_velocity_time_ = obs.time;
+        clas_carried_velocity_pending_ = true;
+    };
     constexpr int kMrtklibFloatResetEpochs = 15;
     bool clas_mrtklib_floatcnt_reset_this_epoch = false;
     if (clas_mrtklib_parity &&
@@ -582,6 +595,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                       << " spp_rr=" << seed.position_ecef.transpose()
                       << "\n";
         }
+        stash_clas_velocity();
         filter_state_ = PPPState{};
         filter_initialized_ = false;
         ambiguity_states_.clear();
@@ -685,6 +699,24 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         return solution;
     }
 
+    if (clas_carried_velocity_pending_ && filter_initialized_ &&
+        epoch_preparation.initialized_this_epoch) {
+        clas_carried_velocity_pending_ = false;
+        const int vi = filter_state_.vel_index;
+        if (std::abs(obs.time - clas_carried_velocity_time_) <= 2.0 &&
+            vi >= 0 && vi + 2 < filter_state_.state.size()) {
+            filter_state_.state.segment<3>(vi) = clas_carried_velocity_;
+            for (int i = 0; i < 3; ++i) {
+                filter_state_.covariance.row(vi + i).setZero();
+                filter_state_.covariance.col(vi + i).setZero();
+            }
+            filter_state_.covariance.block<3, 3>(vi, vi) =
+                clas_carried_velocity_covariance_;
+        }
+    } else if (clas_carried_velocity_pending_ &&
+               std::abs(obs.time - clas_carried_velocity_time_) > 2.0) {
+        clas_carried_velocity_pending_ = false;
+    }
     auto epoch_context = prepareClasEpochContext(
         obs,
         nav,
@@ -945,6 +977,9 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             // mrtk_ppp_rtk.c resets every kinematic state when stat remains
             // SOLQ_NONE after the ssat.vsat L1 count check. float_count is
             // neither incremented nor cleared on this SINGLE epoch.
+            if (!epoch_preparation.initialized_this_epoch) {
+                stash_clas_velocity();
+            }
             filter_state_ = PPPState{};
             filter_initialized_ = false;
             ambiguity_states_.clear();
@@ -1662,6 +1697,11 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 clas_post_reset_saw_maxdiff_ = false;
                 last_clas_post_reset_floor_failed_ = false;
                 clas_post_reset_fix_quarantine_ = false;
+                const bool maxdiffp_position_only_flag =
+                    pppEnvOverrides().clas_maxdiffp_position_only;
+                if (!maxdiffp_position_only_flag) {
+                    stash_clas_velocity();
+                }
                 filter_state_.state.segment(filter_state_.pos_index, 3) =
                     clas_maxdiff_seed->position_ecef;
                 for (int i = 0; i < 3; ++i) {
@@ -1674,7 +1714,10 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                             : 100.0;
                     filter_state_.covariance(idx, idx) = spp_variance;
                 }
-                if (ppp_config_.use_dynamics_model &&
+                const bool maxdiffp_position_only =
+                    maxdiffp_position_only_flag;
+                if (!maxdiffp_position_only &&
+                    ppp_config_.use_dynamics_model &&
                     filter_state_.vel_index >= 0 &&
                     filter_state_.vel_index + 2 < filter_state_.covariance.rows()) {
                     filter_state_.state.segment(filter_state_.vel_index, 3).setZero();
@@ -1688,7 +1731,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                                 : ppp_config_.initial_velocity_variance;
                     }
                 }
-                if (clas_mrtklib_parity &&
+                if (!maxdiffp_position_only && clas_mrtklib_parity &&
                     filter_state_.accel_index >= 0 &&
                     filter_state_.accel_index + 2 <
                         filter_state_.covariance.rows()) {
@@ -1709,7 +1752,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 clas_kinematic_fix_candidate_streak_ = 0;
                 clas_kinematic_spp_divergence_count_ = 0;
                 ppp_ar::clearWlnlHoldState(clas_wlnl_hold_);
-                if (clas_mrtklib_parity && ppp_config_.use_dynamics_model) {
+                if (!maxdiffp_position_only && clas_mrtklib_parity && ppp_config_.use_dynamics_model) {
                     // Drop the stale ambiguity/ionosphere state attached to
                     // the pre-reset position. AR stays quarantined through
                     // the recovery window above while the filter rebuilds.

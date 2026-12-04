@@ -531,6 +531,12 @@ private:
     // MRTKLIB clas.toml float_count=15: consecutive PPP-FLOAT epochs before
     // the kinematic CLAS filter is reinitialized from the current SPP seed.
     int clas_mrtklib_float_count_ = 0;
+    // GNSS_PPP_CLAS_RESET_KEEP_VELOCITY: velocity carried across a full
+    // kinematic CLAS reset (see ppp_env_overrides.hpp).
+    bool clas_carried_velocity_pending_ = false;
+    Vector3d clas_carried_velocity_ = Vector3d::Zero();
+    Matrix3d clas_carried_velocity_covariance_ = Matrix3d::Identity();
+    GNSSTime clas_carried_velocity_time_{};
     int clas_seed_ar_quarantine_epochs_ = 0;
     // The CSV correction store is precomposed, while MRTKLIB's L6 decoder
     // starts empty and needs one 15 s CSSR cycle before CLAS OSR is usable.
