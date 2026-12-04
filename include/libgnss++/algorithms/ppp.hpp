@@ -537,6 +537,8 @@ private:
     Vector3d clas_carried_velocity_ = Vector3d::Zero();
     Matrix3d clas_carried_velocity_covariance_ = Matrix3d::Identity();
     GNSSTime clas_carried_velocity_time_{};
+    double clas_last_prefit_code_l1_median_abs_m_ =
+        std::numeric_limits<double>::quiet_NaN();
     int clas_seed_ar_quarantine_epochs_ = 0;
     // The CSV correction store is precomposed, while MRTKLIB's L6 decoder
     // starts empty and needs one 15 s CSSR cycle before CLAS OSR is usable.

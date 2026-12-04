@@ -967,6 +967,8 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             return ambiguityStateIndex(satellite);
         },
         pppDebugEnabled());
+    clas_last_prefit_code_l1_median_abs_m_ =
+        epoch_update.prefit_code_l1_median_abs_m;
     if (!epoch_update.updated) {
         if (allow_hybrid_fallback) {
             return fallback_to_standard("measurement_update");
@@ -1666,7 +1668,23 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             (float_position - clas_maxdiff_seed->position_ecef).norm();
         if (spp_divergence_m > kMrtklibMaxSppDivergenceM) {
             ++clas_kinematic_spp_divergence_count_;
-            if (clas_kinematic_spp_divergence_count_ >
+            const double code_consistency_m =
+                pppEnvOverrides().clas_maxdiffp_code_consistency_m;
+            const bool float_agrees_with_code =
+                code_consistency_m > 0.0 &&
+                std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+                clas_last_prefit_code_l1_median_abs_m_ < code_consistency_m;
+            if (float_agrees_with_code &&
+                clas_kinematic_spp_divergence_count_ >
+                    kMrtklibMaxSppDivergenceEpochs &&
+                pppDebugEnabled()) {
+                std::cerr << "[CLAS-KIN-MAXDIFFP] skip reset dist="
+                          << spp_divergence_m << " tow=" << obs.time.tow
+                          << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
+                          << "\n";
+            }
+            if (!float_agrees_with_code &&
+                clas_kinematic_spp_divergence_count_ >
                     kMrtklibMaxSppDivergenceEpochs) {
                 if (pppDebugEnabled()) {
                     std::cerr << "[CLAS-KIN-MAXDIFFP] reset to SPP dist="
@@ -1771,6 +1789,20 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         }
     }
 
+    if (pppDebugEnabled()) {
+        // Per-epoch features for offline wrong-fix analysis (no effect on
+        // the solution).
+        std::cerr << std::setprecision(12) << "[CLAS-FEAT] tow=" << obs.time.tow
+                  << " status=" << static_cast<int>(solution.status)
+                  << " sol=" << solution.position_ecef.transpose()
+                  << " float=" << clas_float_position_ecef.transpose()
+                  << " seed_ok=" << (seed.isValid() ? 1 : 0)
+                  << " seed=" << seed.position_ecef.transpose()
+                  << " seed_ns=" << seed.num_satellites
+                  << " ratio=" << solution.ratio
+                  << " nfix=" << solution.num_fixed_ambiguities
+                  << std::setprecision(6) << "\n";
+    }
     had_fixed_last_epoch_ =
         solution.status == SolutionStatus::PPP_FIXED && !clas_kinematic_fix_rejected;
     clas_reduced_dd_fix_last_epoch_ =

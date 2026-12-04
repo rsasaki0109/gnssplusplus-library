@@ -319,6 +319,8 @@ PPPEnvOverrides PPPEnvOverrides::fromEnvironment() {
         envExactOne("GNSS_PPP_CLAS_MAXDIFFP_POSITION_ONLY");
     overrides.clas_reset_keep_velocity =
         envExactOne("GNSS_PPP_CLAS_RESET_KEEP_VELOCITY");
+    overrides.clas_maxdiffp_code_consistency_m =
+        envDoubleOr("GNSS_PPP_CLAS_MAXDIFFP_CODE_CONSISTENCY_M", 0.0);
     {
         const double first_fix_alpha_pct =
             envDoubleOr("GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA", 0.0);

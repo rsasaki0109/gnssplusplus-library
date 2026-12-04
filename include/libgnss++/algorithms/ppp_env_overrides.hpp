@@ -367,6 +367,14 @@ struct PPPEnvOverrides {
     // Ambiguity and ionosphere states are still cleared. Default false
     // (velocity restarts at zero, bit-identical).
     bool clas_reset_keep_velocity = false;
+    // GNSS_PPP_CLAS_MAXDIFFP_CODE_CONSISTENCY_M: when positive, the kinematic
+    // CLAS maxdiffp watchdog skips its reset on an epoch whose prefit L1 DD
+    // code residuals at the predicted filter position have a median absolute
+    // value below this many metres: the float agrees with the code rows, so
+    // the SPP seed is the outlier (NLOS in an urban canyon). The divergence
+    // count is kept, so the next epoch is tested again. Default 0 (off,
+    // bit-identical).
+    double clas_maxdiffp_code_consistency_m = 0.0;
     // GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA: MRTKLIB F-test significance level in
     // percent (0.1, 0.5, 1, 5, 10 or 20) for a kinematic CLAS fix that would
     // start a FIX segment, i.e. the previous epoch published no FIX. Fixes
