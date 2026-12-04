@@ -1193,6 +1193,21 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         clas_maxdiff_hold_cont_hold_age_nfix >=
             clasHoldContinuationMinTrackRecordFixes();
 
+    const double untrusted_seed_ar_code_m =
+        pppEnvOverrides().clas_untrusted_seed_ar_code_m;
+    const bool clas_untrusted_seed_float_agrees_with_code =
+        clas_seed_untrusted_this_epoch && untrusted_seed_ar_code_m > 0.0 &&
+        std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+        clas_last_prefit_code_l1_median_abs_m_ < untrusted_seed_ar_code_m;
+    if (clas_seed_untrusted_this_epoch && pppDebugEnabled()) {
+        std::cerr << "[CLAS-AR-SUPPRESS] tow=" << obs.time.tow
+                  << " seed_failed=" << clas_seed_failed_before_continuity_fallback
+                  << " chi2=" << clas_seed_chi_square_failed_this_epoch
+                  << " maxdiff=" << clas_baseline_seed_maxdiff_this_epoch
+                  << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
+                  << " allow=" << clas_untrusted_seed_float_agrees_with_code
+                  << "\n";
+    }
     const auto ambiguity_resolution =
         ppp_clas::resolveAndValidateAmbiguities(
             filter_state_,
@@ -1208,7 +1223,8 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 // instead of blacking out the epoch.
                 return ppp_config_.enable_ambiguity_resolution &&
                        (!clas_seed_untrusted_this_epoch ||
-                        clas_maxdiff_hold_continuation_this_epoch) &&
+                        clas_maxdiff_hold_continuation_this_epoch ||
+                        clas_untrusted_seed_float_agrees_with_code) &&
                        resolveAmbiguities(obs, nav);
             },
             (ppp_config_.ar_method == PPPConfig::ARMethod::DD_WLNL)
