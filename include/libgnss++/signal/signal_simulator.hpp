@@ -2,11 +2,13 @@
 
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/types.hpp>
+#include <libgnss++/models/city_model.hpp>
 
 #include <complex>
 #include <cstdint>
 #include <functional>
 #include <iosfwd>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -62,6 +64,11 @@ struct SignalSimulatorConfig {
     /// Only these PRNs (empty: every visible GPS satellite).
     std::vector<int> prns;
     UrbanCanyon canyon;
+    /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
+    /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`
+    /// each). Re-traced every 20 ms.
+    std::shared_ptr<const models::CityModel> city;
+    int city_max_reflections = 2;
     std::vector<SignalEcho> echoes;
     /// PRNs whose direct path is blocked (the echoes still arrive).
     std::vector<int> los_blocked;

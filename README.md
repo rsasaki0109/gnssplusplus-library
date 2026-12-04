@@ -22,7 +22,7 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Inputs/tools: RINEX, RTCM, UBX, SBF, NMEA, BINEX, QZSS L6
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
-- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` ([guide](docs/signal_simulation.md))
+- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),

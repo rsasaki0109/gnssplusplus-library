@@ -221,9 +221,9 @@ to within about 3 m of open-sky accuracy.
 
 - **"No fix".** SPP itself found no solution. The `gnss_signal_sim` option
   `--canyon-cross-offset` sets the antenna offset.
-- **Where the gain comes from.** It works because the map is right.
-  Nothing here tests a wrong map, a wrong street width or a receiver
-  outside the modelled street.
+- **Where the gain comes from.** It works because the map predicts which
+  satellites are NLOS and by how much. The next section checks what a
+  wrong map does.
 - **Test.** `CanyonPositioningTest` checks a 45° street with the antenna
   4 m left of the centre line, from exact pseudoranges with a 25 m
   along-street seed error:
@@ -232,7 +232,135 @@ to within about 3 m of open-sky accuracy.
   - every NLOS satellite is identified;
   - ordinary SPP is more than 5 m off.
 
+### Map errors
+
+The same four captures (45° and 135° streets, antenna on the centre line or
+6 m left of it), solved with a deliberately wrong map. Each row changes one
+map parameter; values are map-aided 2D RMS:
+
+| Map error | 45° / 0 m | 45° / −6 m | 135° / 0 m | 135° / −6 m |
+| --- | ---: | ---: | ---: | ---: |
+| exact map | 3.32 | 3.83 | 1.94 | 4.61 |
+| street width −20 % | 4.71 | 3.53 | 3.34 | 3.78 |
+| street width −10 % | 2.82 | 3.77 | 2.51 | 4.22 |
+| street width +10 % | 3.70 | 4.21 | 1.79 | 5.03 |
+| street width +20 % | 4.14 | 4.10 | 1.12 | 5.59 |
+| building height −20 % | 4.15 | 4.14 | 2.56 | 5.92 |
+| building height −10 % | 3.77 | 3.74 | 1.59 | 5.18 |
+| building height +10 % | 2.73 | 3.54 | 2.61 | 3.90 |
+| building height +20 % | 3.95 | 4.06 | 3.47 | 3.78 |
+| street azimuth −10° | 4.46 | 3.39 | 3.28 | 9.25 |
+| street azimuth −5° | 4.35 | 3.62 | 3.78 | 6.17 |
+| street azimuth +5° | 2.52 | 3.32 | 3.72 | 3.76 |
+| street azimuth +10° | 2.84 | 6.27 | 2.90 | 5.81 |
+| centre line −2 m | 4.84 | 2.78 | 1.90 | 3.83 |
+| centre line −1 m | 3.96 | 2.72 | 1.59 | 4.28 |
+| centre line +1 m | 3.08 | 4.94 | 2.62 | 4.99 |
+| centre line +2 m | 3.15 | 6.15 | 3.46 | 5.55 |
+
+SPP on the same captures is 10.9–40.4 m or finds no fix.
+
+- **Width, height and centre-line errors** of 10–20 % or 1–2 m change the
+  result by at most 2.3 m, and it stays within 6.2 m.
+- **Street direction** matters most: a 10° azimuth error takes the
+  off-centre 135° street to 9.25 m. Even that is half the SPP error.
+- **Not monotonic.** A wrong map moves the predicted NLOS/LOS boundary in
+  elevation, and whether that flips a satellite depends on where the few
+  satellites near the boundary are. A slightly wrong map can score better
+  than the exact one by chance.
+
+## 3D city model (PLATEAU)
+
+The simulator and map-aided ranging also take a real 3D city model:
+building solids from [Project PLATEAU](https://www.mlit.go.jp/plateau/)
+CityGML (`libgnss++/models/city_model.hpp`).
+
+- **Loading.**
+  - LOD1 solids (`bldg:lod1Solid`) in EPSG:6697 (latitude, longitude, height
+    above mean sea level).
+  - `--geoid-height` (default 36.7 m, Tokyo) converts heights to
+    ellipsoidal.
+  - Only vertical walls are kept, as triangles in a local ENU frame, with a
+    10 m 2D grid so a ray visits only the cells along its track. Building
+    footprints give an indoor test.
+- **Propagation.**
+  - **Line of sight:** a ray-triangle test along the satellite direction.
+  - **Reflections:** a specular reflection off each wall within 150 m, by
+    the image method. Both legs, satellite to wall and wall to antenna,
+    must be clear. The excess path is `2 d cos θ`, with `d` the antenna's
+    distance to the wall plane.
+  - A query costs about 70 µs for the 1 848 wall triangles of a 300 m
+    radius around Tokyo Station.
+- **Simulator.** `gnss signal-sim --city-model <gml>` puts the model's
+  origin at the receiver and loads buildings within 500 m.
+  - LOS satellites can carry up to two wall echoes.
+  - Non-LOS satellites keep only their reflections.
+  - The reflection loss is `--reflection-loss-db`.
+- **Map-aided ranging.** `gnss spp --city-model <gml> <lat> <lon> <h>`
+  searches the horizontal plane at the origin's ellipsoidal height
+  (antenna height):
+  - a 4 m grid, ±100 m around the SPP fix (or the origin without one),
+    skipping indoor points;
+  - refined to 1 m, then 0.25 m;
+  - at each candidate, every satellite is ray-traced: LOS, the shortest
+    wall reflection, or no signal;
+  - scoring as for the street model.
+
+  The search size is `--city-search <half m> <step m>`. A 6 s run at 2 Hz
+  takes about 8 s.
+
+`scripts/signal/extract_plateau_lod1.py` cuts the LOD1 solids around a
+point out of a PLATEAU `bldg` file (the full mesh file is 166 MB):
+
+```bash
+python3 scripts/signal/extract_plateau_lod1.py 53394611_bldg_6697_op.gml \
+    marunouchi.gml --center 35.6812 139.7650 --radius 300
+```
+
+`tests/fixtures/plateau/marunouchi_lod1.gml` is that cut at 250 m: 81
+buildings around Tokyo Station's Marunouchi side (CC BY 4.0, see its
+README).
+
+### Results
+
+Two street points 135 m apart near Tokyo Station, simulated at 45 dB-Hz for
+6 s and received (2 Hz epochs). The model origin is 35.6812 N 139.7650 E,
+41.5 m ellipsoidal.
+
+- **Point A** at ENU (90, −100) m, between office blocks:
+  - LOS: G11, G19, G20;
+  - LOS + multipath: G06;
+  - NLOS: G05 +14.1 m, G07 +35.8 m, G09 +3.1 m, G30 +18.5 m;
+  - blocked: G13, G29.
+- **Point B** at ENU (70, 100) m:
+  - LOS: G06, G09, G11, G20;
+  - NLOS: G07 +168.8 m, G13 +141.6 m, G19 +8.0 m, G29 +7.0 m;
+  - blocked: G05, G30.
+
+| Point | SPP | SPP, no RAIM / outlier rejection | City-model map-aided |
+| --- | ---: | ---: | ---: |
+| A | 25.0 m | 12.0 m | **1.69 m** |
+| B | 79.5 m | 48.6 m | **1.82 m** |
+
+All values are 2D RMS over 11 epochs. The SPP fix at B is 80 m off, so a
+±50 m search seeded there misses the street (80 m error); this is why the
+default search is ±100 m.
+
 `tests/test_signal_sim.cpp` checks:
+
+- `CityModelTest.SyntheticStreetMatchesCanyonFormula`: the ray tracer on two
+  synthetic blocks matches the closed-form canyon (line of sight,
+  reflection and excess path), on and off the centre line;
+- `CityModelTest.LoadsPlateauLod1Fixture`: building count, indoor and
+  blocking tests on the fixture;
+- `CityPositioningTest.PlateauMapAidedRangingRecoversStreetPosition`: at
+  point A, from exact pseudoranges with a 40 m seed error:
+  - the position is recovered within 0.5 m;
+  - every NLOS satellite is identified.
+
+### Canyon checks
+
+`tests/test_signal_sim.cpp` also checks:
 
 - the blocking rule and the reflection excess;
 - the tracked bias of a reflection-only satellite: 15.8 m for a 15 m excess,
@@ -249,11 +377,14 @@ noise. This also happens in real receivers.
 ## Limits
 
 - **Signals.** GPS L1 C/A only, for a static receiver.
-- **Propagation.** Urban effects are one street with two parallel walls and
-  single specular reflections. There is no 3D city model, diffraction or
-  antenna pattern.
-- **Map-aided ranging.** It covers the same street model and GPS L1 C/A
-  only, solved epoch by epoch with a fixed height.
+- **Propagation.** Urban effects are single specular reflections, off two
+  parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
+  There is no diffraction, ground reflection or antenna pattern.
+- **Map-aided ranging.** GPS L1 C/A only, solved epoch by epoch with a
+  fixed height and a grid search (no filter across epochs).
+- **City-model tests use the same ray tracer for the scene and the
+  solver.** A real street differs from LOD1 boxes, so the PLATEAU numbers
+  are an upper bound on what a perfect model would give.
 - **Navigation data.** The simulated LNAV holds no ephemeris, and the GPS
   week comes from `--gps-week`. A real capture works the same way when its
   broadcast nav is available as RINEX.

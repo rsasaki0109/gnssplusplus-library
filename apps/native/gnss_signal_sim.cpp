@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -31,6 +32,8 @@ struct Options {
     int bits = 8;
     double scale = 0.0;
     bool quiet = false;
+    std::string city_path;
+    double geoid_height_m = 36.7;
 };
 
 void printUsage(const char* program_name) {
@@ -58,6 +61,9 @@ void printUsage(const char* program_name) {
         << "  --reflection-loss-db <dB>        Power lost at a wall reflection (default: 6)\n"
         << "  --canyon-cross-offset <m>        Antenna offset from the street centre line,\n"
         << "                                   positive to the right of the street (default: 0)\n"
+        << "  --city-model <gml>               3D city model (PLATEAU CityGML LOD1, EPSG:6697) around\n"
+        << "                                   the receiver: walls block line of sight and reflect\n"
+        << "  --geoid-height <m>               Geoid height added to the model's heights (default: 36.7)\n"
         << "  --echo <prn>,<excess m>,<dB>[,<phase deg>]\n"
         << "                                   Extra path for one PRN (repeatable)\n"
         << "  --block-los <a,b,...>            Remove the direct path of these PRNs\n"
@@ -149,6 +155,10 @@ Options parseArguments(int argc, char* argv[]) {
                 argumentError("--urban-canyon needs a positive width and a non-negative height",
                               argv[0]);
             }
+        } else if (arg == "--city-model" && i + 1 < argc) {
+            o.city_path = argv[++i];
+        } else if (arg == "--geoid-height" && i + 1 < argc) {
+            o.geoid_height_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--canyon-cross-offset" && i + 1 < argc) {
             o.sim.canyon.cross_offset_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--reflection-loss-db" && i + 1 < argc) {
@@ -243,6 +253,25 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (!o.city_path.empty()) {
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            libgnss::ecef2geodetic(o.sim.receiver_ecef, lat, lon, h);
+            auto city = std::make_shared<libgnss::models::CityModel>(
+                libgnss::models::CityModel::loadCityGml(o.city_path, lat * 180.0 / kPi,
+                                                        lon * 180.0 / kPi, h, o.geoid_height_m,
+                                                        500.0));
+            if (!o.quiet) {
+                std::cout << "City model: " << city->buildingCount() << " buildings, "
+                          << city->wallTriangleCount() << " wall triangles within 500 m\n";
+            }
+            if (city->indoor(city->toEnu(o.sim.receiver_ecef))) {
+                std::cerr << "Error: the receiver is inside a building of the city model\n";
+                return 1;
+            }
+            o.sim.city = city;
+        }
         libgnss::signal::SignalSimulator sim(o.sim, nav);
         if (sim.satellites().empty()) {
             std::cerr << "Error: no GPS satellite with ephemeris above the mask at week "

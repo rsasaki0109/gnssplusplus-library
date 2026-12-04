@@ -5,6 +5,7 @@
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/io/rinex.hpp>
+#include <libgnss++/models/urban_canyon.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
@@ -509,5 +510,136 @@ TEST(CanyonPositioningTest, MapAidedRangingCorrectsNlosAndFindsCrossStreetOffset
     const auto sol = spp.processEpoch(seeded, nav);
     if (sol.isValid()) {
         EXPECT_GT((sol.position_ecef - cfg.receiver_ecef).norm(), 5.0);
+    }
+}
+
+namespace {
+
+std::string plateauFixture() {
+    return std::string(GNSSPP_SOURCE_DIR) + "/tests/fixtures/plateau/marunouchi_lod1.gml";
+}
+
+}  // namespace
+
+TEST(CityModelTest, SyntheticStreetMatchesCanyonFormula) {
+    // A north-south street 20 m wide between two long blocks rising 25 m
+    // above the antenna: the city ray tracer must agree with the closed-form
+    // canyon (line of sight, far-wall reflection and its excess path).
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    city.addBuilding({Vector3d(10, -400, 0), Vector3d(30, -400, 0), Vector3d(30, 400, 0),
+                      Vector3d(10, 400, 0)},
+                     -2.0, 25.0);
+    city.addBuilding({Vector3d(-30, -400, 0), Vector3d(-10, -400, 0), Vector3d(-10, 400, 0),
+                      Vector3d(-30, 400, 0)},
+                     -2.0, 25.0);
+    city.finalize();
+    EXPECT_EQ(city.buildingCount(), 2u);
+    EXPECT_EQ(city.wallTriangleCount(), 16u);
+    EXPECT_TRUE(city.indoor(Vector3d(20, 0, 0)));
+    EXPECT_FALSE(city.indoor(Vector3d(0, 0, 0)));
+    EXPECT_FALSE(city.indoor(Vector3d(20, 0, 30)));  // above the roof
+
+    for (const double offset : {0.0, 4.0, -6.0}) {
+        models::UrbanCanyonGeometry g;
+        g.half_width_m = 10.0;
+        g.building_height_m = 25.0;
+        g.cross_offset_m = offset;
+        const Vector3d p(offset, 0.0, 0.0);
+        int nlos = 0;
+        for (int az_deg = 30; az_deg <= 330; az_deg += 15) {
+            if (az_deg > 150 && az_deg < 210) {
+                continue;  // along the street: reflections beyond the blocks' ends
+            }
+            for (int el_deg = 10; el_deg <= 80; el_deg += 5) {
+                const double az = az_deg * kPi / 180.0;
+                const double el = el_deg * kPi / 180.0;
+                const auto expected = models::urbanCanyonPaths(g, az, el);
+                const auto got = city.paths(p, az, el);
+                ASSERT_EQ(got.los, expected.los) << az_deg << "/" << el_deg << " offset " << offset;
+                ASSERT_EQ(!got.reflections.empty(), expected.reflected)
+                    << az_deg << "/" << el_deg << " offset " << offset;
+                if (expected.reflected) {
+                    EXPECT_NEAR(got.reflections[0].excess_m, expected.excess_m, 1e-6);
+                }
+                nlos += !expected.los && expected.reflected ? 1 : 0;
+            }
+        }
+        EXPECT_GT(nlos, 10);
+    }
+}
+
+TEST(CityModelTest, LoadsPlateauLod1Fixture) {
+    const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
+                                                     36.7);
+    EXPECT_EQ(city.buildingCount(), 81u);
+    EXPECT_GT(city.wallTriangleCount(), 1000u);
+    // Street level at the two scenes used in docs/signal_simulation.md.
+    EXPECT_FALSE(city.indoor(Vector3d(90.0, -100.0, 0.0)));
+    EXPECT_FALSE(city.indoor(Vector3d(70.0, 100.0, 0.0)));
+    // The open sky straight up, and a building somewhere around.
+    EXPECT_TRUE(city.lineOfSight(Vector3d(90.0, -100.0, 0.0), Vector3d(0, 0, 1)));
+    int blocked = 0;
+    for (int az = 0; az < 360; az += 10) {
+        const double a = az * kPi / 180.0;
+        const double e = 15.0 * kPi / 180.0;
+        blocked += city.lineOfSight(Vector3d(90.0, -100.0, 0.0),
+                                    Vector3d(std::sin(a) * std::cos(e), std::cos(a) * std::cos(e),
+                                             std::sin(e)))
+                       ? 0
+                       : 1;
+    }
+    EXPECT_GT(blocked, 10);
+    const auto radius = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
+                                                       36.7, 100.0);
+    EXPECT_GT(radius.buildingCount(), 0u);
+    EXPECT_LT(radius.buildingCount(), city.buildingCount());
+}
+
+TEST(CityPositioningTest, PlateauMapAidedRangingRecoversStreetPosition) {
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(Vector3d(90.0, -100.0, 0.0));
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+
+    const double clock_m = -321.0;
+    ObservationData obs(cfg.start);
+    int nlos = 0;
+    int blocked = 0;
+    for (const auto& s : sim.satellites()) {
+        if (s.kind == PropagationKind::Blocked) {
+            ++blocked;
+            continue;
+        }
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(s.prn, cfg.start) + clock_m +
+                        (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+        nlos += s.kind == PropagationKind::Nlos ? 1 : 0;
+    }
+    ASSERT_GE(nlos, 3);
+    ASSERT_GE(blocked, 1);
+
+    // Seed 40 m off, as an SPP fix in this street is.
+    const Vector3d seed = city->toEcef(Vector3d(120.0, -75.0, 0.0));
+    const auto r = solveCityPosition(obs, nav, *city, seed);
+    ASSERT_TRUE(r.valid);
+    EXPECT_LT((r.enu - Vector3d(90.0, -100.0, 0.0)).norm(), 0.5);
+    EXPECT_NEAR(r.clock_bias_m, clock_m, 0.5);
+    EXPECT_GT(r.candidates, 1000);
+    for (const auto& s : r.satellites) {
+        for (const auto& t : sim.satellites()) {
+            if (t.prn == s.satellite.prn) {
+                EXPECT_EQ(!s.predicted_los, t.kind == PropagationKind::Nlos) << "G" << t.prn;
+                EXPECT_LT(std::abs(s.residual_m), 0.5) << "G" << t.prn;
+            }
+        }
     }
 }

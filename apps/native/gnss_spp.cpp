@@ -13,6 +13,7 @@
 #include <string>
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <memory>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/constants.hpp>
@@ -46,6 +47,10 @@ struct Options {
     libgnss::SPPProcessor::SPPConfig spp_config;
     bool use_canyon_map = false;
     libgnss::CanyonMap canyon_map;
+    std::string city_model_path;
+    double city_origin[3] = {0.0, 0.0, 0.0};
+    double geoid_height_m = 36.7;
+    libgnss::CityPositioningConfig city_config;
     bool quiet = false;
 };
 
@@ -251,6 +256,14 @@ void printUsage(const char* program_name) {
         << "                                    building height above the antenna (m); NLOS\n"
         << "                                    pseudoranges are corrected by the predicted\n"
         << "                                    reflection (see docs/signal_simulation.md)\n"
+        << "  --city-model <gml> <lat> <lon> <h>\n"
+        << "                                    3D-map-aided ranging (GPS L1 C/A) against a city\n"
+        << "                                    model (PLATEAU CityGML LOD1, EPSG:6697); the origin\n"
+        << "                                    (deg, deg, ellipsoidal antenna height m) sets the\n"
+        << "                                    antenna height and seeds the search when SPP fails\n"
+        << "  --geoid-height <m>                Geoid height for --city-model (default: 36.7)\n"
+        << "  --city-search <half m> <step m>   --city-model search square around the SPP fix\n"
+        << "                                    (default: 100 4)\n"
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
@@ -348,6 +361,21 @@ Options parseArguments(int argc, char* argv[]) {
                 argumentError("--urban-canyon-map needs a positive half width and a non-negative height",
                               argv[0]);
             }
+        } else if (arg == "--city-model") {
+            options.city_model_path = requireValue(arg, i, argc, argv);
+            for (double& x : options.city_origin) {
+                x = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+        } else if (arg == "--city-search") {
+            options.city_config.search_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            options.city_config.grid_step_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_config.search_m > 0.0) || !(options.city_config.grid_step_m > 0.0)) {
+                argumentError("--city-search needs positive values", argv[0]);
+            }
+        } else if (arg == "--geoid-height") {
+            options.geoid_height_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--disable-outlier-detection") {
             options.spp_config.enable_outlier_detection = false;
         } else if (arg == "--outlier-threshold-sigma") {
@@ -745,6 +773,16 @@ int main(int argc, char* argv[]) {
     try {
         const Options options = parseArguments(argc, argv);
         int canyon_epochs = 0;
+        int city_epochs = 0;
+        std::unique_ptr<libgnss::models::CityModel> city_model;
+        if (!options.city_model_path.empty()) {
+            city_model = std::make_unique<libgnss::models::CityModel>(
+                libgnss::models::CityModel::loadCityGml(
+                    options.city_model_path, options.city_origin[0], options.city_origin[1],
+                    options.city_origin[2], options.geoid_height_m, 600.0));
+            std::cout << "City model: " << city_model->buildingCount() << " buildings, "
+                      << city_model->wallTriangleCount() << " wall triangles\n";
+        }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
                 {options.out_path,
                  options.summary_json_path,
@@ -914,6 +952,26 @@ int main(int argc, char* argv[]) {
                     ++canyon_epochs;
                 }
             }
+            if (city_model) {
+                const libgnss::Vector3d seed = epoch_solution.isValid()
+                                                   ? epoch_solution.position_ecef
+                                                   : city_model->originEcef();
+                const auto city = libgnss::solveCityPosition(obs, nav_data, *city_model, seed,
+                                                             options.city_config);
+                if (city.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = city.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(city.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.receiver_clock_bias = city.clock_bias_m;
+                    epoch_solution.num_satellites = static_cast<int>(city.satellites.size());
+                    ++city_epochs;
+                }
+            }
             summary.addSolution(epoch_solution);
             if (options.spp_config.baro.enabled) {
                 const auto& bd = processor.lastBaroDiagnostics();
@@ -1051,6 +1109,9 @@ int main(int argc, char* argv[]) {
             }
             if (options.use_canyon_map) {
                 std::cout << "Urban canyon map: " << canyon_epochs << " epochs solved\n";
+            }
+            if (city_model) {
+                std::cout << "City model: " << city_epochs << " epochs solved\n";
             }
             std::cout << "Output: " << options.out_path << "\n";
             if (!options.summary_json_path.empty()) {

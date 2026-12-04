@@ -3,6 +3,7 @@
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/observation.hpp>
 #include <libgnss++/core/types.hpp>
+#include <libgnss++/models/city_model.hpp>
 
 #include <vector>
 
@@ -61,5 +62,36 @@ struct CanyonPositioningResult {
 CanyonPositioningResult solveCanyonPosition(const ObservationData& obs, const NavigationData& nav,
                                             const CanyonMap& map, const Vector3d& seed_ecef,
                                             const CanyonPositioningConfig& config = {});
+
+struct CityPositioningConfig {
+    /// Horizontal search half-width around the seed (an SPP fix in a city can
+    /// be tens of metres off).
+    double search_m = 100.0;
+    double grid_step_m = 4.0;
+    double residual_cap_m = 20.0;
+    double elevation_mask_deg = 5.0;
+    /// Walls farther than this are not considered as reflectors.
+    double reflector_distance_m = 150.0;
+};
+
+struct CityPositioningResult {
+    bool valid = false;
+    Vector3d position_ecef = Vector3d::Zero();
+    Vector3d enu = Vector3d::Zero();  ///< in the city model's frame
+    double clock_bias_m = 0.0;
+    double cost = 0.0;
+    int candidates = 0;               ///< outdoor grid points evaluated
+    std::vector<CanyonSatellite> satellites;
+};
+
+/// 3D-mapping-aided ranging against a city model (GPS L1 C/A code): the
+/// same scoring as solveCanyonPosition(), with line of sight and the
+/// shortest wall reflection ray-traced through `city` at every candidate.
+/// Candidates lie on the model's local horizontal plane (the model origin is
+/// at antenna height), outside buildings, within `search_m` of the seed; a
+/// grid of `grid_step_m` is refined twice by a factor of four.
+CityPositioningResult solveCityPosition(const ObservationData& obs, const NavigationData& nav,
+                                        const models::CityModel& city, const Vector3d& seed_ecef,
+                                        const CityPositioningConfig& config = {});
 
 }  // namespace libgnss

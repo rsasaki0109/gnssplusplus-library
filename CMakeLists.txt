@@ -148,6 +148,7 @@ set(GNSS_SOURCES
     src/core/solution.cpp
     src/core/types.cpp
     src/core/glonass_provenance.cpp
+    src/models/city_model.cpp
     src/signal/gps_l1ca.cpp
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp

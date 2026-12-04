@@ -173,6 +173,18 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(int prn, double azimut
             out.push_back(echo);
         }
     }
+    if (config_.city) {
+        const auto city = config_.city->paths(config_.city->toEnu(config_.receiver_ecef), azimuth,
+                                              elevation, config_.city_max_reflections);
+        los = los && city.los;
+        for (const auto& r : city.reflections) {
+            Path echo;
+            echo.excess_m = r.excess_m;
+            echo.gain = std::pow(10.0, -cy.reflection_loss_db / 20.0);
+            echo.phase_cycles = 0.5;
+            out.push_back(echo);
+        }
+    }
     for (const auto& e : config_.echoes) {
         if (e.prn == prn && e.excess_delay_m > 0.0) {
             Path echo;
@@ -211,6 +223,7 @@ void SignalSimulator::generate(
         long long subframe[2] = {-1, -1};
         std::array<uint8_t, kLnavBitsPerSubframe> bits[2]{};
         Delays prev;
+        std::vector<Path> paths;
     };
     std::vector<State> states(channels_.size());
     for (std::size_t i = 0; i < channels_.size(); ++i) {
@@ -258,8 +271,11 @@ void SignalSimulator::generate(
             st.prev = d1;
             const auto& code = caCode(ch.prn);
 
+            if (first % (20 * block) == 0) {
+                st.paths = paths(ch.prn, d0.azimuth, d0.elevation);
+            }
             path_states.clear();
-            for (const auto& path : paths(ch.prn, d0.azimuth, d0.elevation)) {
+            for (const auto& path : st.paths) {
                 const double cycles = path.phase_cycles -
                                       constants::GPS_L1_FREQ * path.excess_m / constants::SPEED_OF_LIGHT;
                 const double frac = cycles - std::floor(cycles);
