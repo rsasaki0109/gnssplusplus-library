@@ -1413,10 +1413,15 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         // speculative reduced-row result into a later early-return epoch.
         last_clas_post_reset_floor_failed_ = false;
     }
+    const double fix_start_code_m = pppEnvOverrides().clas_fix_start_code_m;
+    const bool clas_fix_start_code_blocked =
+        fix_start_code_m > 0.0 && !had_fixed_last_epoch_ &&
+        std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+        clas_last_prefit_code_l1_median_abs_m_ > fix_start_code_m;
     const bool clas_post_reset_quarantined_fix_this_epoch =
         ambiguity_resolution.accepted &&
         !clas_kinematic_chisq_rejected &&
-        clas_post_reset_fix_quarantine_;
+        (clas_post_reset_fix_quarantine_ || clas_fix_start_code_blocked);
     bool ambiguity_fixed_epoch =
         ambiguity_resolution.accepted &&
         !clas_kinematic_chisq_rejected &&
@@ -1817,6 +1822,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                   << " seed_ns=" << seed.num_satellites
                   << " ratio=" << solution.ratio
                   << " nfix=" << solution.num_fixed_ambiguities
+                  << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
                   << std::setprecision(6) << "\n";
     }
     had_fixed_last_epoch_ =

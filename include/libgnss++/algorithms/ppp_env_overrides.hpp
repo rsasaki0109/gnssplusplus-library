@@ -382,6 +382,13 @@ struct PPPEnvOverrides {
     // many metres. Default 0 (AR suppressed on every such epoch,
     // bit-identical).
     double clas_untrusted_seed_ar_code_m = 0.0;
+    // GNSS_PPP_CLAS_FIX_START_CODE_M: when positive, a kinematic CLAS fix
+    // that would start a FIX segment (the previous epoch published no FIX)
+    // is published as FLOAT when this epoch's prefit L1 code residual median
+    // at the predicted float exceeds this many metres: the float has
+    // converged away from the code rows. The AR result stays internal, as
+    // for the post-reset quarantine. Default 0 (off, bit-identical).
+    double clas_fix_start_code_m = 0.0;
     // GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA: MRTKLIB F-test significance level in
     // percent (0.1, 0.5, 1, 5, 10 or 20) for a kinematic CLAS fix that would
     // start a FIX segment, i.e. the previous epoch published no FIX. Fixes
