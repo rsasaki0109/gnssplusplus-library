@@ -232,6 +232,10 @@ to within about 3 m of open-sky accuracy.
   - every NLOS satellite is identified;
   - ordinary SPP is more than 5 m off.
 
+The browser GUI's *Canyon demo* tab runs these captures in WebAssembly,
+with a street azimuth slider and map errors to try
+([web_app.md](web_app.md#canyon-demo)).
+
 ### Map errors
 
 The same four captures (45° and 135° streets, antenna on the centre line or

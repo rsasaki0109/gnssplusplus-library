@@ -2,6 +2,8 @@
 // shared by the browser app and the Node tests, so a browser run can always
 // be repeated with the printed `gnss ...` command.
 
+import { ecefToLlh, llhToEcef } from './geo.js';
+
 export const IN_DIR = '/in';
 export const OUT_DIR = '/out';
 
@@ -15,6 +17,8 @@ export const DISPATCH_NAMES = {
   gnss_visibility: 'visibility',
   gnss_fuse: 'fuse',
   gnss_fgo: 'fgo',
+  gnss_signal_sim: 'signal-sim',
+  gnss_signal_rx: 'signal-rx',
 };
 
 export const POST_MODES = {
@@ -419,4 +423,103 @@ export function buildInfoCommand(opts) {
   if (opts.countRecords) cmd.flag('--count-records');
   for (const name of opts.files) cmd.input(null, name);
   return cmd.result();
+}
+
+// ---------------------------------------------------------------- canyon demo
+// Urban canyon demo (docs/signal_simulation.md): simulate GPS L1 C/A I/Q in
+// a street, track it with the software receiver, then solve with plain SPP
+// and with map-aided ranging. The scene is the documented one: a receiver
+// near Tokyo Station at the first epoch of the signal_sim nav fixture.
+export const CANYON_SCENE = Object.freeze({
+  lat: 35.6812, lon: 139.7671, height: 40, week: 2324, tow: 187199.5,
+});
+
+/**
+ * The street centre-line point under the antenna: the receiver moved
+ * `offsetM` to the left (the simulator's cross offset is positive to the
+ * right of the street direction). Returns [latDeg, lonDeg, h].
+ */
+export function canyonCentreLine(scene, azimuthDeg, offsetM) {
+  const az = azimuthDeg * Math.PI / 180;
+  const lat = scene.lat * Math.PI / 180;
+  const lon = scene.lon * Math.PI / 180;
+  // right = (cos az, -sin az) in (east, north); centre = receiver - offset * right
+  const e = -offsetM * Math.cos(az);
+  const n = offsetM * Math.sin(az);
+  const [x, y, z] = llhToEcef(scene.lat, scene.lon, scene.height);
+  const dx = -Math.sin(lon) * e - Math.sin(lat) * Math.cos(lon) * n;
+  const dy = Math.cos(lon) * e - Math.sin(lat) * Math.sin(lon) * n;
+  const dz = Math.cos(lat) * n;
+  const [cLat, cLon] = ecefToLlh(x + dx, y + dy, z + dz);
+  return [cLat, cLon, scene.height];
+}
+
+const round = (v, digits) => Number(v.toFixed(digits));
+
+/**
+ * The four runs of the canyon demo.
+ * opts: { nav, azimuth, halfWidth, height, offset, duration, cn0, seed,
+ *         mapAzimuthError, mapWidthError, mapHeightError }
+ * (map errors: degrees, and fractions of the true width / height).
+ * Returns { sim, rx, spp, map }: commands as from the other builders.
+ */
+export function buildCanyonCommands(opts, scene = CANYON_SCENE) {
+  if (!opts.nav) throw new Error('choose a RINEX navigation file');
+  const num = (value, label, { min = -Infinity, max = Infinity } = {}) => {
+    const v = Number(value);
+    if (value === '' || value === null || value === undefined || !Number.isFinite(v) || v < min || v > max) throw new Error(`${label} must be a number in [${min}, ${max}]: ${value}`);
+    return v;
+  };
+  const azimuth = num(opts.azimuth, 'Street azimuth', { min: 0, max: 360 });
+  const halfWidth = num(opts.halfWidth, 'Half width', { min: 2, max: 50 });
+  const height = num(opts.height, 'Building height', { min: 0, max: 300 });
+  const offset = num(opts.offset ?? 0, 'Antenna offset', { min: -50, max: 50 });
+  if (Math.abs(offset) >= halfWidth - 0.5) throw new Error('the antenna must stay at least 0.5 m from the walls');
+  const duration = num(opts.duration ?? 3, 'Duration', { min: 0.5, max: 30 });
+  const cn0 = num(opts.cn0 ?? 45, 'C/N0', { min: 20, max: 60 });
+  const seed = count(opts.seed ?? 1, 'Seed') || 1;
+
+  const sim = new Command('gnss_signal_sim');
+  sim.input('--nav', opts.nav).output('--out', 'canyon.bin');
+  sim.flag('--receiver-llh', scene.lat, scene.lon, scene.height);
+  sim.flag('--gps-week', scene.week, '--tow', scene.tow, '--duration', duration, '--cn0', cn0, '--seed', seed);
+  sim.flag('--urban-canyon', azimuth, halfWidth, height);
+  if (offset !== 0) sim.flag('--canyon-cross-offset', offset);
+  sim.output('--summary-json', 'canyon_sim.json');
+  sim.flag('--quiet');
+
+  const rx = new Command('gnss_signal_rx');
+  rx.input('--iq', 'canyon.bin').flag('--gps-week', scene.week);
+  rx.output('--obs-out', 'canyon.obs').flag('--interval', 0.5, '--quiet');
+
+  const spp = new Command('gnss_spp');
+  spp.input('--obs', 'canyon.obs').input('--nav', opts.nav).output('--out', 'canyon_spp.pos');
+  spp.flag('--elevation-mask-deg', 5);
+
+  const mapAz = ((azimuth + num(opts.mapAzimuthError ?? 0, 'Map azimuth error', { min: -90, max: 90 })) % 360 + 360) % 360;
+  const mapWidth = halfWidth * (1 + num(opts.mapWidthError ?? 0, 'Map width error', { min: -0.9, max: 2 }));
+  const mapHeight = height * (1 + num(opts.mapHeightError ?? 0, 'Map height error', { min: -1, max: 2 }));
+  const centre = canyonCentreLine(scene, azimuth, offset);
+  const map = new Command('gnss_spp');
+  map.input('--obs', 'canyon.obs').input('--nav', opts.nav).output('--out', 'canyon_map.pos');
+  map.flag('--elevation-mask-deg', 5);
+  map.flag('--urban-canyon-map', round(centre[0], 9), round(centre[1], 9), centre[2],
+    round(mapAz, 3), round(mapWidth, 3), round(mapHeight, 3));
+
+  return { sim: sim.result(), rx: rx.result(), spp: spp.result(), map: map.result() };
+}
+
+/**
+ * Satellites of a `gnss signal-sim --summary-json` file:
+ * [{ prn, el, az, kind: 'LOS' | 'LOS+multipath' | 'NLOS' | 'blocked', excess }]
+ */
+export function parseCanyonSummary(text) {
+  const json = JSON.parse(text);
+  return (json.satellites || []).map((s) => ({
+    prn: s.prn,
+    el: s.elevation_deg,
+    az: s.azimuth_deg,
+    kind: s.propagation,
+    excess: s.echo_excess_m,
+  }));
 }

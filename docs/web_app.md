@@ -17,6 +17,7 @@ map tiles, and only after you choose a map background in Plot.
 | Plot | RTKPLOT | (in the page) | ground track, E/N/U or error vs reference, satellites / ratio / PDOP, statistics |
 | Observations | RTKPLOT (observation data, skyplot) | `gnss_visibility` | `gnss visibility --obs rover.obs --nav base.nav --csv rover_vis.csv --summary-json rover_vis_summary.json` |
 | RINEX info | — | `gnss_rinex_info` | `gnss rinex-info --count-records rover.obs base.nav` |
+| Canyon demo | — | `gnss_signal_sim`, `gnss_signal_rx`, `gnss_spp` | `gnss signal-sim --nav signal_sim.nav --out canyon.bin ... --urban-canyon 135 10 25`, then `gnss signal-rx`, `gnss spp` and `gnss spp --urban-canyon-map ...` |
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
@@ -220,6 +221,31 @@ gnss solve --config rover_rtk_options.toml --rover rover.obs --base base.obs --n
 
 `gnss spp` and `gnss fgo` have no `--config`, so SPP and FGO settings are not
 saved.
+
+## Canyon demo
+
+The *Canyon demo* tab runs the urban canyon study of
+[the signal simulation guide](signal_simulation.md) in the page:
+
+1. `gnss signal-sim` makes GPS L1 C/A I/Q samples at a receiver near Tokyo
+   Station, standing in a street between two walls.
+2. `gnss signal-rx` acquires and tracks them and writes RINEX.
+3. `gnss spp` solves the position plainly.
+4. `gnss spp --urban-canyon-map` solves it again with the street map.
+
+- **Controls.** Move the street azimuth slider and the pipeline re-runs
+  when it is released, about 5 s for 3 s of signal. The street width,
+  wall height and antenna offset can be changed too, and so can errors in
+  the map given to map-aided ranging.
+- **Top view.** The SPP fixes are pulled across the street by the
+  reflected (NLOS) signals, while the map-aided fixes stay on the antenna.
+- **Skyplot.** It shades the sky hidden by the walls and colours every
+  satellite as simulated: LOS, LOS with a wall echo, NLOS (reflection only)
+  or blocked.
+- **Data.** The ephemerides are `samples/signal_sim.nav`. The I/Q capture
+  is removed from Files after the receiver has run.
+
+![Canyon demo: 135° street, SPP 42 m vs map-aided 2.5 m](web_app_canyon.png)
 
 ## Map backgrounds
 

@@ -17,6 +17,7 @@
       <button role="tab" data-tool="plot" aria-selected="false">Plot</button>
       <button role="tab" data-tool="obs" aria-selected="false">Observations</button>
       <button role="tab" data-tool="info" aria-selected="false">RINEX info</button>
+      <button role="tab" data-tool="canyon" aria-selected="false">Canyon demo</button>
     </nav>
     <div class="links">
       <a href="../">Docs</a>
@@ -397,6 +398,61 @@
           </div>
         </form>
         <div class="panel run" data-run></div>
+      </section>
+
+      <!-- Urban canyon demo: simulated signals, SPP vs map-aided ranging -->
+      <section class="tool" id="tool-canyon" data-tool="canyon" hidden>
+        <form class="panel form" id="canyon-form" autocomplete="off">
+          <h2>Urban canyon: SPP vs 3D-map-aided ranging</h2>
+          <p class="hint">Simulates GPS L1 C/A signals (I/Q samples) at a receiver near Tokyo Station standing in a street between two walls, tracks them with the software receiver, and solves the position twice: plain SPP, and map-aided ranging that uses the street map to predict and correct the reflected (NLOS) signals. Everything runs here, in WebAssembly. See <a href="../signal_simulation/" target="_blank" rel="noreferrer">the signal simulation guide</a>.</p>
+          <fieldset>
+            <legend>Street</legend>
+            <label class="slider">Street azimuth <output data-for="azimuth"></output>
+              <input name="azimuth" type="range" min="0" max="175" step="5" value="45"></label>
+            <div class="grid3">
+              <label>Half width (m)<input name="halfWidth" type="number" step="any" min="2" max="50" value="10"></label>
+              <label>Wall height above antenna (m)<input name="height" type="number" step="any" min="0" max="300" value="25"></label>
+              <label>Antenna offset, right + (m)<input name="offset" type="number" step="any" min="-40" max="40" value="0"></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Map used by map-aided ranging</legend>
+            <div class="grid3">
+              <label>Azimuth error (deg)<input name="mapAzimuthError" type="number" step="any" min="-90" max="90" value="0"></label>
+              <label>Width error (%)<input name="mapWidthError" type="number" step="any" min="-90" max="200" value="0"></label>
+              <label>Height error (%)<input name="mapHeightError" type="number" step="any" min="-100" max="200" value="0"></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Signal</legend>
+            <div class="grid3">
+              <label>Duration (s)<input name="duration" type="number" step="0.5" min="0.5" max="30" value="3"></label>
+              <label>C/N0 (dB-Hz)<input name="cn0" type="number" step="any" min="20" max="60" value="45"></label>
+              <label>Navigation (RINEX NAV)
+                <select name="nav" data-kinds="nav" data-prefer="signal_sim"></select></label>
+            </div>
+            <label class="check"><input type="checkbox" name="auto" checked> Re-run when the azimuth slider is released</label>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="btn primary">Simulate</button>
+            <button type="button" class="btn" data-abort disabled>Abort</button>
+          </div>
+        </form>
+        <div class="panel run" data-run></div>
+        <div class="obs-grid canyon-grid" id="canyon-grid" hidden>
+          <div class="card">
+            <div class="card-title">Top view <span class="hint">+ true antenna · <span class="key spp">●</span> SPP · <span class="key map">●</span> map-aided · dashed: the map's walls</span></div>
+            <canvas id="cv-canyon-street"></canvas>
+          </div>
+          <div class="card">
+            <div class="card-title">Sky <span class="hint">shaded: hidden by the walls · <span class="key los">●</span> LOS <span class="key mp">●</span> LOS+multipath <span class="key nlos">●</span> NLOS <span class="key blocked">●</span> blocked</span></div>
+            <canvas id="cv-canyon-sky"></canvas>
+          </div>
+          <div class="card stats">
+            <div class="card-title">Horizontal error</div>
+            <div id="canyon-stats" class="stats-body"></div>
+          </div>
+        </div>
       </section>
     </main>
   </div>

@@ -296,3 +296,16 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
   .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .links { margin-left: 0; }
 }
+
+/* Canyon demo */
+.form label.slider { display: flex; flex-direction: column; gap: 4px; }
+.form label.slider output { font-weight: 700; color: var(--accent); }
+.form input[type="range"] { width: 100%; }
+.obs-grid.canyon-grid { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.canyon-grid canvas { aspect-ratio: 1 / 1; max-height: 560px; }
+@media (max-width: 900px) { .obs-grid.canyon-grid { grid-template-columns: minmax(0, 1fr); } }
+.key { font-size: 1rem; line-height: 1; }
+.key.spp, .key.nlos { color: var(--q-single); }
+.key.map, .key.los { color: var(--q-fix); }
+.key.mp { color: var(--q-float); }
+.key.blocked { color: var(--muted); }
