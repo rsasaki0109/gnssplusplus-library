@@ -373,6 +373,19 @@ and raises FIX within 0.3 m from 17.26% to 19.28% of epochs, at a six-run
 FIX rate of 25.70%.
 tokyo/run2 drops below its MRTKLIB v0.4.2 target, so this stays opt-in too.
 
+An opt-in code-consistency profile adds Galileo and uses the code residuals at
+the float position to decide when the SPP seed is the outlier (NLOS) rather
+than the float. Against MRTKLIB v0.7.19 on the same six runs and the same
+scoring (Nagoya datum-aligned), it gives:
+
+- FIX within 0.3 m: 37.66% of epochs against 34.31%;
+- FIX epochs above 3 m: 24 against 870;
+- FIX RMS2D and p68: lower on every run.
+
+MRTKLIB still has the higher raw FIX rate (41.16% against 40.24%). Tokyo 3
+and Nagoya 2 are within run-to-run noise on FIX within 0.3 m. See the
+[profile note](docs/ppc_clas_code_consistency_profile.md).
+
 The production defaults are held floor 4 and maximum reduced-publication
 streak 5. Set `GNSS_PPP_CLAS_AR_HELD_MIN_DD_ROWS=6` and
 `GNSS_PPP_CLAS_AR_HELD_MAX_PUBLICATION_STREAK=1` to reproduce the previous
