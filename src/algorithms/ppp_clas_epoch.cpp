@@ -1244,10 +1244,16 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             ppp_ar::clearWlnlHoldState(clas_wlnl_hold_);
         }
 
+        const double recovery_code_m = pppEnvOverrides().clas_recovery_code_m;
+        const bool recovery_float_agrees_with_code =
+            recovery_code_m > 0.0 &&
+            std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+            clas_last_prefit_code_l1_median_abs_m_ < recovery_code_m;
         if (ambiguity_resolution.accepted &&
             !ppp_shared::clasRecoveryFixIsSupported(
                 clas_seed_ar_recovery_this_epoch &&
-                    !clas_maxdiff_hold_continuation_this_epoch,
+                    !clas_maxdiff_hold_continuation_this_epoch &&
+                    !recovery_float_agrees_with_code,
                 last_fixed_ambiguities_,
                 last_ar_ratio_, kClasKinematicMinFixRatio)) {
             // Native's minimum-row fixes immediately after a maxdiff event

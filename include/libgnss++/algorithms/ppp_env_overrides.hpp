@@ -389,6 +389,12 @@ struct PPPEnvOverrides {
     // converged away from the code rows. The AR result stays internal, as
     // for the post-reset quarantine. Default 0 (off, bit-identical).
     double clas_fix_start_code_m = 0.0;
+    // GNSS_PPP_CLAS_RECOVERY_CODE_M: when positive, a kinematic CLAS fix
+    // inside the 30-epoch seed-AR recovery window (after a maxdiff sample or
+    // failed SPP seed) skips the recovery floor (nb >= 7 and the elevated
+    // ratio) if this epoch's prefit L1 code residual median at the predicted
+    // float is below this many metres. Default 0 (off, bit-identical).
+    double clas_recovery_code_m = 0.0;
     // GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA: MRTKLIB F-test significance level in
     // percent (0.1, 0.5, 1, 5, 10 or 20) for a kinematic CLAS fix that would
     // start a FIX segment, i.e. the previous epoch published no FIX. Fixes

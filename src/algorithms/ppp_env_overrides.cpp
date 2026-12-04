@@ -325,6 +325,8 @@ PPPEnvOverrides PPPEnvOverrides::fromEnvironment() {
         envDoubleOr("GNSS_PPP_CLAS_UNTRUSTED_SEED_AR_CODE_M", 0.0);
     overrides.clas_fix_start_code_m =
         envDoubleOr("GNSS_PPP_CLAS_FIX_START_CODE_M", 0.0);
+    overrides.clas_recovery_code_m =
+        envDoubleOr("GNSS_PPP_CLAS_RECOVERY_CODE_M", 0.0);
     {
         const double first_fix_alpha_pct =
             envDoubleOr("GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA", 0.0);
