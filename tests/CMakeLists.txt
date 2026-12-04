@@ -153,6 +153,7 @@ if(GTest_FOUND)
         test_gnss_live.cpp
         test_ppp.cpp
         test_rinex_writer.cpp
+        test_signal_sim.cpp
         test_rinex2_reader.cpp
         test_rinex_crlf.cpp
         test_rinex_code_priority.cpp

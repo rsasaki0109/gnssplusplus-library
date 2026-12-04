@@ -13,6 +13,8 @@ set(GNSS_APP_TARGETS
     gnss_solve
     gnss_ppp
     gnss_visibility
+    gnss_signal_sim
+    gnss_signal_rx
     gnss_nav_products
     gnss_rinex_info
     gnss_stream
@@ -115,6 +117,12 @@ endif()
 
 add_executable(gnss_visibility ${GNSS_NATIVE_DIR}/gnss_visibility.cpp)
 target_link_libraries(gnss_visibility PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_signal_sim ${GNSS_NATIVE_DIR}/gnss_signal_sim.cpp)
+target_link_libraries(gnss_signal_sim PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_signal_rx ${GNSS_NATIVE_DIR}/gnss_signal_rx.cpp)
+target_link_libraries(gnss_signal_rx PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
 add_executable(gnss_nav_products ${GNSS_NATIVE_DIR}/gnss_nav_products.cpp)
 target_link_libraries(gnss_nav_products PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
