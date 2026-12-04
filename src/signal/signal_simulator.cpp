@@ -22,6 +22,20 @@ constexpr double kDeg = kPi / 180.0;
 
 }  // namespace
 
+const char* propagationKindName(PropagationKind kind) {
+    switch (kind) {
+        case PropagationKind::Los:
+            return "LOS";
+        case PropagationKind::LosMultipath:
+            return "LOS+multipath";
+        case PropagationKind::Nlos:
+            return "NLOS";
+        case PropagationKind::Blocked:
+            return "blocked";
+    }
+    return "?";
+}
+
 SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const NavigationData& nav)
     : config_(config), nav_(nav) {
     if (config_.sample_rate_hz < 2.0 * kCaChipRateHz) {
@@ -74,6 +88,22 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
             info.code_phase_chips += kCaCodeLength;
         }
         info.pseudorange_m = d0.code_s * constants::SPEED_OF_LIGHT;
+        const auto ps = paths(prn, geom.azimuth, geom.elevation);
+        bool los = false;
+        const Path* strongest_echo = nullptr;
+        for (const auto& path : ps) {
+            if (path.excess_m == 0.0) {
+                los = true;
+            } else if (strongest_echo == nullptr || path.gain > strongest_echo->gain) {
+                strongest_echo = &path;
+            }
+        }
+        if (strongest_echo != nullptr) {
+            info.echo_excess_m = strongest_echo->excess_m;
+            info.echo_relative_db = 20.0 * std::log10(strongest_echo->gain);
+        }
+        info.kind = los ? (strongest_echo ? PropagationKind::LosMultipath : PropagationKind::Los)
+                        : (strongest_echo ? PropagationKind::Nlos : PropagationKind::Blocked);
         channels_.push_back(ch);
         satellites_.push_back(info);
     }
@@ -102,23 +132,66 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
 
     double iono = 0.0;
     double tropo = 0.0;
-    if (config_.apply_ionosphere || config_.apply_troposphere) {
-        const auto geom = nav_.calculateGeometry(config_.receiver_ecef, pos);
-        if (config_.apply_ionosphere && nav_.ionosphere_model.valid) {
-            iono = models::ionoDelayKlobuchar(lat_, lon_, geom.azimuth, geom.elevation, t_rx.tow,
-                                              nav_.ionosphere_model.alpha,
-                                              nav_.ionosphere_model.beta);
-        }
-        if (config_.apply_troposphere) {
-            tropo = models::tropDelaySaastamoinen(config_.receiver_ecef, geom.elevation);
-        }
+    const auto geom = nav_.calculateGeometry(config_.receiver_ecef, pos);
+    if (config_.apply_ionosphere && nav_.ionosphere_model.valid) {
+        iono = models::ionoDelayKlobuchar(lat_, lon_, geom.azimuth, geom.elevation, t_rx.tow,
+                                          nav_.ionosphere_model.alpha, nav_.ionosphere_model.beta);
+    }
+    if (config_.apply_troposphere) {
+        tropo = models::tropDelaySaastamoinen(config_.receiver_ecef, geom.elevation);
     }
     // An L1-only receiver sees the broadcast clock minus TGD.
     const double sat_clock = clk - ch.eph->tgd;
     Delays d;
     d.code_s = (range + iono + tropo) / c - sat_clock;
     d.phase_s = (range - iono + tropo) / c - sat_clock;
+    d.azimuth = geom.azimuth;
+    d.elevation = geom.elevation;
     return d;
+}
+
+std::vector<SignalSimulator::Path> SignalSimulator::paths(int prn, double azimuth,
+                                                          double elevation) const {
+    std::vector<Path> out;
+    bool los = std::find(config_.los_blocked.begin(), config_.los_blocked.end(), prn) ==
+               config_.los_blocked.end();
+    const auto& cy = config_.canyon;
+    if (cy.enabled) {
+        // Walls run along the street at +-half_width. The ray towards the
+        // satellite leaves the street after r horizontal metres, where it
+        // must clear the near wall; its mirror image off the far wall
+        // arrives with excess 2 w |sin(daz)| cos(el).
+        const double across = std::abs(std::sin(azimuth - cy.street_azimuth_deg * kDeg));
+        if (across > 1e-6) {
+            const double r = cy.half_width_m / across;
+            const double rise = r * std::tan(elevation);
+            if (rise < cy.building_height_m) {
+                los = false;
+            }
+            // Reflection point on the far wall below its top, and the
+            // incoming ray clears the near wall (2r further on).
+            if (rise < cy.building_height_m && 3.0 * rise > cy.building_height_m) {
+                Path echo;
+                echo.excess_m = 2.0 * cy.half_width_m * across * std::cos(elevation);
+                echo.gain = std::pow(10.0, -cy.reflection_loss_db / 20.0);
+                echo.phase_cycles = 0.5;
+                out.push_back(echo);
+            }
+        }
+    }
+    for (const auto& e : config_.echoes) {
+        if (e.prn == prn && e.excess_delay_m > 0.0) {
+            Path echo;
+            echo.excess_m = e.excess_delay_m;
+            echo.gain = std::pow(10.0, e.relative_power_db / 20.0);
+            echo.phase_cycles = e.phase_deg / 360.0;
+            out.push_back(echo);
+        }
+    }
+    if (los) {
+        out.insert(out.begin(), Path{});
+    }
+    return out;
 }
 
 double SignalSimulator::truePseudorange(int prn, const GNSSTime& t_rx) const {
@@ -140,14 +213,32 @@ void SignalSimulator::generate(
     std::normal_distribution<float> gauss(0.0f, 1.0f);
 
     struct State {
-        long long subframe = -1;
-        std::array<uint8_t, kLnavBitsPerSubframe> bits{};
+        // The two most recent subframes (echoes can lag across a boundary).
+        long long subframe[2] = {-1, -1};
+        std::array<uint8_t, kLnavBitsPerSubframe> bits[2]{};
         Delays prev;
     };
     std::vector<State> states(channels_.size());
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         states[i].prev = delays(channels_[i], config_.start);
     }
+    const auto subframe_bits = [](State& st, long long sf) -> const std::array<uint8_t, kLnavBitsPerSubframe>& {
+        for (int i = 0; i < 2; ++i) {
+            if (st.subframe[i] == sf) {
+                return st.bits[i];
+            }
+        }
+        const int slot = st.subframe[0] < st.subframe[1] ? 0 : 1;
+        st.subframe[slot] = sf;
+        st.bits[slot] = lnavSubframeBits(static_cast<double>(sf) * kLnavSubframePeriodS);
+        return st.bits[slot];
+    };
+
+    struct PathState {
+        double lag_s;
+        std::complex<double> weight;
+    };
+    std::vector<PathState> path_states;
 
     for (std::size_t first = 0; first < total; first += block) {
         const std::size_t n = std::min(block, total - first);
@@ -173,6 +264,20 @@ void SignalSimulator::generate(
             st.prev = d1;
             const auto& code = caCode(ch.prn);
 
+            path_states.clear();
+            for (const auto& path : paths(ch.prn, d0.azimuth, d0.elevation)) {
+                const double cycles = path.phase_cycles -
+                                      constants::GPS_L1_FREQ * path.excess_m / constants::SPEED_OF_LIGHT;
+                const double frac = cycles - std::floor(cycles);
+                path_states.push_back({path.excess_m / constants::SPEED_OF_LIGHT,
+                                       ch.amplitude * path.gain *
+                                           std::complex<double>(std::cos(2.0 * kPi * frac),
+                                                                std::sin(2.0 * kPi * frac))});
+            }
+            if (path_states.empty()) {
+                continue;
+            }
+
             // Satellite code time (tow) at the block edges, linear in between.
             const double sv0 = rx0.tow - d0.code_s;
             const double sv1 = rx1.tow - d1.code_s;
@@ -194,18 +299,25 @@ void SignalSimulator::generate(
                     rel -= kLnavSubframePeriodS;
                     ++current;
                 }
-                if (current != st.subframe) {
-                    st.subframe = current;
-                    st.bits = lnavSubframeBits(static_cast<double>(current) * kLnavSubframePeriodS);
+                std::complex<double> sum(0.0, 0.0);
+                for (const auto& ps : path_states) {
+                    double r = rel - ps.lag_s;
+                    long long sf = current;
+                    if (r < 0.0) {
+                        r += kLnavSubframePeriodS;
+                        --sf;
+                    }
+                    const auto& bits = subframe_bits(st, sf);
+                    const int bit_index =
+                        std::min(static_cast<int>(r / kLnavBitPeriodS), kLnavBitsPerSubframe - 1);
+                    const int chip = std::min(
+                        static_cast<int>(std::fmod(r, kCaCodePeriodS) * kCaChipRateHz),
+                        kCaCodeLength - 1);
+                    const double sign = static_cast<double>(code[static_cast<std::size_t>(chip)]) *
+                                        (bits[static_cast<std::size_t>(bit_index)] ? -1.0 : 1.0);
+                    sum += ps.weight * sign;
                 }
-                const int bit_index = std::min(static_cast<int>(rel / kLnavBitPeriodS),
-                                               kLnavBitsPerSubframe - 1);
-                const double chips = std::fmod(rel, kCaCodePeriodS) * kCaChipRateHz;
-                const int chip = std::min(static_cast<int>(chips), kCaCodeLength - 1);
-                const double sign =
-                    static_cast<double>(code[static_cast<std::size_t>(chip)]) *
-                    (st.bits[static_cast<std::size_t>(bit_index)] ? -1.0 : 1.0);
-                const std::complex<double> s = rot * (ch.amplitude * sign);
+                const std::complex<double> s = rot * sum;
                 buffer[k] += std::complex<float>(static_cast<float>(s.real()),
                                                  static_cast<float>(s.imag()));
                 rot *= step;

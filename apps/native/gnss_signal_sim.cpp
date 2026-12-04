@@ -52,6 +52,13 @@ void printUsage(const char* program_name) {
         << "  --seed <n>                       Noise seed (default: 1)\n"
         << "  --no-noise                       Noise-free samples\n"
         << "  --no-iono / --no-tropo           Leave out the ionosphere / troposphere delay\n"
+        << "  --urban-canyon <az> <w> <h>      Street running along azimuth az [deg] with walls w m\n"
+        << "                                   either side, h m above the antenna: walls block line\n"
+        << "                                   of sight and the far wall reflects (NLOS/multipath)\n"
+        << "  --reflection-loss-db <dB>        Power lost at a wall reflection (default: 6)\n"
+        << "  --echo <prn>,<excess m>,<dB>[,<phase deg>]\n"
+        << "                                   Extra path for one PRN (repeatable)\n"
+        << "  --block-los <a,b,...>            Remove the direct path of these PRNs\n"
         << "  --summary-json <path>            Write the simulated satellites as JSON\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
@@ -130,6 +137,39 @@ Options parseArguments(int argc, char* argv[]) {
             o.scale = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--seed" && i + 1 < argc) {
             o.sim.noise_seed = static_cast<uint32_t>(libgnss_apps::optionUnsigned(arg, argv[++i]));
+        } else if (arg == "--urban-canyon" && i + 3 < argc) {
+            o.sim.canyon.enabled = true;
+            o.sim.canyon.street_azimuth_deg = libgnss_apps::optionDouble(arg, argv[i + 1]);
+            o.sim.canyon.half_width_m = libgnss_apps::optionDouble(arg, argv[i + 2]);
+            o.sim.canyon.building_height_m = libgnss_apps::optionDouble(arg, argv[i + 3]);
+            i += 3;
+            if (!(o.sim.canyon.half_width_m > 0.0) || o.sim.canyon.building_height_m < 0.0) {
+                argumentError("--urban-canyon needs a positive width and a non-negative height",
+                              argv[0]);
+            }
+        } else if (arg == "--reflection-loss-db" && i + 1 < argc) {
+            o.sim.canyon.reflection_loss_db = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--echo" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string item;
+            std::vector<double> v;
+            while (std::getline(ss, item, ',')) {
+                v.push_back(libgnss_apps::optionDouble(arg, item));
+            }
+            if (v.size() < 3 || v.size() > 4 || v[0] < 1 || v[0] > 32 || !(v[1] > 0.0)) {
+                argumentError("--echo takes <prn 1-32>,<excess m > 0>,<dB>[,<phase deg>]", argv[0]);
+            }
+            libgnss::signal::SignalEcho echo;
+            echo.prn = static_cast<int>(v[0]);
+            echo.excess_delay_m = v[1];
+            echo.relative_power_db = v[2];
+            if (v.size() == 4) {
+                echo.phase_deg = v[3];
+            }
+            o.sim.echoes.push_back(echo);
+        } else if (arg == "--block-los" && i + 1 < argc) {
+            const auto prns = parsePrns(arg, argv[++i]);
+            o.sim.los_blocked.insert(o.sim.los_blocked.end(), prns.begin(), prns.end());
         } else if (arg == "--no-noise") {
             o.sim.add_noise = false;
         } else if (arg == "--no-iono") {
@@ -227,7 +267,10 @@ int main(int argc, char* argv[]) {
                 js << (first ? "\n" : ",\n") << "    {\"prn\": " << s.prn << ", \"elevation_deg\": "
                    << s.elevation_deg << ", \"azimuth_deg\": " << s.azimuth_deg
                    << ", \"doppler_hz\": " << s.doppler_hz << ", \"code_phase_chips\": "
-                   << s.code_phase_chips << ", \"pseudorange_m\": " << s.pseudorange_m << "}";
+                   << s.code_phase_chips << ", \"pseudorange_m\": " << s.pseudorange_m
+                   << ", \"propagation\": \"" << libgnss::signal::propagationKindName(s.kind)
+                   << "\", \"echo_excess_m\": " << s.echo_excess_m
+                   << ", \"echo_relative_db\": " << s.echo_relative_db << "}";
                 first = false;
             }
             js << "\n  ]\n}\n";
@@ -238,12 +281,19 @@ int main(int argc, char* argv[]) {
                       << " s at " << o.sim.sample_rate_hz << " Hz, sc" << o.bits << ") from week "
                       << o.sim.start.week << " tow " << std::fixed << std::setprecision(3)
                       << o.sim.start.tow << " -> " << o.out_path << "\n";
-            std::cout << " PRN   el[deg]  az[deg]  doppler[Hz]  code[chip]\n";
+            std::cout << " PRN   el[deg]  az[deg]  doppler[Hz]  code[chip]  path\n";
             for (const auto& s : sim.satellites()) {
                 std::cout << " G" << std::setw(2) << std::setfill('0') << s.prn << std::setfill(' ')
                           << std::setw(9) << std::setprecision(1) << s.elevation_deg << std::setw(9)
                           << s.azimuth_deg << std::setw(13) << s.doppler_hz << std::setw(12)
-                          << std::setprecision(2) << s.code_phase_chips << "\n";
+                          << std::setprecision(2) << s.code_phase_chips << "  "
+                          << libgnss::signal::propagationKindName(s.kind);
+                if (s.kind == libgnss::signal::PropagationKind::Nlos ||
+                    s.kind == libgnss::signal::PropagationKind::LosMultipath) {
+                    std::cout << " (echo +" << std::setprecision(1) << s.echo_excess_m << " m, "
+                              << s.echo_relative_db << " dB)";
+                }
+                std::cout << "\n";
             }
         }
         return 0;

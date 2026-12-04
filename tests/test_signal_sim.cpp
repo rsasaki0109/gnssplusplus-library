@@ -338,3 +338,100 @@ TEST(SignalSimulatorTest, EndToEndRinexAndSppRecoverReceiverPosition) {
     // The cold-start clock is within the 68 ms rule of GPS time.
     EXPECT_LT(std::abs(clock_m), 0.03 * constants::SPEED_OF_LIGHT) << clock_m;
 }
+
+TEST(SignalSimulatorTest, UrbanCanyonBlocksAndReflects) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.canyon.enabled = true;
+    cfg.canyon.street_azimuth_deg = 135.0;
+    cfg.canyon.half_width_m = 10.0;
+    cfg.canyon.building_height_m = 25.0;
+    SignalSimulator sim(cfg, nav);
+    std::map<int, PropagationKind> kind;
+    for (const auto& s : sim.satellites()) {
+        kind[s.prn] = s.kind;
+        const double across = std::abs(std::sin((s.azimuth_deg - 135.0) * kPi / 180.0));
+        const double rise = 10.0 / std::max(across, 1e-9) * std::tan(s.elevation_deg * kPi / 180.0);
+        // Line of sight exactly when the ray clears the wall top.
+        EXPECT_EQ(s.kind == PropagationKind::Los, rise >= 25.0) << "G" << s.prn;
+        if (s.kind == PropagationKind::Nlos) {
+            EXPECT_NEAR(s.echo_excess_m, 20.0 * across * std::cos(s.elevation_deg * kPi / 180.0),
+                        1e-6);
+            EXPECT_NEAR(s.echo_relative_db, -6.0, 1e-9);
+        }
+    }
+    // Along the street (G29 at azimuth 315) nothing blocks; across it, low
+    // satellites are blocked or only reflected.
+    EXPECT_EQ(kind[29], PropagationKind::Los);
+    EXPECT_EQ(kind[11], PropagationKind::Los);
+    EXPECT_EQ(kind[5], PropagationKind::Nlos);
+    EXPECT_EQ(kind[30], PropagationKind::Nlos);
+    EXPECT_EQ(kind[9], PropagationKind::Blocked);
+}
+
+TEST(SignalSimulatorTest, NlosAndMultipathBiasTrackedPseudoranges) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = kDuration;
+    cfg.receiver_ecef = tokyoEcef();
+    // No two Dopplers here are close to a multiple of 1 kHz apart, where C/A
+    // cross-correlation beats slowly and biases the DLL by metres (G05 and
+    // G20 at this epoch are 999.7 Hz apart).
+    cfg.prns = {5, 9, 11, 13};
+    // G05: reflection only (NLOS), 15 m longer, 6 dB weaker.
+    cfg.los_blocked = {5};
+    cfg.echoes.push_back({5, 15.0, -6.0, 180.0});
+    // G13: line of sight plus a 10 dB weaker echo 30 m later.
+    cfg.echoes.push_back({13, 30.0, -10.0, 0.0});
+    SignalSimulator sim(cfg, nav);
+    ASSERT_EQ(sim.satellites().size(), 4u);
+    const auto samples = sim.generateAll();
+
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = kStartTow;
+    SoftwareReceiver rx(rcfg);
+    const auto channels = rx.process(samples);
+    ASSERT_EQ(channels.size(), 4u);
+    std::map<int, double> cn0;
+    for (const auto& ch : channels) {
+        EXPECT_TRUE(ch.frame_synced) << "G" << ch.prn;
+        cn0[ch.prn] = ch.cn0_dbhz;
+    }
+    EXPECT_NEAR(cn0[5] - cn0[11], -6.0, 1.5);
+
+    std::map<int, std::vector<double>> bias;
+    for (const auto& ep : rx.observations(channels, kDuration)) {
+        for (const auto& o : ep.observations) {
+            bias[o.satellite.prn].push_back(o.pseudorange -
+                                            sim.truePseudorange(o.satellite.prn, ep.time));
+            if (std::getenv("SIGNAL_SIM_TRACE")) {
+                std::printf("TRACE %.1f G%02d %.2f\n", ep.time.tow, o.satellite.prn,
+                            bias[o.satellite.prn].back());
+            }
+        }
+    }
+    const auto mean = [](const std::vector<double>& v) {
+        double s = 0.0;
+        for (double x : v) {
+            s += x;
+        }
+        return s / static_cast<double>(v.size());
+    };
+    // NLOS: the receiver locks to the reflection, so C1C is long by the
+    // excess path.
+    EXPECT_NEAR(mean(bias[5]), 15.0, 3.0);
+    // Multipath pulls the DLL early or late (by the echo's carrier phase,
+    // here about 216 degrees: early), by less than the echo delay.
+    EXPECT_GT(std::abs(mean(bias[13])), 1.0);
+    EXPECT_LT(std::abs(mean(bias[13])), 30.0);
+    // Clean satellites stay unbiased.
+    EXPECT_NEAR(mean(bias[9]), 0.0, 2.0);
+    EXPECT_NEAR(mean(bias[11]), 0.0, 2.0);
+    for (const auto& [prn, b] : bias) {
+        std::printf("G%02d mean bias %.2f m (C/N0 %.1f)\n", prn, mean(b), cn0[prn]);
+    }
+}

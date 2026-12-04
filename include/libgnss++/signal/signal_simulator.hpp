@@ -23,6 +23,27 @@ namespace signal {
 /// troposphere, all against a static receiver with an ideal clock. Complex
 /// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
+///
+/// Urban propagation (optional): an `UrbanCanyon` blocks line of sight behind
+/// building walls and adds the specular reflection off the far wall, so a
+/// satellite is received as LOS, LOS + multipath, NLOS (reflection only) or
+/// not at all. `echoes` and `los_blocked` set paths per PRN by hand.
+struct UrbanCanyon {
+    bool enabled = false;
+    double street_azimuth_deg = 0.0;  ///< direction the street runs
+    double half_width_m = 10.0;       ///< receiver to each wall, perpendicular
+    double building_height_m = 20.0;  ///< wall top above the antenna
+    double reflection_loss_db = 6.0;  ///< power lost at the wall
+};
+
+/// An extra signal path of one satellite.
+struct SignalEcho {
+    int prn = 0;
+    double excess_delay_m = 0.0;   ///< path length beyond line of sight
+    double relative_power_db = -6.0;
+    double phase_deg = 180.0;      ///< extra carrier phase at the reflector
+};
+
 struct SignalSimulatorConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
@@ -37,7 +58,15 @@ struct SignalSimulatorConfig {
     uint32_t noise_seed = 1;
     /// Only these PRNs (empty: every visible GPS satellite).
     std::vector<int> prns;
+    UrbanCanyon canyon;
+    std::vector<SignalEcho> echoes;
+    /// PRNs whose direct path is blocked (the echoes still arrive).
+    std::vector<int> los_blocked;
 };
+
+/// How a satellite reaches the antenna.
+enum class PropagationKind { Los, LosMultipath, Nlos, Blocked };
+const char* propagationKindName(PropagationKind kind);
 
 /// One simulated satellite, as seen at the start time.
 struct SimulatedSatellite {
@@ -46,7 +75,11 @@ struct SimulatedSatellite {
     double azimuth_deg = 0.0;
     double doppler_hz = 0.0;
     double code_phase_chips = 0.0;  ///< at the first sample
-    double pseudorange_m = 0.0;     ///< true C1C at the start time
+    double pseudorange_m = 0.0;     ///< true (line-of-sight) C1C at the start time
+    PropagationKind kind = PropagationKind::Los;
+    /// Excess delay of the strongest echo, and its power relative to LOS.
+    double echo_excess_m = 0.0;
+    double echo_relative_db = 0.0;
 };
 
 class SignalSimulator {
@@ -76,9 +109,18 @@ private:
     struct Delays {
         double code_s = 0.0;   ///< receiver time minus satellite code time
         double phase_s = 0.0;  ///< same for the carrier (ionosphere advances it)
+        double azimuth = 0.0;
+        double elevation = 0.0;
+    };
+    /// One received copy of the signal.
+    struct Path {
+        double excess_m = 0.0;
+        double gain = 1.0;          ///< amplitude relative to the unobstructed LOS
+        double phase_cycles = 0.0;  ///< extra carrier phase
     };
 
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
+    std::vector<Path> paths(int prn, double azimuth, double elevation) const;
 
     SignalSimulatorConfig config_;
     const NavigationData& nav_;

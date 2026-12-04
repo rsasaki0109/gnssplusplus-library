@@ -44,6 +44,10 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - Output is interleaved `int8` (sc8) or `int16` (sc16) I/Q, at any IF.
 - **Satellites.** Every GPS satellite with an ephemeris that is above
   `--elevation-mask-deg` at the start time is simulated.
+- **Urban propagation** (optional, see [Urban canyon](#urban-canyon)):
+  - wall blocking and wall reflections (`--urban-canyon`);
+  - extra echoes per PRN (`--echo`);
+  - a removed direct path (`--block-los`).
 
 ## What the receiver does
 
@@ -111,10 +115,81 @@ All runs: Tokyo station, week 2324 TOW 187199.5, the fixture nav
   - C1C against the simulated range;
   - RINEX write and read, then SPP within a few metres of the truth.
 
+## Urban canyon
+
+`--urban-canyon <az> <w> <h>` puts the antenna in a street that runs along
+azimuth `az`. Building walls stand `w` m either side and rise `h` m above
+the antenna. For each satellite, with `Δaz` its azimuth minus the street's:
+
+- **Line of sight.** The direct path is kept if the ray clears the wall top
+  on the satellite's side: `w / |sin Δaz| · tan el ≥ h`.
+- **Reflection.** A blocked satellite can still arrive by specular
+  reflection off the far wall. This needs the reflection point to lie below
+  the wall top, and the incoming ray to clear the near wall.
+  - The reflection is `--reflection-loss-db` weaker (default 6 dB).
+  - It has half a cycle of extra carrier phase.
+  - Its excess path is `2 w |sin Δaz| cos el`.
+  - Such a satellite is **NLOS**: tracked, but its pseudorange is long by the
+    excess path.
+- **Blocked.** Otherwise the satellite is not received at all.
+- **Geometry.** Paths are re-evaluated every millisecond.
+- **Walls.** With symmetric walls, a satellite either has line of sight or
+  is reflected, never both. Use `--echo <prn>,<excess m>,<dB>[,<phase deg>]`
+  for LOS plus multipath.
+
+```bash
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out canyon.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 6 \
+    --urban-canyon 135 10 25
+```
+
+### Results
+
+Same time and place as above, with a street 20 m wide and walls 25 m high.
+Each capture is 6 s at 45 dB-Hz, and SPP runs every 0.5 s (11 epochs) on all
+tracked satellites.
+
+| Street azimuth | LOS | NLOS | Blocked | SPP 2D RMS | SPP up RMS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| open sky (3 s run) | 10 | 0 | 0 | 1.88 m | 2.63 m |
+| 0° | 2 | 4 | 4 | 7.52 m | 29.9 m |
+| 45° | 2 | 5 | 3 | 22.6 m | 30.8 m |
+| 90° | 2 | 4 | 4 | 22.1 m | 21.6 m |
+| 135° | 4 | 2 | 4 | 40.4 m | 4.29 m |
+
+- **The receiver tracks every LOS and NLOS satellite.** NLOS ones report
+  C/N0 about 6 dB lower: 38 against 44 dB-Hz.
+- **SNR mask at 41 dB-Hz.** It removes exactly the NLOS satellites, which
+  leaves the usual urban dilemma:
+  - At 0°, 45° and 90°, only 2 satellites remain and there is no fix.
+  - At 135°, the 4 LOS satellites lie along the street or near the zenith,
+    with GDOP about 95. `gnss spp` rejects that (`--max-gdop 50`). With the
+    gate off, the error is 10–650 m, all across the street.
+
+So the simulator reproduces the effect that city positioning has to handle.
+NLOS satellites bias the fix by tens of metres. Dropping them destroys the
+geometry across the street.
+
+`tests/test_signal_sim.cpp` checks:
+
+- the blocking rule and the reflection excess;
+- the tracked bias of a reflection-only satellite: 15.8 m for a 15 m excess,
+  with C/N0 6 dB lower;
+- that a 30 m echo moves the LOS pseudorange by less than its delay.
+
+**C/A cross-correlation is simulated too.** Two satellites whose Dopplers
+differ by close to a multiple of 1 kHz beat slowly through the C/A
+cross-correlation, and the weaker one's DLL wanders by metres. At the test
+epoch, G05 and G20 are 999.7 Hz apart. With G05 6 dB down as NLOS, its
+pseudorange swings ±7 m with a period of about 1.5 s, even without thermal
+noise. This also happens in real receivers.
+
 ## Limits
 
-- **Signals.** GPS L1 C/A only, for a static receiver. There is no
-  multipath, NLOS or antenna pattern yet.
+- **Signals.** GPS L1 C/A only, for a static receiver.
+- **Propagation.** Urban effects are one street with two parallel walls and
+  single specular reflections. There is no 3D city model, diffraction or
+  antenna pattern.
 - **Navigation data.** The simulated LNAV holds no ephemeris, and the GPS
   week comes from `--gps-week`. A real capture works the same way when its
   broadcast nav is available as RINEX.
