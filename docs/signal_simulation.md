@@ -170,6 +170,68 @@ So the simulator reproduces the effect that city positioning has to handle.
 NLOS satellites bias the fix by tens of metres. Dropping them destroys the
 geometry across the street.
 
+**`gnss spp`'s statistical defences do not fix it.**
+
+- Robust and adaptive robust weighting change nothing.
+- Outlier rejection and RAIM FDE make it worse: with NLOS satellites in the
+  majority, they exclude the LOS ones. With both disabled, the 45° street
+  improves from 22.6 m to 7.2 m.
+
+### Map-aided ranging
+
+`gnss spp --urban-canyon-map <lat> <lon> <h> <az> <w> <bh>` uses the
+street's map instead (3D-mapping-aided ranging,
+`libgnss++/algorithms/canyon_positioning.hpp`):
+
+- **Inputs.**
+  - a centre-line point at antenna height;
+  - the street azimuth;
+  - the half width;
+  - the building height above the antenna.
+- **Search.** The antenna is searched over a 0.5 m grid along the street
+  (±60 m around the SPP fix) and across it (wall to wall), then refined to
+  0.1 m.
+- **At each candidate**, the same canyon geometry as the simulator
+  (`models/urban_canyon.hpp`) predicts, for every satellite:
+  - **LOS:** used as is.
+  - **NLOS:** the pseudorange is shortened by the predicted reflection
+    excess.
+  - **Cannot be received:** costs a capped 20 m residual.
+- **Clock and score.** The clock is the median residual. The candidate with
+  the smallest capped squared-residual sum wins.
+- **Height.** It is taken from the map, so only the horizontal error is
+  meaningful.
+
+Same captures as above (receiver on the centre line), and four more with
+the antenna off the centre line while the map still gives the centre line:
+
+| Street azimuth | Antenna offset | SPP 2D RMS | Map-aided 2D RMS |
+| --- | ---: | ---: | ---: |
+| 0° | 0 m | 7.52 m | **2.54 m** |
+| 45° | 0 m | 22.6 m | **3.32 m** |
+| 90° | 0 m | 22.1 m | **4.77 m** |
+| 135° | 0 m | 40.4 m | **1.94 m** |
+| 45° | +4 m | no fix | **3.88 m** |
+| 45° | −6 m | 10.9 m | **3.83 m** |
+| 135° | +4 m | no fix | **3.53 m** |
+| 135° | −6 m | 20.1 m | **4.61 m** |
+
+With the open-sky run at 1.88 m, map-aided ranging brings the canyon back
+to within about 3 m of open-sky accuracy.
+
+- **"No fix".** SPP itself found no solution. The `gnss_signal_sim` option
+  `--canyon-cross-offset` sets the antenna offset.
+- **Where the gain comes from.** It works because the map is right.
+  Nothing here tests a wrong map, a wrong street width or a receiver
+  outside the modelled street.
+- **Test.** `CanyonPositioningTest` checks a 45° street with the antenna
+  4 m left of the centre line, from exact pseudoranges with a 25 m
+  along-street seed error:
+  - the position is recovered within 0.5 m;
+  - the offset within 0.3 m;
+  - every NLOS satellite is identified;
+  - ordinary SPP is more than 5 m off.
+
 `tests/test_signal_sim.cpp` checks:
 
 - the blocking rule and the reflection excess;
@@ -190,6 +252,8 @@ noise. This also happens in real receivers.
 - **Propagation.** Urban effects are one street with two parallel walls and
   single specular reflections. There is no 3D city model, diffraction or
   antenna pattern.
+- **Map-aided ranging.** It covers the same street model and GPS L1 C/A
+  only, solved epoch by epoch with a fixed height.
 - **Navigation data.** The simulated LNAV holds no ephemeris, and the GPS
   week comes from `--gps-week`. A real capture works the same way when its
   broadcast nav is available as RINEX.

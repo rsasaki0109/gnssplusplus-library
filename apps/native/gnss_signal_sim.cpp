@@ -56,6 +56,8 @@ void printUsage(const char* program_name) {
         << "                                   either side, h m above the antenna: walls block line\n"
         << "                                   of sight and the far wall reflects (NLOS/multipath)\n"
         << "  --reflection-loss-db <dB>        Power lost at a wall reflection (default: 6)\n"
+        << "  --canyon-cross-offset <m>        Antenna offset from the street centre line,\n"
+        << "                                   positive to the right of the street (default: 0)\n"
         << "  --echo <prn>,<excess m>,<dB>[,<phase deg>]\n"
         << "                                   Extra path for one PRN (repeatable)\n"
         << "  --block-los <a,b,...>            Remove the direct path of these PRNs\n"
@@ -147,6 +149,8 @@ Options parseArguments(int argc, char* argv[]) {
                 argumentError("--urban-canyon needs a positive width and a non-negative height",
                               argv[0]);
             }
+        } else if (arg == "--canyon-cross-offset" && i + 1 < argc) {
+            o.sim.canyon.cross_offset_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--reflection-loss-db" && i + 1 < argc) {
             o.sim.canyon.reflection_loss_db = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--echo" && i + 1 < argc) {
@@ -190,6 +194,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.has_position || o.sim.receiver_ecef.norm() < 1.0) {
         argumentError("--receiver-llh or --receiver-ecef is required", argv[0]);
+    }
+    if (std::abs(o.sim.canyon.cross_offset_m) >= o.sim.canyon.half_width_m) {
+        argumentError("--canyon-cross-offset must be inside the street", argv[0]);
     }
     if (o.has_week != o.has_tow) {
         argumentError("--gps-week and --tow go together", argv[0]);

@@ -4,6 +4,7 @@
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/models/ionosphere.hpp>
 #include <libgnss++/models/troposphere.hpp>
+#include <libgnss++/models/urban_canyon.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 
 #include <algorithm>
@@ -157,26 +158,19 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(int prn, double azimut
                config_.los_blocked.end();
     const auto& cy = config_.canyon;
     if (cy.enabled) {
-        // Walls run along the street at +-half_width. The ray towards the
-        // satellite leaves the street after r horizontal metres, where it
-        // must clear the near wall; its mirror image off the far wall
-        // arrives with excess 2 w |sin(daz)| cos(el).
-        const double across = std::abs(std::sin(azimuth - cy.street_azimuth_deg * kDeg));
-        if (across > 1e-6) {
-            const double r = cy.half_width_m / across;
-            const double rise = r * std::tan(elevation);
-            if (rise < cy.building_height_m) {
-                los = false;
-            }
-            // Reflection point on the far wall below its top, and the
-            // incoming ray clears the near wall (2r further on).
-            if (rise < cy.building_height_m && 3.0 * rise > cy.building_height_m) {
-                Path echo;
-                echo.excess_m = 2.0 * cy.half_width_m * across * std::cos(elevation);
-                echo.gain = std::pow(10.0, -cy.reflection_loss_db / 20.0);
-                echo.phase_cycles = 0.5;
-                out.push_back(echo);
-            }
+        models::UrbanCanyonGeometry g;
+        g.street_azimuth_rad = cy.street_azimuth_deg * kDeg;
+        g.half_width_m = cy.half_width_m;
+        g.building_height_m = cy.building_height_m;
+        g.cross_offset_m = cy.cross_offset_m;
+        const auto canyon = models::urbanCanyonPaths(g, azimuth, elevation);
+        los = los && canyon.los;
+        if (canyon.reflected) {
+            Path echo;
+            echo.excess_m = canyon.excess_m;
+            echo.gain = std::pow(10.0, -cy.reflection_loss_db / 20.0);
+            echo.phase_cycles = 0.5;
+            out.push_back(echo);
         }
     }
     for (const auto& e : config_.echoes) {

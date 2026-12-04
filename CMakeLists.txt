@@ -236,6 +236,7 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/spp.cpp
     src/algorithms/barometer_height.cpp
     src/algorithms/spp_velocity.cpp
+    src/algorithms/canyon_positioning.cpp
     src/algorithms/raw_p_seed.cpp
     src/algorithms/lambda.cpp
     src/core/navigation.cpp

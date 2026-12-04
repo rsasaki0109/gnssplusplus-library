@@ -31,9 +31,12 @@ namespace signal {
 struct UrbanCanyon {
     bool enabled = false;
     double street_azimuth_deg = 0.0;  ///< direction the street runs
-    double half_width_m = 10.0;       ///< receiver to each wall, perpendicular
+    double half_width_m = 10.0;       ///< centre line to each wall, perpendicular
     double building_height_m = 20.0;  ///< wall top above the antenna
     double reflection_loss_db = 6.0;  ///< power lost at the wall
+    /// Antenna offset from the street centre line, positive to the right
+    /// of the street direction.
+    double cross_offset_m = 0.0;
 };
 
 /// An extra signal path of one satellite.

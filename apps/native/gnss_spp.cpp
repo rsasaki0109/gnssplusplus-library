@@ -12,7 +12,9 @@
 #include <stdexcept>
 #include <string>
 
+#include <libgnss++/algorithms/canyon_positioning.hpp>
 #include <libgnss++/algorithms/spp.hpp>
+#include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/solution.hpp>
 #include <libgnss++/io/rinex.hpp>
@@ -42,6 +44,8 @@ struct Options {
     double elevation_mask_deg = 15.0;
     double snr_mask = 0.0;
     libgnss::SPPProcessor::SPPConfig spp_config;
+    bool use_canyon_map = false;
+    libgnss::CanyonMap canyon_map;
     bool quiet = false;
 };
 
@@ -240,6 +244,13 @@ void printUsage(const char* program_name) {
         << "  --max-epochs <n>                  Stop after n epochs\n"
         << "  --elevation-mask-deg <deg>        Elevation mask in degrees (default: 15)\n"
         << "  --snr-mask <dbhz>                 Minimum SNR/CN0 threshold (default: 0)\n"
+        << "  --urban-canyon-map <lat> <lon> <h> <az> <w> <bh>\n"
+        << "                                    3D-map-aided ranging (GPS L1 C/A) in a street\n"
+        << "                                    canyon: centre-line point (deg, deg, antenna\n"
+        << "                                    height m), street azimuth (deg), half width and\n"
+        << "                                    building height above the antenna (m); NLOS\n"
+        << "                                    pseudoranges are corrected by the predicted\n"
+        << "                                    reflection (see docs/signal_simulation.md)\n"
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
@@ -322,6 +333,21 @@ Options parseArguments(int argc, char* argv[]) {
             options.elevation_mask_deg = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--snr-mask") {
             options.snr_mask = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--urban-canyon-map") {
+            double v[6];
+            for (double& x : v) {
+                x = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+            constexpr double kDeg = 3.14159265358979323846 / 180.0;
+            options.use_canyon_map = true;
+            options.canyon_map.centre_point_ecef = libgnss::geodetic2ecef(v[0] * kDeg, v[1] * kDeg, v[2]);
+            options.canyon_map.street_azimuth_deg = v[3];
+            options.canyon_map.half_width_m = v[4];
+            options.canyon_map.building_height_m = v[5];
+            if (!(v[4] > 0.0) || v[5] < 0.0) {
+                argumentError("--urban-canyon-map needs a positive half width and a non-negative height",
+                              argv[0]);
+            }
         } else if (arg == "--disable-outlier-detection") {
             options.spp_config.enable_outlier_detection = false;
         } else if (arg == "--outlier-threshold-sigma") {
@@ -718,6 +744,7 @@ bool writeSummaryJson(const std::string& path,
 int main(int argc, char* argv[]) {
     try {
         const Options options = parseArguments(argc, argv);
+        int canyon_epochs = 0;
         const std::string output_error = libgnss_apps::prepareOutputFiles(
                 {options.out_path,
                  options.summary_json_path,
@@ -866,7 +893,27 @@ int main(int argc, char* argv[]) {
                                              baro_samples[baro_next].pressure_hpa);
                 ++baro_next;
             }
-            const auto epoch_solution = processor.processEpoch(obs, nav_data);
+            auto epoch_solution = processor.processEpoch(obs, nav_data);
+            if (options.use_canyon_map) {
+                const libgnss::Vector3d seed = epoch_solution.isValid()
+                                                   ? epoch_solution.position_ecef
+                                                   : options.canyon_map.centre_point_ecef;
+                const auto canyon = libgnss::solveCanyonPosition(obs, nav_data,
+                                                                 options.canyon_map, seed);
+                if (canyon.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = canyon.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(canyon.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.receiver_clock_bias = canyon.clock_bias_m;
+                    epoch_solution.num_satellites = static_cast<int>(canyon.satellites.size());
+                    ++canyon_epochs;
+                }
+            }
             summary.addSolution(epoch_solution);
             if (options.spp_config.baro.enabled) {
                 const auto& bd = processor.lastBaroDiagnostics();
@@ -1001,6 +1048,9 @@ int main(int argc, char* argv[]) {
                 std::cout << "DCB entries: " << processor.getLoadedDCBEntryCount()
                           << " corrections=" << summary.spp_dcb_corrections
                           << " meters=" << summary.spp_dcb_meters << "\n";
+            }
+            if (options.use_canyon_map) {
+                std::cout << "Urban canyon map: " << canyon_epochs << " epochs solved\n";
             }
             std::cout << "Output: " << options.out_path << "\n";
             if (!options.summary_json_path.empty()) {

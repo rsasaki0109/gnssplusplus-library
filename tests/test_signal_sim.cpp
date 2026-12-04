@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <libgnss++/algorithms/canyon_positioning.hpp>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
@@ -433,5 +434,80 @@ TEST(SignalSimulatorTest, NlosAndMultipathBiasTrackedPseudoranges) {
     EXPECT_NEAR(mean(bias[11]), 0.0, 2.0);
     for (const auto& [prn, b] : bias) {
         std::printf("G%02d mean bias %.2f m (C/N0 %.1f)\n", prn, mean(b), cn0[prn]);
+    }
+}
+
+TEST(CanyonPositioningTest, MapAidedRangingCorrectsNlosAndFindsCrossStreetOffset) {
+    const NavigationData nav = loadNav();
+    const double street_az = 45.0;
+    const double offset = -4.0;  // antenna 4 m left of the centre line
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.canyon.enabled = true;
+    cfg.canyon.street_azimuth_deg = street_az;
+    cfg.canyon.half_width_m = 10.0;
+    cfg.canyon.building_height_m = 25.0;
+    cfg.canyon.cross_offset_m = offset;
+    SignalSimulator sim(cfg, nav);
+
+    // Pseudoranges as the receiver would track them: LOS exact, NLOS long by
+    // the reflection, blocked satellites absent; plus a receiver clock.
+    const double clock_m = 1234.5;
+    ObservationData obs(cfg.start);
+    int nlos = 0;
+    for (const auto& s : sim.satellites()) {
+        if (s.kind == PropagationKind::Blocked) {
+            continue;
+        }
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(s.prn, cfg.start) + clock_m +
+                        (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+        nlos += s.kind == PropagationKind::Nlos ? 1 : 0;
+    }
+    ASSERT_GE(nlos, 2);
+
+    double lat = 0.0;
+    double lon = 0.0;
+    double h = 0.0;
+    ecef2geodetic(cfg.receiver_ecef, lat, lon, h);
+    const double az = street_az * kPi / 180.0;
+    const Vector3d right_enu(std::cos(az), -std::sin(az), 0.0);
+    const Vector3d along_enu(std::sin(az), std::cos(az), 0.0);
+    CanyonMap map;
+    map.centre_point_ecef = cfg.receiver_ecef - enu2ecef(offset * right_enu, lat, lon);
+    map.street_azimuth_deg = street_az;
+    map.half_width_m = 10.0;
+    map.building_height_m = 25.0;
+    // Seed 25 m down the street, as a poor SPP fix would be.
+    const Vector3d seed = cfg.receiver_ecef + enu2ecef(25.0 * along_enu, lat, lon);
+
+    const auto r = solveCanyonPosition(obs, nav, map, seed);
+    ASSERT_TRUE(r.valid);
+    EXPECT_LT((r.position_ecef - cfg.receiver_ecef).norm(), 0.5);
+    EXPECT_NEAR(r.cross_m, offset, 0.3);
+    EXPECT_NEAR(r.clock_bias_m, clock_m, 0.5);
+    for (const auto& s : r.satellites) {
+        for (const auto& t : sim.satellites()) {
+            if (t.prn == s.satellite.prn) {
+                EXPECT_EQ(!s.predicted_los, t.kind == PropagationKind::Nlos) << "G" << t.prn;
+                EXPECT_LT(std::abs(s.residual_m), 0.5) << "G" << t.prn;
+            }
+        }
+    }
+
+    // Ordinary SPP on the same pseudoranges is pulled off by the NLOS rows.
+    SPPProcessor::SPPConfig spp_cfg;
+    spp_cfg.max_gdop = 0.0;
+    SPPProcessor spp(spp_cfg);
+    ObservationData seeded = obs;
+    seeded.receiver_position = cfg.receiver_ecef;
+    const auto sol = spp.processEpoch(seeded, nav);
+    if (sol.isValid()) {
+        EXPECT_GT((sol.position_ecef - cfg.receiver_ecef).norm(), 5.0);
     }
 }
