@@ -859,7 +859,8 @@ int main(int argc, char* argv[]) {
                     options.city_model_path, options.city_origin[0], options.city_origin[1],
                     options.city_origin[2], options.geoid_height_m, 600.0));
             std::cout << "City model: " << city_model->buildingCount() << " buildings, "
-                      << city_model->wallTriangleCount() << " wall triangles\n";
+                      << city_model->wallTriangleCount() << " wall triangles, "
+                      << city_model->overheadTriangleCount() << " bridge triangles\n";
         }
         std::unique_ptr<libgnss::CityParticleFilter> city_pf;
         if (city_model && options.city_filter) {

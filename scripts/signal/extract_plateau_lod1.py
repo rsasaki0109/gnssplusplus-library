@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cut the LOD1 building solids around a point out of a PLATEAU CityGML file.
+"""Cut the LOD1 building solids (and bridges) around a point out of PLATEAU CityGML.
 
 PLATEAU bldg files (EPSG:6697: latitude, longitude, height above Tokyo Bay
 mean sea level) are 100+ MB per 1 km mesh and carry LOD0-LOD2 geometry and
@@ -8,6 +8,10 @@ for ray tracing, so this writes a small CityGML holding just those, for the
 buildings with any vertex within --radius metres of --center, or inside
 --box (south west north east, degrees). Several mesh files can be merged
 into one output; a building found in more than one is written once.
+
+PLATEAU brid files (bridges and elevated roads, LOD2 surfaces) can be given
+as sources too: every surface of a bridge with a vertex in the selection is
+kept, and libgnss++ uses them to block signals from above.
 
   extract_plateau_lod1.py 53394611_bldg_6697_op.gml out.gml \\
       --center 35.6812 139.7650 --radius 250
@@ -26,6 +30,7 @@ from pathlib import Path
 BUILDING = re.compile(r'<bldg:Building gml:id="([^"]+)">(.*?)</bldg:Building>', re.S)
 SOLID = re.compile(r"<bldg:lod1Solid>(.*?)</bldg:lod1Solid>", re.S)
 POSLIST = re.compile(r"<gml:posList[^>]*>([^<]+)</gml:posList>")
+BRIDGE = re.compile(r'<brid:Bridge gml:id="([^"]+)">(.*?)</brid:Bridge>', re.S)
 HEIGHT = re.compile(r'<bldg:measuredHeight uom="m">([^<]+)</bldg:measuredHeight>')
 
 
@@ -75,11 +80,25 @@ def main() -> None:
             height = HEIGHT.search(body)
             kept.append((gid, height.group(1) if height else None, rings))
 
+    bridges = []
+    for source in sources:
+        text = source.read_text(encoding="utf-8-sig")
+        for match in BRIDGE.finditer(text):
+            gid, body = match.group(1), match.group(2)
+            if gid in seen:
+                continue
+            rings = [list(map(float, p.split())) for p in POSLIST.findall(body)]
+            if not any(inside(r[i], r[i + 1]) for r in rings for i in range(0, len(r), 3)):
+                continue
+            seen.add(gid)
+            bridges.append((gid, rings))
+
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
-           "<!-- LOD1 building solids extracted from Project PLATEAU (MLIT), CC BY 4.0. -->",
+           "<!-- LOD1 building solids and bridge surfaces extracted from Project PLATEAU (MLIT), CC BY 4.0. -->",
            f"<!-- Source: {', '.join(s.name for s in sources)}; {selection}. -->",
            '<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" '
-           'xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml">',
+           'xmlns:bldg="http://www.opengis.net/citygml/building/2.0" '
+           'xmlns:brid="http://www.opengis.net/citygml/bridge/2.0" xmlns:gml="http://www.opengis.net/gml">',
            '<gml:boundedBy><gml:Envelope srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3"/></gml:boundedBy>']
     for gid, height, rings in kept:
         out.append(f'<core:cityObjectMember><bldg:Building gml:id="{gid}">')
@@ -91,9 +110,17 @@ def main() -> None:
             out.append(f"<gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>{pos}"
                        "</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>")
         out.append("</gml:CompositeSurface></gml:exterior></gml:Solid></bldg:lod1Solid></bldg:Building></core:cityObjectMember>")
+    for gid, rings in bridges:
+        out.append(f'<core:cityObjectMember><brid:Bridge gml:id="{gid}"><brid:lod2MultiSurface><gml:MultiSurface>')
+        for r in rings:
+            pos = " ".join(f"{r[i]:.9f} {r[i + 1]:.9f} {r[i + 2]:.2f}" for i in range(0, len(r), 3))
+            out.append(f"<gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>{pos}"
+                       "</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>")
+        out.append("</gml:MultiSurface></brid:lod2MultiSurface></brid:Bridge></core:cityObjectMember>")
     out.append("</core:CityModel>")
     args.output.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print(f"{len(kept)} buildings -> {args.output} ({args.output.stat().st_size} bytes)")
+    print(f"{len(kept)} buildings, {len(bridges)} bridges -> {args.output} "
+          f"({args.output.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

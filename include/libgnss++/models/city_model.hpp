@@ -34,7 +34,9 @@ public:
     CityModel() = default;
 
     /// LOD1 solids (`bldg:lod1Solid` posLists) of a PLATEAU / CityGML file in
-    /// EPSG:6697 (latitude, longitude, height above mean sea level). Heights
+    /// EPSG:6697 (latitude, longitude, height above mean sea level), and the
+    /// surfaces of its bridges (every posList of a `brid:Bridge`, as
+    /// addOverhead()). Heights
     /// become ellipsoidal by adding `geoid_height_m` (about 36.7 m around
     /// Tokyo). The ENU origin is `origin_lat_deg`, `origin_lon_deg`,
     /// `origin_height_m` (ellipsoidal). Buildings with no vertex within
@@ -49,10 +51,18 @@ public:
     void addBuilding(const std::vector<Vector3d>& footprint_enu, double bottom_up_m,
                      double top_up_m);
 
+    /// Add an overhead structure's surface (a bridge or elevated road, ENU
+    /// polygon, any orientation). It blocks a ray only where the ray is more
+    /// than `kOverheadClearanceM` above where it started, so an antenna on a
+    /// deck still sees the sky, and it reflects nothing.
+    void addOverhead(const std::vector<Vector3d>& polygon_enu);
+    static constexpr double kOverheadClearanceM = 1.0;
+    std::size_t overheadTriangleCount() const { return overhead_count_; }
+
     /// Finish construction (builds the grid). Called by loadCityGml().
     void finalize(double cell_size_m = 10.0);
 
-    std::size_t wallTriangleCount() const { return triangles_.size(); }
+    std::size_t wallTriangleCount() const { return triangles_.size() - overhead_count_; }
     std::size_t buildingCount() const { return footprints_.size(); }
     const Vector3d& originEcef() const { return origin_ecef_; }
     double originLat() const { return lat0_; }
@@ -91,6 +101,8 @@ private:
         Vector3d a, b, c;
         Vector3d normal;  // unit, horizontal for walls
         int building = -1;
+        bool overhead = false;  // addOverhead(): blocks from above, no reflection
+        double z_max = 0.0;     // set by finalize()
     };
     struct Footprint {
         std::vector<Vector3d> ring;  // ENU, z ignored
@@ -100,7 +112,7 @@ private:
     };
 
     bool rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
-                         double max_t) const;
+                         double max_t, double* hit_t = nullptr) const;
     bool segmentClear(const Vector3d& p, const Vector3d& d, double max_t, int skip) const;
     template <typename Fn>
     void forCellsAlong(double x0, double y0, double dx, double dy, double length, Fn&& fn) const;
@@ -108,11 +120,13 @@ private:
 
     std::vector<Triangle> triangles_;
     std::vector<Footprint> footprints_;
-    std::vector<std::vector<int>> cells_;
+    std::vector<std::vector<int>> cells_;       // every triangle (line of sight)
+    std::vector<std::vector<int>> wall_cells_;  // reflectors only
     double cell_ = 10.0;
     double min_x_ = 0.0, min_y_ = 0.0;
     int nx_ = 0, ny_ = 0;
     double max_up_ = 0.0;
+    std::size_t overhead_count_ = 0;
     void buildGround();
     std::vector<double> ground_;  // raster nodes, NaN without data
     double ground_x0_ = 0.0, ground_y0_ = 0.0;

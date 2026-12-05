@@ -151,8 +151,65 @@ CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
         }
         model.footprints_.push_back(std::move(fp));
     }
+
+    // Bridges and elevated roads: every surface blocks from above.
+    const std::string bridge_open = "<brid:Bridge";
+    const std::string bridge_close = "</brid:Bridge>";
+    at = 0;
+    while ((at = text.find(bridge_open, at)) != std::string::npos) {
+        const std::size_t end = text.find(bridge_close, at);
+        if (end == std::string::npos) {
+            break;
+        }
+        std::vector<std::vector<Vector3d>> polygons;
+        bool near = radius_m <= 0.0;
+        std::size_t p = at;
+        while ((p = text.find(pos_open, p)) != std::string::npos && p < end) {
+            const std::size_t start = text.find('>', p) + 1;
+            const std::size_t stop = text.find(pos_close, start);
+            std::istringstream values(text.substr(start, stop - start));
+            std::vector<Vector3d> ring;
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            while (values >> lat >> lon >> h) {
+                ring.push_back(model.toEnu(geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0,
+                                                         h + geoid_height_m)));
+                near = near || std::hypot(ring.back().x(), ring.back().y()) <= radius_m;
+            }
+            if (ring.size() >= 2 && (ring.front() - ring.back()).norm() < 1e-6) {
+                ring.pop_back();
+            }
+            if (ring.size() >= 3) {
+                polygons.push_back(std::move(ring));
+            }
+            p = stop;
+        }
+        if (near) {
+            for (const auto& polygon : polygons) {
+                model.addOverhead(polygon);
+            }
+        }
+        at = end + bridge_close.size();
+    }
     model.finalize();
     return model;
+}
+
+void CityModel::addOverhead(const std::vector<Vector3d>& polygon_enu) {
+    if (polygon_enu.size() < 3) {
+        return;
+    }
+    const Vector3d n = polygonNormal(polygon_enu);
+    if (n.norm() < kEps) {
+        return;
+    }
+    for (std::size_t i = 1; i + 1 < polygon_enu.size(); ++i) {
+        Triangle t{polygon_enu[0], polygon_enu[i], polygon_enu[i + 1], n.normalized(), -1};
+        t.overhead = true;
+        triangles_.push_back(t);
+        ++overhead_count_;
+    }
 }
 
 void CityModel::addBuilding(const std::vector<Vector3d>& footprint_enu, double bottom_up_m,
@@ -284,6 +341,7 @@ double CityModel::groundUp(double x, double y) const {
 void CityModel::finalize(double cell_size_m) {
     cell_ = cell_size_m;
     cells_.clear();
+    wall_cells_.clear();
     buildGround();
     if (triangles_.empty()) {
         nx_ = ny_ = 0;
@@ -306,6 +364,10 @@ void CityModel::finalize(double cell_size_m) {
     nx_ = std::max(1, static_cast<int>(std::ceil((max_x - min_x_) / cell_)) + 1);
     ny_ = std::max(1, static_cast<int>(std::ceil((max_y - min_y_) / cell_)) + 1);
     cells_.assign(static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_), {});
+    wall_cells_.assign(cells_.size(), {});
+    for (auto& t : triangles_) {
+        t.z_max = std::max({t.a.z(), t.b.z(), t.c.z()});
+    }
     for (int i = 0; i < static_cast<int>(triangles_.size()); ++i) {
         const auto& t = triangles_[static_cast<std::size_t>(i)];
         const double x0 = std::min({t.a.x(), t.b.x(), t.c.x()});
@@ -319,13 +381,16 @@ void CityModel::finalize(double cell_size_m) {
         for (int iy = iy0; iy <= iy1; ++iy) {
             for (int ix = ix0; ix <= ix1; ++ix) {
                 cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
+                if (!t.overhead) {
+                    wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
+                }
             }
         }
     }
 }
 
 bool CityModel::rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
-                                double max_t) const {
+                                double max_t, double* hit_t) const {
     // Moller-Trumbore.
     const Vector3d e1 = t.b - t.a;
     const Vector3d e2 = t.c - t.a;
@@ -346,6 +411,9 @@ bool CityModel::rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vect
         return false;
     }
     const double dist = inv * e2.dot(q);
+    if (hit_t) {
+        *hit_t = dist;
+    }
     return dist > 1e-4 && dist < max_t;
 }
 
@@ -391,10 +459,12 @@ void CityModel::forCellsAlong(double x0, double y0, double dx, double dy, double
     double next_y = std::abs(dy) > 1e-12
                         ? t0 + ((min_y_ + (iy + (dy > 0 ? 1 : 0)) * cell_) - sy) / dy
                         : inf;
+    double enter = t0;  // horizontal distance at which the segment enters the cell
     while (true) {
-        if (!fn(cellIndex(ix, iy))) {
+        if (!fn(cellIndex(ix, iy), enter)) {
             return;
         }
+        enter = std::min(next_x, next_y);
         if (next_x < next_y) {
             if (next_x > t1) {
                 return;
@@ -432,9 +502,24 @@ bool CityModel::segmentClear(const Vector3d& p, const Vector3d& d, double max_t,
     bool clear = true;
     const double hx = horizontal > 1e-9 ? d.x() / horizontal : 0.0;
     const double hy = horizontal > 1e-9 ? d.y() / horizontal : 0.0;
-    forCellsAlong(p.x(), p.y(), hx, hy, length + cell_ * 1e-3, [&](int cell) {
+    // Height the ray has reached per metre of horizontal travel: a rising
+    // ray cannot hit a triangle that ends below where it enters the cell.
+    const double rise = horizontal > 1e-9 ? d.z() / horizontal : 0.0;
+    forCellsAlong(p.x(), p.y(), hx, hy, length + cell_ * 1e-3, [&](int cell, double enter) {
+        const double ray_z = rise > 0.0 ? p.z() + rise * std::max(enter, 0.0)
+                                        : -std::numeric_limits<double>::infinity();
         for (int idx : cells_[static_cast<std::size_t>(cell)]) {
-            if (idx != skip && rayHitsTriangle(triangles_[static_cast<std::size_t>(idx)], p, d, max_t)) {
+            if (idx == skip) {
+                continue;
+            }
+            const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
+            if (t.z_max < ray_z - 1e-6 ||
+                (t.overhead && rise > 0.0 && t.z_max < p.z() + kOverheadClearanceM)) {
+                continue;
+            }
+            double hit = 0.0;
+            if (rayHitsTriangle(t, p, d, max_t, &hit) &&
+                (!t.overhead || hit * d.z() > kOverheadClearanceM)) {
                 clear = false;
                 return false;
             }
@@ -490,7 +575,7 @@ CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
     std::vector<int> candidates;
     for (int iy = std::max(0, cy - r); iy <= std::min(ny_ - 1, cy + r); ++iy) {
         for (int ix = std::max(0, cx - r); ix <= std::min(nx_ - 1, cx + r); ++ix) {
-            const auto& cell = cells_[static_cast<std::size_t>(cellIndex(ix, iy))];
+            const auto& cell = wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))];
             candidates.insert(candidates.end(), cell.begin(), cell.end());
         }
     }

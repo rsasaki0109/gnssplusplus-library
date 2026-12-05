@@ -321,6 +321,9 @@ python3 scripts/signal/extract_plateau_lod1.py 53394611_bldg_6697_op.gml \
     marunouchi.gml --center 35.6812 139.7650 --radius 300
 ```
 
+PLATEAU `brid` files (bridges and elevated roads) can be added as sources;
+see *Bridges and elevated roads* below.
+
 `tests/fixtures/plateau/marunouchi_lod1.gml` is that cut at 250 m: 81
 buildings around Tokyo Station's Marunouchi side (CC BY 4.0, see its
 README).
@@ -657,13 +660,90 @@ The weighted filter, *no buildings* and shadow columns all use
   signals in line of sight and weak ones behind blocks: the true point
   explains them better than most points around it, 20–60 m away.
 
+### Bridges and elevated roads
+
+Elevated expressways, railways and bridges hang over many Tokyo roads, and
+LOD1 buildings do not hold them.
+
+- **What was missing.** At the reference trajectory, satellites PLATEAU
+  buildings call line of sight but that arrive below 25 + 9 sin(elevation)
+  dB-Hz:
+
+  | Segment | Buildings only | Buildings + bridges |
+  | --- | --- | --- |
+  | A | 21% | 21% |
+  | B | 6% | 6% |
+  | C | 23% | 3% |
+  | D | 20% | 10% |
+
+  On C the shadow model's mean log-likelihood goes from −0.63 to −0.30.
+- **Loading them.**
+  - PLATEAU publishes bridges per ward as `brid` files with LOD2
+    surfaces. Each ward's file holds its own bridges, so take every ward's.
+  - `extract_plateau_lod1.py` keeps every surface of a bridge in the
+    selection.
+  - `CityModel` loads them as overhead structures (`addOverhead`). They
+    block a ray only where it is more than 1 m above the antenna, so a car
+    on the deck still sees the sky.
+  - They do not reflect, and they do not count as indoors.
+
+  ```bash
+  python3 scripts/signal/extract_plateau_lod1.py \
+      53393652_bldg_6697_op.gml 13108_koto-ku_*_53393652_brid_6697_op.gml \
+      13103_minato-ku_*_53393652_brid_6697_op.gml area.gml --box S W N E
+  ```
+
+- **Models.** Same boxes, with the `brid` files of the same meshes: 28
+  bridges (A, B), 74 (C) and 42 (D).
+
+| Segment | `gnss spp` | Shadow 0.5, buildings | Bridges, no shadow | Bridges, shadow 0.25 | Bridges, shadow 0.5 |
+| --- | --- | --- | --- | --- | --- |
+| A | 17.7 / 5.3 / 37.5 m | **5.5** / 2.7 / 12.8 m | 7.5 / 2.7 / 14.2 m | 6.3 / **2.5** / 13.1 m | 7.1 / 4.0 / **12.6** m |
+| B | 8.1 / 4.1 / 15.4 m | 4.9 / 3.3 / **10.0** m | 5.4 / **2.9** / 10.9 m | 5.0 / 3.0 / 11.1 m | **4.8** / 3.1 / 10.1 m |
+| C | 9.1 / 5.3 / 15.9 m | 8.3 / 5.8 / 15.1 m | 5.5 / 4.0 / 10.1 m | 3.9 / 2.6 / 7.0 m | **3.5 / 2.2 / 6.3 m** |
+| D (held out) | 12.3 / 10.9 / 17.9 m | 9.6 / 5.1 / 16.3 m | 8.1 / 4.6 / 13.4 m | 7.8 / 4.5 / **12.1** m | **7.6 / 4.0** / 15.7 m |
+
+All filter columns use `--city-multi-gnss --city-nlos late --city-weighting
+--city-filter`.
+
+- **C and D.**
+  - Waterfront roads, partly under elevated structures from the `brid`
+    layer.
+  - With the bridges, C's RMS falls from 9.1 m (SPP) to 3.5 m, and its
+    median from 5.3 m to 2.2 m.
+  - D, kept out of every choice so far, goes from 12.3 m to 7.6 m RMS.
+- **A.**
+  - The median and p95 improve, but five epochs at 188153–188157 s jump
+    up to 59 m.
+  - At the reference position there, the model blocks every satellite (an
+    overhead structure by Tokyo Station). The receiver still tracks 19
+    satellites, at 30 dB-Hz on average.
+  - The filter follows the few particles that still see some sky.
+  - A's RMS is worse for it.
+- **B.** Unchanged within a few decimetres: no bridge over its streets.
+- **Cost.**
+  - C has 23 435 bridge triangles against 9 072 wall triangles. That
+    doubles the run time (26 s against 12 s for 421 epochs, 1000
+    particles).
+  - It stays at double, not more, because bridges are not reflection
+    candidates and the ray test skips triangles below the rising ray.
+- **Tests.** `CityModelTest.OverheadDeckBlocksFromBelowOnly` checks a deck
+  6 m up:
+  - it blocks the zenith under it, but not a low satellite beside it;
+  - it blocks nothing from on top of it, or from within the clearance;
+  - it is not indoors, and it reflects nothing.
+
 ### Still missing
 
+- **Fully blocked epochs.** Where the model blocks every satellite but the
+  receiver still tracks them, the model is wrong or too coarse there. The
+  filter should coast on the velocity instead of weighting particles by
+  the few that see some sky (A, 188153–188157 s).
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for
-  every receiver and constellation. Fitting it per receiver, or with C/N0
-  over time, would let shadow matching carry more weight.
-- **Reflectors beyond LOD1.** Elevated roads, bridges and LOD2 roofs are
-  not in the model.
+  every receiver and constellation. Per-constellation medians differ by
+  less than 1.5 dB here, and a model calibrated from the receiver's own
+  C/N0 envelope fitted the labels worse than the fixed one, so this is
+  left as it is.
 
 The simulation results above stand: there, the model that makes the
 signals is also the one that solves for them.
@@ -673,6 +753,7 @@ signals is also the one that solves for them.
 - **Signals.** GPS L1 C/A only, for a static receiver.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
+  Bridges only block.
   There is no diffraction, ground reflection or antenna pattern.
 - **Map-aided ranging.** A fixed height, or the ground the building bases
   outline (`--city-terrain`); a grid search per epoch, or a

@@ -600,6 +600,32 @@ TEST(CityModelTest, GroundFollowsBuildingBases) {
     EXPECT_EQ(cityAntennaUp(city, config, 500.0, 0.0), 0.0);  // no ground: the plane
 }
 
+TEST(CityModelTest, OverheadDeckBlocksFromBelowOnly) {
+    // A 20 m wide elevated road 6 m above the street, running north: under
+    // it the sky straight up is gone, beside it a low satellite to the east
+    // passes; on the deck (and within the clearance under it) it is not in
+    // the way, and it is neither a building nor a reflector.
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    city.addOverhead({Vector3d(-10, -200, 6), Vector3d(10, -200, 6), Vector3d(10, 200, 6),
+                      Vector3d(-10, 200, 6)});
+    city.finalize();
+    EXPECT_EQ(city.overheadTriangleCount(), 2u);
+    EXPECT_EQ(city.wallTriangleCount(), 0u);
+    const Vector3d up(0, 0, 1);
+    const double el = 20.0 * kPi / 180.0;
+    const Vector3d east_low(std::cos(el), 0.0, std::sin(el));
+    EXPECT_FALSE(city.lineOfSight(Vector3d(0, 0, 0), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 0), east_low));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 8), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 5.5), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(30, 0, 0), up));
+    EXPECT_FALSE(city.indoor(Vector3d(0, 0, 0)));
+    const auto paths = city.paths(Vector3d(0, 0, 0), kPi / 2.0, 80.0 * kPi / 180.0, 2);
+    EXPECT_FALSE(paths.los);
+    EXPECT_TRUE(paths.reflections.empty());
+}
+
 TEST(CityModelTest, LoadsPlateauLod1Fixture) {
     const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
                                                      36.7);
