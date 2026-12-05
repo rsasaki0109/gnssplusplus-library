@@ -716,9 +716,9 @@ All filter columns use `--city-multi-gnss --city-nlos late --city-weighting
   - The median and p95 improve, but five epochs at 188153–188157 s jump
     up to 59 m.
   - At the reference position there, the model blocks every satellite (an
-    overhead structure by Tokyo Station). The receiver still tracks 19
-    satellites, at 30 dB-Hz on average.
+    overhead structure by Tokyo Station). The signals are weak too.
   - The filter follows the few particles that still see some sky.
+  - Fixed by coasting, below.
   - A's RMS is worse for it.
 - **B.** Unchanged within a few decimetres: no bridge over its streets.
 - **Cost.**
@@ -733,12 +733,69 @@ All filter columns use `--city-multi-gnss --city-nlos late --city-weighting
   - it blocks nothing from on top of it, or from within the clearance;
   - it is not indoors, and it reflects nothing.
 
+### Coasting under structures
+
+At A's jump (188152–188157 s), the C/N0 says fewer than four satellites are
+in line of sight, and the model agrees where the particles are. The ranging
+there is all diffracted or reflected. Weighting by it pulled the cloud to
+wherever some sky was open, up to 51 m away.
+
+- **The rule.**
+  - The filter coasts: it moves on the velocity and skips the measurement
+    update.
+  - It does so when fewer than 4 satellites have a line-of-sight C/N0
+    (`cityLineOfSightProbability` > 0.5), and the median particle has at
+    most 2 in line of sight in the model.
+  - At most 10 s in a row. It is on by default; `--city-no-coast` turns it
+    off.
+- **Why both conditions.**
+  - Weak signals alone happen on 135 of A's 420 epochs, mostly in deep
+    canyons where the filter does well.
+  - A first rule that trusted the signals over the map (the C/N0 says in
+    view, the model says blocked) triggered only after the cloud had
+    drifted. It then held it there, and A became worse.
+
+| Segment | Bridges, shadow 0.5 | + coasting | Epochs coasted |
+| --- | --- | --- | --- |
+| A | 7.1 / 4.0 / 12.6 m | **5.7 / 2.7** / 13.5 m | 5 |
+| B | 4.8 / 3.1 / 10.1 m | 4.8 / 3.1 / 10.1 m | 1 |
+| C | 3.5 / 2.2 / 6.3 m | 3.6 / 2.4 / 6.1 m | 1 |
+| D (held out) | 7.6 / 4.0 / 15.7 m | 7.4 / 4.3 / **11.7** m | 3 |
+
+- **A.**
+  - The worst error falls from 51 m to 23 m.
+  - The RMS is now back level with the model without bridges (5.5 m).
+- **D.** The p95 falls by 4 m.
+- **B and C.** No change.
+- **Without bridges.** Coasting changes nothing, since the median particle
+  never sees so little sky there.
+- **Tests.** `CityParticleFilterTest.CoastsUnderAStructure` drives under a
+  deck at 10 m/s:
+  - with weak signals it coasts on the velocity, and stops at the limit;
+  - with strong signals under the deck, or with coasting off, it does not.
+
+Recommended for real data (city model cut with the `brid` files):
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> \
+    --city-multi-gnss --city-nlos late --city-weighting --city-filter \
+    --city-shadow 0.5
+```
+
+| Segment | `gnss spp` | Recommended |
+| --- | --- | --- |
+| A | 17.7 / 5.3 / 37.5 m | 5.7 / 2.7 / 13.5 m |
+| B | 8.1 / 4.1 / 15.4 m | 4.8 / 3.1 / 10.1 m |
+| C | 9.1 / 5.3 / 15.9 m | 3.6 / 2.4 / 6.1 m |
+| D (held out) | 12.3 / 10.9 / 17.9 m | 7.4 / 4.3 / 11.7 m |
+
 ### Still missing
 
-- **Fully blocked epochs.** Where the model blocks every satellite but the
-  receiver still tracks them, the model is wrong or too coarse there. The
-  filter should coast on the velocity instead of weighting particles by
-  the few that see some sky (A, 188153–188157 s).
+- **Longer drives.** The coasting thresholds were set from A's event, and
+  only D was held out. Coasting also needs the receiver's Doppler
+  velocity. A full PPC run, with tunnels and longer outages, is the next
+  check.
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for
   every receiver and constellation. Per-constellation medians differ by
   less than 1.5 dB here, and a model calibrated from the receiver's own
