@@ -378,6 +378,92 @@ epoch, G05 and G20 are 999.7 Hz apart. With G05 6 dB down as NLOS, its
 pseudorange swings ±7 m with a period of about 1.5 s, even without thermal
 noise. This also happens in real receivers.
 
+## Real data: PPC Tokyo with PLATEAU
+
+The same city-model ranging, run on real drives: the
+[PPC dataset](https://github.com/taroz/PPC-Dataset) Tokyo runs (Septentrio
+mosaic-X5, 5 Hz, Applanix POS LV reference), decimated to 1 Hz, against
+PLATEAU LOD1 buildings. This is a negative result, recorded so it is not
+re-run blind.
+
+### Setup
+
+- **Segments.** The three stretches where `gnss spp` is worst and the road
+  is flat enough for a fixed search height:
+
+  | Segment | Run, GPS TOW | Area | Reference height |
+  | --- | --- | --- | --- |
+  | A | run1, 188010–188430 s | Otemachi / Tokyo Station north | 40.5–42.4 m |
+  | B | run1, 189030–189270 s | Marunouchi / Yurakucho | 40.7–41.3 m |
+  | C | run3, 180660–181080 s | waterfront, Shinagawa / Koto | 42.5–46.5 m |
+
+- **City model.** The PLATEAU 2025 Tokyo `bldg` meshes 53394610/11/20/21
+  (A, B) and 53393641/42/51/52 (C), cut with
+  `scripts/signal/extract_plateau_lod1.py --box` (1 810 and 672 buildings).
+- **Search height.** Fixed per segment at the mean reference height (41.3,
+  41.0 and 43.8 m). This stands in for a ground model and favours the map.
+- **Command.**
+
+  ```bash
+  gnss spp --obs seg.obs --nav base.nav --out city.pos \
+      --city-model area.gml <lat> <lon> <h> --city-multi-gnss [--city-nlos late]
+  ```
+
+  `--city-multi-gnss` uses GPS, QZSS, Galileo and BeiDou, with one clock
+  each. GPS alone leaves too few satellites in these streets.
+
+### Results
+
+2D error against the reference; the median is p50, the 95th percentile
+p95.
+
+| Segment | `gnss spp` RMS / p50 / p95 | City, reflection excess | City, `--city-nlos late` |
+| --- | --- | --- | --- |
+| A (419 epochs) | 17.7 / 5.3 / 37.5 m | 24.1 / 9.2 / 31.4 m | 34.0 / **3.3** / 85.6 m |
+| B (239 epochs) | **8.1 / 4.1 / 15.4 m** | 11.7 / 6.9 / 20.7 m | 26.9 / 4.9 / 85.6 m |
+| C (421 epochs) | 9.1 / **5.3** / 15.9 m | **8.6** / 6.8 / **14.9** m | 28.5 / 9.3 / 74.1 m |
+
+Neither variant beats the library's robust multi-GNSS SPP overall.
+`--city-seed-sigma` 10 or 20 m changes these numbers by less than 1 m.
+
+### Why
+
+Diagnosed by evaluating the cost at the reference position, every 30th
+epoch of segment A:
+
+- **The predicted reflection delay is wrong.**
+  - Satellites the model calls NLOS have residuals of −34 m on average
+    after the predicted excess is subtracted: the model over-corrects.
+  - Satellites it calls blocked (no single-bounce path within 150 m) are
+    still tracked, 20–270 m late.
+  - The signals arrive by paths an LOD1 block model does not hold: multiple
+    bounces, building detail and far reflectors.
+- **Line-of-sight satellites carry metres of error.** Their mean absolute
+  residual is 3.7 m, against about 1 m in the simulation.
+- **The late model fixes the bias but not the search.**
+  - Requiring only that non-LOS satellites are late
+    (`--city-nlos late`, 5 m penalty) gives the best median in A (3.3 m).
+  - With the search seeded at the reference instead of SPP, the A median
+    drops from 8.7 m (excess) to 2.8 m (every 10th epoch, 4 m penalty).
+  - Seeded at SPP, though, a ±100 m snapshot search finds lower-cost
+    positions 70–85 m away, where most satellites are predicted to be
+    shadowed and cost only the penalty.
+  - One epoch cannot tell these positions from the right one.
+
+### What would be needed
+
+- **Time filtering.** A particle or grid filter carrying the position
+  across epochs, with Doppler velocity, so isolated false basins are
+  rejected. This is what published 3D-mapping-aided GNSS does on real
+  data.
+- **A likelihood mix.** Shadow matching (C/N0 against predicted
+  visibility) combined with ranging, instead of a hard LOS / NLOS split.
+- **A real ground height** from a DEM or LOD2 terrain, instead of a fixed
+  plane.
+
+The simulation results above stand: there, the model that makes the
+signals is also the one that solves for them.
+
 ## Limits
 
 - **Signals.** GPS L1 C/A only, for a static receiver.
