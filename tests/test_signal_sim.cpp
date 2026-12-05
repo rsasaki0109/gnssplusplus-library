@@ -704,4 +704,13 @@ TEST(CityParticleFilterTest, SettlesOnTheStreetDespiteAWrongSppFix) {
     EXPECT_LT((r.enu - truth_enu).norm(), 1.0);
     EXPECT_LT(r.spread_m, 2.0);
     EXPECT_GT(r.effective_particles, 1.0);
+
+    // Elevation / C/N0 weighting keeps exact pseudoranges exact.
+    CityPositioningConfig weighted;
+    weighted.weight_residuals = true;
+    const auto w = solveCityPosition(epochAt(0.0), nav, *city, city->toEcef(truth_enu), weighted);
+    ASSERT_TRUE(w.valid);
+    EXPECT_LT((w.enu - truth_enu).norm(), 0.5);
+    const CityRangingEpoch weighted_epoch(epochAt(0.0), nav, *city, weighted);
+    EXPECT_LT(weighted_epoch.cost(truth_enu), 1.0);
 }

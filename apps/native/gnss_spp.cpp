@@ -274,6 +274,8 @@ void printUsage(const char* program_name) {
         << "                                    or only require it to arrive late (real data)\n"
         << "  --city-nlos-penalty <m>           Cost of a satellite without line of sight with\n"
         << "                                    --city-nlos late (default: 5)\n"
+        << "  --city-weighting                  --city-model residuals weighted by elevation and\n"
+        << "                                    C/N0 like SPP's code variance\n"
         << "  --city-filter                     --city-model over time: a particle filter moved\n"
         << "                                    by the Doppler velocity and weighted by the\n"
         << "                                    city-model ranging cost (instead of one grid\n"
@@ -402,6 +404,8 @@ Options parseArguments(int argc, char* argv[]) {
         } else if (arg == "--city-nlos-penalty") {
             options.city_config.nlos_penalty_m =
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-weighting") {
+            options.city_config.weight_residuals = true;
         } else if (arg == "--city-filter") {
             options.city_filter = true;
         } else if (arg == "--city-particles") {

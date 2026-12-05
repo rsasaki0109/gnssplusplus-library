@@ -478,43 +478,63 @@ gnss spp --obs seg.obs --nav base.nav --out city.pos \
     --city-model area.gml <lat> <lon> <h> --city-multi-gnss --city-nlos late --city-filter
 ```
 
-Same segments and metrics. The *no buildings* column runs the same filter
-against an empty city model (every satellite line of sight), to separate
-the map from the time filtering.
+Same segments and metrics.
 
-| Segment | `gnss spp` | Filter, no buildings | Filter, excess | Filter, late |
+- **Columns.**
+  - The *no buildings* columns run the same filter against an empty city
+    model (every satellite line of sight), to separate the map from the
+    time filtering.
+  - *Weighted* adds `--city-weighting`: line-of-sight and early residuals
+    weighted as SPP's code variance (sigma ∝ 1 / sin(elevation), up to 4×
+    below 45 dB-Hz), normalised to a mean weight of one per epoch.
+
+| Segment | `gnss spp` | Filter, late | Filter, late, weighted | Weighted, no buildings |
 | --- | --- | --- | --- | --- |
-| A | 17.7 / 5.3 / 37.5 m | 8.5 / 5.7 / 13.2 m | 10.5 / 8.4 / 18.3 m | **5.6 / 2.4 / 13.9 m** |
-| B | 8.1 / **4.1** / 15.4 m | 9.3 / 6.6 / 15.7 m | 8.6 / 7.0 / **15.2** m | **7.8** / 4.8 / 17.0 m |
-| C | 9.1 / **5.3** / 15.9 m | 10.1 / 6.9 / 21.4 m | **8.5** / 7.1 / **13.8** m | 10.0 / 7.6 / 19.8 m |
+| A | 17.7 / 5.3 / 37.5 m | **5.6 / 2.4** / 13.9 m | 5.8 / 2.8 / 14.7 m | 6.4 / 4.2 / **11.8** m |
+| B | 8.1 / 4.1 / 15.4 m | 7.8 / 4.8 / 17.0 m | **5.2 / 2.8 / 9.9 m** | 7.0 / 3.9 / 14.0 m |
+| C | 9.1 / **5.3** / 15.9 m | 10.0 / 7.6 / 19.8 m | 9.1 / 6.1 / **14.8** m | **8.6** / 5.8 / 16.8 m |
+
+Without weighting, the filter's median against an empty city model is
+5.7 m (A), 6.6 m (B) and 6.9 m (C).
+
+Recommended for real data:
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> \
+    --city-multi-gnss --city-nlos late --city-weighting --city-filter
+```
 
 - **A, the canyon by Otemachi.**
-  - With the map and the late model, the RMS falls from 17.7 to 5.6 m, the
-    median from 5.3 to 2.4 m and the 95th percentile from 37.5 to 13.9 m.
-  - Epochs more than 10 m off drop from 163 to 37.
-  - Without buildings, the same filter only reaches a 5.7 m median: the
-    gain is the map's.
-- **B, Marunouchi.** The map beats the no-buildings filter (median 4.8
-  against 6.6 m) but not SPP's median.
-- **C, waterfront.** Open sky, and the road climbs 4 m while the search
-  height is fixed. The map adds nothing there, and the unweighted, capped
-  residuals lose to SPP's weighted solution.
-- **Tuning.** The filter settings above were chosen before these runs and
-  not tuned on them.
-  - Adding the SPP fix as a measurement (`--city-seed-sigma` with
-    `--city-filter`) trades A against B.
-  - With a 5 m sigma: A 11.0 / 3.8 / 23.5 m, B 5.7 / 4.0 / 9.0 m.
-  - It is left off by default.
-- **Test.** `CityParticleFilterTest` checks a static receiver at the
-  PLATEAU fixture's point A, with SPP fixes wandering 25–40 m off: the
-  filter ends within 1 m of the truth.
+  - SPP is 17.7 m RMS with 163 epochs over 10 m. The filter brings that to
+    5.6–5.8 m with 37–47.
+  - The median falls from 5.3 m to 2.4–2.8 m.
+  - The map is what does it: against an empty model the median is
+    4.2–5.7 m.
+- **B, Marunouchi.**
+  - With weighting, the filter beats SPP on every measure: 5.2 against
+    8.1 m RMS, and 11 epochs over 10 m against 43.
+  - The map is worth about 1 m of median here (2.8 against 3.9 m).
+- **C, waterfront.**
+  - Open sky, and the road climbs 4 m while the search height is fixed.
+  - The weighted filter only ties SPP, and the map adds nothing.
+- **Tuning.** The filter settings were chosen before these runs; the
+  weighting copies SPP's variance model. Neither was tuned on these
+  segments.
+- **SPP fix as a measurement.** `--city-seed-sigma` with `--city-filter`
+  makes the SPP fix a measurement. Without weighting, it trades A against
+  B: with a 5 m sigma, A 11.0 / 3.8 / 23.5 m and B 5.7 / 4.0 / 9.0 m. It is
+  left off.
+- **Tests.**
+  - `CityParticleFilterTest` checks a static receiver at the PLATEAU
+    fixture's point A, with SPP fixes wandering 25–40 m off: the filter
+    ends within 1 m of the truth.
+  - It also checks that the weighting keeps exact pseudoranges exact.
 
 ### Still missing
 
 - **Ground height.** A real ground height (DEM, LOD2 terrain) instead of a
   fixed plane: segment C, and any drive with slopes.
-- **Measurement weighting.** C/N0 and elevation weighting of the
-  line-of-sight residuals, as SPP does.
 - **Shadow matching.** C/N0 against predicted visibility, combined with the
   ranging.
 

@@ -27,6 +27,8 @@ struct Row {
     double azimuth = 0.0;
     double elevation = 0.0;
     int clock = 0;          // receiver clock group: one per constellation
+    double snr = 0.0;       // C/N0 [dB-Hz], <= 0 unknown
+    double weight = 1.0;    // residual weight (CityPositioningConfig::weight_residuals)
 };
 
 constexpr int kClockGroups = 4;
@@ -147,11 +149,35 @@ std::vector<Row> buildRows(const ObservationData& obs, const NavigationData& nav
         row.position = pos;
         row.corrected = o.pseudorange + c * clk - groupDelayMeters(o, *eph) - tropo - iono;
         row.clock = clockGroup(o.satellite.system);
+        row.snr = std::isfinite(o.snr) ? o.snr : 0.0;
         row.azimuth = geom.azimuth;
         row.elevation = geom.elevation;
         rows.push_back(row);
     }
     return rows;
+}
+
+/// Relative residual weights as SPP's code variance has them: sigma grows
+/// as 1 / sin(elevation) and, below 45 dB-Hz, with C/N0 (at most 4x).
+/// Normalised to a mean of one so the cost keeps its scale.
+void weightRows(std::vector<Row>& rows) {
+    if (rows.empty()) {
+        return;
+    }
+    double sum = 0.0;
+    for (auto& row : rows) {
+        const double sin_el = std::max(std::sin(row.elevation), 0.1);
+        double scale = 1.0;
+        if (row.snr > 0.0 && row.snr < 45.0) {
+            scale = std::clamp(std::pow(10.0, (45.0 - row.snr) / 20.0), 1.0, 4.0);
+        }
+        const double sigma = scale / sin_el;
+        row.weight = 1.0 / (sigma * sigma);
+        sum += row.weight;
+    }
+    for (auto& row : rows) {
+        row.weight *= static_cast<double>(rows.size()) / sum;
+    }
 }
 
 /// Capped squared-residual cost of a candidate given each row's predicted
@@ -197,9 +223,10 @@ double scoreCandidate(const std::vector<Row>& rows, const Vector3d& x,
         if (excess[i] < 0.0 && !one_sided) {
             cost += cap2;
         } else if (one_sided && excess[i] != 0.0) {
-            cost += std::min(nlos_penalty * nlos_penalty + (r < 0.0 ? r * r : 0.0), cap2);
+            cost += std::min(nlos_penalty * nlos_penalty + (r < 0.0 ? rows[i].weight * r * r : 0.0),
+                             cap2);
         } else {
-            cost += std::min(r * r, cap2);
+            cost += std::min(rows[i].weight * r * r, cap2);
         }
         residuals[i] = r;
     }
@@ -334,8 +361,11 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                                         const models::CityModel& city, const Vector3d& seed_ecef,
                                         const CityPositioningConfig& config) {
     CityPositioningResult result;
-    const std::vector<Row> rows =
+    std::vector<Row> rows =
         buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg, config.multi_gnss);
+    if (config.weight_residuals) {
+        weightRows(rows);
+    }
     if (rows.size() < 3) {
         return result;
     }
@@ -441,6 +471,9 @@ CityRangingEpoch::CityRangingEpoch(const ObservationData& obs, const NavigationD
     impl_->cache_cell_m = cache_cell_m;
     impl_->rows = buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg,
                             config.multi_gnss);
+    if (config.weight_residuals) {
+        weightRows(impl_->rows);
+    }
 }
 
 CityRangingEpoch::~CityRangingEpoch() = default;

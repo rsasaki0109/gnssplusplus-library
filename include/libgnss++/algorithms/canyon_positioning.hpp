@@ -86,6 +86,10 @@ struct CityPositioningConfig {
     /// > 0: add (distance from the seed / seed_sigma_m)^2 to the cost (in
     /// m^2, like the residuals), a prior that the seed is roughly right.
     double seed_sigma_m = 0.0;
+    /// Weight residuals by elevation and C/N0 as SPP does (sigma ~ 1 /
+    /// sin(el), times up to 4 below 45 dB-Hz), normalised to a mean weight
+    /// of one per epoch.
+    bool weight_residuals = false;
 };
 
 struct CityPositioningResult {
