@@ -51,6 +51,7 @@ struct Options {
     libgnss::CanyonMap canyon_map;
     std::string city_model_path;
     std::string dgnss_base_path;
+    double city_shadow_weight = 0.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -288,6 +289,9 @@ void printUsage(const char* program_name) {
         << "  --city-terrain <m>                --city-model antenna this high above the ground\n"
         << "                                    the model's building bases outline (instead of\n"
         << "                                    at the origin's height; e.g. 2 for a car roof)\n"
+        << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
+        << "                                    by how well each satellite's C/N0 fits the line\n"
+        << "                                    of sight predicted there, w times (e.g. 1)\n"
         << "  --city-filter                     --city-model over time: a particle filter moved\n"
         << "                                    by the Doppler velocity and weighted by the\n"
         << "                                    city-model ranging cost (instead of one grid\n"
@@ -430,6 +434,12 @@ Options parseArguments(int argc, char* argv[]) {
             options.city_config.follow_terrain = true;
             options.city_config.antenna_height_m =
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-shadow") {
+            options.city_shadow_weight =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_shadow_weight >= 0.0)) {
+                argumentError("--city-shadow must be non-negative", argv[0]);
+            }
         } else if (arg == "--city-filter") {
             options.city_filter = true;
         } else if (arg == "--city-particles") {
@@ -858,6 +868,7 @@ int main(int argc, char* argv[]) {
             pf_config.ranging.elevation_mask_deg = options.elevation_mask_deg;
             pf_config.particles = options.city_particles;
             pf_config.spp_sigma_m = options.city_config.seed_sigma_m;
+            pf_config.shadow_weight = options.city_shadow_weight;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(

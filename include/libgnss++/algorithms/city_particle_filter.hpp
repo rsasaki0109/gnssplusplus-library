@@ -27,6 +27,9 @@ struct CityParticleFilterConfig {
     /// > 0: the SPP fix is also a measurement, horizontal sigma in metres
     /// (weight factor exp(-d^2 / (2 sigma^2)), d the distance to the fix).
     double spp_sigma_m = 0.0;
+    /// > 0: shadow matching, the particle's log weight also gains this times
+    /// CityRangingEpoch::shadowLogLikelihood().
+    double shadow_weight = 0.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;

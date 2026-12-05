@@ -91,9 +91,13 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     double best = -std::numeric_limits<double>::infinity();
     bool any = false;
     for (auto& p : particles_) {
-        const double c = epoch.cost(Vector3d(p.x, p.y, up(p.x, p.y)));
+        const Vector3d at(p.x, p.y, up(p.x, p.y));
+        const double c = epoch.cost(at);
         if (std::isfinite(c)) {
             p.log_weight -= c * inv;
+            if (config_.shadow_weight > 0.0) {
+                p.log_weight += config_.shadow_weight * epoch.shadowLogLikelihood(at);
+            }
             if (spp_ecef && config_.spp_sigma_m > 0.0) {
                 const double dx = p.x - spp_enu.x();
                 const double dy = p.y - spp_enu.y();

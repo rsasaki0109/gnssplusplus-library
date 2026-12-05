@@ -803,3 +803,55 @@ TEST(CodeDifferentialTest, BaseStationRemovesCommonRangeErrors) {
     ObservationData late = epochAt(rover, 5.0, 30.0, -1);
     EXPECT_EQ(partial.apply(late), 0);
 }
+
+TEST(CityShadowMatchingTest, CnoFitsThePredictedLineOfSight) {
+    // Strong signals where the PLATEAU fixture leaves line of sight, weak
+    // ones where it blocks: the true point explains the C/N0 better than
+    // places across the blocks.
+    EXPECT_GT(cityLineOfSightProbability(45.0, 0.8), 0.85);
+    EXPECT_LT(cityLineOfSightProbability(22.0, 0.8), 0.15);
+    EXPECT_GE(cityLineOfSightProbability(0.0, 0.8), 0.1);
+    EXPECT_LT(cityLineOfSightProbability(33.0, 1.4), cityLineOfSightProbability(33.0, 0.2));
+
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    const Vector3d truth_enu(90.0, -100.0, 0.0);
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(truth_enu);
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int blocked = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+        const bool los =
+            sat.kind == PropagationKind::Los || sat.kind == PropagationKind::LosMultipath;
+        o.snr = los ? 45.0 : 25.0;
+        blocked += !los;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GT(blocked, 0);
+    const CityRangingEpoch epoch(obs, nav, *city);
+    const double at_truth = epoch.shadowLogLikelihood(truth_enu);
+    EXPECT_GT(at_truth, -0.5 * static_cast<double>(epoch.satelliteCount()));
+    int worse = 0;
+    int outdoor = 0;
+    for (double dx = -60.0; dx <= 60.0; dx += 20.0) {
+        for (double dy = -60.0; dy <= 60.0; dy += 20.0) {
+            const Vector3d p = truth_enu + Vector3d(dx, dy, 0.0);
+            if ((dx == 0.0 && dy == 0.0) || city->indoor(p)) {
+                continue;
+            }
+            ++outdoor;
+            worse += epoch.shadowLogLikelihood(p) < at_truth;
+        }
+    }
+    ASSERT_GT(outdoor, 10);
+    EXPECT_GT(worse, outdoor * 3 / 4);
+}

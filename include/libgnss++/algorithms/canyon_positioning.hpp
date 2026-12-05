@@ -124,6 +124,10 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                                         const models::CityModel& city, const Vector3d& seed_ecef,
                                         const CityPositioningConfig& config = {});
 
+/// Probability that a signal of `snr_dbhz` at `elevation_rad` arrives in line
+/// of sight, between 0.1 and 0.9 (shadow matching).
+double cityLineOfSightProbability(double snr_dbhz, double elevation_rad);
+
 /// One epoch of city-model ranging, prepared once and scored at any number
 /// of points: the measurement model of CityParticleFilter. cost() is the
 /// value solveCityPosition() minimises (without the seed prior), infinite
@@ -140,6 +144,12 @@ public:
 
     std::size_t satelliteCount() const;
     double cost(const Vector3d& p_enu, double* clock_bias_m = nullptr) const;
+
+    /// Shadow matching: log-likelihood of every satellite's C/N0 given the
+    /// line of sight the model predicts at `p_enu` (a strong signal from
+    /// behind a building, or a weak one in the open, counts against the
+    /// point). Satellites without C/N0 are left out; -inf indoors.
+    double shadowLogLikelihood(const Vector3d& p_enu) const;
 
 private:
     struct Impl;

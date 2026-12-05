@@ -600,10 +600,70 @@ station's (`algorithms/code_differential.hpp`).
 - **Segment C.** Its east bias stays. It is local to the rover, not
   atmospheric.
 
+### Shadow matching
+
+`--city-shadow <w>` (with `--city-filter`) also weighs each particle by how
+well the satellites' C/N0 fits the line of sight the model predicts there.
+
+- **C/N0 at the reference trajectory.** With the reference trajectory, every
+  five seconds of A, B and C, line-of-sight satellites (as PLATEAU predicts
+  them) and blocked ones separate:
+
+  | Elevation | Line of sight, median | Blocked, median |
+  | --- | --- | --- |
+  | 5–20° | 32–34 dB-Hz | 23–26 dB-Hz |
+  | 20–40° | 34–39 dB-Hz | 24–29 dB-Hz |
+  | 40–90° | 42–44 dB-Hz | 28–31 dB-Hz |
+
+- **The model.**
+  - `cityLineOfSightProbability`: a logistic in C/N0, centred at
+    28 + 9 sin(elevation) dB-Hz with a 3 dB scale, clamped to 0.1–0.9.
+  - The particle's log weight gains w × Σ log p (a predicted
+    line-of-sight satellite) or log(1 − p) (a blocked one).
+- **Held-out check.** The threshold and the two weights below were looked
+  at on A, B and C. Segment D was kept out of both: run3, 181680–181920 s,
+  Shinonome to Ariake, 696 PLATEAU buildings (Koto meshes 53393673/74 added),
+  origin 35.6440 139.7920 44.0.
+
+| Segment | `gnss spp` | Weighted filter | `--city-shadow 0.25` | `--city-shadow 0.5` | No buildings |
+| --- | --- | --- | --- | --- | --- |
+| A | 17.7 / 5.3 / 37.5 m | 5.8 / 2.8 / 14.7 m | **5.3 / 2.4** / 12.5 m | 5.5 / 2.7 / 12.8 m | 6.4 / 4.2 / **11.8** m |
+| B | 8.1 / 4.1 / 15.4 m | 5.2 / **2.8** / **9.9** m | 5.0 / 3.1 / 10.3 m | **4.9** / 3.3 / 10.0 m | 7.0 / 3.9 / 14.0 m |
+| C | 9.1 / 5.3 / 15.9 m | 9.1 / 6.1 / 14.8 m | **8.2** / 6.0 / **13.5** m | 8.3 / **5.8** / 15.1 m | 8.6 / 5.8 / 16.8 m |
+| D (held out) | 12.3 / 10.9 / 17.9 m | 11.0 / 10.4 / 16.7 m | 10.0 / 7.7 / 16.4 m | **9.6 / 5.1 / 16.3** m | 9.9 / 7.8 / 16.4 m |
+
+The weighted filter, *no buildings* and shadow columns all use
+`--city-multi-gnss --city-nlos late --city-weighting --city-filter`.
+
+- **Effect.**
+  - Shadow matching improves RMS on every segment.
+  - On D the map-aided ranging alone is worse than no map, and shadow
+    matching turns that around: the median goes from 10.4 m to 5.1 m,
+    against 7.8 m without buildings.
+  - Larger weights hurt: at w = 2, A is 7.4 m RMS and C has a 26.8 m p95.
+    The C/N0 classes overlap (a blocked satellite can still come in strong
+    off a wall), and with too much weight that wins over the ranging.
+- **DGNSS on D.** `--dgnss` alone does not help D (12.8 m RMS), as on C.
+- **Recommended.**
+
+  ```bash
+  gnss spp --obs rover.obs --nav base.nav --out city.pos \
+      --city-model area.gml <lat> <lon> <h> \
+      --city-multi-gnss --city-nlos late --city-weighting --city-filter \
+      --city-shadow 0.5
+  ```
+
+- **Tests.** `CityShadowMatchingTest` uses the PLATEAU fixture with strong
+  signals in line of sight and weak ones behind blocks: the true point
+  explains them better than most points around it, 20–60 m away.
+
 ### Still missing
 
-- **Shadow matching.** C/N0 against predicted visibility, combined with the
-  ranging.
+- **Learnt C/N0 model.** The line-of-sight probability is one logistic for
+  every receiver and constellation. Fitting it per receiver, or with C/N0
+  over time, would let shadow matching carry more weight.
+- **Reflectors beyond LOD1.** Elevated roads, bridges and LOD2 roofs are
+  not in the model.
 
 The simulation results above stand: there, the model that makes the
 signals is also the one that solves for them.

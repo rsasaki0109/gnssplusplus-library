@@ -469,6 +469,27 @@ struct CityRangingEpoch::Impl {
                                          : std::max(paths.reflections[0].excess_m, 1e-6));
         }
     }
+
+    /// predict() at `p`, shared within a cache cell when the cache is on.
+    const std::vector<double>& excessAt(const Vector3d& p, std::vector<double>& local) const {
+        if (cache_cell_m <= 0.0) {
+            predict(p, local);
+            return local;
+        }
+        // Line of sight and reflections change little within a cell: share
+        // them between the particles that fall in it.
+        const auto ix = static_cast<std::int64_t>(std::floor(p.x() / cache_cell_m));
+        const auto iy = static_cast<std::int64_t>(std::floor(p.y() / cache_cell_m));
+        const std::int64_t key = (ix + (1 << 20)) * (std::int64_t(1) << 22) + (iy + (1 << 20));
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            const Vector3d centre((ix + 0.5) * cache_cell_m, (iy + 0.5) * cache_cell_m, p.z());
+            std::vector<double> e;
+            predict(centre, e);
+            it = cache.emplace(key, std::move(e)).first;
+        }
+        return it->second;
+    }
 };
 
 CityRangingEpoch::CityRangingEpoch(const ObservationData& obs, const NavigationData& nav,
@@ -495,25 +516,7 @@ double CityRangingEpoch::cost(const Vector3d& p_enu, double* clock_bias_m) const
         return std::numeric_limits<double>::infinity();
     }
     std::vector<double> local;
-    const std::vector<double>* excess = &local;
-    if (m.cache_cell_m > 0.0) {
-        // Line of sight and reflections change little within a cell: share
-        // them between the particles that fall in it.
-        const auto ix = static_cast<std::int64_t>(std::floor(p_enu.x() / m.cache_cell_m));
-        const auto iy = static_cast<std::int64_t>(std::floor(p_enu.y() / m.cache_cell_m));
-        const std::int64_t key = (ix + (1 << 20)) * (std::int64_t(1) << 22) + (iy + (1 << 20));
-        auto it = m.cache.find(key);
-        if (it == m.cache.end()) {
-            const Vector3d centre((ix + 0.5) * m.cache_cell_m, (iy + 0.5) * m.cache_cell_m,
-                                  p_enu.z());
-            std::vector<double> e;
-            m.predict(centre, e);
-            it = m.cache.emplace(key, std::move(e)).first;
-        }
-        excess = &it->second;
-    } else {
-        m.predict(p_enu, local);
-    }
+    const std::vector<double>* excess = &m.excessAt(p_enu, local);
     double clk = 0.0;
     const double c = scoreCandidate(m.rows, m.city->toEcef(p_enu), *excess,
                                     m.config.residual_cap_m, m.config.one_sided_nlos,
@@ -522,6 +525,34 @@ double CityRangingEpoch::cost(const Vector3d& p_enu, double* clock_bias_m) const
         *clock_bias_m = clk;
     }
     return c;
+}
+
+double cityLineOfSightProbability(double snr_dbhz, double elevation_rad) {
+    // Fitted to PPC Tokyo with PLATEAU LOD1 (docs/signal_simulation.md):
+    // line-of-sight signals have medians of 33-44 dB-Hz from low to high
+    // elevation, blocked ones 24-31 dB-Hz. The midpoint rises with
+    // elevation as the antenna gain does.
+    const double threshold = 28.0 + 9.0 * std::sin(elevation_rad);
+    const double p = 1.0 / (1.0 + std::exp(-(snr_dbhz - threshold) / 3.0));
+    return std::clamp(p, 0.1, 0.9);
+}
+
+double CityRangingEpoch::shadowLogLikelihood(const Vector3d& p_enu) const {
+    const Impl& m = *impl_;
+    if (m.city->indoor(p_enu)) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    std::vector<double> local;
+    const std::vector<double>& excess = m.excessAt(p_enu, local);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < m.rows.size(); ++i) {
+        if (!(m.rows[i].snr > 0.0)) {
+            continue;
+        }
+        const double p_los = cityLineOfSightProbability(m.rows[i].snr, m.rows[i].elevation);
+        sum += std::log(excess[i] == 0.0 ? p_los : 1.0 - p_los);
+    }
+    return sum;
 }
 
 }  // namespace libgnss
