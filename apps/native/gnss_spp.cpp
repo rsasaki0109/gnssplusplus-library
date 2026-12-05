@@ -13,6 +13,7 @@
 #include <string>
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/city_particle_filter.hpp>
 #include <memory>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
@@ -51,6 +52,8 @@ struct Options {
     double city_origin[3] = {0.0, 0.0, 0.0};
     double geoid_height_m = 36.7;
     libgnss::CityPositioningConfig city_config;
+    bool city_filter = false;
+    int city_particles = 1000;
     bool quiet = false;
 };
 
@@ -271,8 +274,15 @@ void printUsage(const char* program_name) {
         << "                                    or only require it to arrive late (real data)\n"
         << "  --city-nlos-penalty <m>           Cost of a satellite without line of sight with\n"
         << "                                    --city-nlos late (default: 5)\n"
+        << "  --city-filter                     --city-model over time: a particle filter moved\n"
+        << "                                    by the Doppler velocity and weighted by the\n"
+        << "                                    city-model ranging cost (instead of one grid\n"
+        << "                                    search per epoch)\n"
+        << "  --city-particles <n>              Particles of --city-filter (default: 1000)\n"
         << "  --city-seed-sigma <m>             Prior on the --city-model fix: it costs\n"
-        << "                                    (distance from the SPP fix / m)^2 (default: off)\n"
+        << "                                    (distance from the SPP fix / m)^2 (default: off);\n"
+        << "                                    with --city-filter, the SPP fix is a measurement\n"
+        << "                                    of this horizontal sigma\n"
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
@@ -392,6 +402,13 @@ Options parseArguments(int argc, char* argv[]) {
         } else if (arg == "--city-nlos-penalty") {
             options.city_config.nlos_penalty_m =
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-filter") {
+            options.city_filter = true;
+        } else if (arg == "--city-particles") {
+            options.city_particles = libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
+            if (options.city_particles < 10) {
+                argumentError("--city-particles must be at least 10", argv[0]);
+            }
         } else if (arg == "--city-seed-sigma") {
             options.city_config.seed_sigma_m =
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
@@ -806,6 +823,15 @@ int main(int argc, char* argv[]) {
             std::cout << "City model: " << city_model->buildingCount() << " buildings, "
                       << city_model->wallTriangleCount() << " wall triangles\n";
         }
+        std::unique_ptr<libgnss::CityParticleFilter> city_pf;
+        if (city_model && options.city_filter) {
+            libgnss::CityParticleFilterConfig pf_config;
+            pf_config.ranging = options.city_config;
+            pf_config.ranging.elevation_mask_deg = options.elevation_mask_deg;
+            pf_config.particles = options.city_particles;
+            pf_config.spp_sigma_m = options.city_config.seed_sigma_m;
+            city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
+        }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
                 {options.out_path,
                  options.summary_json_path,
@@ -975,7 +1001,26 @@ int main(int argc, char* argv[]) {
                     ++canyon_epochs;
                 }
             }
-            if (city_model) {
+            if (city_pf) {
+                const bool spp_ok = epoch_solution.isValid();
+                const libgnss::Vector3d spp_pos = epoch_solution.position_ecef;
+                const libgnss::Vector3d spp_vel = epoch_solution.velocity_ecef;
+                const auto pf = city_pf->update(
+                    obs, nav_data, spp_ok ? &spp_pos : nullptr,
+                    spp_ok && epoch_solution.has_velocity ? &spp_vel : nullptr);
+                if (pf.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = pf.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(pf.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.num_satellites = pf.satellites;
+                    ++city_epochs;
+                }
+            } else if (city_model) {
                 const libgnss::Vector3d seed = epoch_solution.isValid()
                                                    ? epoch_solution.position_ecef
                                                    : city_model->originEcef();

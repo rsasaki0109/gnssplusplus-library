@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/city_particle_filter.hpp>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
@@ -642,4 +643,65 @@ TEST(CityPositioningTest, PlateauMapAidedRangingRecoversStreetPosition) {
             }
         }
     }
+}
+
+TEST(CityParticleFilterTest, SettlesOnTheStreetDespiteAWrongSppFix) {
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    const Vector3d truth_enu(90.0, -100.0, 0.0);
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(truth_enu);
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+
+    const auto epochAt = [&](double dt) {
+        const GNSSTime t = cfg.start + dt;
+        ObservationData obs(t);
+        for (const auto& s : sim.satellites()) {
+            if (s.kind == PropagationKind::Blocked) {
+                continue;
+            }
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(s.prn, t) + 50.0 + 0.3 * dt +
+                            (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+
+    // The measurement model prefers the true point to its neighbours.
+    {
+        const ObservationData obs = epochAt(0.0);
+        const CityRangingEpoch epoch(obs, nav, *city);
+        EXPECT_GE(epoch.satelliteCount(), 6u);
+        const double at_truth = epoch.cost(truth_enu);
+        EXPECT_LT(at_truth, 1.0);
+        EXPECT_GT(epoch.cost(truth_enu + Vector3d(5.0, 0.0, 0.0)), at_truth + 10.0);
+    }
+
+    CityParticleFilterConfig pf_config;
+    pf_config.particles = 500;
+    CityParticleFilter pf(*city, pf_config);
+    EXPECT_FALSE(pf.update(epochAt(0.0), nav, nullptr, nullptr).valid);  // nothing to start from
+    EXPECT_FALSE(pf.initialized());
+
+    // A static receiver whose SPP fixes wander 25-40 m off, as in a canyon.
+    const Vector3d zero = Vector3d::Zero();
+    CityParticleFilterResult r;
+    for (int k = 0; k < 20; ++k) {
+        const double a = 0.7 * k;
+        const Vector3d spp = city->toEcef(truth_enu + Vector3d((25.0 + k % 4 * 5.0) * std::cos(a),
+                                                               (25.0 + k % 4 * 5.0) * std::sin(a),
+                                                               0.0));
+        r = pf.update(epochAt(k), nav, &spp, &zero);
+        ASSERT_TRUE(r.valid) << k;
+    }
+    EXPECT_LT((r.enu - truth_enu).norm(), 1.0);
+    EXPECT_LT(r.spread_m, 2.0);
+    EXPECT_GT(r.effective_particles, 1.0);
 }

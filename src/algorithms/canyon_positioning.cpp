@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 
 namespace libgnss {
 namespace {
@@ -409,6 +410,76 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
     result.enu = best_p;
     result.position_ecef = city.toEcef(best_p);
     return result;
+}
+
+struct CityRangingEpoch::Impl {
+    const models::CityModel* city = nullptr;
+    CityPositioningConfig config;
+    std::vector<Row> rows;
+    double cache_cell_m = 0.0;
+    mutable std::unordered_map<std::int64_t, std::vector<double>> cache;
+
+    void predict(const Vector3d& p, std::vector<double>& excess) const {
+        excess.resize(rows.size());
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto paths = city->paths(p, rows[i].azimuth, rows[i].elevation, 1,
+                                           config.reflector_distance_m, false);
+            excess[i] = paths.los ? 0.0
+                                  : (paths.reflections.empty()
+                                         ? -1.0
+                                         : std::max(paths.reflections[0].excess_m, 1e-6));
+        }
+    }
+};
+
+CityRangingEpoch::CityRangingEpoch(const ObservationData& obs, const NavigationData& nav,
+                                   const models::CityModel& city,
+                                   const CityPositioningConfig& config, double cache_cell_m)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->city = &city;
+    impl_->config = config;
+    impl_->cache_cell_m = cache_cell_m;
+    impl_->rows = buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg,
+                            config.multi_gnss);
+}
+
+CityRangingEpoch::~CityRangingEpoch() = default;
+
+std::size_t CityRangingEpoch::satelliteCount() const { return impl_->rows.size(); }
+
+double CityRangingEpoch::cost(const Vector3d& p_enu, double* clock_bias_m) const {
+    const Impl& m = *impl_;
+    if (m.rows.size() < 3 || m.city->indoor(p_enu)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    std::vector<double> local;
+    const std::vector<double>* excess = &local;
+    if (m.cache_cell_m > 0.0) {
+        // Line of sight and reflections change little within a cell: share
+        // them between the particles that fall in it.
+        const auto ix = static_cast<std::int64_t>(std::floor(p_enu.x() / m.cache_cell_m));
+        const auto iy = static_cast<std::int64_t>(std::floor(p_enu.y() / m.cache_cell_m));
+        const std::int64_t key = (ix + (1 << 20)) * (std::int64_t(1) << 22) + (iy + (1 << 20));
+        auto it = m.cache.find(key);
+        if (it == m.cache.end()) {
+            const Vector3d centre((ix + 0.5) * m.cache_cell_m, (iy + 0.5) * m.cache_cell_m,
+                                  p_enu.z());
+            std::vector<double> e;
+            m.predict(centre, e);
+            it = m.cache.emplace(key, std::move(e)).first;
+        }
+        excess = &it->second;
+    } else {
+        m.predict(p_enu, local);
+    }
+    double clk = 0.0;
+    const double c = scoreCandidate(m.rows, m.city->toEcef(p_enu), *excess,
+                                    m.config.residual_cap_m, m.config.one_sided_nlos,
+                                    m.config.nlos_penalty_m, &clk, nullptr);
+    if (clock_bias_m) {
+        *clock_bias_m = clk;
+    }
+    return c;
 }
 
 }  // namespace libgnss

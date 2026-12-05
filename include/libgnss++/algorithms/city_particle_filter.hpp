@@ -1,0 +1,81 @@
+#pragma once
+
+#include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/core/types.hpp>
+
+#include <random>
+#include <vector>
+
+namespace libgnss {
+
+struct CityParticleFilterConfig {
+    /// Measurement model (constellations, NLOS treatment, elevation mask).
+    CityPositioningConfig ranging;
+    int particles = 1000;
+    /// Spread of the first particles around the first SPP fix.
+    double init_sigma_m = 20.0;
+    /// Position noise per second when moved by a Doppler velocity, and when
+    /// there is none (random walk).
+    double velocity_sigma_mps = 0.5;
+    double walk_sigma_mps = 3.0;
+    /// A particle's weight is multiplied by exp(-cost / (2 sigma^2)).
+    double measurement_sigma_m = 5.0;
+    /// Share of the particles drawn again around the SPP fix every epoch, so
+    /// the filter can leave a wrong place it has settled in.
+    double reset_fraction = 0.02;
+    double reset_sigma_m = 15.0;
+    /// > 0: the SPP fix is also a measurement, horizontal sigma in metres
+    /// (weight factor exp(-d^2 / (2 sigma^2)), d the distance to the fix).
+    double spp_sigma_m = 0.0;
+    /// Ray-tracing cache cell (CityRangingEpoch).
+    double cache_cell_m = 0.5;
+    unsigned seed = 1;
+};
+
+struct CityParticleFilterResult {
+    bool valid = false;
+    Vector3d position_ecef = Vector3d::Zero();
+    Vector3d enu = Vector3d::Zero();  ///< weighted mean, city model frame
+    double spread_m = 0.0;            ///< weighted horizontal standard deviation
+    double effective_particles = 0.0; ///< after the update, before resampling
+    int satellites = 0;
+};
+
+/// 3D-mapping-aided GNSS over time: a particle filter on the city model's
+/// horizontal plane (antenna height = model origin height).
+///
+/// Each epoch the particles move by the receiver's Doppler velocity (or a
+/// random walk), a few are redrawn around the SPP fix, every particle is
+/// weighted by its city-model ranging cost (CityRangingEpoch: line of sight
+/// and reflections ray-traced through the model), and the set is resampled
+/// when the weights degenerate. A single epoch often has wrong places that
+/// fit as well as the right one; over a drive they do not stay consistent
+/// with the motion.
+class CityParticleFilter {
+public:
+    CityParticleFilter(const models::CityModel& city, const CityParticleFilterConfig& config = {});
+
+    /// `spp_ecef` / `velocity_ecef` may be null (no SPP fix / no velocity).
+    CityParticleFilterResult update(const ObservationData& obs, const NavigationData& nav,
+                                    const Vector3d* spp_ecef, const Vector3d* velocity_ecef);
+
+    bool initialized() const { return initialized_; }
+    void reset() { initialized_ = false; }
+
+private:
+    struct Particle {
+        double x = 0.0;
+        double y = 0.0;
+        double log_weight = 0.0;
+    };
+    Particle drawAround(double cx, double cy, double sigma);
+
+    const models::CityModel& city_;
+    CityParticleFilterConfig config_;
+    std::mt19937 rng_;
+    std::vector<Particle> particles_;
+    bool initialized_ = false;
+    GNSSTime last_time_;
+};
+
+}  // namespace libgnss

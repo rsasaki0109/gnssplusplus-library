@@ -5,6 +5,7 @@
 #include <libgnss++/core/types.hpp>
 #include <libgnss++/models/city_model.hpp>
 
+#include <memory>
 #include <vector>
 
 namespace libgnss {
@@ -108,4 +109,27 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                                         const models::CityModel& city, const Vector3d& seed_ecef,
                                         const CityPositioningConfig& config = {});
 
+/// One epoch of city-model ranging, prepared once and scored at any number
+/// of points: the measurement model of CityParticleFilter. cost() is the
+/// value solveCityPosition() minimises (without the seed prior), infinite
+/// indoors or with too few satellites. With `cache_cell_m` > 0 the ray
+/// tracing is shared by points in the same cell of that size.
+class CityRangingEpoch {
+public:
+    CityRangingEpoch(const ObservationData& obs, const NavigationData& nav,
+                     const models::CityModel& city, const CityPositioningConfig& config = {},
+                     double cache_cell_m = 0.0);
+    ~CityRangingEpoch();
+    CityRangingEpoch(const CityRangingEpoch&) = delete;
+    CityRangingEpoch& operator=(const CityRangingEpoch&) = delete;
+
+    std::size_t satelliteCount() const;
+    double cost(const Vector3d& p_enu, double* clock_bias_m = nullptr) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 }  // namespace libgnss
+

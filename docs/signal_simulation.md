@@ -383,8 +383,13 @@ noise. This also happens in real receivers.
 The same city-model ranging, run on real drives: the
 [PPC dataset](https://github.com/taroz/PPC-Dataset) Tokyo runs (Septentrio
 mosaic-X5, 5 Hz, Applanix POS LV reference), decimated to 1 Hz, against
-PLATEAU LOD1 buildings. This is a negative result, recorded so it is not
-re-run blind.
+PLATEAU LOD1 buildings.
+
+- **One epoch at a time it does not work.** The snapshot search loses to
+  SPP; the numbers are recorded so this is not re-run blind.
+- **Over time it works where it matters most.** A particle filter
+  (`--city-filter`) cuts the error of the worst canyon segment by two to
+  three times (see [Over time](#over-time-particle-filter)).
 
 ### Setup
 
@@ -450,16 +455,68 @@ epoch of segment A:
     shadowed and cost only the penalty.
   - One epoch cannot tell these positions from the right one.
 
-### What would be needed
+### Over time: particle filter
 
-- **Time filtering.** A particle or grid filter carrying the position
-  across epochs, with Doppler velocity, so isolated false basins are
-  rejected. This is what published 3D-mapping-aided GNSS does on real
-  data.
-- **A likelihood mix.** Shadow matching (C/N0 against predicted
-  visibility) combined with ranging, instead of a hard LOS / NLOS split.
-- **A real ground height** from a DEM or LOD2 terrain, instead of a fixed
-  plane.
+`gnss spp --city-filter` (`libgnss++/algorithms/city_particle_filter.hpp`)
+carries the position across epochs instead of searching each one afresh.
+
+- **State.** 1 000 particles on the model's horizontal plane.
+- **Prediction.** Each epoch the particles move by the SPP Doppler
+  velocity, with 0.5 m/s of noise, or by a 3 m/s random walk without one.
+- **Recovery.** 2 % of the particles are redrawn around the SPP fix, so the
+  filter can leave a wrong place.
+- **Weighting.** Each particle is weighted by `exp(-cost / (2 · 5²))`. The
+  cost is the city-model ranging cost of the previous sections
+  (`CityRangingEpoch`), ray-traced through a 0.5 m cache.
+- **Resampling.** When fewer than half the particles are effective.
+
+At 0.1–0.2 s per epoch, it is five to ten times faster than the snapshot
+search.
+
+```bash
+gnss spp --obs seg.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> --city-multi-gnss --city-nlos late --city-filter
+```
+
+Same segments and metrics. The *no buildings* column runs the same filter
+against an empty city model (every satellite line of sight), to separate
+the map from the time filtering.
+
+| Segment | `gnss spp` | Filter, no buildings | Filter, excess | Filter, late |
+| --- | --- | --- | --- | --- |
+| A | 17.7 / 5.3 / 37.5 m | 8.5 / 5.7 / 13.2 m | 10.5 / 8.4 / 18.3 m | **5.6 / 2.4 / 13.9 m** |
+| B | 8.1 / **4.1** / 15.4 m | 9.3 / 6.6 / 15.7 m | 8.6 / 7.0 / **15.2** m | **7.8** / 4.8 / 17.0 m |
+| C | 9.1 / **5.3** / 15.9 m | 10.1 / 6.9 / 21.4 m | **8.5** / 7.1 / **13.8** m | 10.0 / 7.6 / 19.8 m |
+
+- **A, the canyon by Otemachi.**
+  - With the map and the late model, the RMS falls from 17.7 to 5.6 m, the
+    median from 5.3 to 2.4 m and the 95th percentile from 37.5 to 13.9 m.
+  - Epochs more than 10 m off drop from 163 to 37.
+  - Without buildings, the same filter only reaches a 5.7 m median: the
+    gain is the map's.
+- **B, Marunouchi.** The map beats the no-buildings filter (median 4.8
+  against 6.6 m) but not SPP's median.
+- **C, waterfront.** Open sky, and the road climbs 4 m while the search
+  height is fixed. The map adds nothing there, and the unweighted, capped
+  residuals lose to SPP's weighted solution.
+- **Tuning.** The filter settings above were chosen before these runs and
+  not tuned on them.
+  - Adding the SPP fix as a measurement (`--city-seed-sigma` with
+    `--city-filter`) trades A against B.
+  - With a 5 m sigma: A 11.0 / 3.8 / 23.5 m, B 5.7 / 4.0 / 9.0 m.
+  - It is left off by default.
+- **Test.** `CityParticleFilterTest` checks a static receiver at the
+  PLATEAU fixture's point A, with SPP fixes wandering 25–40 m off: the
+  filter ends within 1 m of the truth.
+
+### Still missing
+
+- **Ground height.** A real ground height (DEM, LOD2 terrain) instead of a
+  fixed plane: segment C, and any drive with slopes.
+- **Measurement weighting.** C/N0 and elevation weighting of the
+  line-of-sight residuals, as SPP does.
+- **Shadow matching.** C/N0 against predicted visibility, combined with the
+  ranging.
 
 The simulation results above stand: there, the model that makes the
 signals is also the one that solves for them.
@@ -470,8 +527,9 @@ signals is also the one that solves for them.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   There is no diffraction, ground reflection or antenna pattern.
-- **Map-aided ranging.** GPS L1 C/A only, solved epoch by epoch with a
-  fixed height and a grid search (no filter across epochs).
+- **Map-aided ranging.** A fixed height; a grid search per epoch, or a
+  particle filter over time (`--city-filter`). Multi-GNSS code only with
+  `--city-multi-gnss`.
 - **City-model tests use the same ray tracer for the scene and the
   solver.** A real street differs from LOD1 boxes, so the PLATEAU numbers
   are an upper bound on what a perfect model would give.
