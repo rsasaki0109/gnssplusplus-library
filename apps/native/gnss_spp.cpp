@@ -264,6 +264,15 @@ void printUsage(const char* program_name) {
         << "  --geoid-height <m>                Geoid height for --city-model (default: 36.7)\n"
         << "  --city-search <half m> <step m>   --city-model search square around the SPP fix\n"
         << "                                    (default: 100 4)\n"
+        << "  --city-multi-gnss                 --city-model with GPS, QZSS, Galileo and BeiDou\n"
+        << "                                    (one clock each) instead of GPS L1 C/A only\n"
+        << "  --city-nlos <excess|late>         --city-model use of a satellite without line of\n"
+        << "                                    sight: subtract the predicted reflection (default),\n"
+        << "                                    or only require it to arrive late (real data)\n"
+        << "  --city-nlos-penalty <m>           Cost of a satellite without line of sight with\n"
+        << "                                    --city-nlos late (default: 5)\n"
+        << "  --city-seed-sigma <m>             Prior on the --city-model fix: it costs\n"
+        << "                                    (distance from the SPP fix / m)^2 (default: off)\n"
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
@@ -374,6 +383,20 @@ Options parseArguments(int argc, char* argv[]) {
             if (!(options.city_config.search_m > 0.0) || !(options.city_config.grid_step_m > 0.0)) {
                 argumentError("--city-search needs positive values", argv[0]);
             }
+        } else if (arg == "--city-nlos") {
+            const std::string mode = requireValue(arg, i, argc, argv);
+            if (mode != "excess" && mode != "late") {
+                argumentError("--city-nlos must be excess or late", argv[0]);
+            }
+            options.city_config.one_sided_nlos = mode == "late";
+        } else if (arg == "--city-nlos-penalty") {
+            options.city_config.nlos_penalty_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-seed-sigma") {
+            options.city_config.seed_sigma_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-multi-gnss") {
+            options.city_config.multi_gnss = true;
         } else if (arg == "--geoid-height") {
             options.geoid_height_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--disable-outlier-detection") {
@@ -956,8 +979,13 @@ int main(int argc, char* argv[]) {
                 const libgnss::Vector3d seed = epoch_solution.isValid()
                                                    ? epoch_solution.position_ecef
                                                    : city_model->originEcef();
+                libgnss::CityPositioningConfig city_config = options.city_config;
+                city_config.elevation_mask_deg = options.elevation_mask_deg;
+                if (!epoch_solution.isValid()) {
+                    city_config.seed_sigma_m = 0.0;  // the origin is no estimate
+                }
                 const auto city = libgnss::solveCityPosition(obs, nav_data, *city_model, seed,
-                                                             options.city_config);
+                                                             city_config);
                 if (city.valid) {
                     epoch_solution.time = obs.time;
                     epoch_solution.status = libgnss::SolutionStatus::SPP;

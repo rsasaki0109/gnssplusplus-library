@@ -1,7 +1,10 @@
 #include <libgnss++/algorithms/canyon_positioning.hpp>
 
+#include <libgnss++/algorithms/galileo_group_delay.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/core/signal_policy.hpp>
+#include <libgnss++/core/signals.hpp>
 #include <libgnss++/models/ionosphere.hpp>
 #include <libgnss++/models/troposphere.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
@@ -22,7 +25,68 @@ struct Row {
     double corrected = 0.0; // pseudorange minus satellite clock, troposphere, ionosphere
     double azimuth = 0.0;
     double elevation = 0.0;
+    int clock = 0;          // receiver clock group: one per constellation
 };
+
+constexpr int kClockGroups = 4;
+
+int clockGroup(GNSSSystem system) {
+    switch (system) {
+        case GNSSSystem::GPS: return 0;
+        case GNSSSystem::QZSS: return 1;
+        case GNSSSystem::Galileo: return 2;
+        case GNSSSystem::BeiDou: return 3;
+        default: return -1;
+    }
+}
+
+/// The primary-frequency code observation of each satellite (GPS L1 C/A
+/// only, or the SPP primary signal of GPS, QZSS, Galileo and BeiDou).
+std::vector<const Observation*> pickObservations(const ObservationData& obs, bool multi_gnss) {
+    std::vector<const Observation*> picked;
+    for (const auto& o : obs.observations) {
+        if (!o.has_pseudorange || o.pseudorange <= 0.0) {
+            continue;
+        }
+        if (multi_gnss) {
+            if (clockGroup(o.satellite.system) < 0 ||
+                !signal_policy::isPrimarySignal(o.satellite.system, o.signal)) {
+                continue;
+            }
+        } else if (o.satellite.system != GNSSSystem::GPS || o.signal != SignalType::GPS_L1CA) {
+            continue;
+        }
+        auto same = std::find_if(picked.begin(), picked.end(), [&](const Observation* p) {
+            return p->satellite == o.satellite;
+        });
+        if (same == picked.end()) {
+            picked.push_back(&o);
+            continue;
+        }
+        const int a = signal_policy::signalPriority(o.satellite.system, o.signal, true);
+        const int b = signal_policy::signalPriority((*same)->satellite.system, (*same)->signal, true);
+        if (a < b) {
+            *same = &o;
+        }
+    }
+    return picked;
+}
+
+double groupDelayMeters(const Observation& o, const Ephemeris& eph) {
+    switch (o.satellite.system) {
+        case GNSSSystem::Galileo:
+            return galileo_group_delay::correctionMeters(o, eph, false);
+        case GNSSSystem::GPS:
+        case GNSSSystem::QZSS:
+            return eph.tgd * constants::SPEED_OF_LIGHT;
+        case GNSSSystem::BeiDou:
+            return (o.signal == SignalType::BDS_B1I || o.signal == SignalType::BDS_B1C)
+                       ? eph.tgd * constants::SPEED_OF_LIGHT
+                       : 0.0;
+        default:
+            return 0.0;
+    }
+}
 
 double median(std::vector<double> v) {
     const std::size_t mid = v.size() / 2;
@@ -35,18 +99,15 @@ double median(std::vector<double> v) {
 }
 
 std::vector<Row> buildRows(const ObservationData& obs, const NavigationData& nav,
-                           const Vector3d& reference_ecef, double mask_deg) {
+                           const Vector3d& reference_ecef, double mask_deg, bool multi_gnss = false) {
     const double c = constants::SPEED_OF_LIGHT;
     double lat0 = 0.0;
     double lon0 = 0.0;
     double h0 = 0.0;
     ecef2geodetic(reference_ecef, lat0, lon0, h0);
     std::vector<Row> rows;
-    for (const auto& o : obs.observations) {
-        if (o.satellite.system != GNSSSystem::GPS || o.signal != SignalType::GPS_L1CA ||
-            !o.has_pseudorange || o.pseudorange <= 0.0) {
-            continue;
-        }
+    for (const Observation* picked : pickObservations(obs, multi_gnss)) {
+        const Observation& o = *picked;
         const Ephemeris* eph = nav.getEphemeris(o.satellite, obs.time);
         if (eph == nullptr) {
             continue;
@@ -74,12 +135,17 @@ std::vector<Row> buildRows(const ObservationData& obs, const NavigationData& nav
         if (nav.ionosphere_model.valid) {
             iono = models::ionoDelayKlobuchar(lat0, lon0, geom.azimuth, geom.elevation, obs.time.tow,
                                               nav.ionosphere_model.alpha, nav.ionosphere_model.beta);
+            const double f = signalFrequencyHz(o.signal, eph);
+            if (f > 0.0) {
+                iono *= (constants::GPS_L1_FREQ / f) * (constants::GPS_L1_FREQ / f);
+            }
         }
         const double tropo = models::tropDelaySaastamoinen(reference_ecef, geom.elevation);
         Row row;
         row.sat = o.satellite;
         row.position = pos;
-        row.corrected = o.pseudorange + c * (clk - eph->tgd) - tropo - iono;
+        row.corrected = o.pseudorange + c * clk - groupDelayMeters(o, *eph) - tropo - iono;
+        row.clock = clockGroup(o.satellite.system);
         row.azimuth = geom.azimuth;
         row.elevation = geom.elevation;
         rows.push_back(row);
@@ -88,29 +154,55 @@ std::vector<Row> buildRows(const ObservationData& obs, const NavigationData& nav
 }
 
 /// Capped squared-residual cost of a candidate given each row's predicted
-/// path (excess < 0: the satellite cannot be received there).
+/// path: excess 0 line of sight, > 0 a reflection (NLOS) of that extra
+/// length, < 0 no single-bounce path. With `one_sided`, a row without line
+/// of sight is not corrected by a predicted excess; it only has to be late
+/// (cost `nlos_penalty`^2 plus the square of any early residual), and the
+/// clocks come from the LOS rows.
 double scoreCandidate(const std::vector<Row>& rows, const Vector3d& x,
-                      const std::vector<double>& excess, double cap, double* clock,
-                      std::vector<double>* residuals_out) {
+                      const std::vector<double>& excess, double cap, bool one_sided,
+                      double nlos_penalty, double* clock, std::vector<double>* residuals_out) {
     std::vector<double> residuals(rows.size());
-    std::vector<double> usable;
+    std::vector<double> usable[kClockGroups];
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        residuals[i] = rows[i].corrected - (rows[i].position - x).norm() - std::max(excess[i], 0.0);
-        if (excess[i] >= 0.0) {
-            usable.push_back(residuals[i]);
+        const double r_los = rows[i].corrected - (rows[i].position - x).norm();
+        const bool nlos = excess[i] > 0.0;
+        residuals[i] = one_sided ? r_los : r_los - std::max(excess[i], 0.0);
+        if (excess[i] >= 0.0 && !(one_sided && nlos)) {
+            usable[rows[i].clock].push_back(residuals[i]);
         }
     }
-    if (usable.size() < 2) {
+    // One clock per constellation in use: at least two residuals must be
+    // left over to judge a candidate.
+    double clk[kClockGroups] = {0.0, 0.0, 0.0, 0.0};
+    int redundancy = 0;
+    int largest = -1;
+    for (int g = 0; g < kClockGroups; ++g) {
+        if (!usable[g].empty()) {
+            clk[g] = median(usable[g]);
+            redundancy += static_cast<int>(usable[g].size()) - 1;
+            if (largest < 0 || usable[g].size() > usable[largest].size()) {
+                largest = g;
+            }
+        }
+    }
+    if (redundancy < 2) {
         return std::numeric_limits<double>::infinity();
     }
-    const double clk = median(usable);
+    const double cap2 = cap * cap;
     double cost = 0.0;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const double r = residuals[i] - clk;
-        cost += excess[i] < 0.0 ? cap * cap : std::min(r * r, cap * cap);
+        const double r = residuals[i] - clk[rows[i].clock];
+        if (excess[i] < 0.0 && !one_sided) {
+            cost += cap2;
+        } else if (one_sided && excess[i] != 0.0) {
+            cost += std::min(nlos_penalty * nlos_penalty + (r < 0.0 ? r * r : 0.0), cap2);
+        } else {
+            cost += std::min(r * r, cap2);
+        }
         residuals[i] = r;
     }
-    *clock = clk;
+    *clock = clk[largest];
     if (residuals_out) {
         *residuals_out = residuals;
     }
@@ -241,7 +333,8 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                                         const models::CityModel& city, const Vector3d& seed_ecef,
                                         const CityPositioningConfig& config) {
     CityPositioningResult result;
-    const std::vector<Row> rows = buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg);
+    const std::vector<Row> rows =
+        buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg, config.multi_gnss);
     if (rows.size() < 3) {
         return result;
     }
@@ -255,7 +348,9 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
             const auto paths = city.paths(p, rows[i].azimuth, rows[i].elevation, 1,
                                           config.reflector_distance_m, false);
             excess[i] = paths.los ? 0.0
-                                  : (paths.reflections.empty() ? -1.0 : paths.reflections[0].excess_m);
+                                  : (paths.reflections.empty()
+                                         ? -1.0
+                                         : std::max(paths.reflections[0].excess_m, 1e-6));
             if (detail) {
                 CanyonSatellite s;
                 s.satellite = rows[i].sat;
@@ -280,8 +375,13 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                 ++result.candidates;
                 predict(p, nullptr);
                 double clk = 0.0;
-                const double cost = scoreCandidate(rows, city.toEcef(p), excess,
-                                                   config.residual_cap_m, &clk, nullptr);
+                double cost = scoreCandidate(rows, city.toEcef(p), excess,
+                                             config.residual_cap_m, config.one_sided_nlos,
+                                             config.nlos_penalty_m, &clk, nullptr);
+                if (config.seed_sigma_m > 0.0) {
+                    const double d = (p - seed).head<2>().norm() / config.seed_sigma_m;
+                    cost += d * d;
+                }
                 if (cost < best) {
                     best = cost;
                     best_p = p;
@@ -300,6 +400,7 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
     predict(best_p, &result.satellites);
     std::vector<double> residuals;
     result.cost = scoreCandidate(rows, city.toEcef(best_p), excess, config.residual_cap_m,
+                                 config.one_sided_nlos, config.nlos_penalty_m,
                                  &result.clock_bias_m, &residuals);
     for (std::size_t i = 0; i < residuals.size(); ++i) {
         result.satellites[i].residual_m = residuals[i];

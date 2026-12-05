@@ -72,19 +72,33 @@ struct CityPositioningConfig {
     double elevation_mask_deg = 5.0;
     /// Walls farther than this are not considered as reflectors.
     double reflector_distance_m = 150.0;
+    /// Use GPS, QZSS, Galileo and BeiDou primary-frequency code (one
+    /// receiver clock each) instead of GPS L1 C/A only.
+    bool multi_gnss = false;
+    /// Do not trust the predicted reflection delay: a satellite the model
+    /// says is NLOS only has to arrive late (an early residual costs its
+    /// square, on top of `nlos_penalty_m`^2), and the receiver clocks come
+    /// from the line-of-sight satellites. Real reflections often take paths
+    /// a LOD1 model does not hold (docs/signal_simulation.md).
+    bool one_sided_nlos = false;
+    double nlos_penalty_m = 5.0;
+    /// > 0: add (distance from the seed / seed_sigma_m)^2 to the cost (in
+    /// m^2, like the residuals), a prior that the seed is roughly right.
+    double seed_sigma_m = 0.0;
 };
 
 struct CityPositioningResult {
     bool valid = false;
     Vector3d position_ecef = Vector3d::Zero();
     Vector3d enu = Vector3d::Zero();  ///< in the city model's frame
-    double clock_bias_m = 0.0;
+    double clock_bias_m = 0.0;  ///< of the constellation with the most satellites
     double cost = 0.0;
     int candidates = 0;               ///< outdoor grid points evaluated
     std::vector<CanyonSatellite> satellites;
 };
 
-/// 3D-mapping-aided ranging against a city model (GPS L1 C/A code): the
+/// 3D-mapping-aided ranging against a city model (GPS L1 C/A code, or
+/// multi-GNSS with `config.multi_gnss`): the
 /// same scoring as solveCanyonPosition(), with line of sight and the
 /// shortest wall reflection ray-traced through `city` at every candidate.
 /// Candidates lie on the model's local horizontal plane (the model origin is
