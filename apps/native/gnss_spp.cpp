@@ -14,6 +14,7 @@
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
 #include <libgnss++/algorithms/city_particle_filter.hpp>
+#include <libgnss++/algorithms/code_differential.hpp>
 #include <memory>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
@@ -49,6 +50,9 @@ struct Options {
     bool use_canyon_map = false;
     libgnss::CanyonMap canyon_map;
     std::string city_model_path;
+    std::string dgnss_base_path;
+    bool dgnss_base_position_set = false;
+    libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
     double geoid_height_m = 36.7;
     libgnss::CityPositioningConfig city_config;
@@ -259,6 +263,11 @@ void printUsage(const char* program_name) {
         << "                                    building height above the antenna (m); NLOS\n"
         << "                                    pseudoranges are corrected by the predicted\n"
         << "                                    reflection (see docs/signal_simulation.md)\n"
+        << "  --dgnss <base.obs>                Code-differential GNSS: correct the rover's\n"
+        << "                                    pseudoranges with a base station's (GPS, QZSS,\n"
+        << "                                    Galileo, BeiDou; others are dropped)\n"
+        << "  --dgnss-base-position <x> <y> <z> Base ECEF position (m) for --dgnss (default:\n"
+        << "                                    the base file's APPROX POSITION XYZ)\n"
         << "  --city-model <gml> <lat> <lon> <h>\n"
         << "                                    3D-map-aided ranging (GPS L1 C/A) against a city\n"
         << "                                    model (PLATEAU CityGML LOD1, EPSG:6697); the origin\n"
@@ -385,6 +394,14 @@ Options parseArguments(int argc, char* argv[]) {
                 argumentError("--urban-canyon-map needs a positive half width and a non-negative height",
                               argv[0]);
             }
+        } else if (arg == "--dgnss") {
+            options.dgnss_base_path = requireValue(arg, i, argc, argv);
+        } else if (arg == "--dgnss-base-position") {
+            for (int k = 0; k < 3; ++k) {
+                options.dgnss_base_position[k] =
+                    libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+            options.dgnss_base_position_set = true;
         } else if (arg == "--city-model") {
             options.city_model_path = requireValue(arg, i, argc, argv);
             for (double& x : options.city_origin) {
@@ -878,6 +895,34 @@ int main(int argc, char* argv[]) {
         // Causal: only ephemerides already broadcast at the epoch.
         nav_data.setCausal(options.spp_config.causal);
 
+        std::unique_ptr<libgnss::CodeDifferential> dgnss;
+        int dgnss_epochs = 0;
+        if (!options.dgnss_base_path.empty()) {
+            libgnss::io::RINEXReader base_reader;
+            libgnss::io::RINEXReader::RINEXHeader base_header;
+            if (!base_reader.open(options.dgnss_base_path) || !base_reader.readHeader(base_header)) {
+                std::cerr << "Error: failed to read base observations: " << options.dgnss_base_path
+                          << "\n";
+                return 1;
+            }
+            const libgnss::Vector3d base_position = options.dgnss_base_position_set
+                                                        ? options.dgnss_base_position
+                                                        : base_header.approximate_position;
+            if (!(base_position.norm() > 6.0e6)) {
+                std::cerr << "Error: --dgnss needs the base position (no APPROX POSITION XYZ in "
+                          << options.dgnss_base_path << "; use --dgnss-base-position)\n";
+                return 1;
+            }
+            dgnss = std::make_unique<libgnss::CodeDifferential>(base_position);
+            libgnss::ObservationData base_obs;
+            while (base_reader.readObservationEpoch(base_obs)) {
+                dgnss->addBaseEpoch(base_obs, nav_data);
+            }
+            if (!options.quiet) {
+                std::cout << "DGNSS: " << dgnss->baseEpochCount() << " base epochs\n";
+            }
+        }
+
         libgnss::ProcessorConfig config;
         config.mode = libgnss::PositioningMode::SPP;
         config.snr_mask = options.snr_mask;
@@ -978,6 +1023,9 @@ int main(int argc, char* argv[]) {
             }
             if (obs_header.approximate_position.norm() > 0.0) {
                 obs.receiver_position = obs_header.approximate_position;
+            }
+            if (dgnss && dgnss->apply(obs) > 0) {
+                ++dgnss_epochs;
             }
             const bool timing_enabled = timing_csv.is_open();
             const auto epoch_start = timing_enabled
@@ -1196,6 +1244,9 @@ int main(int argc, char* argv[]) {
             }
             if (city_model) {
                 std::cout << "City model: " << city_epochs << " epochs solved\n";
+            }
+            if (dgnss) {
+                std::cout << "DGNSS: " << dgnss_epochs << " epochs corrected\n";
             }
             std::cout << "Output: " << options.out_path << "\n";
             if (!options.summary_json_path.empty()) {

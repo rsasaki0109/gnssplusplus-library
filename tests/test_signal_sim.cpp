@@ -2,6 +2,7 @@
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
 #include <libgnss++/algorithms/city_particle_filter.hpp>
+#include <libgnss++/algorithms/code_differential.hpp>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
@@ -742,4 +743,63 @@ TEST(CityParticleFilterTest, SettlesOnTheStreetDespiteAWrongSppFix) {
     EXPECT_LT((w.enu - truth_enu).norm(), 0.5);
     const CityRangingEpoch weighted_epoch(epochAt(0.0), nav, *city, weighted);
     EXPECT_LT(weighted_epoch.cost(truth_enu), 1.0);
+}
+
+TEST(CodeDifferentialTest, BaseStationRemovesCommonRangeErrors) {
+    // Base and rover 1 km apart see the same per-satellite range errors (an
+    // orbit, clock or ionosphere the broadcast model gets wrong) and their
+    // own clocks. SPP on the rover is metres off; corrected by the base it
+    // is back on the truth.
+    const NavigationData nav = loadNav();
+    const Vector3d base = geodetic2ecef(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    const Vector3d rover = geodetic2ecef(35.6900 * kPi / 180.0, 139.7700 * kPi / 180.0, 45.0);
+    const auto epochAt = [&](const Vector3d& at, double t, double clock_m, int drop_prn) {
+        SignalSimulatorConfig cfg;
+        cfg.start = GNSSTime(2324, kStartTow);
+        cfg.receiver_ecef = at;
+        SignalSimulator sim(cfg, nav);
+        ObservationData obs(cfg.start + t);
+        for (const auto& s : sim.satellites()) {
+            if (s.prn == drop_prn) {
+                continue;
+            }
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                          SignalType::GPS_L1CA);
+            const double common = 2.0 + static_cast<double>((s.prn * 7) % 13);
+            o.pseudorange = sim.truePseudorange(s.prn, obs.time) + clock_m + common;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+
+    ObservationData plain = epochAt(rover, 0.5, 30.0, -1);
+    SPPProcessor spp;
+    const auto before = spp.processEpoch(plain, nav);
+    ASSERT_TRUE(before.isValid());
+    EXPECT_GT((before.position_ecef - rover).norm(), 3.0);
+
+    CodeDifferential dgnss(base);
+    dgnss.addBaseEpoch(epochAt(base, 0.0, -80.0, -1), nav);
+    dgnss.addBaseEpoch(epochAt(base, 1.0, -80.0, -1), nav);
+    EXPECT_EQ(dgnss.baseEpochCount(), 2u);
+    ObservationData corrected = epochAt(rover, 0.5, 30.0, -1);
+    const int n = dgnss.apply(corrected);
+    EXPECT_EQ(n, static_cast<int>(corrected.observations.size()));
+    SPPProcessor spp2;
+    const auto after = spp2.processEpoch(corrected, nav);
+    ASSERT_TRUE(after.isValid());
+    EXPECT_LT((after.position_ecef - rover).norm(), 0.3);
+
+    // A satellite the base does not track is dropped; far from any base
+    // epoch nothing is corrected.
+    CodeDifferential partial(base);
+    const ObservationData base_missing = epochAt(base, 0.0, -80.0, corrected.observations[0].satellite.prn);
+    partial.addBaseEpoch(base_missing, nav);
+    ObservationData some = epochAt(rover, 0.0, 30.0, -1);
+    EXPECT_EQ(partial.apply(some), static_cast<int>(some.observations.size()) - 1);
+    EXPECT_FALSE(some.observations[0].has_pseudorange);
+    ObservationData late = epochAt(rover, 5.0, 30.0, -1);
+    EXPECT_EQ(partial.apply(late), 0);
 }

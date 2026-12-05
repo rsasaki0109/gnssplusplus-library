@@ -566,12 +566,42 @@ on the origin's plane.
   2 m off. Terrain following matters on a longer drive, where one plane
   cannot fit; on these segments it changes nothing, so it is left off.
 
+### Base station (DGNSS)
+
+`--dgnss <base.obs>` corrects the rover's pseudoranges with a base
+station's (`algorithms/code_differential.hpp`).
+
+- **How it works.**
+  - Each base epoch gives, per satellite and signal, the measured
+    pseudorange minus the broadcast model at the known base position.
+  - The rover subtracts that, interpolated to its own time.
+  - The base position comes from `APPROX POSITION XYZ`, or from
+    `--dgnss-base-position`.
+  - GPS, QZSS, Galileo and BeiDou code is corrected. Anything without a base
+    correction, GLONASS included, is dropped.
+- **Check on open sky.** On the first two static minutes of run3, 140 m from
+  the PPC base, SPP goes from 1.37 m to 0.31 m RMS.
+- **The segments.** The PPC base is 3.1 km from A and B, and 4.7 km from
+  C.
+
+| Segment | `gnss spp` | `gnss spp --dgnss` | Weighted filter | + `--dgnss` | + `--dgnss`, no buildings |
+| --- | --- | --- | --- | --- | --- |
+| A | 17.7 / 5.3 / 37.5 m | 15.2 / 3.9 / 33.8 m | **5.8** / 2.8 / **14.7** m | 6.2 / **2.7** / 15.6 m | 7.4 / 5.0 / 13.4 m |
+| B | 8.1 / 4.1 / 15.4 m | 6.3 / **1.8** / 13.6 m | 5.2 / 2.8 / **9.9** m | **5.2** / 3.1 / 10.2 m | 7.9 / 3.5 / 15.4 m |
+| C | 9.1 / **5.3** / 15.9 m | 9.9 / 6.1 / 17.4 m | 9.1 / 6.1 / 14.8 m | 9.1 / 5.7 / **14.5** m | **8.6** / 5.7 / 16.4 m |
+
+- **SPP.**
+  - DGNSS helps SPP in the city: B's median halves to 1.8 m.
+  - It does not help on segment C, which loses GLONASS.
+- **The filter.**
+  - DGNSS barely changes the map-aided filter.
+  - What is left in these streets is the receiver's own multipath and
+    NLOS. A base station cannot remove those.
+- **Segment C.** Its east bias stays. It is local to the rover, not
+  atmospheric.
+
 ### Still missing
 
-- **Differential code.** Segment C's error is a bias that SPP shares.
-  Pseudoranges differenced with the PPC base station would remove the
-  ionosphere, troposphere and broadcast orbit and clock errors before the
-  map is used.
 - **Shadow matching.** C/N0 against predicted visibility, combined with the
   ranging.
 
