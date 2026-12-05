@@ -151,6 +151,12 @@ public:
     /// point). Satellites without C/N0 are left out; -inf indoors.
     double shadowLogLikelihood(const Vector3d& p_enu) const;
 
+    /// Satellites the model gives line of sight at `p_enu` (0 indoors).
+    int lineOfSightCount(const Vector3d& p_enu) const;
+    /// Satellites whose C/N0 says line of sight more likely than not
+    /// (cityLineOfSightProbability() > 0.5).
+    int strongSignalCount() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

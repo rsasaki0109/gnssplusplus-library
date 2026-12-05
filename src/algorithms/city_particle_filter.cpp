@@ -41,6 +41,8 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
         spp_enu = city_.toEnu(*spp_ecef);
     }
 
+    double step_dt = 0.0;
+    const bool first = !initialized_;
     if (!initialized_) {
         if (!spp_ecef) {
             return result;
@@ -53,6 +55,7 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     } else {
         // Predict: Doppler velocity, or a random walk.
         const double dt = std::clamp(obs.time - last_time_, 0.0, 30.0);
+        step_dt = dt;
         double ve = 0.0;
         double vn = 0.0;
         double sigma = config_.walk_sigma_mps * dt;
@@ -87,6 +90,55 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     // Update.
     const CityRangingEpoch epoch(obs, nav, city_, config_.ranging, config_.cache_cell_m);
     result.satellites = static_cast<int>(epoch.satelliteCount());
+
+    // Does the map contradict the signals here? Then coast.
+    // Under a structure: the signals say almost nothing is in view, and so
+    // does the map where the particles are. The ranging is then all
+    // diffracted or reflected; coast on the velocity instead.
+    if (!first && config_.coast_when_blocked && coasted_s_ + step_dt <= config_.coast_max_s &&
+        epoch.strongSignalCount() < config_.coast_min_strong) {
+        std::vector<int> los;
+        los.reserve(particles_.size());
+        for (const auto& p : particles_) {
+            los.push_back(epoch.lineOfSightCount(Vector3d(p.x, p.y, up(p.x, p.y))));
+        }
+        std::nth_element(los.begin(), los.begin() + static_cast<std::ptrdiff_t>(los.size() / 2),
+                         los.end());
+        if (los[los.size() / 2] <= config_.coast_max_los) {
+            double top = -std::numeric_limits<double>::infinity();
+            for (const auto& p : particles_) {
+                top = std::max(top, p.log_weight);
+            }
+            double wsum = 0.0;
+            double mx = 0.0;
+            double my = 0.0;
+            for (const auto& p : particles_) {
+                const double w = std::exp(p.log_weight - top);
+                wsum += w;
+                mx += w * p.x;
+                my += w * p.y;
+            }
+            mx /= wsum;
+            my /= wsum;
+            double var = 0.0;
+            double sum2 = 0.0;
+            for (const auto& p : particles_) {
+                const double w = std::exp(p.log_weight - top) / wsum;
+                var += w * ((p.x - mx) * (p.x - mx) + (p.y - my) * (p.y - my));
+                sum2 += w * w;
+            }
+            coasted_s_ += step_dt;
+            result.valid = true;
+            result.coasting = true;
+            result.enu = Vector3d(mx, my, up(mx, my));
+            result.position_ecef = city_.toEcef(result.enu);
+            result.spread_m = std::sqrt(var);
+            result.effective_particles = 1.0 / sum2;
+            return result;
+        }
+    }
+    coasted_s_ = 0.0;
+
     const double inv = 1.0 / (2.0 * config_.measurement_sigma_m * config_.measurement_sigma_m);
     double best = -std::numeric_limits<double>::infinity();
     bool any = false;

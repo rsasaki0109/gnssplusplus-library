@@ -555,4 +555,22 @@ double CityRangingEpoch::shadowLogLikelihood(const Vector3d& p_enu) const {
     return sum;
 }
 
+int CityRangingEpoch::lineOfSightCount(const Vector3d& p_enu) const {
+    const Impl& m = *impl_;
+    if (m.city->indoor(p_enu)) {
+        return 0;
+    }
+    std::vector<double> local;
+    const std::vector<double>& excess = m.excessAt(p_enu, local);
+    return static_cast<int>(std::count(excess.begin(), excess.end(), 0.0));
+}
+
+int CityRangingEpoch::strongSignalCount() const {
+    int n = 0;
+    for (const auto& row : impl_->rows) {
+        n += row.snr > 0.0 && cityLineOfSightProbability(row.snr, row.elevation) > 0.5;
+    }
+    return n;
+}
+
 }  // namespace libgnss

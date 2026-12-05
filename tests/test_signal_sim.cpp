@@ -881,3 +881,67 @@ TEST(CityShadowMatchingTest, CnoFitsThePredictedLineOfSight) {
     ASSERT_GT(outdoor, 10);
     EXPECT_GT(worse, outdoor * 3 / 4);
 }
+
+TEST(CityParticleFilterTest, CoastsUnderAStructure) {
+    // A deck from 20 m east onward, 8 m up. The receiver starts in the open
+    // and drives east at 10 m/s; under the deck its signals are weak and the
+    // model sees almost no sky either, so the filter moves on the velocity
+    // alone, for at most coast_max_s.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addOverhead({Vector3d(20, -2000, 8), Vector3d(2000, -2000, 8),
+                      Vector3d(2000, 2000, 8), Vector3d(20, 2000, 8)});
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt, double snr) {
+        // Pseudoranges of the start point: under the deck they only feed
+        // the (skipped) update.
+        ObservationData obs(cfg.start + dt);
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = snr;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    CityParticleFilterConfig config;
+    config.particles = 200;
+    config.init_sigma_m = 1.0;
+    config.reset_fraction = 0.0;
+    config.coast_max_s = 12.0;
+    const Vector3d spp = cfg.receiver_ecef;
+    const Vector3d velocity = enu2ecef(Vector3d(10.0, 0.0, 0.0), city.originLat(), city.originLon());
+
+    CityParticleFilter pf(city, config);
+    const auto first = pf.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    ASSERT_TRUE(first.valid);
+    EXPECT_FALSE(first.coasting);
+    Vector3d last = first.enu;
+    for (const double t : {10.0, 11.0, 12.0}) {
+        const auto r = pf.update(epochAt(t, 22.0), nav, nullptr, &velocity);
+        ASSERT_TRUE(r.valid) << t;
+        EXPECT_TRUE(r.coasting) << t;
+        EXPECT_NEAR(r.enu.x(), last.x() + (t == 10.0 ? 100.0 : 10.0), 2.0) << t;
+        EXPECT_NEAR(r.enu.y(), last.y(), 2.0) << t;
+        last = r.enu;
+    }
+    EXPECT_FALSE(pf.update(epochAt(13.0, 22.0), nav, nullptr, &velocity).coasting);  // limit
+
+    // Strong signals under the deck: the map is wrong there, no coasting.
+    CityParticleFilter strong(city, config);
+    strong.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    EXPECT_FALSE(strong.update(epochAt(10.0, 45.0), nav, nullptr, &velocity).coasting);
+
+    config.coast_when_blocked = false;
+    CityParticleFilter no_coast(city, config);
+    no_coast.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    EXPECT_FALSE(no_coast.update(epochAt(10.0, 22.0), nav, nullptr, &velocity).coasting);
+}

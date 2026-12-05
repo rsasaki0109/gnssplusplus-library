@@ -30,6 +30,17 @@ struct CityParticleFilterConfig {
     /// > 0: shadow matching, the particle's log weight also gains this times
     /// CityRangingEpoch::shadowLogLikelihood().
     double shadow_weight = 0.0;
+    /// Coast (prediction only, no measurement update) under a structure:
+    /// fewer than `coast_min_strong` satellites have a line-of-sight C/N0
+    /// (cityLineOfSightProbability() > 0.5), and the median particle has at
+    /// most `coast_max_los` in line of sight in the model. The ranging is
+    /// then all diffracted or reflected, and weighting by it pulls the
+    /// particles to wherever some sky is open. At most `coast_max_s` in a
+    /// row.
+    bool coast_when_blocked = true;
+    int coast_min_strong = 4;
+    int coast_max_los = 2;
+    double coast_max_s = 10.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;
@@ -42,6 +53,7 @@ struct CityParticleFilterResult {
     double spread_m = 0.0;            ///< weighted horizontal standard deviation
     double effective_particles = 0.0; ///< after the update, before resampling
     int satellites = 0;
+    bool coasting = false;  ///< the map contradicted the signals: prediction only
 };
 
 /// 3D-mapping-aided GNSS over time: a particle filter on the city model's
@@ -81,6 +93,7 @@ private:
     std::vector<Particle> particles_;
     bool initialized_ = false;
     GNSSTime last_time_;
+    double coasted_s_ = 0.0;
 };
 
 }  // namespace libgnss

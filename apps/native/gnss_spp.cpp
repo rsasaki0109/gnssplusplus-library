@@ -52,6 +52,7 @@ struct Options {
     std::string city_model_path;
     std::string dgnss_base_path;
     double city_shadow_weight = 0.0;
+    bool city_coast = true;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -292,6 +293,9 @@ void printUsage(const char* program_name) {
         << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
         << "                                    by how well each satellite's C/N0 fits the line\n"
         << "                                    of sight predicted there, w times (e.g. 1)\n"
+        << "  --city-no-coast                   --city-filter: update even under a structure (the\n"
+        << "                                    C/N0 and the model both say almost nothing is in\n"
+        << "                                    view; by default it coasts on the velocity, 10 s)\n"
         << "  --city-filter                     --city-model over time: a particle filter moved\n"
         << "                                    by the Doppler velocity and weighted by the\n"
         << "                                    city-model ranging cost (instead of one grid\n"
@@ -440,6 +444,8 @@ Options parseArguments(int argc, char* argv[]) {
             if (!(options.city_shadow_weight >= 0.0)) {
                 argumentError("--city-shadow must be non-negative", argv[0]);
             }
+        } else if (arg == "--city-no-coast") {
+            options.city_coast = false;
         } else if (arg == "--city-filter") {
             options.city_filter = true;
         } else if (arg == "--city-particles") {
@@ -852,6 +858,7 @@ int main(int argc, char* argv[]) {
         const Options options = parseArguments(argc, argv);
         int canyon_epochs = 0;
         int city_epochs = 0;
+        int city_coasted = 0;
         std::unique_ptr<libgnss::models::CityModel> city_model;
         if (!options.city_model_path.empty()) {
             city_model = std::make_unique<libgnss::models::CityModel>(
@@ -870,6 +877,7 @@ int main(int argc, char* argv[]) {
             pf_config.particles = options.city_particles;
             pf_config.spp_sigma_m = options.city_config.seed_sigma_m;
             pf_config.shadow_weight = options.city_shadow_weight;
+            pf_config.coast_when_blocked = options.city_coast;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
@@ -1090,6 +1098,7 @@ int main(int argc, char* argv[]) {
                     epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
                     epoch_solution.num_satellites = pf.satellites;
                     ++city_epochs;
+                    city_coasted += pf.coasting;
                 }
             } else if (city_model) {
                 const libgnss::Vector3d seed = epoch_solution.isValid()
@@ -1255,7 +1264,11 @@ int main(int argc, char* argv[]) {
                 std::cout << "Urban canyon map: " << canyon_epochs << " epochs solved\n";
             }
             if (city_model) {
-                std::cout << "City model: " << city_epochs << " epochs solved\n";
+                std::cout << "City model: " << city_epochs << " epochs solved";
+                if (city_pf) {
+                    std::cout << " (" << city_coasted << " coasting)";
+                }
+                std::cout << "\n";
             }
             if (dgnss) {
                 std::cout << "DGNSS: " << dgnss_epochs << " epochs corrected\n";
