@@ -185,9 +185,106 @@ void CityModel::addBuilding(const std::vector<Vector3d>& footprint_enu, double b
     footprints_.push_back(std::move(fp));
 }
 
+void CityModel::buildGround() {
+    ground_.clear();
+    ground_nx_ = ground_ny_ = 0;
+    if (footprints_.empty()) {
+        return;
+    }
+    double x0 = std::numeric_limits<double>::infinity();
+    double y0 = x0;
+    double x1 = -x0;
+    double y1 = -x0;
+    for (const auto& fp : footprints_) {
+        if (fp.ring.empty()) {
+            continue;
+        }
+        x0 = std::min(x0, fp.min_x);
+        y0 = std::min(y0, fp.min_y);
+        x1 = std::max(x1, fp.max_x);
+        y1 = std::max(y1, fp.max_y);
+    }
+    if (!std::isfinite(x0)) {
+        return;
+    }
+    ground_x0_ = x0 - kGroundRadiusM;
+    ground_y0_ = y0 - kGroundRadiusM;
+    ground_nx_ = static_cast<int>(std::ceil((x1 - x0 + 2.0 * kGroundRadiusM) / kGroundCellM)) + 1;
+    ground_ny_ = static_cast<int>(std::ceil((y1 - y0 + 2.0 * kGroundRadiusM) / kGroundCellM)) + 1;
+    const std::size_t size = static_cast<std::size_t>(ground_nx_) * static_cast<std::size_t>(ground_ny_);
+    std::vector<double> num(size, 0.0);
+    std::vector<double> den(size, 0.0);
+    // Each building adds its base height to the nodes around it, weighted by
+    // 1 / d^2 (d the distance to its nearest footprint vertex, at least one
+    // cell).
+    for (const auto& fp : footprints_) {
+        if (fp.ring.empty()) {
+            continue;
+        }
+        const int ix0 = std::max(0, static_cast<int>(std::floor((fp.min_x - kGroundRadiusM - ground_x0_) / kGroundCellM)));
+        const int ix1 = std::min(ground_nx_ - 1, static_cast<int>(std::ceil((fp.max_x + kGroundRadiusM - ground_x0_) / kGroundCellM)));
+        const int iy0 = std::max(0, static_cast<int>(std::floor((fp.min_y - kGroundRadiusM - ground_y0_) / kGroundCellM)));
+        const int iy1 = std::min(ground_ny_ - 1, static_cast<int>(std::ceil((fp.max_y + kGroundRadiusM - ground_y0_) / kGroundCellM)));
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            const double y = ground_y0_ + iy * kGroundCellM;
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                const double x = ground_x0_ + ix * kGroundCellM;
+                double d2 = std::numeric_limits<double>::infinity();
+                for (const auto& v : fp.ring) {
+                    d2 = std::min(d2, (v.x() - x) * (v.x() - x) + (v.y() - y) * (v.y() - y));
+                }
+                if (d2 > kGroundRadiusM * kGroundRadiusM) {
+                    continue;
+                }
+                const double w = 1.0 / std::max(d2, kGroundCellM * kGroundCellM);
+                const std::size_t k = static_cast<std::size_t>(iy) * ground_nx_ + ix;
+                num[k] += w * fp.bottom;
+                den[k] += w;
+            }
+        }
+    }
+    ground_.assign(size, std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t k = 0; k < size; ++k) {
+        if (den[k] > 0.0) {
+            ground_[k] = num[k] / den[k];
+        }
+    }
+}
+
+double CityModel::groundUp(double x, double y) const {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (ground_.empty()) {
+        return nan;
+    }
+    const double fx = (x - ground_x0_) / kGroundCellM;
+    const double fy = (y - ground_y0_) / kGroundCellM;
+    const int ix = static_cast<int>(std::floor(fx));
+    const int iy = static_cast<int>(std::floor(fy));
+    if (ix < 0 || iy < 0 || ix + 1 >= ground_nx_ || iy + 1 >= ground_ny_) {
+        return nan;
+    }
+    const double tx = fx - ix;
+    const double ty = fy - iy;
+    // Bilinear over the nodes that have data.
+    double sum = 0.0;
+    double wsum = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            const double g = ground_[static_cast<std::size_t>(iy + j) * ground_nx_ + ix + i];
+            const double w = (i ? tx : 1.0 - tx) * (j ? ty : 1.0 - ty);
+            if (std::isfinite(g) && w > 0.0) {
+                sum += w * g;
+                wsum += w;
+            }
+        }
+    }
+    return wsum > 0.0 ? sum / wsum : nan;
+}
+
 void CityModel::finalize(double cell_size_m) {
     cell_ = cell_size_m;
     cells_.clear();
+    buildGround();
     if (triangles_.empty()) {
         nx_ = ny_ = 0;
         max_up_ = 0.0;

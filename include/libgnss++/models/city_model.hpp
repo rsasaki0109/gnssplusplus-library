@@ -68,6 +68,15 @@ public:
     /// True when `p_enu` is inside a building footprint below its roof.
     bool indoor(const Vector3d& p_enu) const;
 
+    /// Ground height (ENU up) at a horizontal point, from the bases of the
+    /// buildings around it: a LOD1 solid stands on the terrain, so its
+    /// lowest vertex is the ground there. Inverse-distance weighted over
+    /// the buildings within `kGroundRadiusM`, on a `kGroundCellM` raster
+    /// built by finalize(). NaN where no building is near.
+    double groundUp(double x, double y) const;
+    static constexpr double kGroundCellM = 5.0;
+    static constexpr double kGroundRadiusM = 60.0;
+
     /// Direct path and up to `max_reflections` wall reflections (shortest
     /// excess first) of a satellite at `azimuth`, `elevation` (radians),
     /// considering walls within `max_distance_m` horizontally.
@@ -104,6 +113,10 @@ private:
     double min_x_ = 0.0, min_y_ = 0.0;
     int nx_ = 0, ny_ = 0;
     double max_up_ = 0.0;
+    void buildGround();
+    std::vector<double> ground_;  // raster nodes, NaN without data
+    double ground_x0_ = 0.0, ground_y0_ = 0.0;
+    int ground_nx_ = 0, ground_ny_ = 0;
     Vector3d origin_ecef_ = Vector3d::Zero();
     double lat0_ = 0.0, lon0_ = 0.0, h0_ = 0.0;
 };

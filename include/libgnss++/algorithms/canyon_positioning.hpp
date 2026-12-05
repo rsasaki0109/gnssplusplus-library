@@ -90,7 +90,18 @@ struct CityPositioningConfig {
     /// sin(el), times up to 4 below 45 dB-Hz), normalised to a mean weight
     /// of one per epoch.
     bool weight_residuals = false;
+    /// Put the antenna `antenna_height_m` above the ground the model's
+    /// building bases outline (CityModel::groundUp) instead of on the
+    /// origin's horizontal plane; the plane where there are no buildings.
+    bool follow_terrain = false;
+    double antenna_height_m = 2.0;
 };
+
+/// ENU up of the antenna at a horizontal point of the city model: 0 (the
+/// origin's plane), or the ground plus the antenna height with
+/// `config.follow_terrain`.
+double cityAntennaUp(const models::CityModel& city, const CityPositioningConfig& config,
+                     double x, double y);
 
 struct CityPositioningResult {
     bool valid = false;
@@ -107,7 +118,7 @@ struct CityPositioningResult {
 /// same scoring as solveCanyonPosition(), with line of sight and the
 /// shortest wall reflection ray-traced through `city` at every candidate.
 /// Candidates lie on the model's local horizontal plane (the model origin is
-/// at antenna height), outside buildings, within `search_m` of the seed; a
+/// at antenna height), or on the terrain (cityAntennaUp), outside buildings, within `search_m` of the seed; a
 /// grid of `grid_step_m` is refined twice by a factor of four.
 CityPositioningResult solveCityPosition(const ObservationData& obs, const NavigationData& nav,
                                         const models::CityModel& city, const Vector3d& seed_ecef,

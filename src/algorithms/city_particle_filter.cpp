@@ -12,6 +12,10 @@ CityParticleFilter::CityParticleFilter(const models::CityModel& city,
                                        const CityParticleFilterConfig& config)
     : city_(city), config_(config), rng_(config.seed) {}
 
+double CityParticleFilter::up(double x, double y) const {
+    return cityAntennaUp(city_, config_.ranging, x, y);
+}
+
 CityParticleFilter::Particle CityParticleFilter::drawAround(double cx, double cy, double sigma) {
     std::normal_distribution<double> n(0.0, sigma);
     Particle p;
@@ -19,7 +23,7 @@ CityParticleFilter::Particle CityParticleFilter::drawAround(double cx, double cy
     for (int i = 0; i < 20; ++i) {
         p.x = cx + n(rng_);
         p.y = cy + n(rng_);
-        if (!city_.indoor(Vector3d(p.x, p.y, 0.0))) {
+        if (!city_.indoor(Vector3d(p.x, p.y, up(p.x, p.y)))) {
             break;
         }
     }
@@ -87,7 +91,7 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     double best = -std::numeric_limits<double>::infinity();
     bool any = false;
     for (auto& p : particles_) {
-        const double c = epoch.cost(Vector3d(p.x, p.y, 0.0));
+        const double c = epoch.cost(Vector3d(p.x, p.y, up(p.x, p.y)));
         if (std::isfinite(c)) {
             p.log_weight -= c * inv;
             if (spp_ecef && config_.spp_sigma_m > 0.0) {
@@ -135,7 +139,7 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
                        (particles_[i].y - my) * (particles_[i].y - my));
     }
     result.valid = true;
-    result.enu = Vector3d(mx, my, 0.0);
+    result.enu = Vector3d(mx, my, up(mx, my));
     result.position_ecef = city_.toEcef(result.enu);
     result.spread_m = std::sqrt(var);
     result.effective_particles = 1.0 / sum2;

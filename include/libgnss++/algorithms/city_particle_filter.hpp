@@ -42,7 +42,8 @@ struct CityParticleFilterResult {
 };
 
 /// 3D-mapping-aided GNSS over time: a particle filter on the city model's
-/// horizontal plane (antenna height = model origin height).
+/// horizontal plane (antenna height = model origin height), or on the
+/// terrain with `ranging.follow_terrain`.
 ///
 /// Each epoch the particles move by the receiver's Doppler velocity (or a
 /// random walk), a few are redrawn around the SPP fix, every particle is
@@ -69,6 +70,7 @@ private:
         double log_weight = 0.0;
     };
     Particle drawAround(double cx, double cy, double sigma);
+    double up(double x, double y) const;
 
     const models::CityModel& city_;
     CityParticleFilterConfig config_;

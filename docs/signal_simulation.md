@@ -516,8 +516,10 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
     8.1 m RMS, and 11 epochs over 10 m against 43.
   - The map is worth about 1 m of median here (2.8 against 3.9 m).
 - **C, waterfront.**
-  - Open sky, and the road climbs 4 m while the search height is fixed.
-  - The weighted filter only ties SPP, and the map adds nothing.
+  - Open sky: the weighted filter only ties SPP, and the map adds nothing.
+  - The fixed height is not the cause (see *Ground height* below). The
+    error is a +4 m east bias that SPP and the filter without buildings
+    share, so it is in the pseudoranges, not in the map.
 - **Tuning.** The filter settings were chosen before these runs; the
   weighting copies SPP's variance model. Neither was tuned on these
   segments.
@@ -531,10 +533,45 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
     ends within 1 m of the truth.
   - It also checks that the weighting keeps exact pseudoranges exact.
 
+### Ground height
+
+`--city-terrain <m>` puts the antenna that high above the ground instead of
+on the origin's plane.
+
+- **Where the ground comes from.** A LOD1 solid stands on the terrain, so
+  its lowest vertex is the ground there. `CityModel::groundUp` takes an
+  inverse-distance weighted mean of the bases of the buildings within 60 m,
+  on a 5 m raster, so no extra data is needed.
+- **Check against the reference.** The reference antenna stands this high
+  above that ground:
+
+  | Segment | Mean | Standard deviation |
+  | --- | --- | --- |
+  | A | 2.0 m | 0.5 m |
+  | B | 2.0 m | 0.9 m |
+  | C | 1.3 m | 0.7 m |
+
+- **Results.** With `--city-terrain 2` (the weighted filter otherwise), the
+  vertical error of segment C falls from 0.96 m to 0.66 m (standard
+  deviation). The horizontal error does not improve:
+
+  | Segment | Weighted filter | + `--city-terrain 2` |
+  | --- | --- | --- |
+  | A | 5.8 / 2.8 / 14.7 m | 6.0 / 2.5 / 14.5 m |
+  | B | 5.2 / 2.8 / 9.9 m | 5.3 / 3.1 / 11.1 m |
+  | C | 9.1 / 6.1 / 14.8 m | 9.1 / 6.3 / 17.0 m |
+
+- **Why.** These segments are a few minutes long, and the origin height
+  was picked from their middle, so a fixed plane is never more than about
+  2 m off. Terrain following matters on a longer drive, where one plane
+  cannot fit; on these segments it changes nothing, so it is left off.
+
 ### Still missing
 
-- **Ground height.** A real ground height (DEM, LOD2 terrain) instead of a
-  fixed plane: segment C, and any drive with slopes.
+- **Differential code.** Segment C's error is a bias that SPP shares.
+  Pseudoranges differenced with the PPC base station would remove the
+  ionosphere, troposphere and broadcast orbit and clock errors before the
+  map is used.
 - **Shadow matching.** C/N0 against predicted visibility, combined with the
   ranging.
 
@@ -547,7 +584,8 @@ signals is also the one that solves for them.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   There is no diffraction, ground reflection or antenna pattern.
-- **Map-aided ranging.** A fixed height; a grid search per epoch, or a
+- **Map-aided ranging.** A fixed height, or the ground the building bases
+  outline (`--city-terrain`); a grid search per epoch, or a
   particle filter over time (`--city-filter`). Multi-GNSS code only with
   `--city-multi-gnss`.
 - **City-model tests use the same ray tracer for the scene and the

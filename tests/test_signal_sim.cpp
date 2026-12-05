@@ -570,6 +570,35 @@ TEST(CityModelTest, SyntheticStreetMatchesCanyonFormula) {
     }
 }
 
+TEST(CityModelTest, GroundFollowsBuildingBases) {
+    // A street climbing to the east: blocks either side stand on the ground
+    // at 0 m (west) and 4 m (east). The ground in between is interpolated
+    // from their bases; far from any building there is none.
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    for (const double y : {-30.0, 10.0}) {
+        city.addBuilding({Vector3d(-60, y, 0), Vector3d(-40, y, 0), Vector3d(-40, y + 20, 0),
+                          Vector3d(-60, y + 20, 0)},
+                         0.0, 20.0);
+        city.addBuilding({Vector3d(40, y, 0), Vector3d(60, y, 0), Vector3d(60, y + 20, 0),
+                          Vector3d(40, y + 20, 0)},
+                         4.0, 24.0);
+    }
+    city.finalize();
+    EXPECT_NEAR(city.groundUp(-40.0, 0.0), 0.0, 0.3);
+    EXPECT_NEAR(city.groundUp(40.0, 0.0), 4.0, 0.3);
+    EXPECT_NEAR(city.groundUp(0.0, 0.0), 2.0, 0.3);
+    EXPECT_LT(city.groundUp(-20.0, 0.0), city.groundUp(20.0, 0.0));
+    EXPECT_TRUE(std::isnan(city.groundUp(500.0, 0.0)));
+
+    CityPositioningConfig config;
+    EXPECT_EQ(cityAntennaUp(city, config, 40.0, 0.0), 0.0);
+    config.follow_terrain = true;
+    config.antenna_height_m = 1.5;
+    EXPECT_NEAR(cityAntennaUp(city, config, 40.0, 0.0), 5.5, 0.3);
+    EXPECT_EQ(cityAntennaUp(city, config, 500.0, 0.0), 0.0);  // no ground: the plane
+}
+
 TEST(CityModelTest, LoadsPlateauLod1Fixture) {
     const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
                                                      36.7);

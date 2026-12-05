@@ -276,6 +276,9 @@ void printUsage(const char* program_name) {
         << "                                    --city-nlos late (default: 5)\n"
         << "  --city-weighting                  --city-model residuals weighted by elevation and\n"
         << "                                    C/N0 like SPP's code variance\n"
+        << "  --city-terrain <m>                --city-model antenna this high above the ground\n"
+        << "                                    the model's building bases outline (instead of\n"
+        << "                                    at the origin's height; e.g. 2 for a car roof)\n"
         << "  --city-filter                     --city-model over time: a particle filter moved\n"
         << "                                    by the Doppler velocity and weighted by the\n"
         << "                                    city-model ranging cost (instead of one grid\n"
@@ -406,6 +409,10 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--city-weighting") {
             options.city_config.weight_residuals = true;
+        } else if (arg == "--city-terrain") {
+            options.city_config.follow_terrain = true;
+            options.city_config.antenna_height_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--city-filter") {
             options.city_filter = true;
         } else if (arg == "--city-particles") {

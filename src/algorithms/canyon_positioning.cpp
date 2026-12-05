@@ -357,6 +357,15 @@ CanyonPositioningResult solveCanyonPosition(const ObservationData& obs, const Na
     return result;
 }
 
+double cityAntennaUp(const models::CityModel& city, const CityPositioningConfig& config,
+                     double x, double y) {
+    if (!config.follow_terrain) {
+        return 0.0;
+    }
+    const double ground = city.groundUp(x, y);
+    return std::isfinite(ground) ? ground + config.antenna_height_m : 0.0;
+}
+
 CityPositioningResult solveCityPosition(const ObservationData& obs, const NavigationData& nav,
                                         const models::CityModel& city, const Vector3d& seed_ecef,
                                         const CityPositioningConfig& config) {
@@ -395,11 +404,11 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
 
     const Vector3d seed = city.toEnu(seed_ecef);
     double best = std::numeric_limits<double>::infinity();
-    Vector3d best_p(seed.x(), seed.y(), 0.0);
+    Vector3d best_p(seed.x(), seed.y(), cityAntennaUp(city, config, seed.x(), seed.y()));
     const auto search = [&](double cx, double cy, double half, double step) {
         for (double y = cy - half; y <= cy + half + 1e-9; y += step) {
             for (double x = cx - half; x <= cx + half + 1e-9; x += step) {
-                const Vector3d p(x, y, 0.0);
+                const Vector3d p(x, y, cityAntennaUp(city, config, x, y));
                 if (city.indoor(p)) {
                     continue;
                 }
