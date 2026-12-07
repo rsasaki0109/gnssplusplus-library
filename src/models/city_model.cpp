@@ -338,12 +338,74 @@ double CityModel::groundUp(double x, double y) const {
     return wsum > 0.0 ? sum / wsum : nan;
 }
 
+namespace {
+std::int64_t deckKey(int ix, int iy) {
+    return (static_cast<std::int64_t>(ix) + (1 << 24)) * (std::int64_t(1) << 26) + (iy + (1 << 24));
+}
+}  // namespace
+
+void CityModel::buildDecks() {
+    decks_.clear();
+    for (const auto& t : triangles_) {
+        if (!t.overhead || std::abs(t.normal.z()) < 0.3) {
+            continue;
+        }
+        // Cells whose centre lies inside the triangle (horizontally); the
+        // surface height there from the triangle's plane.
+        const double x0 = std::min({t.a.x(), t.b.x(), t.c.x()});
+        const double x1 = std::max({t.a.x(), t.b.x(), t.c.x()});
+        const double y0 = std::min({t.a.y(), t.b.y(), t.c.y()});
+        const double y1 = std::max({t.a.y(), t.b.y(), t.c.y()});
+        const double det = (t.b.y() - t.c.y()) * (t.a.x() - t.c.x()) +
+                           (t.c.x() - t.b.x()) * (t.a.y() - t.c.y());
+        if (std::abs(det) < 1e-9) {
+            continue;
+        }
+        for (int iy = static_cast<int>(std::floor(y0 / kDeckCellM));
+             iy <= static_cast<int>(std::floor(y1 / kDeckCellM)); ++iy) {
+            for (int ix = static_cast<int>(std::floor(x0 / kDeckCellM));
+                 ix <= static_cast<int>(std::floor(x1 / kDeckCellM)); ++ix) {
+                const double x = (ix + 0.5) * kDeckCellM;
+                const double y = (iy + 0.5) * kDeckCellM;
+                const double l1 = ((t.b.y() - t.c.y()) * (x - t.c.x()) +
+                                   (t.c.x() - t.b.x()) * (y - t.c.y())) / det;
+                const double l2 = ((t.c.y() - t.a.y()) * (x - t.c.x()) +
+                                   (t.a.x() - t.c.x()) * (y - t.c.y())) / det;
+                const double l3 = 1.0 - l1 - l2;
+                if (l1 < 0.0 || l2 < 0.0 || l3 < 0.0) {
+                    continue;
+                }
+                decks_[deckKey(ix, iy)].push_back(l1 * t.a.z() + l2 * t.b.z() + l3 * t.c.z());
+            }
+        }
+    }
+    for (auto& [key, levels] : decks_) {
+        std::sort(levels.begin(), levels.end());
+        std::vector<double> merged;
+        for (double z : levels) {
+            if (merged.empty() || z - merged.back() > kDeckMergeM) {
+                merged.push_back(z);
+            } else {
+                merged.back() = z;  // keep the top of a deck
+            }
+        }
+        levels.swap(merged);
+    }
+}
+
+std::vector<double> CityModel::deckLevels(double x, double y) const {
+    const auto it = decks_.find(deckKey(static_cast<int>(std::floor(x / kDeckCellM)),
+                                        static_cast<int>(std::floor(y / kDeckCellM))));
+    return it == decks_.end() ? std::vector<double>{} : it->second;
+}
+
 void CityModel::finalize(double cell_size_m) {
     cell_ = cell_size_m;
     cells_.clear();
     wall_cells_.clear();
     footprint_cells_.clear();
     buildGround();
+    buildDecks();
     if (triangles_.empty()) {
         nx_ = ny_ = 0;
         max_up_ = 0.0;

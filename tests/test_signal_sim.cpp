@@ -624,6 +624,23 @@ TEST(CityModelTest, OverheadDeckBlocksFromBelowOnly) {
     const auto paths = city.paths(Vector3d(0, 0, 0), kPi / 2.0, 80.0 * kPi / 180.0, 2);
     EXPECT_FALSE(paths.los);
     EXPECT_TRUE(paths.reflections.empty());
+
+    // The deck as a level a vehicle could drive on; a 1.5 m thick deck and a
+    // second one above it give two levels, at their tops.
+    ASSERT_EQ(city.deckLevels(0.0, 0.0).size(), 1u);
+    EXPECT_NEAR(city.deckLevels(0.0, 0.0)[0], 6.0, 1e-6);
+    EXPECT_TRUE(city.deckLevels(30.0, 0.0).empty());
+    models::CityModel stacked;
+    stacked.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    for (const double z : {6.0, 7.5, 18.0}) {
+        stacked.addOverhead({Vector3d(-10, -50, z), Vector3d(10, -50, z), Vector3d(10, 50, z),
+                             Vector3d(-10, 50, z)});
+    }
+    stacked.finalize();
+    const auto levels = stacked.deckLevels(1.0, 1.0);
+    ASSERT_EQ(levels.size(), 2u);
+    EXPECT_NEAR(levels[0], 7.5, 1e-6);
+    EXPECT_NEAR(levels[1], 18.0, 1e-6);
 }
 
 TEST(CityModelTest, LoadsPlateauLod1Fixture) {
@@ -935,10 +952,14 @@ TEST(CityParticleFilterTest, CoastsUnderAStructure) {
     }
     EXPECT_FALSE(pf.update(epochAt(13.0, 22.0), nav, nullptr, &velocity).coasting);  // limit
 
-    // Strong signals under the deck: the map is wrong there, no coasting.
+    // Strong signals over the deck: the vehicle is on it, no coasting.
     CityParticleFilter strong(city, config);
     strong.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
-    EXPECT_FALSE(strong.update(epochAt(10.0, 45.0), nav, nullptr, &velocity).coasting);
+    const auto on_deck = strong.update(epochAt(10.0, 45.0), nav, nullptr, &velocity);
+    EXPECT_FALSE(on_deck.coasting);
+    // ... and the antenna is put on the deck (8 m), where the sky is open.
+    ASSERT_TRUE(on_deck.valid);
+    EXPECT_NEAR(on_deck.enu.z(), 8.0 + config.ranging.antenna_height_m, 0.5);
 
     config.coast_when_blocked = false;
     CityParticleFilter no_coast(city, config);

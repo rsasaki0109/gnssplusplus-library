@@ -41,6 +41,11 @@ struct CityParticleFilterConfig {
     int coast_min_strong = 4;
     int coast_max_los = 2;
     double coast_max_s = 10.0;
+    /// Where the city model has bridges or elevated roads over a particle,
+    /// also try the antenna `ranging.antenna_height_m` above each deck there
+    /// and keep the level that explains the epoch best: a vehicle can be on
+    /// the deck as well as under it.
+    bool deck_levels = true;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;
@@ -82,8 +87,10 @@ private:
     struct Particle {
         double x = 0.0;
         double y = 0.0;
+        double z = 0.0;  // antenna level chosen at the last update
         double log_weight = 0.0;
     };
+    std::vector<double> levels(double x, double y) const;
     Particle drawAround(double cx, double cy, double sigma);
     double up(double x, double y) const;
 

@@ -3,6 +3,8 @@
 #include <libgnss++/core/types.hpp>
 
 #include <string>
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace libgnss {
@@ -58,6 +60,14 @@ public:
     void addOverhead(const std::vector<Vector3d>& polygon_enu);
     static constexpr double kOverheadClearanceM = 1.0;
     std::size_t overheadTriangleCount() const { return overhead_count_; }
+
+    /// Heights (ENU up, ascending) of the overhead structures' near-horizontal
+    /// surfaces above a horizontal point: the decks a vehicle could be
+    /// driving on there. Surfaces within `kDeckMergeM` of each other count
+    /// once (a deck's top and bottom). Empty where there is no structure.
+    std::vector<double> deckLevels(double x, double y) const;
+    static constexpr double kDeckCellM = 2.0;
+    static constexpr double kDeckMergeM = 2.5;
 
     /// Finish construction (builds the grid). Called by loadCityGml().
     void finalize(double cell_size_m = 10.0);
@@ -123,6 +133,8 @@ private:
     std::vector<std::vector<int>> cells_;       // every triangle (line of sight)
     std::vector<std::vector<int>> wall_cells_;  // reflectors only
     std::vector<std::vector<int>> footprint_cells_;  // footprints by bounding box
+    void buildDecks();
+    std::unordered_map<std::int64_t, std::vector<double>> decks_;  // by kDeckCellM cell
     double cell_ = 10.0;
     double min_x_ = 0.0, min_y_ = 0.0;
     int nx_ = 0, ny_ = 0;

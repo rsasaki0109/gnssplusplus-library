@@ -16,6 +16,19 @@ double CityParticleFilter::up(double x, double y) const {
     return cityAntennaUp(city_, config_.ranging, x, y);
 }
 
+std::vector<double> CityParticleFilter::levels(double x, double y) const {
+    std::vector<double> out{up(x, y)};
+    if (config_.deck_levels) {
+        for (double deck : city_.deckLevels(x, y)) {
+            const double z = deck + config_.ranging.antenna_height_m;
+            if (z > out.front() + 2.0) {
+                out.push_back(z);
+            }
+        }
+    }
+    return out;
+}
+
 CityParticleFilter::Particle CityParticleFilter::drawAround(double cx, double cy, double sigma) {
     std::normal_distribution<double> n(0.0, sigma);
     Particle p;
@@ -99,6 +112,7 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
         epoch.strongSignalCount() < config_.coast_min_strong) {
         std::vector<int> los;
         los.reserve(particles_.size());
+        // At street level: weak signals already rule out a deck in the open.
         for (const auto& p : particles_) {
             los.push_back(epoch.lineOfSightCount(Vector3d(p.x, p.y, up(p.x, p.y))));
         }
@@ -143,13 +157,27 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     double best = -std::numeric_limits<double>::infinity();
     bool any = false;
     for (auto& p : particles_) {
-        const Vector3d at(p.x, p.y, up(p.x, p.y));
-        const double c = epoch.cost(at);
-        if (std::isfinite(c)) {
-            p.log_weight -= c * inv;
-            if (config_.shadow_weight > 0.0) {
-                p.log_weight += config_.shadow_weight * epoch.shadowLogLikelihood(at);
+        // The antenna level (street, or a deck above it) that fits best.
+        double c = std::numeric_limits<double>::infinity();
+        double gain = -std::numeric_limits<double>::infinity();
+        for (double z : levels(p.x, p.y)) {
+            const Vector3d at(p.x, p.y, z);
+            const double cz = epoch.cost(at);
+            if (!std::isfinite(cz)) {
+                continue;
             }
+            double g = -cz * inv;
+            if (config_.shadow_weight > 0.0) {
+                g += config_.shadow_weight * epoch.shadowLogLikelihood(at);
+            }
+            if (g > gain) {
+                gain = g;
+                c = cz;
+                p.z = z;
+            }
+        }
+        if (std::isfinite(c)) {
+            p.log_weight += gain;
             if (spp_ecef && config_.spp_sigma_m > 0.0) {
                 const double dx = p.x - spp_enu.x();
                 const double dy = p.y - spp_enu.y();
@@ -182,11 +210,13 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     }
     double mx = 0.0;
     double my = 0.0;
+    double mz = 0.0;
     double sum2 = 0.0;
     for (std::size_t i = 0; i < particles_.size(); ++i) {
         w[i] /= sum;
         mx += w[i] * particles_[i].x;
         my += w[i] * particles_[i].y;
+        mz += w[i] * particles_[i].z;
         sum2 += w[i] * w[i];
     }
     double var = 0.0;
@@ -195,7 +225,7 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
                        (particles_[i].y - my) * (particles_[i].y - my));
     }
     result.valid = true;
-    result.enu = Vector3d(mx, my, up(mx, my));
+    result.enu = Vector3d(mx, my, mz);
     result.position_ecef = city_.toEcef(result.enu);
     result.spread_m = std::sqrt(var);
     result.effective_particles = 1.0 / sum2;

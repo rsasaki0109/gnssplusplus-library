@@ -480,7 +480,10 @@ struct CityRangingEpoch::Impl {
         // them between the particles that fall in it.
         const auto ix = static_cast<std::int64_t>(std::floor(p.x() / cache_cell_m));
         const auto iy = static_cast<std::int64_t>(std::floor(p.y() / cache_cell_m));
-        const std::int64_t key = (ix + (1 << 20)) * (std::int64_t(1) << 22) + (iy + (1 << 20));
+        // Height in 1 m steps: a deck and the street under it share a cell.
+        const auto iz = static_cast<std::int64_t>(std::floor(p.z()));
+        const std::int64_t key = (((ix + (1 << 20)) << 22) + (iy + (1 << 20))) * 4096 +
+                                 ((iz + 2048) & 4095);
         auto it = cache.find(key);
         if (it == cache.end()) {
             const Vector3d centre((ix + 0.5) * cache_cell_m, (iy + 0.5) * cache_cell_m, p.z());
