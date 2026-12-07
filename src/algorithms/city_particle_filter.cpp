@@ -47,7 +47,24 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
                                                     const NavigationData& nav,
                                                     const Vector3d* spp_ecef,
                                                     const Vector3d* velocity_ecef) {
+    CityParticleFilterResult result = updateImpl(obs, nav, spp_ecef, velocity_ecef);
+    if (result.valid) {
+        has_last_fix_ = true;
+        last_fix_ecef_ = result.position_ecef;
+    }
+    return result;
+}
+
+CityParticleFilterResult CityParticleFilter::updateImpl(const ObservationData& obs,
+                                                        const NavigationData& nav,
+                                                        const Vector3d* spp_ecef,
+                                                        const Vector3d* velocity_ecef) {
     CityParticleFilterResult result;
+    // TDCP velocity since the last epoch, from the last fix (or SPP).
+    CarrierVelocity::Result carrier;
+    if (config_.carrier_velocity_sigma_mps > 0.0 && (has_last_fix_ || spp_ecef)) {
+        carrier = carrier_.update(obs, nav, has_last_fix_ ? last_fix_ecef_ : *spp_ecef);
+    }
     const int n = std::max(10, config_.particles);
     Vector3d spp_enu = Vector3d::Zero();
     if (spp_ecef) {
@@ -72,11 +89,32 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
         double ve = 0.0;
         double vn = 0.0;
         double sigma = config_.walk_sigma_mps * dt;
-        if (velocity_ecef && velocity_ecef->allFinite()) {
+        bool moved = false;
+        if (carrier.ok) {
+            const Vector3d v =
+                ecef2enu(carrier.velocity_ecef, city_.originLat(), city_.originLon());
+            ve = v.x();
+            vn = v.y();
+            sigma = std::max(config_.carrier_velocity_sigma_mps, carrier.sigma_mps) * dt;
+            result.carrier_velocity = true;
+            moved = true;
+        } else if (velocity_ecef && velocity_ecef->allFinite()) {
             const Vector3d v = ecef2enu(*velocity_ecef, city_.originLat(), city_.originLon());
             ve = v.x();
             vn = v.y();
             sigma = config_.velocity_sigma_mps * dt;
+            moved = true;
+        } else if (config_.hold_velocity_s > 0.0 && has_last_velocity_ &&
+                   obs.time - last_velocity_time_ <= config_.hold_velocity_s) {
+            ve = last_ve_;
+            vn = last_vn_;
+            sigma = config_.velocity_sigma_mps * dt;
+        }
+        if (moved) {
+            has_last_velocity_ = true;
+            last_ve_ = ve;
+            last_vn_ = vn;
+            last_velocity_time_ = obs.time;
         }
         std::normal_distribution<double> noise(0.0, std::max(sigma, 0.2));
         for (auto& p : particles_) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/carrier_velocity.hpp>
 #include <libgnss++/core/types.hpp>
 
 #include <random>
@@ -63,6 +64,14 @@ struct CityParticleFilterConfig {
     /// horizontal measurement of this sigma (penalty capped at 3 sigma), so
     /// the next epoch starts from it.
     double refine_feed_sigma_m = 0.0;
+    /// When > 0, the prediction moves the particles by the time-differenced
+    /// carrier velocity (CarrierVelocity) where it passes its checks, with
+    /// this sigma (or the solution's own, if larger), before the Doppler
+    /// velocity and the random walk.
+    double carrier_velocity_sigma_mps = 0.0;
+    /// When > 0, with no velocity this epoch, the last one is kept for up to
+    /// this long, with velocity_sigma_mps, instead of the random walk.
+    double hold_velocity_s = 0.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;
@@ -78,6 +87,7 @@ struct CityParticleFilterResult {
     bool coasting = false;  ///< under a structure: prediction only
     double spp_sigma_m = 0.0;  ///< the SPP fix's sigma this epoch (0: not used)
     bool refined = false;      ///< enu is the least-squares polish of the mean
+    bool carrier_velocity = false;  ///< predicted with the TDCP velocity
 };
 
 /// 3D-mapping-aided GNSS over time: a particle filter on the city model's
@@ -103,6 +113,8 @@ public:
     void reset() { initialized_ = false; }
 
 private:
+    CityParticleFilterResult updateImpl(const ObservationData& obs, const NavigationData& nav,
+                                        const Vector3d* spp_ecef, const Vector3d* velocity_ecef);
     struct Particle {
         double x = 0.0;
         double y = 0.0;
@@ -120,6 +132,13 @@ private:
     bool initialized_ = false;
     GNSSTime last_time_;
     double coasted_s_ = 0.0;
+    CarrierVelocity carrier_;
+    bool has_last_fix_ = false;
+    Vector3d last_fix_ecef_ = Vector3d::Zero();
+    bool has_last_velocity_ = false;
+    double last_ve_ = 0.0;
+    double last_vn_ = 0.0;
+    GNSSTime last_velocity_time_;
 };
 
 }  // namespace libgnss

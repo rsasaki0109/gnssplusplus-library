@@ -57,6 +57,8 @@ struct Options {
     double city_spp_open_sigma_m = 0.0;
     double city_refine_m = 0.0;
     double city_refine_feed_m = 0.0;
+    double city_tdcp_sigma = 0.0;
+    double city_hold_velocity_s = 0.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -303,6 +305,11 @@ void printUsage(const char* program_name) {
         << "                                    the particle spread)\n"
         << "  --city-refine-feed <m>            --city-refine: also weigh the particles by the\n"
         << "                                    polished fix as a measurement of this sigma\n"
+        << "  --city-tdcp <m/s>                 --city-filter: move the particles by the time-\n"
+        << "                                    differenced carrier velocity (this sigma) where\n"
+        << "                                    it passes its checks, before the Doppler velocity\n"
+        << "  --city-hold-velocity <s>          --city-filter: with no velocity, keep the last one\n"
+        << "                                    this long instead of a random walk\n"
         << "  --city-spp-open <m>               --city-filter: use the SPP fix as a measurement of\n"
         << "                                    this sigma under open sky (90% of the C/N0 in line\n"
         << "                                    of sight), weaker as the sky closes, not below 70%\n"
@@ -470,6 +477,18 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
             if (!(options.city_refine_feed_m >= 0.0)) {
                 argumentError("--city-refine-feed must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-tdcp") {
+            options.city_tdcp_sigma =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_tdcp_sigma >= 0.0)) {
+                argumentError("--city-tdcp must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-hold-velocity") {
+            options.city_hold_velocity_s =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_hold_velocity_s >= 0.0)) {
+                argumentError("--city-hold-velocity must be non-negative", argv[0]);
             }
         } else if (arg == "--city-spp-open") {
             options.city_spp_open_sigma_m =
@@ -896,6 +915,7 @@ int main(int argc, char* argv[]) {
         int city_epochs = 0;
         int city_coasted = 0;
         int city_refined = 0;
+        int city_tdcp_epochs = 0;
         std::unique_ptr<libgnss::models::CityModel> city_model;
         if (!options.city_model_path.empty()) {
             city_model = std::make_unique<libgnss::models::CityModel>(
@@ -918,6 +938,8 @@ int main(int argc, char* argv[]) {
             pf_config.spp_open_sigma_m = options.city_spp_open_sigma_m;
             pf_config.refine_max_shift_m = options.city_refine_m;
             pf_config.refine_feed_sigma_m = options.city_refine_feed_m;
+            pf_config.carrier_velocity_sigma_mps = options.city_tdcp_sigma;
+            pf_config.hold_velocity_s = options.city_hold_velocity_s;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
@@ -1140,6 +1162,7 @@ int main(int argc, char* argv[]) {
                     ++city_epochs;
                     city_coasted += pf.coasting;
                     city_refined += pf.refined;
+                    city_tdcp_epochs += pf.carrier_velocity;
                 }
             } else if (city_model) {
                 const libgnss::Vector3d seed = epoch_solution.isValid()
@@ -1310,6 +1333,9 @@ int main(int argc, char* argv[]) {
                     std::cout << " (" << city_coasted << " coasting";
                     if (options.city_refine_m > 0.0) {
                         std::cout << ", " << city_refined << " refined";
+                    }
+                    if (options.city_tdcp_sigma > 0.0) {
+                        std::cout << ", " << city_tdcp_epochs << " carrier velocity";
                     }
                     std::cout << ")";
                 }
