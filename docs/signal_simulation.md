@@ -790,12 +790,77 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
 | C | 9.1 / 5.3 / 15.9 m | 3.6 / 2.4 / 6.1 m |
 | D (held out) | 12.3 / 10.9 / 17.9 m | 7.4 / 4.3 / 11.7 m |
 
+### Whole runs
+
+The segments were picked from runs 1 and 3. Whole runs check what they
+missed: run 1 (2390 s, 10.3 km) and run 2 (1830 s, 7.2 km). No choice so
+far used run 2. Both are evaluated at 1 Hz, against the reference, by the
+same metrics.
+
+- **Models.**
+  - Every PLATEAU mesh a trajectory passes within 150 m of: 14 meshes,
+    every ward's `bldg` and `brid` file.
+  - Cut to one box with `extract_plateau_lod1.py`: 18 459 buildings and
+    151 bridges for both runs, and 4 135 buildings and 67 bridges for run 2.
+  - Loaded whole (`--city-radius 0`), with the origin at the trajectory's
+    centre and mean height.
+  - To keep that usable, `indoor()` now looks only at the footprints in the
+    point's grid cell (same output).
+- **First result: run 2 was worse than SPP.**
+  - 5.7 m RMS and 193 epochs over 10 m, against 3.7 m and 48.
+  - In its two long failures the car drives on bridges, 2–5 m above the
+    fixed search height. In the model it is under the deck, which blocks
+    every satellite, while 23 arrive strong. In one of them a second deck
+    passes 10 m higher.
+- **Deck levels.**
+  - `CityModel::deckLevels` rasterises the near-horizontal bridge surfaces
+    on a 2 m grid, merging a deck's top and bottom.
+  - Where there is one, each particle also tries the antenna 2 m above
+    every deck, and keeps the level that explains the epoch best
+    (`CityParticleFilterConfig::deck_levels`, on by default).
+  - Coasting still tests street level: weak signals already rule out an
+    open deck.
+
+| Run | `gnss spp` | `gnss spp --dgnss` | Filter, no buildings | Filter, recommended |
+| --- | --- | --- | --- | --- |
+| 1 | 8.3 / 1.8 / 20.4 m, 227 > 10 m | 7.1 / **1.2** / 17.6 m, 189 | 6.4 / 2.4 / 13.3 m, 200 | **3.9** / 2.2 / **7.7** m, **60** |
+| 2 | 3.7 / 1.3 / 6.3 m, 48 | **3.2 / 0.6 / 4.5** m, 39 | 4.0 / 2.0 / 7.4 m, 35 | 3.7 / 1.7 / 8.0 m, **23** |
+| 2, + `--dgnss` | | | | 3.2 / 1.4 / 7.0 m, **15** |
+
+Deck levels on the segments:
+
+| Segment | Before | With deck levels |
+| --- | --- | --- |
+| A | 5.7 / 2.7 / 13.5 m | 5.7 / 2.7 / 13.4 m |
+| B | 4.8 / 3.1 / 10.1 m | 5.1 / 3.3 / 10.2 m |
+| C | 3.6 / 2.4 / 6.1 m | 3.2 / 2.2 / 5.8 m |
+| D (held out) | 7.4 / 4.3 / 11.7 m | **4.8** / 4.3 / **8.8** m, 9 > 10 m (was 74) |
+
+- **Run 1.**
+  - The filter halves SPP's RMS, cuts its p95 to under two fifths, and
+    takes epochs over 10 m from 227 to 60.
+  - The map does most of that: without buildings it is 6.4 m and 200.
+- **Run 2: mostly open sky.**
+  - The filter removes the tail: 23 epochs over 10 m against 48, or 15 with
+    DGNSS.
+  - It does not beat SPP elsewhere. Its median is 1.7 m against 1.3 m,
+    and DGNSS SPP reaches 0.6 m.
+- **Where it stops.**
+  - In the open, the filter's median sits at 1.4–2.2 m. Particles spread
+    by 0.5 m/s per second, residuals are scored with a 5 m sigma, and ray
+    tracing is shared in 0.5 m cells.
+  - Good SPP (or DGNSS) is sharper than that.
+
 ### Still missing
 
-- **Longer drives.** The coasting thresholds were set from A's event, and
-  only D was held out. Coasting also needs the receiver's Doppler
-  velocity. A full PPC run, with tunnels and longer outages, is the next
-  check.
+- **Open sky.**
+  - Where SPP (or DGNSS) is good, the filter should lean on it: an SPP
+    measurement whose sigma follows the epoch's open sky (strong signals,
+    small residuals).
+  - `--city-seed-sigma` is the fixed form of that, and it traded A against
+    B.
+- **Run 3.** Its 21 meshes are not cut yet. It climbs to 59 m on a long
+  bridge, which is a test for deck levels.
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for
   every receiver and constellation. Per-constellation medians differ by
   less than 1.5 dB here, and a model calibrated from the receiver's own
