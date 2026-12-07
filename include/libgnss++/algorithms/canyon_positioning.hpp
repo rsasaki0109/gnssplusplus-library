@@ -90,6 +90,10 @@ struct CityPositioningConfig {
     /// sin(el), times up to 4 below 45 dB-Hz), normalised to a mean weight
     /// of one per epoch.
     bool weight_residuals = false;
+    /// With weight_residuals: the code variance of MRTKLIB's enhanced SPP
+    /// seed instead, 0.09 (1 + 1 / sin^2 el) m^2 (RTKLIB's varerr, 0.3 m
+    /// code) plus 0.25 x 10^((50 - C/N0) / 10) m^2 below 50 dB-Hz, uncapped.
+    bool cn0_variance = false;
     /// Put the antenna `antenna_height_m` above the ground the model's
     /// building bases outline (CityModel::groundUp) instead of on the
     /// origin's horizontal plane; the plane where there are no buildings.

@@ -158,21 +158,30 @@ std::vector<Row> buildRows(const ObservationData& obs, const NavigationData& nav
 }
 
 /// Relative residual weights as SPP's code variance has them: sigma grows
-/// as 1 / sin(elevation) and, below 45 dB-Hz, with C/N0 (at most 4x).
+/// as 1 / sin(elevation) and, below 45 dB-Hz, with C/N0 (at most 4x); or,
+/// with `cn0_variance`, MRTKLIB's enhanced-seed variance.
 /// Normalised to a mean of one so the cost keeps its scale.
-void weightRows(std::vector<Row>& rows) {
+void weightRows(std::vector<Row>& rows, bool cn0_variance) {
     if (rows.empty()) {
         return;
     }
     double sum = 0.0;
     for (auto& row : rows) {
         const double sin_el = std::max(std::sin(row.elevation), 0.1);
-        double scale = 1.0;
-        if (row.snr > 0.0 && row.snr < 45.0) {
-            scale = std::clamp(std::pow(10.0, (45.0 - row.snr) / 20.0), 1.0, 4.0);
+        if (cn0_variance) {
+            double variance = 0.09 * (1.0 + 1.0 / (sin_el * sin_el));
+            if (row.snr > 0.0 && row.snr < 50.0) {
+                variance += 0.25 * std::pow(10.0, (50.0 - row.snr) / 10.0);
+            }
+            row.weight = 1.0 / variance;
+        } else {
+            double scale = 1.0;
+            if (row.snr > 0.0 && row.snr < 45.0) {
+                scale = std::clamp(std::pow(10.0, (45.0 - row.snr) / 20.0), 1.0, 4.0);
+            }
+            const double sigma = scale / sin_el;
+            row.weight = 1.0 / (sigma * sigma);
         }
-        const double sigma = scale / sin_el;
-        row.weight = 1.0 / (sigma * sigma);
         sum += row.weight;
     }
     for (auto& row : rows) {
@@ -373,7 +382,7 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
     std::vector<Row> rows =
         buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg, config.multi_gnss);
     if (config.weight_residuals) {
-        weightRows(rows);
+        weightRows(rows, config.cn0_variance);
     }
     if (rows.size() < 3) {
         return result;
@@ -505,7 +514,7 @@ CityRangingEpoch::CityRangingEpoch(const ObservationData& obs, const NavigationD
     impl_->rows = buildRows(obs, nav, city.originEcef(), config.elevation_mask_deg,
                             config.multi_gnss);
     if (config.weight_residuals) {
-        weightRows(impl_->rows);
+        weightRows(impl_->rows, config.cn0_variance);
     }
 }
 

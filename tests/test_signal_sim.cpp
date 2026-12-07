@@ -1143,6 +1143,50 @@ TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
     EXPECT_LT(result.sigma_mps, 0.05);
 }
 
+TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {
+    // Open sky; one satellite at 25 dB-Hz is 4 m long. MRTKLIB's C/N0
+    // variance (uncapped) lets it pull the polish less than the default
+    // weighting (at most 4x in sigma).
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        const bool weak = i++ == 0;
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (weak ? 4.0 : 0.0);
+        o.snr = weak ? 25.0 : 48.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    const auto errorWith = [&](bool cn0) {
+        CityPositioningConfig config;
+        config.weight_residuals = true;
+        config.cn0_variance = cn0;
+        const CityRangingEpoch epoch(obs, nav, city, config);
+        Vector3d refined;
+        int used = 0;
+        EXPECT_TRUE(epoch.refine(Vector3d::Zero(), &refined, &used));
+        EXPECT_EQ(used, i);  // 4 m is not an outlier
+        return refined.norm();
+    };
+    const double mrtklib = errorWith(true);
+    EXPECT_LT(mrtklib, 0.5 * errorWith(false));
+    EXPECT_LT(mrtklib, 0.1);
+}
+
 TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
     // Open street (no buildings): the SPP fix's sigma follows the share of
     // satellites whose C/N0 says line of sight.
