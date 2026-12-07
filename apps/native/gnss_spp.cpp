@@ -295,6 +295,8 @@ void printUsage(const char* program_name) {
         << "                                    C/N0 like SPP's code variance\n"
         << "  --city-weighting-cn0              --city-weighting with MRTKLIB's enhanced SPP seed\n"
         << "                                    variance: elevation plus an uncapped C/N0 term\n"
+        << "  --city-cauchy <k>                 --city-model: Cauchy loss of this width [m] for line-\n"
+        << "                                    of-sight residuals instead of the square\n"
         << "  --city-terrain <m>                --city-model antenna this high above the ground\n"
         << "                                    the model's building bases outline (instead of\n"
         << "                                    at the origin's height; e.g. 2 for a car roof)\n"
@@ -458,6 +460,12 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--city-weighting") {
             options.city_config.weight_residuals = true;
+        } else if (arg == "--city-cauchy") {
+            options.city_config.cauchy_k_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_config.cauchy_k_m >= 0.0)) {
+                argumentError("--city-cauchy must be non-negative", argv[0]);
+            }
         } else if (arg == "--city-weighting-cn0") {
             options.city_config.weight_residuals = true;
             options.city_config.cn0_variance = true;

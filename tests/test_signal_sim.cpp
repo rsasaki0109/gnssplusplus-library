@@ -1187,6 +1187,44 @@ TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {
     EXPECT_LT(mrtklib, 0.1);
 }
 
+TEST(CityRangingEpochTest, CauchyLossTempersOneLongRange) {
+    // Open sky; one range 8 m long. Its square costs 64 m^2; the Cauchy
+    // loss with k = 6 m about 37 m^2.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (i++ == 0 ? 8.0 : 0.0);
+        o.snr = 47.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    const auto costWith = [&](double k) {
+        CityPositioningConfig config;
+        config.cauchy_k_m = k;
+        const CityRangingEpoch epoch(obs, nav, city, config);
+        return epoch.cost(Vector3d::Zero());
+    };
+    const double square = costWith(0.0);
+    const double cauchy = costWith(6.0);
+    EXPECT_NEAR(square, 64.0, 8.0);
+    EXPECT_NEAR(cauchy, 36.0 * std::log1p(64.0 / 36.0), 6.0);
+}
+
 TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
     // Open street (no buildings): the SPP fix's sigma follows the share of
     // satellites whose C/N0 says line of sight.

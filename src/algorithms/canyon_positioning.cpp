@@ -194,10 +194,12 @@ void weightRows(std::vector<Row>& rows, bool cn0_variance) {
 /// length, < 0 no single-bounce path. With `one_sided`, a row without line
 /// of sight is not corrected by a predicted excess; it only has to be late
 /// (cost `nlos_penalty`^2 plus the square of any early residual), and the
-/// clocks come from the LOS rows.
+/// clocks come from the LOS rows. With `cauchy_k` > 0 a line-of-sight row
+/// costs k^2 log(1 + w r^2 / k^2) (Cauchy) instead of w r^2, still capped.
 double scoreCandidate(const std::vector<Row>& rows, const Vector3d& x,
                       const std::vector<double>& excess, double cap, bool one_sided,
-                      double nlos_penalty, double* clock, std::vector<double>* residuals_out) {
+                      double nlos_penalty, double* clock, std::vector<double>* residuals_out,
+                      double cauchy_k = 0.0) {
     std::vector<double> residuals(rows.size());
     std::vector<double> usable[kClockGroups];
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -234,6 +236,9 @@ double scoreCandidate(const std::vector<Row>& rows, const Vector3d& x,
         } else if (one_sided && excess[i] != 0.0) {
             cost += std::min(nlos_penalty * nlos_penalty + (r < 0.0 ? rows[i].weight * r * r : 0.0),
                              cap2);
+        } else if (cauchy_k > 0.0) {
+            const double k2 = cauchy_k * cauchy_k;
+            cost += std::min(k2 * std::log1p(rows[i].weight * r * r / k2), cap2);
         } else {
             cost += std::min(rows[i].weight * r * r, cap2);
         }
@@ -426,7 +431,8 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
                 double clk = 0.0;
                 double cost = scoreCandidate(rows, city.toEcef(p), excess,
                                              config.residual_cap_m, config.one_sided_nlos,
-                                             config.nlos_penalty_m, &clk, nullptr);
+                                             config.nlos_penalty_m, &clk, nullptr,
+                                             config.cauchy_k_m);
                 if (config.seed_sigma_m > 0.0) {
                     const double d = (p - seed).head<2>().norm() / config.seed_sigma_m;
                     cost += d * d;
@@ -450,7 +456,7 @@ CityPositioningResult solveCityPosition(const ObservationData& obs, const Naviga
     std::vector<double> residuals;
     result.cost = scoreCandidate(rows, city.toEcef(best_p), excess, config.residual_cap_m,
                                  config.one_sided_nlos, config.nlos_penalty_m,
-                                 &result.clock_bias_m, &residuals);
+                                 &result.clock_bias_m, &residuals, config.cauchy_k_m);
     for (std::size_t i = 0; i < residuals.size(); ++i) {
         result.satellites[i].residual_m = residuals[i];
     }
@@ -532,7 +538,8 @@ double CityRangingEpoch::cost(const Vector3d& p_enu, double* clock_bias_m) const
     double clk = 0.0;
     const double c = scoreCandidate(m.rows, m.city->toEcef(p_enu), *excess,
                                     m.config.residual_cap_m, m.config.one_sided_nlos,
-                                    m.config.nlos_penalty_m, &clk, nullptr);
+                                    m.config.nlos_penalty_m, &clk, nullptr,
+                                    m.config.cauchy_k_m);
     if (clock_bias_m) {
         *clock_bias_m = clk;
     }

@@ -94,6 +94,10 @@ struct CityPositioningConfig {
     /// seed instead, 0.09 (1 + 1 / sin^2 el) m^2 (RTKLIB's varerr, 0.3 m
     /// code) plus 0.25 x 10^((50 - C/N0) / 10) m^2 below 50 dB-Hz, uncapped.
     bool cn0_variance = false;
+    /// When > 0, a line-of-sight residual costs k^2 log(1 + w r^2 / k^2)
+    /// (the Cauchy loss of tightly-coupled-gnss-imu-fgo) instead of w r^2,
+    /// so moderate multipath counts less; still capped at residual_cap_m.
+    double cauchy_k_m = 0.0;
     /// Put the antenna `antenna_height_m` above the ground the model's
     /// building bases outline (CityModel::groundUp) instead of on the
     /// origin's horizontal plane; the plane where there are no buildings.
