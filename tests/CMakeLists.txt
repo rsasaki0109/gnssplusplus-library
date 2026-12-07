@@ -154,6 +154,7 @@ if(GTest_FOUND)
         test_ppp.cpp
         test_rinex_writer.cpp
         test_signal_sim.cpp
+        test_fgo_tc.cpp
         test_rinex2_reader.cpp
         test_rinex_crlf.cpp
         test_rinex_code_priority.cpp
@@ -204,6 +205,7 @@ if(GTest_FOUND)
         target_sources(gnss_run_tests PRIVATE test_native_lm_lambda_floor.cpp)
         target_sources(gnss_run_tests PRIVATE test_pseudorange_cauchy.cpp)
         target_sources(gnss_run_tests PRIVATE test_gtsam_imu_time_indexing.cpp)
+        target_sources(gnss_run_tests PRIVATE test_fgo_tc_factors.cpp)
     endif()
 
     set_target_properties(gnss_run_tests PROPERTIES OUTPUT_NAME run_tests)

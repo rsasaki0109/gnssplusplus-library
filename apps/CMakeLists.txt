@@ -52,6 +52,11 @@ if(GTSAM_FOUND)
     add_executable(gnss_fgo_parity ${GNSS_NATIVE_DIR}/gnss_fgo_parity.cpp)
     target_link_libraries(gnss_fgo_parity PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
+    # Sequential IMU/GNSS tightly-coupled FGO (port of
+    # inuex35/tightly-coupled-gnss-imu-fgo's run_imu_gnss_tc.py).
+    add_executable(gnss_fgo_tc ${GNSS_NATIVE_DIR}/gnss_fgo_tc.cpp)
+    target_link_libraries(gnss_fgo_tc PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
     # Opt-in no-base smartphone research entry point.  It is intentionally
     # separate from gnss_fgo so production defaults cannot acquire the
     # Android mounting/IMU contract by accident.
