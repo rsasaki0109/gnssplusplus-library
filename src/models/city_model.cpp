@@ -342,6 +342,7 @@ void CityModel::finalize(double cell_size_m) {
     cell_ = cell_size_m;
     cells_.clear();
     wall_cells_.clear();
+    footprint_cells_.clear();
     buildGround();
     if (triangles_.empty()) {
         nx_ = ny_ = 0;
@@ -365,6 +366,22 @@ void CityModel::finalize(double cell_size_m) {
     ny_ = std::max(1, static_cast<int>(std::ceil((max_y - min_y_) / cell_)) + 1);
     cells_.assign(static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_), {});
     wall_cells_.assign(cells_.size(), {});
+    footprint_cells_.assign(cells_.size(), {});
+    for (int b = 0; b < static_cast<int>(footprints_.size()); ++b) {
+        const Footprint& fp = footprints_[static_cast<std::size_t>(b)];
+        if (fp.ring.size() < 3) {
+            continue;
+        }
+        const int ix0 = std::clamp(static_cast<int>((fp.min_x - min_x_) / cell_), 0, nx_ - 1);
+        const int ix1 = std::clamp(static_cast<int>((fp.max_x - min_x_) / cell_), 0, nx_ - 1);
+        const int iy0 = std::clamp(static_cast<int>((fp.min_y - min_y_) / cell_), 0, ny_ - 1);
+        const int iy1 = std::clamp(static_cast<int>((fp.max_y - min_y_) / cell_), 0, ny_ - 1);
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                footprint_cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(b);
+            }
+        }
+    }
     for (auto& t : triangles_) {
         t.z_max = std::max({t.a.z(), t.b.z(), t.c.z()});
     }
@@ -537,7 +554,17 @@ bool CityModel::lineOfSight(const Vector3d& p_enu, const Vector3d& dir_enu) cons
 }
 
 bool CityModel::indoor(const Vector3d& p) const {
-    for (const auto& fp : footprints_) {
+    // Footprints lie inside the wall grid: look only at the point's cell.
+    if (footprint_cells_.empty()) {
+        return false;
+    }
+    const int ix = static_cast<int>(std::floor((p.x() - min_x_) / cell_));
+    const int iy = static_cast<int>(std::floor((p.y() - min_y_) / cell_));
+    if (ix < 0 || iy < 0 || ix >= nx_ || iy >= ny_) {
+        return false;
+    }
+    for (int id : footprint_cells_[static_cast<std::size_t>(cellIndex(ix, iy))]) {
+        const Footprint& fp = footprints_[static_cast<std::size_t>(id)];
         if (fp.ring.size() < 3 || p.x() < fp.min_x || p.x() > fp.max_x || p.y() < fp.min_y ||
             p.y() > fp.max_y || p.z() > fp.top) {
             continue;

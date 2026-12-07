@@ -122,6 +122,7 @@ private:
     std::vector<Footprint> footprints_;
     std::vector<std::vector<int>> cells_;       // every triangle (line of sight)
     std::vector<std::vector<int>> wall_cells_;  // reflectors only
+    std::vector<std::vector<int>> footprint_cells_;  // footprints by bounding box
     double cell_ = 10.0;
     double min_x_ = 0.0, min_y_ = 0.0;
     int nx_ = 0, ny_ = 0;

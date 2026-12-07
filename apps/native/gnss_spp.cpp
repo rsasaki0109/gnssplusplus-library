@@ -53,6 +53,7 @@ struct Options {
     std::string dgnss_base_path;
     double city_shadow_weight = 0.0;
     bool city_coast = true;
+    double city_radius_m = 600.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -293,6 +294,8 @@ void printUsage(const char* program_name) {
         << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
         << "                                    by how well each satellite's C/N0 fits the line\n"
         << "                                    of sight predicted there, w times (e.g. 1)\n"
+        << "  --city-radius <m>                 --city-model buildings loaded within this distance\n"
+        << "                                    of the origin (default: 600; <= 0: all)\n"
         << "  --city-no-coast                   --city-filter: update even under a structure (the\n"
         << "                                    C/N0 and the model both say almost nothing is in\n"
         << "                                    view; by default it coasts on the velocity, 10 s)\n"
@@ -444,6 +447,9 @@ Options parseArguments(int argc, char* argv[]) {
             if (!(options.city_shadow_weight >= 0.0)) {
                 argumentError("--city-shadow must be non-negative", argv[0]);
             }
+        } else if (arg == "--city-radius") {
+            options.city_radius_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--city-no-coast") {
             options.city_coast = false;
         } else if (arg == "--city-filter") {
@@ -864,7 +870,7 @@ int main(int argc, char* argv[]) {
             city_model = std::make_unique<libgnss::models::CityModel>(
                 libgnss::models::CityModel::loadCityGml(
                     options.city_model_path, options.city_origin[0], options.city_origin[1],
-                    options.city_origin[2], options.geoid_height_m, 600.0));
+                    options.city_origin[2], options.geoid_height_m, options.city_radius_m));
             std::cout << "City model: " << city_model->buildingCount() << " buildings, "
                       << city_model->wallTriangleCount() << " wall triangles, "
                       << city_model->overheadTriangleCount() << " bridge triangles\n";
