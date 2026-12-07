@@ -851,14 +851,89 @@ Deck levels on the segments:
     tracing is shared in 0.5 m cells.
   - Good SPP (or DGNSS) is sharper than that.
 
+### SPP under open sky
+
+`--city-spp-open <sigma>` makes the SPP fix a measurement as strong as the
+sky is open.
+
+- **SPP error against openness.** On run 1, by the share f of satellites
+  whose C/N0 says line of sight:
+
+  | f | Median | p90 |
+  | --- | --- | --- |
+  | 0.9 or more | 1.3 m | 2.0 m |
+  | 0.8–0.9 | 1.5 m | 6.4 m |
+  | 0.7–0.8 | 1.9 m | 15.9 m |
+  | under 0.7 | 2.8–3.3 m | 10–19 m |
+
+  Run 2 shows the same order.
+- **The rule.**
+  - The SPP fix's sigma is `sigma` at f ≥ 0.9 and ten times that at
+    f = 0.7, log-linear between. Below 0.7 it is not used.
+  - The penalty is capped at 3 sigma, so a single bad fix cannot empty
+    the filter.
+- **Choosing sigma.** Picked on run 1 from 1, 2 and 3 m:
+
+  | Sigma | RMS | Median | p95 |
+  | --- | --- | --- | --- |
+  | none | 3.90 m | 2.19 m | 7.67 m |
+  | 1 m | 3.81 m | **1.75** m | **7.39** m |
+  | 2 m | **3.57** m | 1.92 m | 7.45 m |
+  | 3 m | 3.73 m | 2.04 m | 7.77 m |
+
+  1 m was kept, and used unchanged everywhere else.
+
+| | SPP (or DGNSS SPP) | Filter | + `--city-spp-open 1` |
+| --- | --- | --- | --- |
+| Run 1 | 8.3 / 1.8 / 20.4 m, 227 > 10 m | 3.9 / 2.2 / 7.7 m, 60 | 3.8 / **1.75** / 7.4 m, 56 |
+| Run 1, DGNSS | 7.1 / **1.2** / 17.6 m, 189 | | **3.6** / 1.5 / **7.0** m, **55** |
+| Run 2 (held out) | 3.7 / **1.3** / **6.3** m, 48 | 3.7 / 1.7 / 8.0 m, 23 | **3.4** / 1.4 / 7.0 m, **23** |
+| Run 2, DGNSS | 3.2 / **0.6 / 4.5** m, 39 | 3.2 / 1.4 / 7.0 m, 15 | **3.1** / 0.9 / 6.7 m, **15** |
+| A | 17.7 / 5.3 / 37.5 m | 5.7 / 2.7 / 13.4 m | **5.4** / 2.8 / **11.1** m |
+| B | 8.1 / 4.1 / 15.4 m | 5.1 / 3.3 / 10.2 m | **4.8 / 2.8 / 9.7** m |
+| C | 9.1 / 5.3 / 15.9 m | 3.2 / 2.2 / 5.8 m | **3.0 / 2.0 / 5.5** m |
+| D (held out) | 12.3 / 10.9 / 17.9 m | **4.8 / 4.3 / 8.8** m | 5.1 / 4.4 / 10.5 m |
+
+Here *Filter* is the recommended setting with deck levels, and the A–D
+rows are without DGNSS.
+
+- **Run 2, held out.**
+  - The median comes from 1.7 m to 1.4 m, and RMS from 3.7 m to 3.4 m.
+  - SPP still has the better median (1.3 m) and p95 (6.3 m). The filter
+    has half its epochs over 10 m.
+- **With DGNSS on run 2.**
+  - The median comes from 1.4 m to 0.9 m.
+  - DGNSS SPP alone is 0.6 m at the median and 4.5 m at p95, against
+    39 epochs over 10 m to the filter's 15.
+- **Segments.** A, B and C improve. D gets a little worse (5.1 against
+  4.8 m RMS).
+- **Summary.**
+  - Where the sky is open, the filter now comes close to SPP and DGNSS,
+    but does not match them.
+  - Where it is not, it removes most of their large errors.
+
+Recommended (with DGNSS if a base station is available):
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> --city-radius 0 \
+    --city-multi-gnss --city-nlos late --city-weighting --city-filter \
+    --city-shadow 0.5 --city-spp-open 1 [--dgnss base.obs]
+```
+
+- **Tests.** `CityParticleFilterTest.SppCountsAsMuchAsTheSkyIsOpen` checks
+  the sigma:
+  - 2 m with every satellite strong, and the log-linear value at about 80%;
+  - none at 50%, or without a fix.
+
 ### Still missing
 
-- **Open sky.**
-  - Where SPP (or DGNSS) is good, the filter should lean on it: an SPP
-    measurement whose sigma follows the epoch's open sky (strong signals,
-    small residuals).
-  - `--city-seed-sigma` is the fixed form of that, and it traded A against
-    B.
+- **Open-sky precision.**
+  - In the open, the filter still trails SPP's median (1.4 against 1.3 m on
+    run 2) and DGNSS SPP's (0.9 against 0.6 m).
+  - The particles' own spread (0.5 m/s per second of process noise) is the
+    likely floor. Narrowing it when the sky is open is the next thing to
+    try.
 - **Run 3.** Its 21 meshes are not cut yet. It climbs to 59 m on a long
   bridge, which is a test for deck levels.
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for
