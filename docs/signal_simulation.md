@@ -1067,9 +1067,11 @@ seeds per run (RMS mean and range; epochs over 10 m, mean and range):
     particles reset around the SPP fix take its full penalty.
   - Loosening the feed (a lower cap, or feeding only when the polish
     agrees with SPP) did not help on average.
-- **More particles** narrow the spread and lower the mean on both runs, at
-  twice the time. 1000 particles take 397 s for run 1's 2388 s of data on
-  one core of this machine (0.17 × real time).
+- **More particles** narrow the spread and lower the mean on both runs.
+  They cost less than twice the time, because neighbouring particles share
+  the ray-tracing cache: on one core of this machine, run 1's 2388 s of
+  data take 397 s with 1000 particles (0.17 × real time) and 545 s with
+  2000 (0.23 ×).
 - The segments (one seed, 240–420 epochs) move both ways with 2000
   particles: D improves (4.76 → 4.39 m RMS), A and B get worse
   (4.81 → 5.09 m, 3.85 → 4.35 m). This is within what one seed varies
