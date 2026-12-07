@@ -239,6 +239,11 @@ on the same rover/base/IMU data:
 > post-fit integer-jump slip resets. libgnss++ has not been re-run against
 > that revision, and its scoring may differ, but on those published
 > numbers libgnss++ now trails on every run.
+>
+> That sequential pipeline is now ported to C++ as `gnss_fgo_tc` (GTSAM
+> builds). On Tokyo run1/2/3 it reproduces upstream `310f448` run locally
+> (FIX 79.9 / 87.1 / 91.2%, <50 cm 91.2 / 95.4 / 98.1%) in about a sixth of
+> the runtime; see [the port notes](docs/fgo_tc_port.md).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)

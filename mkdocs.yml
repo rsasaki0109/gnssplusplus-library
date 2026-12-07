@@ -127,6 +127,7 @@ nav:
           - IERS Integration Plan: iers-integration-plan.md
           - MADOCALIB Native Migration: madocalib_native_migration.md
       - FGO:
+          - Sequential TC Port (gnss_fgo_tc): fgo_tc_port.md
           - Adaptive-R Validation: fgo_adaptive_r_validation.md
           - Arc Lifecycle Wrong-Fix Audit: fgo_arc_lifecycle_wrong_fix_audit.md
           - Candidate Funnel Recovery: fgo_candidate_funnel_recovery_plan.md
