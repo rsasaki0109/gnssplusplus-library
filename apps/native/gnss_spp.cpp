@@ -55,6 +55,7 @@ struct Options {
     bool city_coast = true;
     double city_radius_m = 600.0;
     double city_spp_open_sigma_m = 0.0;
+    double city_refine_m = 0.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -295,6 +296,10 @@ void printUsage(const char* program_name) {
         << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
         << "                                    by how well each satellite's C/N0 fits the line\n"
         << "                                    of sight predicted there, w times (e.g. 1)\n"
+        << "  --city-refine <m>                 --city-filter: polish each fix by least squares on\n"
+        << "                                    the satellites in line of sight at the particle\n"
+        << "                                    mean, kept when it moves less than this (or twice\n"
+        << "                                    the particle spread)\n"
         << "  --city-spp-open <m>               --city-filter: use the SPP fix as a measurement of\n"
         << "                                    this sigma under open sky (90% of the C/N0 in line\n"
         << "                                    of sight), weaker as the sky closes, not below 70%\n"
@@ -450,6 +455,12 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
             if (!(options.city_shadow_weight >= 0.0)) {
                 argumentError("--city-shadow must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-refine") {
+            options.city_refine_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_refine_m >= 0.0)) {
+                argumentError("--city-refine must be non-negative", argv[0]);
             }
         } else if (arg == "--city-spp-open") {
             options.city_spp_open_sigma_m =
@@ -875,6 +886,7 @@ int main(int argc, char* argv[]) {
         int canyon_epochs = 0;
         int city_epochs = 0;
         int city_coasted = 0;
+        int city_refined = 0;
         std::unique_ptr<libgnss::models::CityModel> city_model;
         if (!options.city_model_path.empty()) {
             city_model = std::make_unique<libgnss::models::CityModel>(
@@ -895,6 +907,7 @@ int main(int argc, char* argv[]) {
             pf_config.shadow_weight = options.city_shadow_weight;
             pf_config.coast_when_blocked = options.city_coast;
             pf_config.spp_open_sigma_m = options.city_spp_open_sigma_m;
+            pf_config.refine_max_shift_m = options.city_refine_m;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
@@ -1116,6 +1129,7 @@ int main(int argc, char* argv[]) {
                     epoch_solution.num_satellites = pf.satellites;
                     ++city_epochs;
                     city_coasted += pf.coasting;
+                    city_refined += pf.refined;
                 }
             } else if (city_model) {
                 const libgnss::Vector3d seed = epoch_solution.isValid()
@@ -1283,7 +1297,11 @@ int main(int argc, char* argv[]) {
             if (city_model) {
                 std::cout << "City model: " << city_epochs << " epochs solved";
                 if (city_pf) {
-                    std::cout << " (" << city_coasted << " coasting)";
+                    std::cout << " (" << city_coasted << " coasting";
+                    if (options.city_refine_m > 0.0) {
+                        std::cout << ", " << city_refined << " refined";
+                    }
+                    std::cout << ")";
                 }
                 std::cout << "\n";
             }

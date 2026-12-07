@@ -240,9 +240,20 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     }
     result.valid = true;
     result.enu = Vector3d(mx, my, mz);
-    result.position_ecef = city_.toEcef(result.enu);
     result.spread_m = std::sqrt(var);
     result.effective_particles = 1.0 / sum2;
+    if (config_.refine_max_shift_m > 0.0) {
+        Vector3d refined;
+        if (epoch.refine(result.enu, &refined)) {
+            const double shift = std::hypot(refined.x() - mx, refined.y() - my);
+            if (shift < std::max(config_.refine_max_shift_m, 2.0 * result.spread_m)) {
+                result.enu.x() = refined.x();
+                result.enu.y() = refined.y();
+                result.refined = true;
+            }
+        }
+    }
+    result.position_ecef = city_.toEcef(result.enu);
 
     // Systematic resampling when the weights have degenerated.
     if (result.effective_particles < 0.5 * n) {

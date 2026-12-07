@@ -967,6 +967,43 @@ TEST(CityParticleFilterTest, CoastsUnderAStructure) {
     EXPECT_FALSE(no_coast.update(epochAt(10.0, 22.0), nav, nullptr, &velocity).coasting);
 }
 
+TEST(CityRangingEpochTest, RefineSolvesOnTheSatellitesInLineOfSight) {
+    // Open sky plus one wall: least squares from a start 5 m off lands on
+    // the truth, and a bad range is dropped.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (i++ == 0 ? 40.0 : 0.0);
+        o.snr = 47.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    CityPositioningConfig config;
+    const CityRangingEpoch epoch(obs, nav, city, config);
+    Vector3d refined;
+    int used = 0;
+    ASSERT_TRUE(epoch.refine(Vector3d(4.0, 3.0, 0.0), &refined, &used));
+    EXPECT_LT(std::hypot(refined.x(), refined.y()), 0.5);
+    EXPECT_EQ(used, i - 1);
+    // Inside a building there is nothing to refine.
+    EXPECT_FALSE(epoch.refine(Vector3d(505.0, 505.0, 0.0), &refined));
+}
+
 TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
     // Open street (no buildings): the SPP fix's sigma follows the share of
     // satellites whose C/N0 says line of sight.

@@ -53,6 +53,12 @@ struct CityParticleFilterConfig {
     /// below. The penalty is capped at 3 sigma, so one bad fix cannot
     /// empty the filter.
     double spp_open_sigma_m = 0.0;
+    /// When > 0, the reported position is polished by least squares on the
+    /// satellites in line of sight at the particle mean
+    /// (CityRangingEpoch::refine()), horizontally only, and kept when it
+    /// moves the mean less than max(this, 2 x spread). The particles are
+    /// unchanged.
+    double refine_max_shift_m = 0.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;
@@ -67,6 +73,7 @@ struct CityParticleFilterResult {
     int satellites = 0;
     bool coasting = false;  ///< under a structure: prediction only
     double spp_sigma_m = 0.0;  ///< the SPP fix's sigma this epoch (0: not used)
+    bool refined = false;      ///< enu is the least-squares polish of the mean
 };
 
 /// 3D-mapping-aided GNSS over time: a particle filter on the city model's

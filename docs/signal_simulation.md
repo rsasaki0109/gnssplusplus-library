@@ -926,14 +926,70 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
   - 2 m with every satellite strong, and the log-linear value at about 80%;
   - none at 50%, or without a fix.
 
+### Least-squares polish
+
+`--city-refine <m>` polishes each filter fix with ordinary least squares.
+
+- **Where the floor was.**
+  - Narrowing the particles' process noise did not move the open-sky median
+    (run 1 with DGNSS: 1.54 m at 0.5 m/s, 1.53 m at 0.2 m/s, 1.49 m at
+    1 m/s), and neither did a narrower measurement sigma (3 m).
+  - The floor is the map ranging itself: a broad likelihood (sigma 5 m)
+    with one median clock per constellation. Without the SPP term the
+    filter's median is 1.7–1.9 m even where 90% of the C/N0 says line of
+    sight.
+- **The polish** (`CityRangingEpoch::refine()`).
+  - Takes only the satellites the model gives line of sight at the
+    particle mean, and solves for 3D position and one clock per
+    constellation, weighted as the map cost.
+  - Drops residuals over max(4 × median absolute residual, 5 m) one at a
+    time. A threshold on the RMS let one bad range hide itself.
+  - Needs three more rows than unknowns, and gives up at an RMS over 5 m.
+  - The filter keeps it, horizontally only, when it moves the mean less
+    than max(m, 2 × particle spread). The particles are untouched.
+- **Choosing m.** 3 m and 1 m on run 1 with DGNSS gave 1.18 and 1.23 m at
+  the median; 3 m was kept. About two epochs in three are polished (1598 of
+  2385 on run 1).
+
+| | DGNSS SPP | `--city-spp-open 1` | + `--city-refine 3` |
+| --- | --- | --- | --- |
+| Run 1 | | 3.81 / 1.75 / 7.39 m, 56 | **3.70 / 1.50 / 7.20** m, **52** |
+| Run 1, DGNSS | 7.09 / 1.20 / 17.64 m, 189 | 3.57 / 1.54 / 7.01 m, 55 | **3.48 / 1.17 / 6.96** m, **54** |
+| Run 2 | | 3.43 / 1.41 / 6.96 m, 23 | **3.34** / 1.41 / **6.77** m, 23 |
+| Run 2, DGNSS | 3.21 / **0.58 / 4.50** m, 39 | 3.05 / 0.93 / 6.67 m, 15 | **2.90 / 0.58** / 6.56 m, **14** |
+| A | | **5.42** / 2.84 / **11.09** m | 5.61 / **2.61** / 11.14 m |
+| B | | 4.79 / 2.80 / 9.69 m | **4.62 / 2.32 / 9.63** m |
+| C | | 3.02 / **2.03** / 5.49 m, **3** | **2.98** / 2.08 / **5.33** m, 5 |
+| D (held out) | | 5.06 / 4.40 / 10.50 m | **5.04** / 4.40 / 10.50 m |
+
+- **Run 2 is not a clean hold-out any more.** It was used to find the
+  floor, so the parameters here were chosen on run 1 only.
+- **With DGNSS**, the filter now matches DGNSS SPP's median on both runs
+  (1.17 against 1.20 m, 0.58 against 0.58 m) and keeps its small tail:
+  14 epochs over 10 m on run 2 against 39.
+- DGNSS SPP still has the better p95 on run 2 (4.5 against 6.6 m).
+- **Segments** move little. A trades a better median for a slightly worse
+  RMS; D is unchanged.
+
+Recommended (with DGNSS if a base station is available):
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> --city-radius 0 \
+    --city-multi-gnss --city-nlos late --city-weighting --city-filter \
+    --city-shadow 0.5 --city-spp-open 1 --city-refine 3 [--dgnss base.obs]
+```
+
+- **Tests.** `CityRangingEpochTest.RefineSolvesOnTheSatellitesInLineOfSight`:
+  - from 5 m off, with one range 40 m long, the polish lands within 0.5 m
+    and drops exactly that range;
+  - inside a building it gives up.
+
 ### Still missing
 
-- **Open-sky precision.**
-  - In the open, the filter still trails SPP's median (1.4 against 1.3 m on
-    run 2) and DGNSS SPP's (0.9 against 0.6 m).
-  - The particles' own spread (0.5 m/s per second of process noise) is the
-    likely floor. Narrowing it when the sky is open is the next thing to
-    try.
+- **Open-sky tail.** With the polish the medians match DGNSS SPP, but on
+  run 2 its p95 is still better (4.5 against 6.6 m). Without a base
+  station the filter's median on run 2 (1.4 m) still trails SPP's (1.3 m).
 - **Run 3.** Its 21 meshes are not cut yet. It climbs to 59 m on a long
   bridge, which is a test for deck levels.
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for

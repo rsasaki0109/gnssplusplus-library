@@ -584,4 +584,98 @@ double CityRangingEpoch::strongSignalFraction() const {
     return with_cno > 0 ? static_cast<double>(strongSignalCount()) / with_cno : 0.0;
 }
 
+bool CityRangingEpoch::refine(const Vector3d& p_enu, Vector3d* refined_enu, int* used) const {
+    const Impl& m = *impl_;
+    if (m.city->indoor(p_enu)) {
+        return false;
+    }
+    std::vector<double> local;
+    const std::vector<double>& excess = m.excessAt(p_enu, local);
+    std::vector<std::size_t> rows;
+    for (std::size_t i = 0; i < m.rows.size(); ++i) {
+        if (excess[i] == 0.0) {
+            rows.push_back(i);
+        }
+    }
+    Vector3d x = m.city->toEcef(p_enu);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        // Clock columns for the constellations in use.
+        int column[kClockGroups] = {-1, -1, -1, -1};
+        int clocks = 0;
+        for (std::size_t i : rows) {
+            if (column[m.rows[i].clock] < 0) {
+                column[m.rows[i].clock] = clocks++;
+            }
+        }
+        const int unknowns = 3 + clocks;
+        if (static_cast<int>(rows.size()) < unknowns + 3) {
+            return false;
+        }
+        Eigen::VectorXd state = Eigen::VectorXd::Zero(unknowns);
+        state.head<3>() = x;
+        for (int iteration = 0; iteration < 8; ++iteration) {
+            Eigen::MatrixXd h(rows.size(), unknowns);
+            Eigen::VectorXd v(rows.size());
+            Eigen::VectorXd w(rows.size());
+            h.setZero();
+            for (std::size_t k = 0; k < rows.size(); ++k) {
+                const Row& row = m.rows[rows[k]];
+                const Vector3d los = row.position - state.head<3>();
+                const double range = los.norm();
+                h.block<1, 3>(static_cast<Eigen::Index>(k), 0) = -los.transpose() / range;
+                h(static_cast<Eigen::Index>(k), 3 + column[row.clock]) = 1.0;
+                v(static_cast<Eigen::Index>(k)) =
+                    row.corrected - range - state(3 + column[row.clock]);
+                w(static_cast<Eigen::Index>(k)) = row.weight;
+            }
+            const Eigen::MatrixXd hw = h.transpose() * w.asDiagonal();
+            const Eigen::VectorXd dx = (hw * h).ldlt().solve(hw * v);
+            if (!dx.allFinite()) {
+                return false;
+            }
+            state += dx;
+            if (dx.head<3>().norm() < 1e-4) {
+                break;
+            }
+        }
+        // Residuals; drop the worst if it stands out.
+        double sum = 0.0;
+        double worst = 0.0;
+        std::size_t worst_k = 0;
+        std::vector<double> r(rows.size());
+        for (std::size_t k = 0; k < rows.size(); ++k) {
+            const Row& row = m.rows[rows[k]];
+            r[k] = row.corrected - (row.position - state.head<3>()).norm() -
+                   state(3 + column[row.clock]);
+            sum += r[k] * r[k];
+            if (std::abs(r[k]) > worst) {
+                worst = std::abs(r[k]);
+                worst_k = k;
+            }
+        }
+        const double rms = std::sqrt(sum / static_cast<double>(rows.size()));
+        // A threshold on the median, not the RMS, which one bad range inflates.
+        std::vector<double> a(r.size());
+        for (std::size_t k = 0; k < r.size(); ++k) {
+            a[k] = std::abs(r[k]);
+        }
+        std::nth_element(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(a.size() / 2), a.end());
+        const double median = a[a.size() / 2];
+        x = state.head<3>();
+        if (worst > std::max(4.0 * median, 5.0)) {
+            rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(worst_k));
+            continue;
+        }
+        if (rms > 5.0) {
+            return false;
+        }
+        *refined_enu = m.city->toEnu(x);
+        if (used) {
+            *used = static_cast<int>(rows.size());
+        }
+        return true;
+    }
+    return false;
+}
+
 }  // namespace libgnss

@@ -160,6 +160,13 @@ public:
     /// how open the sky is.
     double strongSignalFraction() const;
 
+    /// Least squares on the satellites the model gives line of sight at
+    /// `p_enu`: 3D position and one clock per constellation, weighted as
+    /// cost(), starting at `p_enu`, dropping residuals over max(4 x the
+    /// median absolute residual, 5 m) one at a time. False with fewer than three more rows than
+    /// unknowns, or an RMS over 5 m. `used` is the rows kept.
+    bool refine(const Vector3d& p_enu, Vector3d* refined_enu, int* used = nullptr) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
