@@ -985,10 +985,71 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
     and drops exactly that range;
   - inside a building it gives up.
 
+### Feeding the polish back
+
+`--city-refine-feed <sigma>` also weighs the particles by the polished fix,
+as a horizontal measurement of that sigma (penalty capped at 3 sigma), so
+the next epoch starts from it. The reported spread is then the spread after
+it.
+
+- **Choosing sigma.** Picked on run 1 from 1, 2 and 4 m (RMS / median /
+  p95, epochs over 10 m):
+
+  | Sigma | Run 1 | Run 1, DGNSS |
+  | --- | --- | --- |
+  | none | 3.70 / 1.50 / 7.20 m, 52 | 3.48 / 1.17 / 6.96 m, 54 |
+  | 1 m | 3.37 / 1.46 / 7.15 m, 46 | 2.98 / **1.09** / 6.32 m, 41 |
+  | 2 m | 3.14 / **1.46 / 6.71** m, 39 | **2.94** / 1.11 / **6.18** m, **38** |
+  | 4 m | **3.10** / 1.50 / 6.75 m, **37** | 2.97 / 1.14 / 6.19 m, 46 |
+
+  2 m was kept.
+
+| | `--city-refine 3` | + `--city-refine-feed 2` |
+| --- | --- | --- |
+| Run 2 | 3.34 / 1.41 / 6.77 m, **23** | **3.01 / 1.40 / 5.60** m, 24 |
+| Run 2, DGNSS | **2.90** / 0.58 / 6.56 m, **14** | 3.24 / **0.57 / 5.82** m, 25 |
+| A | 5.61 / 2.61 / **11.14** m | **4.81 / 2.13** / 11.28 m |
+| B | 4.62 / 2.32 / 9.63 m, 9 | **3.85 / 2.30 / 7.73** m, **6** |
+| C | 2.98 / 2.08 / 5.33 m, 5 | **2.80** / 2.10 / **5.26** m, **2** |
+| D (held out) | 5.04 / 4.40 / 10.50 m, 14 | **4.76 / 4.21 / 9.51** m, **7** |
+
+- **Run 2 with DGNSS got worse with the default seed.** All of it is one
+  event: the cloud, narrowed by the feed while the sky was closing, lost
+  the car at about 177907 s and sat 30 m off for 12 s.
+  - Feeding only under open sky (80% of the C/N0 in line of sight) made
+    both runs worse (run 1 with DGNSS: 3.36 m RMS, 56 over 10 m), so it was
+    dropped.
+  - Over particle seeds the event is luck. With DGNSS, seeds 2 and 3
+    (RMS / p95, over 10 m, without and with the feed):
+
+    | Seed | Run 1 | Run 2 |
+    | --- | --- | --- |
+    | 2 | 3.13 → 2.94 m, 6.95 → 6.26 m; 46 → 44 | 2.98 → 2.77 m, 6.35 → 5.33 m; 17 → 15 |
+    | 3 | 3.36 → 3.08 m, 6.50 → 6.55 m; 53 → 52 | 3.02 → 2.83 m, 6.79 → 5.55 m; 25 → 17 |
+
+    Over the three seeds and two runs the feed lowers the RMS in five
+    cases of six, and the count over 10 m in five.
+  - The same seed spread (about ±0.2 m RMS, ±5 epochs over 10 m) applies
+    to every table in this document.
+
+Recommended (with DGNSS if a base station is available):
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> --city-radius 0 \
+    --city-multi-gnss --city-nlos late --city-weighting --city-filter \
+    --city-shadow 0.5 --city-spp-open 1 --city-refine 3 \
+    --city-refine-feed 2 [--dgnss base.obs]
+```
+
+- **Tests.** `CityParticleFilterTest.PolishedFixTightensTheCloud`: on an
+  open street the polish is kept within 0.5 m of the truth, and fed back
+  it makes the cloud at least 20% narrower.
+
 ### Still missing
 
 - **Open-sky tail.** With the polish the medians match DGNSS SPP, but on
-  run 2 its p95 is still better (4.5 against 6.6 m). Without a base
+  run 2 its p95 is still better (4.5 against 5.8 m with the feed). Without a base
   station the filter's median on run 2 (1.4 m) still trails SPP's (1.3 m).
 - **Run 3.** Its 21 meshes are not cut yet. It climbs to 59 m on a long
   bridge, which is a test for deck levels.

@@ -59,6 +59,10 @@ struct CityParticleFilterConfig {
     /// moves the mean less than max(this, 2 x spread). The particles are
     /// unchanged.
     double refine_max_shift_m = 0.0;
+    /// When > 0 and the polish is kept, it also weighs the particles as a
+    /// horizontal measurement of this sigma (penalty capped at 3 sigma), so
+    /// the next epoch starts from it.
+    double refine_feed_sigma_m = 0.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;

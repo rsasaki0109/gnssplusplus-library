@@ -253,6 +253,34 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
             }
         }
     }
+    if (result.refined && config_.refine_feed_sigma_m > 0.0) {
+        // The polished fix as a measurement for the particles, capped like
+        // the SPP term.
+        const double k = 1.0 / (2.0 * config_.refine_feed_sigma_m * config_.refine_feed_sigma_m);
+        double total = 0.0;
+        for (std::size_t i = 0; i < particles_.size(); ++i) {
+            const double dx = particles_[i].x - result.enu.x();
+            const double dy = particles_[i].y - result.enu.y();
+            w[i] *= std::exp(-std::min((dx * dx + dy * dy) * k, 4.5));
+            total += w[i];
+        }
+        double s2 = 0.0;
+        double fx = 0.0;
+        double fy = 0.0;
+        for (std::size_t i = 0; i < particles_.size(); ++i) {
+            w[i] /= total;
+            s2 += w[i] * w[i];
+            fx += w[i] * particles_[i].x;
+            fy += w[i] * particles_[i].y;
+        }
+        double fvar = 0.0;
+        for (std::size_t i = 0; i < particles_.size(); ++i) {
+            fvar += w[i] * ((particles_[i].x - fx) * (particles_[i].x - fx) +
+                            (particles_[i].y - fy) * (particles_[i].y - fy));
+        }
+        result.spread_m = std::sqrt(fvar);
+        result.effective_particles = 1.0 / s2;
+    }
     result.position_ecef = city_.toEcef(result.enu);
 
     // Systematic resampling when the weights have degenerated.

@@ -1004,6 +1004,51 @@ TEST(CityRangingEpochTest, RefineSolvesOnTheSatellitesInLineOfSight) {
     EXPECT_FALSE(epoch.refine(Vector3d(505.0, 505.0, 0.0), &refined));
 }
 
+TEST(CityParticleFilterTest, PolishedFixTightensTheCloud) {
+    // Open street: the polish is kept, and fed back it narrows the cloud.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt) {
+        ObservationData obs(cfg.start + dt);
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = 47.0;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    const auto spreadAfter = [&](double feed) {
+        CityParticleFilterConfig config;
+        config.particles = 300;
+        config.refine_max_shift_m = 3.0;
+        config.refine_feed_sigma_m = feed;
+        CityParticleFilter pf(city, config);
+        const Vector3d spp = cfg.receiver_ecef;
+        CityParticleFilterResult r;
+        for (int k = 0; k < 5; ++k) {
+            r = pf.update(epochAt(k), nav, &spp, nullptr);
+            EXPECT_TRUE(r.valid);
+        }
+        EXPECT_TRUE(r.refined);
+        EXPECT_LT(std::hypot(r.enu.x(), r.enu.y()), 0.5);
+        return r.spread_m;
+    };
+    EXPECT_LT(spreadAfter(1.0), 0.8 * spreadAfter(0.0));
+}
+
 TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
     // Open street (no buildings): the SPP fix's sigma follows the share of
     // satellites whose C/N0 says line of sight.

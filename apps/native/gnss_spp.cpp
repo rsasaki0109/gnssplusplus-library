@@ -56,6 +56,7 @@ struct Options {
     double city_radius_m = 600.0;
     double city_spp_open_sigma_m = 0.0;
     double city_refine_m = 0.0;
+    double city_refine_feed_m = 0.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -300,6 +301,8 @@ void printUsage(const char* program_name) {
         << "                                    the satellites in line of sight at the particle\n"
         << "                                    mean, kept when it moves less than this (or twice\n"
         << "                                    the particle spread)\n"
+        << "  --city-refine-feed <m>            --city-refine: also weigh the particles by the\n"
+        << "                                    polished fix as a measurement of this sigma\n"
         << "  --city-spp-open <m>               --city-filter: use the SPP fix as a measurement of\n"
         << "                                    this sigma under open sky (90% of the C/N0 in line\n"
         << "                                    of sight), weaker as the sky closes, not below 70%\n"
@@ -461,6 +464,12 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
             if (!(options.city_refine_m >= 0.0)) {
                 argumentError("--city-refine must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-refine-feed") {
+            options.city_refine_feed_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_refine_feed_m >= 0.0)) {
+                argumentError("--city-refine-feed must be non-negative", argv[0]);
             }
         } else if (arg == "--city-spp-open") {
             options.city_spp_open_sigma_m =
@@ -908,6 +917,7 @@ int main(int argc, char* argv[]) {
             pf_config.coast_when_blocked = options.city_coast;
             pf_config.spp_open_sigma_m = options.city_spp_open_sigma_m;
             pf_config.refine_max_shift_m = options.city_refine_m;
+            pf_config.refine_feed_sigma_m = options.city_refine_feed_m;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
