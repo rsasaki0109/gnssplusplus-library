@@ -1079,11 +1079,132 @@ seeds per run (RMS mean and range; epochs over 10 m, mean and range):
 - **Recommended.** Use `--city-particles 2000` when time allows. The
   default stays at 1000, and the tables above use it.
 
+### Lessons from MRTKLIB and tightly-coupled-gnss-imu-fgo
+
+Four ideas from two other projects, each tried in the city filter on its
+own, decided on run 1, then checked on run 2 and the segments:
+
+- From MRTKLIB's enhanced SPP seed (`enhanced_spp_seed = "cn0+tdcp"`): TDCP
+  velocity and its C/N0 code variance.
+- From [tightly-coupled-gnss-imu-fgo](https://github.com/inuex35/tightly-coupled-gnss-imu-fgo)
+  (commit `310f448`): its Doppler-phase slip check and its Cauchy
+  M-estimator.
+
+#### TDCP velocity (`--city-tdcp`, `--city-hold-velocity`)
+
+- **Why.** The prediction used this epoch's SPP Doppler velocity, or a
+  3 m/s random walk when SPP had none. In the run 2 event at 177907 s, SPP
+  had 4–5 satellites and no fix, and the cloud drifted.
+- **What.** `CarrierVelocity` solves the velocity from one receiver's
+  time-differenced carrier phase:
+  - It uses the primary signal of each satellite, with no loss of lock.
+  - The phase change must agree with the mean Doppler within a cycle
+    (the upstream slip check).
+  - Rows are solved by `rtk_carrier_prior::solveTdcpDisplacement()`.
+  - With no velocity at all, `--city-hold-velocity` keeps the last one.
+- **How often.** TDCP gives the velocity on 2267 of 2385 run 1 epochs.
+- **Settings on run 1** (DGNSS, RMS / median / p95, over 10 m):
+  - TDCP: 2.94 → 2.86 / 0.95 / 4.72 m, but 38 → 56 over 10 m.
+  - TDCP plus the velocity hold: 2.60 / 0.94 / 4.73 m, 34 over 10 m.
+  - Hold length (3, 5 or 10 s) and TDCP sigma (0.05 to 0.2 m/s) change
+    nothing: the 0.2 m-per-step noise floor dominates.
+  - Lowering that floor to 0.1 or 0.05 m made p95 worse (6.24 m).
+  - Kept: `--city-tdcp 0.1 --city-hold-velocity 5`.
+
+#### C/N0 code variance (`--city-weighting-cn0`)
+
+- **What.** MRTKLIB's enhanced-seed variance: 0.09 (1 + 1/sin² el) m², plus
+  0.25 × 10^((50 − C/N0)/10) m² below 50 dB-Hz, uncapped. The default caps
+  the C/N0 factor at 4 in sigma.
+- **Against the alternatives on run 1** (with TDCP and hold):
+
+  | Weighting | DGNSS | No DGNSS |
+  | --- | --- | --- |
+  | Default (elevation, C/N0 capped) | 2.60 / 0.94 / 4.73 m, 34 | **2.74 / 1.36** / 5.08 m, 38 |
+  | C/N0 only, 20 dB-Hz floor (tightly-coupled-gnss-imu-fgo) | 2.45 / **0.89** / 4.16 m, 31 | 2.89 / 1.49 / 5.90 m, **36** |
+  | MRTKLIB | **2.39** / 0.90 / **4.02** m, **28** | 2.88 / 1.43 / **4.17** m, **36** |
+
+  MRTKLIB's was kept for its p95. Without DGNSS it costs a little median.
+
+#### Cauchy loss (`--city-cauchy <k>`)
+
+- **What.** A line-of-sight residual costs k² log(1 + w r²/k²) instead of
+  w r², still capped at 20 m. This is the loss tightly-coupled-gnss-imu-fgo
+  switched to.
+- **Widths on run 1:**
+
+  | k | DGNSS | No DGNSS |
+  | --- | --- | --- |
+  | none | 2.39 / 0.90 / 4.02 m, 28 | 2.88 / 1.43 / 4.17 m, 36 |
+  | 3 m | 2.56 / 0.89 / 3.83 m, 37 | 2.98 / 1.40 / 4.07 m, 59 |
+  | 4 m | 2.72 / 0.89 / 4.43 m, 33 | 2.72 / 1.41 / 4.78 m, **28** |
+  | **6 m** | **2.27 / 0.88 / 3.58** m, **26** | **2.55** / 1.41 / **3.99** m, 31 |
+  | 12 m | 2.33 / 0.88 / 3.53 m, 31 | 2.76 / 1.42 / 4.15 m, 39 |
+
+  6 m was kept.
+
+#### All four together
+
+| | Before (`--city-refine-feed 2`) | + TDCP, hold | + C/N0 variance | + Cauchy 6 m |
+| --- | --- | --- | --- | --- |
+| Run 1, DGNSS | 2.94 / 1.11 / 6.18 m, 38 | 2.60 / 0.94 / 4.73 m, 34 | 2.39 / 0.90 / 4.02 m, 28 | **2.27 / 0.88 / 3.58** m, **26** |
+| Run 1 | 3.14 / 1.46 / 6.71 m, 39 | 2.74 / **1.36** / 5.08 m, 38 | 2.88 / 1.43 / 4.17 m, 36 | **2.55** / 1.41 / **3.99** m, **31** |
+| Run 2, DGNSS | 3.24 / 0.57 / 5.82 m, 25 | 2.31 / 0.55 / 5.18 m, 7 | 1.78 / **0.47** / 3.56 m, 7 | **1.61 / 0.47 / 3.45** m, **4** |
+| Run 2 | 3.01 / **1.40** / 5.60 m, 24 | 2.66 / **1.40** / 4.63 m, 9 | 2.20 / 1.57 / 3.70 m, 8 | **2.01** / 1.56 / **3.26** m, **5** |
+| A | 4.81 / 2.13 / **11.28** m | 4.78 / 1.87 / 11.69 m | 4.74 / **1.84** / 11.07 m | **4.66** / 1.85 / 11.86 m |
+| B | 3.85 / 2.30 / **7.73** m | 3.42 / 1.56 / 9.09 m | 3.23 / 1.68 / 8.19 m | **2.95 / 1.47** / 8.19 m |
+| C | 2.80 / 2.10 / 5.26 m, 2 | 2.86 / **1.97** / 5.61 m, 2 | 2.82 / 2.07 / 5.11 m, 1 | **2.62** / 2.03 / **5.07** m, **0** |
+| D (held out) | 4.76 / 4.21 / 9.51 m, 7 | 4.01 / 3.72 / **5.98** m, **2** | **3.95** / 3.40 / 6.20 m, **2** | 4.06 / **2.26** / 7.96 m, 8 |
+
+- **Against DGNSS SPP.** Its figures are 7.09 / 1.20 / 17.64 m with 189
+  over 10 m on run 1, and 3.21 / 0.58 / 4.50 m with 39 on run 2. The filter
+  with DGNSS is now better on every measure on both runs.
+- **D is mixed.** The Cauchy loss halves its median and loses on p95 and
+  the count over 10 m.
+- **Over five seeds** (with DGNSS, RMS mean and range; over 10 m, mean and
+  range):
+
+  | | Run 1 | Run 2 |
+  | --- | --- | --- |
+  | Before | 2.96 m (2.91–3.08); 44 (38–52) | 2.99 m (2.76–3.32); 17.4 (14–25) |
+  | All four | **2.35 m (2.26–2.46); 28.4 (26–32)** | **1.85 m (1.61–2.22); 6.6 (4–8)** |
+
+  Every seed of the new setting beats every seed of the old one on RMS.
+- **Not taken from tightly-coupled-gnss-imu-fgo.**
+  - The non-holonomic constraint: with a TDCP velocity at about 0.1 m/s,
+    the noise floor dominates the prediction, not the direction.
+  - Everything carrier-phase RTK (DD factors, LAMBDA, fix-and-hold): it
+    needs the FGO path, not this code-only filter.
+
+Recommended (with DGNSS if a base station is available):
+
+```bash
+gnss spp --obs rover.obs --nav base.nav --out city.pos \
+    --city-model area.gml <lat> <lon> <h> --city-radius 0 \
+    --city-multi-gnss --city-nlos late --city-weighting-cn0 --city-cauchy 6 \
+    --city-filter --city-shadow 0.5 --city-spp-open 1 --city-refine 3 \
+    --city-refine-feed 2 --city-tdcp 0.1 --city-hold-velocity 5 \
+    [--city-particles 2000] [--dgnss base.obs]
+```
+
+- **Tests.**
+  - `CarrierVelocityTest.RecoversTheVelocityAndDropsASlip`: a receiver
+    moving at (5, −3, 0.2) m/s, with a 30 m/s clock drift, gets its
+    velocity back within 2 cm/s. A 25-cycle slip is dropped by the
+    Doppler-phase check.
+  - `CityRangingEpochTest.Cn0VarianceDiscountsAWeakBiasedRange`: a
+    25 dB-Hz range 4 m long moves the polish less than half as far as
+    under the default weighting.
+  - `CityRangingEpochTest.CauchyLossTempersOneLongRange`: an 8 m residual
+    costs about 37 m² instead of 64 m².
+
 ### Still missing
 
-- **Open-sky tail.** With the polish the medians match DGNSS SPP, but on
-  run 2 its p95 is still better (4.5 against 5.8 m with the feed). Without a base
-  station the filter's median on run 2 (1.4 m) still trails SPP's (1.3 m).
+- **Without a base station**, the filter's median on run 2 (1.56 m) still
+  trails SPP's (1.29 m). RMS, p95 and the count over 10 m are better.
+- **Carrier-phase RTK.** tightly-coupled-gnss-imu-fgo reaches decimetres
+  on the same runs with RTK and an IMU. This code-only filter stays at
+  metres; joining it with the FGO path is open.
 - **Run 3.** Its 21 meshes are not cut yet. It climbs to 59 m on a long
   bridge, which is a test for deck levels.
 - **Learnt C/N0 model.** The line-of-sight probability is one logistic for
