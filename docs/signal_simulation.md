@@ -1019,7 +1019,9 @@ it.
   - Feeding only under open sky (80% of the C/N0 in line of sight) made
     both runs worse (run 1 with DGNSS: 3.36 m RMS, 56 over 10 m), so it was
     dropped.
-  - Over particle seeds the event is luck. With DGNSS, seeds 2 and 3
+  - The event itself comes with every seed (4–5 satellites for three
+    seconds); how long the cloud stays off is what differs. With DGNSS,
+    seeds 2 and 3
     (RMS / p95, over 10 m, without and with the feed):
 
     | Seed | Run 1 | Run 2 |
@@ -1045,6 +1047,35 @@ gnss spp --obs rover.obs --nav base.nav --out city.pos \
 - **Tests.** `CityParticleFilterTest.PolishedFixTightensTheCloud`: on an
   open street the polish is kept within 0.5 m of the truth, and fed back
   it makes the cloud at least 20% narrower.
+
+### Seed spread and particle count
+
+The particle filter is random. With DGNSS and the recommended setting, five
+seeds per run (RMS mean and range; epochs over 10 m, mean and range):
+
+| Setting | Run 1 | Run 2 |
+| --- | --- | --- |
+| 1000 particles | 2.96 m (2.91–3.08); 44 (38–52) | 2.99 m (2.76–3.32); 17.4 (14–25) |
+| Feed penalty capped at 2 instead of 4.5 | 3.07 m (2.98–3.34); 49 (42–59) | 2.99 m (2.80–3.17); 18.6 (14–22) |
+| Feed only within 10 m of the SPP fix | 2.97 m (2.91–3.05); 44 (41–51) | 2.93 m (2.59–3.31); 18.4 (16–24) |
+| **2000 particles** | **2.91 m (2.77–3.03); 37.4 (33–41)** | **2.90 m (2.75–3.10); 18.4 (17–20)** |
+
+- **The tail is one hard place.** On run 2 the seeds differ mostly in the
+  event at about 177907 s: 4–5 satellites for three seconds, then a cloud
+  that sits 10–30 m off for 5 to 13 s.
+  - The polish, taken around the wrong mean, confirms it, and the 2% of
+    particles reset around the SPP fix take its full penalty.
+  - Loosening the feed (a lower cap, or feeding only when the polish
+    agrees with SPP) did not help on average.
+- **More particles** narrow the spread and lower the mean on both runs, at
+  twice the time. 1000 particles take 397 s for run 1's 2388 s of data on
+  one core of this machine (0.17 × real time).
+- The segments (one seed, 240–420 epochs) move both ways with 2000
+  particles: D improves (4.76 → 4.39 m RMS), A and B get worse
+  (4.81 → 5.09 m, 3.85 → 4.35 m). This is within what one seed varies
+  there.
+- **Recommended.** Use `--city-particles 2000` when time allows. The
+  default stays at 1000, and the tables above use it.
 
 ### Still missing
 
