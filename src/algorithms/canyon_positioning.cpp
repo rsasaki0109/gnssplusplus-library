@@ -576,4 +576,12 @@ int CityRangingEpoch::strongSignalCount() const {
     return n;
 }
 
+double CityRangingEpoch::strongSignalFraction() const {
+    int with_cno = 0;
+    for (const auto& row : impl_->rows) {
+        with_cno += row.snr > 0.0;
+    }
+    return with_cno > 0 ? static_cast<double>(strongSignalCount()) / with_cno : 0.0;
+}
+
 }  // namespace libgnss

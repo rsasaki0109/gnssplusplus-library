@@ -46,6 +46,13 @@ struct CityParticleFilterConfig {
     /// and keep the level that explains the epoch best: a vehicle can be on
     /// the deck as well as under it.
     bool deck_levels = true;
+    /// > 0: the SPP fix is a measurement as open as the sky is. With a
+    /// fraction f of line-of-sight C/N0 (CityRangingEpoch::
+    /// strongSignalFraction()), its horizontal sigma is this at f >= 0.9,
+    /// ten times this at f = 0.7 (log-linear between), and it is not used
+    /// below. The penalty is capped at 3 sigma, so one bad fix cannot
+    /// empty the filter.
+    double spp_open_sigma_m = 0.0;
     /// Ray-tracing cache cell (CityRangingEpoch).
     double cache_cell_m = 0.5;
     unsigned seed = 1;
@@ -58,7 +65,8 @@ struct CityParticleFilterResult {
     double spread_m = 0.0;            ///< weighted horizontal standard deviation
     double effective_particles = 0.0; ///< after the update, before resampling
     int satellites = 0;
-    bool coasting = false;  ///< the map contradicted the signals: prediction only
+    bool coasting = false;  ///< under a structure: prediction only
+    double spp_sigma_m = 0.0;  ///< the SPP fix's sigma this epoch (0: not used)
 };
 
 /// 3D-mapping-aided GNSS over time: a particle filter on the city model's

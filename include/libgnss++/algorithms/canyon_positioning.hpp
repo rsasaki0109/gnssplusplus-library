@@ -156,6 +156,9 @@ public:
     /// Satellites whose C/N0 says line of sight more likely than not
     /// (cityLineOfSightProbability() > 0.5).
     int strongSignalCount() const;
+    /// strongSignalCount() over the satellites with a C/N0 (0 without any):
+    /// how open the sky is.
+    double strongSignalFraction() const;
 
 private:
     struct Impl;

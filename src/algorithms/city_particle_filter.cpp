@@ -154,6 +154,15 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
     coasted_s_ = 0.0;
 
     const double inv = 1.0 / (2.0 * config_.measurement_sigma_m * config_.measurement_sigma_m);
+    // How much the SPP fix counts this epoch.
+    double open_sigma = 0.0;
+    if (spp_ecef && config_.spp_open_sigma_m > 0.0) {
+        const double f = epoch.strongSignalFraction();
+        if (f >= 0.7) {
+            open_sigma = config_.spp_open_sigma_m * std::pow(10.0, std::max(0.0, 0.9 - f) / 0.2);
+        }
+    }
+    result.spp_sigma_m = open_sigma;
     double best = -std::numeric_limits<double>::infinity();
     bool any = false;
     for (auto& p : particles_) {
@@ -178,6 +187,11 @@ CityParticleFilterResult CityParticleFilter::update(const ObservationData& obs,
         }
         if (std::isfinite(c)) {
             p.log_weight += gain;
+            if (open_sigma > 0.0) {
+                const double dx = p.x - spp_enu.x();
+                const double dy = p.y - spp_enu.y();
+                p.log_weight -= std::min((dx * dx + dy * dy) / (2.0 * open_sigma * open_sigma), 4.5);
+            }
             if (spp_ecef && config_.spp_sigma_m > 0.0) {
                 const double dx = p.x - spp_enu.x();
                 const double dy = p.y - spp_enu.y();

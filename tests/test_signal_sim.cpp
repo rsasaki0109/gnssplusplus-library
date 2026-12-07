@@ -966,3 +966,50 @@ TEST(CityParticleFilterTest, CoastsUnderAStructure) {
     no_coast.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
     EXPECT_FALSE(no_coast.update(epochAt(10.0, 22.0), nav, nullptr, &velocity).coasting);
 }
+
+TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
+    // Open street (no buildings): the SPP fix's sigma follows the share of
+    // satellites whose C/N0 says line of sight.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt, int weak) {
+        ObservationData obs(cfg.start + dt);
+        int i = 0;
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = i++ < weak ? 20.0 : 47.0;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    const int n = static_cast<int>(epochAt(0.0, 0).observations.size());
+    ASSERT_GE(n, 8);
+    CityParticleFilterConfig config;
+    config.particles = 100;
+    config.spp_open_sigma_m = 2.0;
+    CityParticleFilter pf(city, config);
+    const Vector3d spp = cfg.receiver_ecef;
+    const auto open = pf.update(epochAt(0.0, 0), nav, &spp, nullptr);
+    ASSERT_TRUE(open.valid);
+    EXPECT_DOUBLE_EQ(open.spp_sigma_m, 2.0);
+    const int weak = n / 5;  // 80% or a little more in line of sight
+    const double f = static_cast<double>(n - weak) / n;
+    const auto partial = pf.update(epochAt(1.0, weak), nav, &spp, nullptr);
+    EXPECT_NEAR(partial.spp_sigma_m, 2.0 * std::pow(10.0, std::max(0.0, 0.9 - f) / 0.2), 1e-9);
+    EXPECT_GT(partial.spp_sigma_m, 2.0);
+    EXPECT_EQ(pf.update(epochAt(2.0, n / 2), nav, &spp, nullptr).spp_sigma_m, 0.0);  // closed
+    EXPECT_EQ(pf.update(epochAt(3.0, 0), nav, nullptr, nullptr).spp_sigma_m, 0.0);   // no fix
+}

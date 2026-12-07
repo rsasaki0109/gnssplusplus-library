@@ -54,6 +54,7 @@ struct Options {
     double city_shadow_weight = 0.0;
     bool city_coast = true;
     double city_radius_m = 600.0;
+    double city_spp_open_sigma_m = 0.0;
     bool dgnss_base_position_set = false;
     libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
     double city_origin[3] = {0.0, 0.0, 0.0};
@@ -294,6 +295,9 @@ void printUsage(const char* program_name) {
         << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
         << "                                    by how well each satellite's C/N0 fits the line\n"
         << "                                    of sight predicted there, w times (e.g. 1)\n"
+        << "  --city-spp-open <m>               --city-filter: use the SPP fix as a measurement of\n"
+        << "                                    this sigma under open sky (90% of the C/N0 in line\n"
+        << "                                    of sight), weaker as the sky closes, not below 70%\n"
         << "  --city-radius <m>                 --city-model buildings loaded within this distance\n"
         << "                                    of the origin (default: 600; <= 0: all)\n"
         << "  --city-no-coast                   --city-filter: update even under a structure (the\n"
@@ -446,6 +450,12 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
             if (!(options.city_shadow_weight >= 0.0)) {
                 argumentError("--city-shadow must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-spp-open") {
+            options.city_spp_open_sigma_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_spp_open_sigma_m >= 0.0)) {
+                argumentError("--city-spp-open must be non-negative", argv[0]);
             }
         } else if (arg == "--city-radius") {
             options.city_radius_m =
@@ -884,6 +894,7 @@ int main(int argc, char* argv[]) {
             pf_config.spp_sigma_m = options.city_config.seed_sigma_m;
             pf_config.shadow_weight = options.city_shadow_weight;
             pf_config.coast_when_blocked = options.city_coast;
+            pf_config.spp_open_sigma_m = options.city_spp_open_sigma_m;
             city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
         }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
