@@ -26,6 +26,7 @@
 
 #include <array>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -374,5 +375,103 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// ── Batch (whole-run) pipeline: gnss_fgo.batch ────────────────────────
+
+/// One DD row of the batch front end (batch_preparation row layout).
+struct BatchDdRow {
+    int epoch = 0;
+    int freq = 0;
+    double lam_ref = 0.0;   ///< LAM (GLONASS: LAM_REF)
+    double lam_tgt = 0.0;   ///< GLONASS only (others: = lam_ref)
+    double dch = 0.0;       ///< GLONASS channel difference ref - tgt
+    double weight = 1.0;
+    int arc_ref = -1;
+    int arc_tgt = -1;
+    std::array<double, 4> pr{};  ///< rover ref, base ref, rover tgt, base tgt [m]
+    std::array<double, 4> cp{};  ///< same order [m]
+    std::array<Eigen::Vector3d, 4> sat;  ///< ref@rover, tgt@rover, ref@base, tgt@base
+    int sat_ref = 0;
+    int sat_tgt = 0;
+};
+
+/// One rover Doppler of the batch front end.
+struct BatchDopplerRow {
+    int epoch = 0;
+    int sat = 0;
+    double hz = 0.0;
+    double lam = 0.0;
+    double el = 0.0;
+    Eigen::Vector3d pos = Eigen::Vector3d::Zero();
+    Eigen::Vector3d vel = Eigen::Vector3d::Zero();
+    double snr = 0.0;
+};
+
+/// gnss_fgo.batch_preparation.prepare output.
+struct BatchMeasurements {
+    std::vector<BatchDdRow> rows;         ///< DD PR + CP rows (non-GLONASS)
+    std::vector<BatchDdRow> pr_rows;      ///< PR-only rows
+    std::vector<BatchDdRow> glo_cp_rows;  ///< GLONASS PR + CP rows
+    std::vector<BatchDopplerRow> dop;
+    std::vector<double> tow;
+    Eigen::Vector3d rb = Eigen::Vector3d::Zero();
+    Eigen::Vector3d pos0 = Eigen::Vector3d::Zero();
+    int n_arc = 0;
+};
+
+/// The batch front end over a whole rover/base run.
+BatchMeasurements prepareBatch(RinexObsReader& rover, RinexObsReader& base,
+                               const NavigationData& nav, const SignalSelection& rover_signals,
+                               const SignalSelection& base_signals,
+                               std::map<int, int> glonass_channels,
+                               const Eigen::Vector3d& base_ecef, const Eigen::Vector3d& pos0,
+                               long max_epochs = 0, double elmin_deg = 15.0,
+                               double gf_jump = 0.15, double maxage = 30.0);
+
+/// gnss_fgo.config.BatchConfig defaults.
+struct BatchConfig {
+    int max_iters = 200;
+    double sig_pr = 0.003 * 300.0;
+    double sig_cp = 0.003;
+    double huber = 1.345;
+    double cauchy = 2.385;
+    double sig_amb = 30.0;
+    double dop_sigma0 = 0.03;
+    double huber_dop = 1.0;
+    Eigen::Vector3d lever = Eigen::Vector3d(0.31, 0.0, 0.55);
+    double acc_noise = 0.0;  ///< 0 = upstream default
+    double gyro_noise = 0.0;
+    double acc_bias_rw = 0.0;
+    double gyro_bias_rw = 0.0;
+    double integ_cov = 1e-3;
+    double gravity = 9.81;
+    double nhc_sigma_lat = 0.3;
+    double nhc_sigma_vert = 0.2;
+    double ratio = 0.0;  ///< 0 = FFRT
+    double sig_fix = 1e-3;
+    double fix_res = 0.05;
+    int fix_min_pairs = 4;
+    int fix_min_sats = 4;
+};
+
+struct BatchResult {
+    std::vector<double> tow;
+    std::vector<Eigen::Vector3d> gnss_fix;  ///< GNSS-only batch (antenna ECEF)
+    std::vector<Eigen::Vector3d> tc_float;
+    std::vector<Eigen::Vector3d> tc_fix;
+    std::vector<bool> fix;
+    std::vector<bool> fix_rejected;
+    std::vector<bool> ratio_pass;
+    std::vector<std::array<long, 3>> accepted;  ///< (arc_ref, arc_tgt, n)
+    Eigen::Vector3d mount_rpy_deg = Eigen::Vector3d::Zero();
+    std::map<std::string, double> stats;
+};
+
+/// gnss_fgo.batch.run_batch: GNSS-only batch -> TC float (Huber, Cauchy)
+/// -> LAMBDA on per-epoch arc covariances -> TC fix -> per-epoch validation.
+/// Throws std::runtime_error without GTSAM.
+BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
+                     const BatchConfig& config,
+                     const std::function<void(const std::string&)>& log = {});
 
 }  // namespace libgnss::fgo_tc

@@ -1,5 +1,5 @@
-// Analytic Jacobians of the factors vendored for the sequential IMU/GNSS
-// pipeline, against numerical differentiation.
+// Analytic Jacobians of the factors vendored for the sequential and batch
+// IMU/GNSS pipelines, against numerical differentiation.
 
 #include <gtest/gtest.h>
 
@@ -77,6 +77,47 @@ TEST(FgoTcFactors, GlonassIfbCarrierPhaseJacobians) {
     EXPECT_DOUBLE_EQ(Hr(0, 0), 0.1872);
     EXPECT_DOUBLE_EQ(Ht(0, 0), -0.1868);
     EXPECT_DOUBLE_EQ(Hi(0, 0), 3.0);
+}
+
+TEST(FgoTcFactors, BatchPointFactorsJacobians) {
+    const gtsam::Point3 base(-3961905.0, 3348993.7, 3698211.8);
+    const gtsam::Point3 rover = base + gtsam::Point3(150.0, -80.0, 20.0);
+    const gtsam::Point3 sr(-1.0e7, -2.2e6, 2.3e7), st(-7.7e6, 1.9e7, 1.5e7);
+
+    tc::SingleDifferenceDopplerFactor fd(
+        1, 1200.0, -800.0, 0.1903, 0.1903, gtsam::Point3(-1.4e7, 1.7e7, 1.9e7),
+        gtsam::Point3(-1500.0, -2100.0, 900.0), gtsam::Point3(-2.0e7, 1.6e7, 1.4e7),
+        gtsam::Point3(1200.0, 1800.0, -2500.0), rover, gtsam::noiseModel::Unit::Create(1));
+    gtsam::Matrix Hv;
+    fd.evaluateError(kVel, &Hv);
+    auto ed = [&](const gtsam::Vector3& v) { return gtsam::Vector1(fd.evaluateError(v)); };
+    EXPECT_TRUE(gtsam::assert_equal(
+        gtsam::numericalDerivative11<gtsam::Vector1, gtsam::Vector3>(ed, kVel), Hv, 1e-6));
+
+    // GTSAM's DD range model leaves the Sagnac term out of its Jacobian (~1e-6).
+    tc::DoubleDifferenceCarrierPhaseIfbFactor fc(
+        1, 2, 3, 4, 2.0e7, 2.0e7 + 10.0, 2.1e7, 2.1e7 - 5.0, sr, st, sr, st, base, 0.1872,
+        0.1868, 3.0, gtsam::noiseModel::Unit::Create(1));
+    gtsam::Matrix Hp, Hr, Ht, Hi;
+    fc.evaluateError(rover, 12.0, -4.0, 0.02, &Hp, &Hr, &Ht, &Hi);
+    auto ec = [&](const gtsam::Point3& p) {
+        return gtsam::Vector1(fc.evaluateError(p, 12.0, -4.0, 0.02));
+    };
+    EXPECT_TRUE(gtsam::assert_equal(
+        gtsam::numericalDerivative11<gtsam::Vector1, gtsam::Point3>(ec, rover, 1e-3), Hp, 1e-5));
+    EXPECT_DOUBLE_EQ(Hr(0, 0), 0.1872);
+    EXPECT_DOUBLE_EQ(Ht(0, 0), -0.1868);
+    EXPECT_DOUBLE_EQ(Hi(0, 0), 3.0);
+
+    tc::DoubleDifferencePseudorangeIfbFactor fp(1, 2, 2.0e7, 2.0e7 + 10.0, 2.1e7, 2.1e7 - 5.0,
+                                                sr, st, sr, st, base, -2.0,
+                                                gtsam::noiseModel::Unit::Create(1));
+    gtsam::Matrix Hpp, Hpi;
+    fp.evaluateError(rover, 0.3, &Hpp, &Hpi);
+    auto ep = [&](const gtsam::Point3& p) { return gtsam::Vector1(fp.evaluateError(p, 0.3)); };
+    EXPECT_TRUE(gtsam::assert_equal(
+        gtsam::numericalDerivative11<gtsam::Vector1, gtsam::Point3>(ep, rover, 1e-3), Hpp, 1e-5));
+    EXPECT_DOUBLE_EQ(Hpi(0, 0), -2.0);
 }
 
 #endif  // GNSSPP_HAS_GTSAM

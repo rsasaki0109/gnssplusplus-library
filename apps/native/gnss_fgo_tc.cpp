@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -28,10 +29,13 @@ void usage() {
            "                   [--lever x,y,z] [--max-epochs N] [--base-maxage S]\n"
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
            "                   [--out epochs.csv] [--quiet]\n"
+           "                   [--batch] [--dump-frontend prefix]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
-           "The reference CSV (PPC format) is optional and only used for the error log.\n";
+           "The reference CSV (PPC format) is optional and only used for the error log.\n"
+           "--batch runs the whole-run batch pipeline instead (GNSS-only batch, TC float,\n"
+           "LAMBDA on per-epoch arc covariances, TC fix, per-epoch FIX validation).\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -100,6 +104,135 @@ Eigen::Vector3d ecefToEnu(const Eigen::Vector3d& ref, const Eigen::Vector3d& d) 
             cl * cn * d.x() + cl * sn * d.y() + sl * d.z()};
 }
 
+void printBatchSummary(const char* name, const std::vector<Eigen::Vector3d>& est,
+                       const std::vector<Eigen::Vector3d>& truth, const std::vector<int>* mask,
+                       int want) {
+    std::vector<double> e;
+    for (std::size_t k = 0; k < est.size(); ++k) {
+        if (mask && (*mask)[k] != want) continue;
+        const double v = (est[k] - truth[k]).norm();
+        if (std::isfinite(v)) e.push_back(v);
+    }
+    if (e.empty()) {
+        std::printf("%-10s: no epochs\n", name);
+        return;
+    }
+    double ss = 0, mx = 0;
+    std::size_t n50 = 0, n3 = 0;
+    for (double v : e) {
+        ss += v * v;
+        mx = std::max(mx, v);
+        n50 += v < 0.5;
+        n3 += v < 3.0;
+    }
+    std::vector<double> s = e;
+    std::sort(s.begin(), s.end());
+    const std::size_t n = s.size();
+    const double med = n % 2 ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+    std::printf("%-10s: n=%6zu RMS %7.3f m  median %6.3f m  <0.5 m %5.1f%%  <3 m %5.1f%%  max %7.2f m\n",
+                name, n, std::sqrt(ss / n), med, 100.0 * n50 / n, 100.0 * n3 / n, mx);
+}
+
+void dumpFrontend(const std::string& prefix, const tc::BatchMeasurements& m) {
+    auto rows = [](const std::string& path, const std::vector<tc::BatchDdRow>& v) {
+        std::ofstream o(path);
+        o.precision(17);
+        o << "epoch,freq,lam_ref,lam_tgt,dch,weight,arc_ref,arc_tgt,pr_rr,pr_br,pr_rt,pr_bt,"
+             "cp_rr,cp_br,cp_rt,cp_bt,sat_rr_x,sat_rt_x,sat_br_x,sat_bt_x,sat_ref,sat_tgt\n";
+        for (const auto& r : v) {
+            o << r.epoch << ',' << r.freq << ',' << r.lam_ref << ',' << r.lam_tgt << ',' << r.dch
+              << ',' << r.weight << ',' << r.arc_ref << ',' << r.arc_tgt;
+            for (double x : r.pr) o << ',' << x;
+            for (double x : r.cp) o << ',' << x;
+            for (const auto& p : r.sat) o << ',' << p.x();
+            o << ',' << r.sat_ref << ',' << r.sat_tgt << '\n';
+        }
+    };
+    rows(prefix + "_rows.csv", m.rows);
+    rows(prefix + "_pr_rows.csv", m.pr_rows);
+    rows(prefix + "_glo_cp_rows.csv", m.glo_cp_rows);
+    std::ofstream o(prefix + "_dop.csv");
+    o.precision(17);
+    o << "epoch,sat,hz,lam,el,px,py,pz,vx,vy,vz,snr\n";
+    for (const auto& d : m.dop) {
+        o << d.epoch << ',' << d.sat << ',' << d.hz << ',' << d.lam << ',' << d.el << ','
+          << d.pos.x() << ',' << d.pos.y() << ',' << d.pos.z() << ',' << d.vel.x() << ','
+          << d.vel.y() << ',' << d.vel.z() << ',' << d.snr << '\n';
+    }
+    std::ofstream t(prefix + "_tow.csv");
+    t.precision(17);
+    for (double x : m.tow) t << x << '\n';
+}
+
+int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
+                 const libgnss::NavigationData& nav, const tc::SignalSelection& rov_sig,
+                 const tc::SignalSelection& base_sig, const tc::ImuSeries& imu,
+                 const std::vector<RefRow>& ref, const Eigen::Vector3d& base_ecef,
+                 const Eigen::Vector3d& pos0, const tc::TcConfig& tcfg, long max_epochs,
+                 double base_maxage, const std::string& out_path,
+                 const std::string& dump_prefix) {
+    tc::BatchConfig cfg;
+    cfg.lever = tcfg.lever_arm;
+    std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
+                cfg.lever.z());
+    std::fflush(stdout);
+    const tc::BatchMeasurements meas =
+        tc::prepareBatch(rover, base, nav, rov_sig, base_sig, rover.header().glonass_channels,
+                         base_ecef, pos0, max_epochs, tcfg.elmin_deg, tcfg.thres_slip,
+                         base_maxage);
+    std::printf("front end: %zu epochs, %zu DD rows, %zu GLO CP rows, %zu PR-only rows, %zu "
+                "Doppler rows, %d arcs\n",
+                meas.tow.size(), meas.rows.size(), meas.glo_cp_rows.size(), meas.pr_rows.size(),
+                meas.dop.size(), meas.n_arc);
+    std::fflush(stdout);
+    if (!dump_prefix.empty()) dumpFrontend(dump_prefix, meas);
+    const tc::BatchResult res = tc::runBatch(meas, imu, cfg, [](const std::string& s) {
+        std::printf("%s\n", s.c_str());
+        std::fflush(stdout);
+    });
+    if (!dump_prefix.empty()) {
+        std::ofstream o(dump_prefix + "_accepted.csv");
+        o << "arc_ref,arc_tgt,n\n";
+        for (const auto& a : res.accepted) o << a[0] << ',' << a[1] << ',' << a[2] << '\n';
+    }
+    const std::size_t n = res.tow.size();
+    std::vector<Eigen::Vector3d> truth(n, Eigen::Vector3d::Constant(NAN));
+    if (!ref.empty()) {
+        std::map<long, std::size_t> idx;
+        for (std::size_t i = 0; i < ref.size(); ++i) idx[std::lround(ref[i].tow * 10.0)] = i;
+        for (std::size_t k = 0; k < n; ++k) {
+            const auto it = idx.find(std::lround(res.tow[k] * 10.0));
+            if (it != idx.end()) truth[k] = ref[it->second].ecef;
+        }
+        std::vector<int> fixmask(n);
+        for (std::size_t k = 0; k < n; ++k) fixmask[k] = res.fix[k] ? 1 : 0;
+        printBatchSummary("GNSS-only", res.gnss_fix, truth, nullptr, 0);
+        printBatchSummary("TC float", res.tc_float, truth, nullptr, 0);
+        printBatchSummary("TC fix", res.tc_fix, truth, nullptr, 0);
+        printBatchSummary("  FIX", res.tc_fix, truth, &fixmask, 1);
+        printBatchSummary("  not FIX", res.tc_fix, truth, &fixmask, 0);
+    }
+    if (!out_path.empty()) {
+        std::ofstream out(out_path);
+        out.precision(12);
+        out << "ep,tow,fix,fix_rejected,ratio_pass,x,y,z,err3d,e,n,u,gnss_x,gnss_y,gnss_z,"
+               "float_x,float_y,float_z\n";
+        for (std::size_t k = 0; k < n; ++k) {
+            const Eigen::Vector3d d = res.tc_fix[k] - truth[k];
+            const Eigen::Vector3d enu = std::isfinite(d.x()) ? ecefToEnu(truth[k], d)
+                                                             : Eigen::Vector3d::Constant(NAN);
+            out << k << ',' << res.tow[k] << ',' << res.fix[k] << ',' << res.fix_rejected[k] << ','
+                << res.ratio_pass[k] << ',' << res.tc_fix[k].x() << ',' << res.tc_fix[k].y()
+                << ',' << res.tc_fix[k].z() << ',' << d.norm() << ',' << enu.x() << ','
+                << enu.y() << ',' << enu.z() << ',' << res.gnss_fix[k].x() << ','
+                << res.gnss_fix[k].y() << ',' << res.gnss_fix[k].z() << ','
+                << res.tc_float[k].x() << ',' << res.tc_float[k].y() << ','
+                << res.tc_float[k].z() << '\n';
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -109,6 +242,8 @@ int main(int argc, char** argv) {
     double base_maxage = 30.0;
     std::string out_path;
     bool quiet = false;
+    bool batch = false;
+    std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* name) -> std::string {
@@ -140,6 +275,11 @@ int main(int argc, char** argv) {
             out_path = need("--out");
         } else if (a == "--quiet") {
             quiet = true;
+        } else if (a == "--batch") {
+            batch = true;
+
+        } else if (a == "--dump-frontend") {
+            dump_prefix = need("--dump-frontend");
         } else if (!a.empty() && a[0] == '-') {
             std::cerr << "unknown option " << a << "\n";
             usage();
@@ -191,6 +331,11 @@ int main(int argc, char** argv) {
     }
     const Eigen::Vector3d pos0 =
         rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
+
+    if (batch) {
+        return runBatchMode(rover, base, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
+                            max_epochs, base_maxage, out_path, dump_prefix);
+    }
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
                        rover.header().glonass_channels, cfg);

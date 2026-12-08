@@ -267,6 +267,8 @@ set(GNSS_SOLVER_SOURCES
     src/algorithms/fgo_tc_frontend.cpp
     src/algorithms/fgo_tc_ambiguity.cpp
     src/algorithms/fgo_tc.cpp
+    src/algorithms/fgo_tc_batch_frontend.cpp
+    src/algorithms/fgo_tc_batch.cpp
 )
 
 # Production RTK applications must not inherit solver-archive extras such as

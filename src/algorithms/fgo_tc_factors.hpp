@@ -1,8 +1,8 @@
 #pragma once
 
-// GTSAM factors the sequential IMU/GNSS pipeline needs beyond GTSAM 4.3.0.
+// GTSAM factors the sequential and batch IMU/GNSS pipelines need beyond GTSAM 4.3.0.
 //
-// SingleDifferenceDopplerFactorArm and the GLONASS inter-frequency-bias
+// The single-difference Doppler factors and the GLONASS inter-frequency-bias
 // double-difference factors are ported from inuex35/tightly-coupled-gnss-imu-fgo
 // (src/gnss_fgo/cpp, BSD-3-Clause, Copyright (c) 2026, inuex35).
 // NhcFactorCalib is GTSAM develop's gtsam/navigation/NhcFactor (BSD,
@@ -20,6 +20,144 @@
 #include <memory>
 
 namespace libgnss::fgo_tc {
+
+/// Linearised two-wavelength SD range-rate model shared by the Doppler factors:
+/// error = offset + velCoeff . v_receiver (ECEF).
+inline void sdDopplerGeometry(double dopplerTarget, double dopplerRef, double wavelengthTarget,
+                              double wavelengthRef, const gtsam::Point3& satPosTarget,
+                              const gtsam::Point3& satVelTarget, const gtsam::Point3& satPosRef,
+                              const gtsam::Point3& satVelRef,
+                              const gtsam::Point3& receiverPosition, double satClkDriftTarget,
+                              double satClkDriftRef, double& offset, gtsam::Point3& velCoeff) {
+    const double measured = -wavelengthTarget * dopplerTarget + wavelengthRef * dopplerRef;
+    gtsam::Point3 eTarget, eRef;
+    gtsam::gnss::geodist(satPosTarget, receiverPosition, eTarget);
+    gtsam::gnss::geodist(satPosRef, receiverPosition, eRef);
+    const double k = gtsam::gnss::OMGE / gtsam::gnss::C_LIGHT;
+    const double sagT = k * (satVelTarget.x() * receiverPosition.y() -
+                             satVelTarget.y() * receiverPosition.x());
+    const double sagR =
+        k * (satVelRef.x() * receiverPosition.y() - satVelRef.y() * receiverPosition.x());
+    const gtsam::Point3 velSagT(-k * satPosTarget.y(), k * satPosTarget.x(), 0.0);
+    const gtsam::Point3 velSagR(-k * satPosRef.y(), k * satPosRef.x(), 0.0);
+    offset = eTarget.dot(satVelTarget) - eRef.dot(satVelRef) + sagT - sagR -
+             gtsam::gnss::C_LIGHT * (satClkDriftTarget - satClkDriftRef) - measured;
+    velCoeff = (velSagT - velSagR) - (eTarget - eRef);
+}
+
+/// Single-difference Doppler factor on an ECEF receiver velocity.
+class SingleDifferenceDopplerFactor : public gtsam::NoiseModelFactorN<gtsam::Vector3> {
+    using Base = gtsam::NoiseModelFactorN<gtsam::Vector3>;
+    double offset_ = 0.0;
+    gtsam::Point3 velCoeff_{0, 0, 0};
+
+public:
+    using Base::evaluateError;
+
+    SingleDifferenceDopplerFactor(gtsam::Key velocityKey, double dopplerTarget,
+                                  double dopplerRef, double wavelengthTarget,
+                                  double wavelengthRef, const gtsam::Point3& satPosTarget,
+                                  const gtsam::Point3& satVelTarget,
+                                  const gtsam::Point3& satPosRef,
+                                  const gtsam::Point3& satVelRef,
+                                  const gtsam::Point3& receiverPosition,
+                                  const gtsam::SharedNoiseModel& model,
+                                  double satClkDriftTarget = 0.0, double satClkDriftRef = 0.0)
+        : Base(model, velocityKey) {
+        sdDopplerGeometry(dopplerTarget, dopplerRef, wavelengthTarget, wavelengthRef,
+                          satPosTarget, satVelTarget, satPosRef, satVelRef, receiverPosition,
+                          satClkDriftTarget, satClkDriftRef, offset_, velCoeff_);
+    }
+
+    gtsam::NonlinearFactor::shared_ptr clone() const override {
+        return std::make_shared<SingleDifferenceDopplerFactor>(*this);
+    }
+
+    gtsam::Vector evaluateError(const gtsam::Vector3& velocity,
+                                gtsam::OptionalMatrixType Hvelocity) const override {
+        if (Hvelocity) *Hvelocity = velCoeff_.transpose();
+        return gtsam::Vector1(offset_ + velCoeff_.dot(velocity));
+    }
+};
+
+/// Two-wavelength DDCP factor on an ECEF Point3 with a linear GLONASS IFB.
+class DoubleDifferenceCarrierPhaseIfbFactor
+    : public gtsam::NoiseModelFactorN<gtsam::Point3, double, double, double> {
+    using Base = gtsam::NoiseModelFactorN<gtsam::Point3, double, double, double>;
+    gtsam::gnss::DoubleDifferenceData dd_;
+    double lamRef_, lamTarget_, deltaChannel_;
+
+public:
+    using Base::evaluateError;
+
+    DoubleDifferenceCarrierPhaseIfbFactor(
+        gtsam::Key posKey, gtsam::Key ambRefKey, gtsam::Key ambTargetKey, gtsam::Key ifbKey,
+        double cpRovRef, double cpBaseRef, double cpRovTgt, double cpBaseTgt,
+        const gtsam::Point3& satRefRov, const gtsam::Point3& satTgtRov,
+        const gtsam::Point3& satRefBase, const gtsam::Point3& satTgtBase,
+        const gtsam::Point3& basePos, double lamRef, double lamTarget, double deltaChannel,
+        const gtsam::SharedNoiseModel& model)
+        : Base(model, posKey, ambRefKey, ambTargetKey, ifbKey),
+          dd_{cpRovRef, cpBaseRef, cpRovTgt, cpBaseTgt, satRefRov,
+              satTgtRov, satRefBase, satTgtBase, basePos},
+          lamRef_(lamRef), lamTarget_(lamTarget), deltaChannel_(deltaChannel) {}
+
+    gtsam::NonlinearFactor::shared_ptr clone() const override {
+        return std::make_shared<DoubleDifferenceCarrierPhaseIfbFactor>(*this);
+    }
+
+    gtsam::Vector evaluateError(const gtsam::Point3& pos, const double& ambRef,
+                                const double& ambTarget, const double& ifb,
+                                gtsam::OptionalMatrixType Hpos,
+                                gtsam::OptionalMatrixType HambRef,
+                                gtsam::OptionalMatrixType HambTarget,
+                                gtsam::OptionalMatrixType Hifb) const override {
+        gtsam::Matrix13 H_pos;
+        const double m = dd_.model(pos, Hpos ? &H_pos : nullptr);
+        if (Hpos) *Hpos = H_pos;
+        if (HambRef) *HambRef = gtsam::Matrix11::Constant(lamRef_);
+        if (HambTarget) *HambTarget = gtsam::Matrix11::Constant(-lamTarget_);
+        if (Hifb) *Hifb = gtsam::Matrix11::Constant(deltaChannel_);
+        return gtsam::Vector1(m + lamRef_ * ambRef - lamTarget_ * ambTarget +
+                              deltaChannel_ * ifb - dd_.observed());
+    }
+};
+
+/// DDPR factor on an ECEF Point3 with a linear GLONASS code IFB.
+class DoubleDifferencePseudorangeIfbFactor
+    : public gtsam::NoiseModelFactorN<gtsam::Point3, double> {
+    using Base = gtsam::NoiseModelFactorN<gtsam::Point3, double>;
+    gtsam::gnss::DoubleDifferenceData dd_;
+    double deltaChannel_;
+
+public:
+    using Base::evaluateError;
+
+    DoubleDifferencePseudorangeIfbFactor(
+        gtsam::Key posKey, gtsam::Key ifbKey, double prRovRef, double prBaseRef,
+        double prRovTgt, double prBaseTgt, const gtsam::Point3& satRefRov,
+        const gtsam::Point3& satTgtRov, const gtsam::Point3& satRefBase,
+        const gtsam::Point3& satTgtBase, const gtsam::Point3& basePos, double deltaChannel,
+        const gtsam::SharedNoiseModel& model)
+        : Base(model, posKey, ifbKey),
+          dd_{prRovRef, prBaseRef, prRovTgt, prBaseTgt, satRefRov,
+              satTgtRov, satRefBase, satTgtBase, basePos},
+          deltaChannel_(deltaChannel) {}
+
+    gtsam::NonlinearFactor::shared_ptr clone() const override {
+        return std::make_shared<DoubleDifferencePseudorangeIfbFactor>(*this);
+    }
+
+    gtsam::Vector evaluateError(const gtsam::Point3& pos, const double& ifb,
+                                gtsam::OptionalMatrixType Hpos,
+                                gtsam::OptionalMatrixType Hifb) const override {
+        gtsam::Matrix13 H_pos;
+        const double m = dd_.model(pos, Hpos ? &H_pos : nullptr);
+        if (Hpos) *Hpos = H_pos;
+        if (Hifb) *Hifb = gtsam::Matrix11::Constant(deltaChannel_);
+        return gtsam::Vector1(m + deltaChannel_ * ifb - dd_.observed());
+    }
+};
 
 /// Single-difference Doppler factor with a kinematic lever-arm correction:
 ///   error = offset + g . (R_ecef_nav (v + R_nav_body (omega x lever)))
@@ -43,20 +181,9 @@ public:
         const gtsam::Point3& angularVelocity, const gtsam::SharedNoiseModel& model,
         double satClkDriftTarget = 0.0, double satClkDriftRef = 0.0)
         : Base(model, poseKey, velocityKey), ecefTnav_(ecef_T_nav) {
-        const double measured = -wavelengthTarget * dopplerTarget + wavelengthRef * dopplerRef;
-        gtsam::Point3 eTarget, eRef;
-        gtsam::gnss::geodist(satPosTarget, receiverPosition, eTarget);
-        gtsam::gnss::geodist(satPosRef, receiverPosition, eRef);
-        const double k = gtsam::gnss::OMGE / gtsam::gnss::C_LIGHT;
-        const double sagT = k * (satVelTarget.x() * receiverPosition.y() -
-                                 satVelTarget.y() * receiverPosition.x());
-        const double sagR = k * (satVelRef.x() * receiverPosition.y() -
-                                 satVelRef.y() * receiverPosition.x());
-        const gtsam::Point3 velSagT(-k * satPosTarget.y(), k * satPosTarget.x(), 0.0);
-        const gtsam::Point3 velSagR(-k * satPosRef.y(), k * satPosRef.x(), 0.0);
-        offset_ = eTarget.dot(satVelTarget) - eRef.dot(satVelRef) + sagT - sagR -
-                  gtsam::gnss::C_LIGHT * (satClkDriftTarget - satClkDriftRef) - measured;
-        velCoeff_ = (velSagT - velSagR) - (eTarget - eRef);
+        sdDopplerGeometry(dopplerTarget, dopplerRef, wavelengthTarget, wavelengthRef,
+                          satPosTarget, satVelTarget, satPosRef, satVelRef, receiverPosition,
+                          satClkDriftTarget, satClkDriftRef, offset_, velCoeff_);
         leverVel_ = angularVelocity.cross(leverArm);
     }
 
