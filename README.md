@@ -243,7 +243,10 @@ on the same rover/base/IMU data:
 > That sequential pipeline is now ported to C++ as `gnss_fgo_tc` (GTSAM
 > builds). On Tokyo run1/2/3 it reproduces upstream `310f448` run locally
 > (FIX 79.9 / 87.1 / 91.2%, <50 cm 91.2 / 95.4 / 98.1%) in about a sixth of
-> the runtime; see [the port notes](docs/fgo_tc_port.md).
+> the runtime. `gnss_fgo_tc --batch` ports the batch smoother. On run1/2 it
+> matches upstream's own CPU run (<50 cm 94.3 / 92.6% vs 93.7 / 92.3%) at
+> 7-16x the speed (run3: 92.2%), but neither reaches the README's batch
+> figures, which were made with `gtsam.cuda`; see [the port notes](docs/fgo_tc_port.md).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)

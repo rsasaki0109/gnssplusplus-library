@@ -29,7 +29,7 @@ void usage() {
            "                   [--lever x,y,z] [--max-epochs N] [--base-maxage S]\n"
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
            "                   [--out epochs.csv] [--quiet]\n"
-           "                   [--batch] [--dump-frontend prefix]\n"
+           "                   [--batch] [--batch-screen CYC] [--dump-frontend prefix]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -170,9 +170,10 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const std::vector<RefRow>& ref, const Eigen::Vector3d& base_ecef,
                  const Eigen::Vector3d& pos0, const tc::TcConfig& tcfg, long max_epochs,
                  double base_maxage, const std::string& out_path,
-                 const std::string& dump_prefix) {
+                 const std::string& dump_prefix, double screen_cyc) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
+    cfg.screen_cyc = screen_cyc;
     std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
                 cfg.lever.z());
     std::fflush(stdout);
@@ -194,6 +195,9 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
         std::ofstream o(dump_prefix + "_accepted.csv");
         o << "arc_ref,arc_tgt,n\n";
         for (const auto& a : res.accepted) o << a[0] << ',' << a[1] << ',' << a[2] << '\n';
+        std::ofstream rr(dump_prefix + "_cp_res.csv");
+        rr.precision(9);
+        for (double v : res.cp_res) rr << v << '\n';
     }
     const std::size_t n = res.tow.size();
     std::vector<Eigen::Vector3d> truth(n, Eigen::Vector3d::Constant(NAN));
@@ -243,6 +247,7 @@ int main(int argc, char** argv) {
     std::string out_path;
     bool quiet = false;
     bool batch = false;
+    double batch_screen = 0.0;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -277,6 +282,8 @@ int main(int argc, char** argv) {
             quiet = true;
         } else if (a == "--batch") {
             batch = true;
+        } else if (a == "--batch-screen") {
+            batch_screen = std::atof(need("--batch-screen").c_str());
 
         } else if (a == "--dump-frontend") {
             dump_prefix = need("--dump-frontend");
@@ -334,7 +341,7 @@ int main(int argc, char** argv) {
 
     if (batch) {
         return runBatchMode(rover, base, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
-                            max_epochs, base_maxage, out_path, dump_prefix);
+                            max_epochs, base_maxage, out_path, dump_prefix, batch_screen);
     }
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,

@@ -58,3 +58,71 @@ run1 on one core.
 
 The port reproduces upstream but does not exceed it; this has been measured
 on PPC Tokyo only.
+
+## Batch smoother (`gnss_fgo_tc --batch`)
+
+`--batch` runs the port of upstream's batch pipeline
+(`examples/run_batch_tc.py` with `gnss_fgo.batch` at `310f448`):
+
+| Source | Upstream counterpart |
+|---|---|
+| `src/algorithms/fgo_tc_batch_frontend.cpp` | `prepare` (raw P/L on the `qcedit` satellite set, epoch-indexed GF and Doppler slip arcs, SD Doppler rows) |
+| `src/algorithms/fgo_tc_batch.cpp` | GNSS-only WNOA graph, TC graph (CombinedImuFactor, mount, NHC, Huber then Cauchy), selected inversion for per-epoch arc covariances, LAMBDA with partial AR, union-find of integer relations, `add_fix` and `validate_fix` |
+
+It solves the whole run in one Levenberg-Marquardt problem, so peak memory
+is 3-6 GB per Tokyo run; run one at a time on a 16 GB machine.
+
+```
+gnss_fgo_tc <rover.obs> <base.obs> <nav> <imu.csv> [reference.csv] --batch
+            [--batch-screen CYC] [--dump-frontend prefix] [--out epochs.csv]
+```
+
+### Parity with upstream (CPU)
+
+Upstream was run unmodified on CPU (`gtsam` develop 4.3.2.dev; this repo
+builds against GTSAM 4.3.0). The front ends produce identical rows, arcs
+and observations on run1 and run2 (satellite positions within 0.6 mm).
+
+| Run | FIX upstream / C++ | <50 cm upstream / C++ | 3D RMS upstream / C++ | Runtime upstream / C++ |
+|---|---:|---:|---:|---:|
+| Tokyo run1 | 63.2% / 63.3% | 93.7% / 94.3% | 0.285 / 0.279 m | 2785 / 370 s |
+| Tokyo run2 | 67.8% / 68.1% | 92.3% / 92.6% | 0.313 / 0.299 m | 4243 / 266 s |
+| Tokyo run3 | not measured / 68.1% | not measured / 92.2% | not measured / 0.302 m | - / 664 s |
+
+Per epoch, the GNSS-only stage agrees to a median of 7-9 µm and the TC fix
+to about 10 µm; the TC float differs by a median of 1-2 mm (up to 3.4 cm)
+because the two GTSAM versions take different LM paths. FIX flags agree on
+99.7-99.8% of epochs.
+
+Upstream's README reports batch <50 cm of 97.4 / 97.8 / 99.5%; those were
+produced with `gtsam.cuda`. Neither upstream's own CPU run nor this port
+reaches them, and on CPU the batch trails the sequential pipeline on run2
+and run3.
+
+### Source-epoch relation screen (not upstream, opt-in)
+
+About 1-2% of the DD rows the batch AR resolves carry a wrong integer
+(checked against the PPC reference trajectory), and they touch 17-20% of
+epochs. Each integer relation is fixed by LAMBDA at one source epoch.
+`--batch-screen CYC` drops a relation when the fixed DD carrier residual of
+that same row exceeds `CYC` cycles, re-solves the fix from the float
+solution and repeats (at most three times). The default 0 keeps upstream
+behaviour.
+
+The threshold 0.25 cycle was chosen from a run1/run2 diagnosis
+before any screened run; run3 was not used to choose it.
+
+| Run | FIX off / 0.25 | <50 cm off / 0.25 | 3D RMS off / 0.25 | Fix RMS off / 0.25 | Relations off / 0.25 |
+|---|---:|---:|---:|---:|---:|
+| Tokyo run1 | 63.3% / 73.0% | 94.3% / 91.5% | 0.279 / 0.308 m | 0.115 / 0.189 m | 2927 / 2602 |
+| Tokyo run2 | 68.1% / 75.0% | 92.6% / 92.9% | 0.299 / 0.293 m | 0.185 / 0.175 m | 3088 / 2947 |
+| Tokyo run3 | 68.1% / 74.6% | 92.2% / 94.0% | 0.302 / 0.218 m | 0.073 / 0.092 m | 4652 / 4405 |
+
+The result is mixed, so the screen stays off by default. It raises the fix
+rate on all three runs and improves run2 and run3 (on run2, epochs with any
+wrong resolved row fall from 17.3% to 13.8%). On run1 it is worse: one
+stretch of about 870 epochs (epochs 9780-10652) becomes wrong once the
+screen has removed the relations that contradicted it, and the fixed-epoch
+RMS rises from 0.115 to 0.189 m. Fixed-epoch RMS also rises on run3
+(0.073 to 0.092 m), although the overall run3 RMS falls. With or without the screen, the sequential pipeline is better
+than the batch on <50 cm for run2 and run3.

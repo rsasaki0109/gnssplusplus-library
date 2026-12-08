@@ -452,6 +452,11 @@ struct BatchConfig {
     double fix_res = 0.05;
     int fix_min_pairs = 4;
     int fix_min_sats = 4;
+    /// Not upstream: drop an integer relation when the fixed DD carrier
+    /// residual at the epoch that fixed it exceeds this many cycles, then
+    /// re-solve (0 = off, upstream behaviour).
+    double screen_cyc = 0.0;
+    int screen_iters = 3;
 };
 
 struct BatchResult {
@@ -463,6 +468,7 @@ struct BatchResult {
     std::vector<bool> fix_rejected;
     std::vector<bool> ratio_pass;
     std::vector<std::array<long, 3>> accepted;  ///< (arc_ref, arc_tgt, n)
+    std::vector<double> cp_res;  ///< fixed DD carrier residual per measurement row [m]
     Eigen::Vector3d mount_rpy_deg = Eigen::Vector3d::Zero();
     std::map<std::string, double> stats;
 };

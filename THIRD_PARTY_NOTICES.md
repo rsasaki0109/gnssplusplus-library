@@ -20,7 +20,8 @@ commit `5cbfec443216ccec1350cceb9ae95cdb11ce32b6`, under BSD-3-Clause.
 
 The sequential IMU/GNSS pipeline (`src/algorithms/fgo_tc*.cpp`,
 `include/libgnss++/algorithms/fgo_tc.hpp`, `apps/native/gnss_fgo_tc.cpp`) is a
-C++ port of `gnss_fgo` (runner, factors, slip, ar) and of its custom GTSAM
+C++ port of `gnss_fgo` (runner, factors, slip, ar, and `batch` with
+`examples/run_batch_tc.py` in `fgo_tc_batch*.cpp`) and of its custom GTSAM
 factors (`SingleDifferenceDopplerFactorArm` and the GLONASS IFB
 double-difference factors in `src/algorithms/fgo_tc_factors.hpp`) at commit
 `310f448b1beff783566a7788b6b56654ef1af009`, under the same license:

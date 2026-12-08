@@ -876,6 +876,7 @@ PartialOut solvePartialOne(const Eigen::VectorXd& a, const Eigen::MatrixXd& Q, i
 
 struct ResolveOut {
     std::vector<std::array<long, 3>> accepted;
+    std::vector<std::pair<int, double>> sources;  ///< (epoch, ratio) per relation
     std::set<int> passed;
     std::map<std::string, double> stats;
 };
@@ -987,6 +988,7 @@ ResolveOut resolve(const std::map<int, EpochGroup>& groups, const gtsam::Values&
             if (res[i] == 0) {
                 out.stats["new"] += 1;
                 out.accepted.push_back({c.pairs[i].first, c.pairs[i].second, c.ints(i)});
+                out.sources.push_back({c.k, c.ratio});
             } else {
                 out.stats["same"] += 1;
             }
@@ -1113,8 +1115,48 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
     auto cp_res = residuals(fgraph, fix, c.idx_cp);
     validateFix(meas.rows, accepted, cp_res, n_ep, cfg, out.fix, out.fix_rejected);
 
+    // Not upstream (opt-in): source-epoch screening.  Each relation was
+    // fixed by LAMBDA at one epoch; drop it when the fixed DD carrier
+    // residual of that very row exceeds screen_cyc cycles, then re-solve.
+    if (cfg.screen_cyc > 0.0) {
+        std::map<PairKey, std::size_t> row_of;
+        for (std::size_t i = 0; i < meas.rows.size(); ++i) {
+            const auto& r = meas.rows[i];
+            row_of[{r.epoch, r.arc_ref, r.arc_tgt}] = i;
+        }
+        std::vector<std::pair<int, double>> sources = ar.sources;
+        for (int it = 0; it < cfg.screen_iters; ++it) {
+            std::vector<std::array<long, 3>> kept;
+            std::vector<std::pair<int, double>> kept_src;
+            for (std::size_t j = 0; j < accepted.size(); ++j) {
+                const auto f = row_of.find({sources[j].first, static_cast<int>(accepted[j][0]),
+                                            static_cast<int>(accepted[j][1])});
+                bool ok = true;
+                if (f != row_of.end()) {
+                    const double v = std::abs(cp_res[f->second]);
+                    ok = v <= cfg.screen_cyc * meas.rows[f->second].lam_ref;
+                }
+                if (ok) {
+                    kept.push_back(accepted[j]);
+                    kept_src.push_back(sources[j]);
+                }
+            }
+            if (kept.size() == accepted.size()) break;
+            log(fmt("screen %d: %zu -> %zu integer relations", it + 1, accepted.size(),
+                    kept.size()));
+            accepted.swap(kept);
+            sources.swap(kept_src);
+            fgraph = addFix(c.graph, accepted, cfg.sig_fix);
+            fix = solve(fgraph, flt, cfg.max_iters, info, dt);
+            log(fmt("TC fix: %.2fs %s", dt, info.c_str()));
+            cp_res = residuals(fgraph, fix, c.idx_cp);
+            validateFix(meas.rows, accepted, cp_res, n_ep, cfg, out.fix, out.fix_rejected);
+        }
+    }
+
     out.tc_fix = antennaEcef(fix, ecef_T_nav, n_ep, cfg.lever);
     out.accepted = accepted;
+    out.cp_res = cp_res;
     out.ratio_pass.assign(n_ep, false);
     for (int k : ar.passed) out.ratio_pass[k] = true;
     out.mount_rpy_deg = fix.at<gtsam::Rot3>(kMount).rpy() * 180.0 / M_PI;
