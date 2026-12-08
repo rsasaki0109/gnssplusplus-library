@@ -87,12 +87,12 @@ and observations on run1 and run2 (satellite positions within 0.6 mm).
 |---|---:|---:|---:|---:|
 | Tokyo run1 | 63.2% / 63.3% | 93.7% / 94.3% | 0.285 / 0.279 m | 2785 / 370 s |
 | Tokyo run2 | 67.8% / 68.1% | 92.3% / 92.6% | 0.313 / 0.299 m | 4243 / 266 s |
-| Tokyo run3 | not measured / 68.1% | not measured / 92.2% | not measured / 0.302 m | - / 664 s |
+| Tokyo run3 | 68.2% / 68.1% | 92.2% / 92.2% | 0.302 / 0.302 m | 4791 / 664 s |
 
 Per epoch, the GNSS-only stage agrees to a median of 7-9 µm and the TC fix
-to about 10 µm; the TC float differs by a median of 1-2 mm (up to 3.4 cm)
+to about 10 µm (run3: 15 µm and 6 µm); the TC float differs by a median of 1-2 mm (up to 3.4 cm)
 because the two GTSAM versions take different LM paths. FIX flags agree on
-99.7-99.8% of epochs.
+99.7-99.9% of epochs.
 
 Upstream's README reports batch <50 cm of 97.4 / 97.8 / 99.5%; those were
 produced with `gtsam.cuda`. Neither upstream's own CPU run nor this port
