@@ -28,14 +28,17 @@ void usage() {
         << "usage: gnss_fgo_tc <rover.obs> <base.obs> <nav> <imu.csv> [reference.csv]\n"
            "                   [--lever x,y,z] [--max-epochs N] [--base-maxage S]\n"
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
-           "                   [--out epochs.csv] [--quiet]\n"
-           "                   [--batch] [--batch-screen CYC] [--dump-frontend prefix]\n"
+           "                   [--out epochs.csv] [--dump-fixed fixed.csv] [--quiet]\n"
+           "                   [--batch] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
+           "                   [--dump-frontend prefix]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
            "The reference CSV (PPC format) is optional and only used for the error log.\n"
            "--batch runs the whole-run batch pipeline instead (GNSS-only batch, TC float,\n"
-           "LAMBDA on per-epoch arc covariances, TC fix, per-epoch FIX validation).\n";
+           "LAMBDA on per-epoch arc covariances, TC fix, per-epoch FIX validation).\n"
+           "--batch-seed enters the fixed DD integers a sequential run wrote with\n"
+           "--dump-fixed before the batch LAMBDA candidates.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -170,10 +173,27 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const std::vector<RefRow>& ref, const Eigen::Vector3d& base_ecef,
                  const Eigen::Vector3d& pos0, const tc::TcConfig& tcfg, long max_epochs,
                  double base_maxage, const std::string& out_path,
-                 const std::string& dump_prefix, double screen_cyc) {
+                 const std::string& dump_prefix, double screen_cyc,
+                 const std::string& seed_path) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
+    if (!seed_path.empty()) {
+        std::ifstream in(seed_path);
+        if (!in) {
+            std::cerr << "cannot read " << seed_path << "\n";
+            return 1;
+        }
+        std::string line;
+        std::getline(in, line);  // header
+        while (std::getline(in, line)) {
+            tc::BatchSeed sd;
+            if (std::sscanf(line.c_str(), "%lf,%d,%d,%d,%ld", &sd.tow, &sd.sat_ref, &sd.sat_tgt,
+                            &sd.freq, &sd.n) == 5) {
+                cfg.seeds.push_back(sd);
+            }
+        }
+    }
     std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
                 cfg.lever.z());
     std::fflush(stdout);
@@ -248,6 +268,8 @@ int main(int argc, char** argv) {
     bool quiet = false;
     bool batch = false;
     double batch_screen = 0.0;
+    std::string fixed_path;
+    std::string seed_path;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -285,6 +307,10 @@ int main(int argc, char** argv) {
         } else if (a == "--batch-screen") {
             batch_screen = std::atof(need("--batch-screen").c_str());
 
+        } else if (a == "--batch-seed") {
+            seed_path = need("--batch-seed");
+        } else if (a == "--dump-fixed") {
+            fixed_path = need("--dump-fixed");
         } else if (a == "--dump-frontend") {
             dump_prefix = need("--dump-frontend");
         } else if (!a.empty() && a[0] == '-') {
@@ -341,7 +367,8 @@ int main(int argc, char** argv) {
 
     if (batch) {
         return runBatchMode(rover, base, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
-                            max_epochs, base_maxage, out_path, dump_prefix, batch_screen);
+                            max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
+                            seed_path);
     }
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
@@ -353,6 +380,13 @@ int main(int argc, char** argv) {
         out << "ep,tow,tag,nb,x,y,z,err3d,e,n,u,nsat,n_dd,n_slip,n_postfit_slip,doppler_sd_n,"
                "lambda_correction\n";
         out.precision(12);
+    }
+
+    std::ofstream fixed_out;
+    if (!fixed_path.empty()) {
+        fixed_out.open(fixed_path);
+        fixed_out << "tow,sat_ref,sat_tgt,freq,n\n";
+        fixed_out.precision(12);
     }
 
     tc::SyncObsHold sync(rover, base, base_maxage, 0.2);
@@ -402,6 +436,12 @@ int main(int argc, char** argv) {
                 << r.ecef.y() << ',' << r.ecef.z() << ',' << err << ',' << enu.x() << ',' << enu.y()
                 << ',' << enu.z() << ',' << r.nsat << ',' << r.n_dd << ',' << r.n_slip << ','
                 << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
+        }
+        if (fixed_out) {
+            for (const auto& d : r.dd_int) {
+                fixed_out << obs.time.tow << ',' << d[0] << ',' << d[1] << ',' << d[2] << ',' << d[3]
+                          << '\n';
+            }
         }
         ++ne;
     }

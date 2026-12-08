@@ -126,3 +126,40 @@ screen has removed the relations that contradicted it, and the fixed-epoch
 RMS rises from 0.115 to 0.189 m. Fixed-epoch RMS also rises on run3
 (0.073 to 0.092 m), although the overall run3 RMS falls. With or without the screen, the sequential pipeline is better
 than the batch on <50 cm for run2 and run3.
+
+### Sequential-seeded batch (not upstream, opt-in)
+
+The sequential pipeline fixes far fewer wrong integers than the batch LAMBDA:
+0.55% of the DD integers it fixes on run2 are wrong, against 1.2-2.1% of the
+batch rows. Its positions are worse only where it has no fix. The
+two can be chained: `--dump-fixed` writes every DD integer the sequential
+run fixes, and `--batch-seed` enters them in the batch, one epoch at a
+time and before the batch LAMBDA candidates. An epoch whose integers
+conflict with those already held is skipped. The batch then smooths the
+whole run with those integers.
+
+```
+gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --quiet \
+    --out seq.csv --dump-fixed fixed.csv
+gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --batch \
+    --batch-seed fixed.csv --out batch.csv
+```
+
+The method was chosen on run2 before run1 and run3 were tried. Adding
+`--batch-screen 0.25` on run2 changed nothing (95.8% <50 cm), so it is not
+used.
+
+| Run | <50 cm sequential / batch / seeded | 3D RMS sequential / batch / seeded |
+|---|---:|---:|
+| Tokyo run1 | 91.2% / 94.3% / **95.4%** | 0.411 / 0.279 / **0.177 m** |
+| Tokyo run2 | 95.4% / 92.6% / **95.9%** | 0.657 / 0.299 / **0.226 m** |
+| Tokyo run3 | 98.1% / 92.2% / **99.3%** | 0.366 / 0.302 / **0.120 m** |
+
+On every run this beats both upstream pipelines run locally on CPU. It does
+not reach the README's `gtsam.cuda` batch figures on run1 or run2
+(97.4 / 97.8%); run3 is 0.2 pp short of 99.5%.
+
+The batch FIX flag falls to 52.6-64.6% because `validate_fix` checks every
+held relation at every epoch, and there are more of them. Use the position
+error rather than that flag to compare these runs. Seeded runs take the
+sequential runtime plus the batch runtime.

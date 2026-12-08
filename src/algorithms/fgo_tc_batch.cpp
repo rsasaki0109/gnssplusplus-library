@@ -12,6 +12,7 @@
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <unordered_map>
@@ -883,10 +884,47 @@ struct ResolveOut {
 
 using PairKey = std::tuple<int, int, int>;
 
+/// Seed relations of one epoch: (arc_ref, arc_tgt, n).
+struct SeedGroup {
+    int k = 0;
+    std::vector<std::array<long, 3>> rel;
+};
+
+/// Map BatchSeed (tow, satellites, frequency) to this front end's arcs.
+std::vector<SeedGroup> mapSeeds(const BatchMeasurements& meas,
+                                const std::vector<BatchSeed>& seeds, long& unmapped) {
+    std::map<long, int> ep;
+    for (std::size_t k = 0; k < meas.tow.size(); ++k) ep[std::lround(meas.tow[k] * 10)] = int(k);
+    std::map<std::array<int, 3>, int> arc;  // (epoch, sat, freq) -> arc
+    for (const BatchDdRow& r : meas.rows) {
+        arc[{r.epoch, r.sat_ref, r.freq}] = r.arc_ref;
+        arc[{r.epoch, r.sat_tgt, r.freq}] = r.arc_tgt;
+    }
+    std::vector<SeedGroup> out;
+    unmapped = 0;
+    for (const BatchSeed& s : seeds) {
+        const auto e = ep.find(std::lround(s.tow * 10));
+        if (e == ep.end()) {
+            ++unmapped;
+            continue;
+        }
+        const auto a = arc.find({e->second, s.sat_ref, s.freq});
+        const auto b = arc.find({e->second, s.sat_tgt, s.freq});
+        if (a == arc.end() || b == arc.end() || a->second == b->second) {
+            ++unmapped;
+            continue;
+        }
+        if (out.empty() || out.back().k != e->second) out.push_back({e->second, {}});
+        out.back().rel.push_back({a->second, b->second, s.n});
+    }
+    return out;
+}
+
 ResolveOut resolve(const std::map<int, EpochGroup>& groups, const gtsam::Values& values,
                    const std::map<int, Eigen::MatrixXd>& cov, double ratio_min,
                    const std::map<PairKey, double>* pair_res,
-                   const std::map<PairKey, int>* pair_sats, int min_pairs = 4) {
+                   const std::map<PairKey, int>* pair_sats, int min_pairs = 4,
+                   const std::vector<SeedGroup>* seeds = nullptr) {
     ResolveOut out;
     out.stats = {{"problems", 0}, {"new", 0}, {"same", 0}, {"conflict", 0}, {"ratio_pass", 0}};
     struct Prob {
@@ -972,6 +1010,25 @@ ResolveOut resolve(const std::map<int, EpochGroup>& groups, const gtsam::Values&
     std::stable_sort(cand.begin(), cand.end(),
                      [](const Cand& a, const Cand& b) { return a.ratio > b.ratio; });
     ArcUnion uf;
+    if (seeds) {
+        for (const SeedGroup& g : *seeds) {
+            ArcUnion trial = uf;
+            std::vector<int> res;
+            for (const auto& [r, t, n] : g.rel) res.push_back(trial.add(r, t, n));
+            if (std::count(res.begin(), res.end(), 2) > 0) {
+                out.stats["seed_conflict"] += 1;
+                continue;
+            }
+            uf = std::move(trial);
+            for (std::size_t i = 0; i < g.rel.size(); ++i) {
+                if (res[i] == 0) {
+                    out.accepted.push_back(g.rel[i]);
+                    out.sources.push_back({g.k, std::numeric_limits<double>::infinity()});
+                    out.stats["seed_new"] += 1;
+                }
+            }
+        }
+    }
     for (const Cand& c : cand) {
         ArcUnion trial = uf;
         std::vector<int> res;
@@ -1100,7 +1157,19 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
         if (it == pair_res.end() || v > it->second) pair_res[key] = v;
         pair_sats[key] = r.sat_tgt;
     }
-    const ResolveOut ar = resolve(groups, flt, cov, cfg.ratio, &pair_res, &pair_sats);
+    long unmapped = 0;
+    const std::vector<SeedGroup> seeds = mapSeeds(meas, cfg.seeds, unmapped);
+    if (!cfg.seeds.empty()) {
+        log(fmt("seeds: %zu relations over %zu epochs, %ld unmapped", cfg.seeds.size() - unmapped,
+                seeds.size(), unmapped));
+    }
+    const ResolveOut ar = resolve(groups, flt, cov, cfg.ratio, &pair_res, &pair_sats, 4,
+                                  cfg.seeds.empty() ? nullptr : &seeds);
+    if (!cfg.seeds.empty()) {
+        log(fmt("seeds: %d new relations, %d epochs conflicting",
+                static_cast<int>(ar.stats.count("seed_new") ? ar.stats.at("seed_new") : 0),
+                static_cast<int>(ar.stats.count("seed_conflict") ? ar.stats.at("seed_conflict") : 0)));
+    }
     cov.clear();
     log(fmt("AR: %d/%d epochs pass %s, %zu integer relations, %d conflicts (%.1fs)",
             static_cast<int>(ar.stats.at("ratio_pass")), n_ep,

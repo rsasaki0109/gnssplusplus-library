@@ -688,8 +688,10 @@ struct ImuGnssTc::Impl {
                                          const std::map<int, double>& snr,
                                          const std::set<SatFreq>& visible,
                                          const std::set<SatFreq>& seeded,
-                                         const std::map<int, double>& sat_res, int& nb) {
+                                         const std::map<int, double>& sat_res, int& nb,
+                                         std::vector<std::array<long, 4>>& dd_int) {
         nb = 0;
+        dd_int.clear();
         if (cfg.armode == 0 || !dd) return std::nullopt;
         try {
             const gtsam::ISAM2& isam2 = smoother->getISAM2();
@@ -774,6 +776,13 @@ struct ImuGnssTc::Impl {
                 if (hold.size() > 0) {
                     smoother->update(hold, gtsam::Values(), gtsam::FixedLagSmoother::KeyTimestampMap());
                 }
+            }
+            for (int r = 0; r < np; ++r) {
+                const double b = (*res.dd_fixed)(r);
+                if (std::abs(b - std::nearbyint(b)) > 1e-6) continue;  // partial AR: not fixed
+                // restore(): N_tgt = N_ref - b
+                dd_int.push_back({res.pairs[r].first.first, res.pairs[r].second.first,
+                                  res.pairs[r].first.second, -std::lround(b)});
             }
             nb = res.nb;
             return fixed_pos;
@@ -909,7 +918,8 @@ struct ImuGnssTc::Impl {
             if (!flagged.count(sf)) vis.insert(sf);
         }
         int nb = 0;
-        const auto fixed_pos = runAr(dd, amb_dict, P(key_idx), snr, vis, seeded, sat_res, nb);
+        const auto fixed_pos =
+            runAr(dd, amb_dict, P(key_idx), snr, vis, seeded, sat_res, nb, out.dd_int);
         if (nb > 0 && fixed_pos) {
             out.fixed = true;
             out.nb = nb;
@@ -917,6 +927,7 @@ struct ImuGnssTc::Impl {
             out.ecef = *fixed_pos;
         } else {
             out.ecef = float_antenna;
+            out.dd_int.clear();
         }
         return out;
     }

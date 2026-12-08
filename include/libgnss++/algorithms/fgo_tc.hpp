@@ -351,6 +351,9 @@ struct TcEpochResult {
     bool solved = false;
     double lambda_correction = 0.0;
     Eigen::Vector3d vel_enu = Eigen::Vector3d::Zero();
+    /// Fixed DD integers when ``fixed``: (ref sat, target sat, freq index,
+    /// N_target - N_ref in cycles); rows left float by partial AR are omitted.
+    std::vector<std::array<long, 4>> dd_int;
     std::string error;
 };
 
@@ -429,6 +432,16 @@ BatchMeasurements prepareBatch(RinexObsReader& rover, RinexObsReader& base,
                                double gf_jump = 0.15, double maxage = 30.0);
 
 /// gnss_fgo.config.BatchConfig defaults.
+/// A fixed DD integer from another solver (e.g. ImuGnssTc::dd_int), used to
+/// seed the batch integer relations: N(sat_tgt) - N(sat_ref) = n at ``tow``.
+struct BatchSeed {
+    double tow = 0.0;
+    int sat_ref = 0;
+    int sat_tgt = 0;
+    int freq = 0;
+    long n = 0;
+};
+
 struct BatchConfig {
     int max_iters = 200;
     double sig_pr = 0.003 * 300.0;
@@ -457,6 +470,10 @@ struct BatchConfig {
     /// re-solve (0 = off, upstream behaviour).
     double screen_cyc = 0.0;
     int screen_iters = 3;
+    /// Not upstream: integer relations entered before the batch LAMBDA
+    /// candidates, one epoch at a time (an epoch that conflicts with the
+    /// relations already held is skipped whole). Empty = upstream behaviour.
+    std::vector<BatchSeed> seeds;
 };
 
 struct BatchResult {

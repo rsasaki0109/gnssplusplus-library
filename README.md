@@ -246,7 +246,10 @@ on the same rover/base/IMU data:
 > the runtime. `gnss_fgo_tc --batch` ports the batch smoother. It matches
 > upstream's own CPU run (<50 cm 94.3 / 92.6 / 92.2% vs 93.7 / 92.3 / 92.2%)
 > at 7-16x the speed, but neither reaches the README's batch figures, which
-> were made with `gtsam.cuda`; see [the port notes](docs/fgo_tc_port.md).
+> were made with `gtsam.cuda`. Seeding the batch with the sequential run's
+> fixed integers (`--dump-fixed` / `--batch-seed`, not upstream) reaches
+> <50 cm 95.4 / 95.9 / 99.3% (3D RMS 0.177 / 0.226 / 0.120 m), ahead of
+> both upstream pipelines run on CPU; see [the port notes](docs/fgo_tc_port.md).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)
