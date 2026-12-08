@@ -139,6 +139,14 @@ conflict with those already held is skipped. The batch then smooths the
 whole run with those integers.
 
 ```
+gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --hybrid --quiet --out batch.csv
+```
+
+`--hybrid` runs the sequential pass and then the seeded batch in one call
+(`--out` receives the batch CSV). The same result in two steps, keeping the
+integers on disk:
+
+```
 gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --quiet \
     --out seq.csv --dump-fixed fixed.csv
 gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --batch \
@@ -163,3 +171,8 @@ The batch FIX flag falls to 52.6-64.6% because `validate_fix` checks every
 held relation at every epoch, and there are more of them. Use the position
 error rather than that flag to compare these runs. Seeded runs take the
 sequential runtime plus the batch runtime.
+
+The epochs still above 50 cm (552 / 374 / 110 on run1/2/3) fall in 9 / 7 / 3
+stretches, and in most of them neither pipeline has a correct fix (run1
+epochs 9899-10239, run2 4657-5107, run3 11562-11671). Those stretches need a
+better float solution rather than better ambiguity resolution.

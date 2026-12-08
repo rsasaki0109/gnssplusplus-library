@@ -29,7 +29,7 @@ void usage() {
            "                   [--lever x,y,z] [--max-epochs N] [--base-maxage S]\n"
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
            "                   [--out epochs.csv] [--dump-fixed fixed.csv] [--quiet]\n"
-           "                   [--batch] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
+           "                   [--batch | --hybrid] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
            "                   [--dump-frontend prefix]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
@@ -38,7 +38,8 @@ void usage() {
            "--batch runs the whole-run batch pipeline instead (GNSS-only batch, TC float,\n"
            "LAMBDA on per-epoch arc covariances, TC fix, per-epoch FIX validation).\n"
            "--batch-seed enters the fixed DD integers a sequential run wrote with\n"
-           "--dump-fixed before the batch LAMBDA candidates.\n";
+           "--dump-fixed before the batch LAMBDA candidates; --hybrid runs both in one\n"
+           "call (sequential pass, then the seeded batch; --out gets the batch CSV).\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -174,26 +175,11 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const Eigen::Vector3d& pos0, const tc::TcConfig& tcfg, long max_epochs,
                  double base_maxage, const std::string& out_path,
                  const std::string& dump_prefix, double screen_cyc,
-                 const std::string& seed_path) {
+                 std::vector<tc::BatchSeed> seeds) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
-    if (!seed_path.empty()) {
-        std::ifstream in(seed_path);
-        if (!in) {
-            std::cerr << "cannot read " << seed_path << "\n";
-            return 1;
-        }
-        std::string line;
-        std::getline(in, line);  // header
-        while (std::getline(in, line)) {
-            tc::BatchSeed sd;
-            if (std::sscanf(line.c_str(), "%lf,%d,%d,%d,%ld", &sd.tow, &sd.sat_ref, &sd.sat_tgt,
-                            &sd.freq, &sd.n) == 5) {
-                cfg.seeds.push_back(sd);
-            }
-        }
-    }
+    cfg.seeds = std::move(seeds);
     std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
                 cfg.lever.z());
     std::fflush(stdout);
@@ -259,6 +245,9 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
 
 }  // namespace
 
+void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,
+                  const std::vector<Eigen::Vector3d>& enu_all);
+
 int main(int argc, char** argv) {
     std::vector<std::string> pos;
     tc::TcConfig cfg;
@@ -270,6 +259,7 @@ int main(int argc, char** argv) {
     double batch_screen = 0.0;
     std::string fixed_path;
     std::string seed_path;
+    bool hybrid = false;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -304,6 +294,8 @@ int main(int argc, char** argv) {
             quiet = true;
         } else if (a == "--batch") {
             batch = true;
+        } else if (a == "--hybrid") {
+            hybrid = true;
         } else if (a == "--batch-screen") {
             batch_screen = std::atof(need("--batch-screen").c_str());
 
@@ -365,17 +357,39 @@ int main(int argc, char** argv) {
     const Eigen::Vector3d pos0 =
         rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
 
+    if (batch && hybrid) {
+        std::cerr << "--batch and --hybrid are exclusive\n";
+        return 2;
+    }
     if (batch) {
+        std::vector<tc::BatchSeed> seeds;
+        if (!seed_path.empty()) {
+            std::ifstream in(seed_path);
+            if (!in) {
+                std::cerr << "cannot read " << seed_path << "\n";
+                return 1;
+            }
+            std::string line;
+            std::getline(in, line);  // header
+            while (std::getline(in, line)) {
+                tc::BatchSeed sd;
+                if (std::sscanf(line.c_str(), "%lf,%d,%d,%d,%ld", &sd.tow, &sd.sat_ref,
+                                &sd.sat_tgt, &sd.freq, &sd.n) == 5) {
+                    seeds.push_back(sd);
+                }
+            }
+        }
         return runBatchMode(rover, base, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                             max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
-                            seed_path);
+                            std::move(seeds));
     }
+    std::vector<tc::BatchSeed> hybrid_seeds;
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
                        rover.header().glonass_channels, cfg);
 
     std::ofstream out;
-    if (!out_path.empty()) {
+    if (!out_path.empty() && !hybrid) {
         out.open(out_path);
         out << "ep,tow,tag,nb,x,y,z,err3d,e,n,u,nsat,n_dd,n_slip,n_postfit_slip,doppler_sd_n,"
                "lambda_correction\n";
@@ -437,6 +451,12 @@ int main(int argc, char** argv) {
                 << ',' << enu.z() << ',' << r.nsat << ',' << r.n_dd << ',' << r.n_slip << ','
                 << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
         }
+        if (hybrid) {
+            for (const auto& d : r.dd_int) {
+                hybrid_seeds.push_back({obs.time.tow, static_cast<int>(d[0]),
+                                        static_cast<int>(d[1]), static_cast<int>(d[2]), d[3]});
+            }
+        }
         if (fixed_out) {
             for (const auto& d : r.dd_int) {
                 fixed_out << obs.time.tow << ',' << d[0] << ',' << d[1] << ',' << d[2] << ',' << d[3]
@@ -449,7 +469,25 @@ int main(int argc, char** argv) {
     std::printf("\n============================================================\n");
     std::printf("IMU/GNSS TC Results: %ld epochs\n", ne);
     std::printf("============================================================\n");
-    if (err_all.empty()) return 0;
+    if (!err_all.empty()) printSummary(err_all, err_fix, enu_all);
+    if (!hybrid) return 0;
+
+    // --hybrid: the batch smoother seeded with the integers fixed above.
+    std::printf("\nBatch seeded with %zu fixed DD integers\n", hybrid_seeds.size());
+    tc::RinexObsReader rover2, base2;
+    if (!rover2.open(pos[0]) || !base2.open(pos[1])) {
+        std::cerr << "cannot reopen the RINEX observation files\n";
+        return 1;
+    }
+    rover2.setSignals(rov_sig);
+    base2.setSignals(base_sig);
+    return runBatchMode(rover2, base2, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
+                        max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
+                        std::move(hybrid_seeds));
+}
+
+void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,
+                  const std::vector<Eigen::Vector3d>& enu_all) {
     auto rms = [](const std::vector<double>& v) {
         double s = 0;
         for (double x : v) s += x * x;
@@ -470,5 +508,4 @@ int main(int argc, char** argv) {
         std::printf("  %c RMS:  %.4fm\n", "ENU"[k], rms(c));
     }
     if (!err_fix.empty()) std::printf("  Fix 3D RMS: %.4fm\n", rms(err_fix));
-    return 0;
 }
