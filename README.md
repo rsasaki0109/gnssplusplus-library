@@ -249,7 +249,9 @@ on the same rover/base/IMU data:
 > were made with `gtsam.cuda`. Seeding the batch with the sequential run's
 > fixed integers (`--hybrid`, not upstream) reaches
 > <50 cm 95.4 / 95.9 / 99.3% (3D RMS 0.177 / 0.226 / 0.120 m), ahead of
-> both upstream pipelines run on CPU; see [the port notes](docs/fgo_tc_port.md).
+> both upstream pipelines run on CPU. Adding zero-velocity factors at
+> stops detected from the sequential speed (`--zupt`) lifts run2 to 97.8%
+> (RMS 0.154 m) and leaves run1/run3 unchanged; see [the port notes](docs/fgo_tc_port.md).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)

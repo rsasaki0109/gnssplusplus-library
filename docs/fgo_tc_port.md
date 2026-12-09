@@ -211,3 +211,36 @@ RMS improves on two runs and <50 cm on one, and run1 informed the design.
 The option therefore stays off. run1/run2 used a model cut to
 35.651-35.687 N, 139.759-139.800 E, and run3 one cut to 35.614-35.672 N,
 139.766-139.802 E (Project PLATEAU, MLIT, CC BY 4.0).
+
+### Zero-velocity factors (not upstream, opt-in)
+
+`--hybrid --zupt` marks epochs at which the sequential speed stays below
+0.05 m/s for ±1 s. In the batch TC graph it adds a zero-velocity prior at
+each marked epoch (0.01 m/s) and a zero-motion pose factor between
+consecutive marked epochs (5 mm, 0.01 rad). A stop is then tied to where the
+vehicle arrived and left. With `--dump-frontend` the marked epochs are
+written to `<prefix>_zupt.csv`. The thresholds were set once, before any run,
+and not tuned. Many of the remaining >50 cm epochs (run1/run2) fall during
+stops.
+
+Detection against the reference speed:
+
+| Run | Marked epochs | True speed of marked epochs (max) | Still epochs (<0.05 m/s) marked |
+|---|---:|---:|---:|
+| Tokyo run1 | 3621 | 0.033 m/s | 91.7% |
+| Tokyo run2 | 2956 | 0.029 m/s | 92.8% |
+| Tokyo run3 | 5123 | 0.028 m/s | 93.1% |
+
+| Run | <50 cm seeded / + zupt | 3D RMS seeded / + zupt |
+|---|---:|---:|
+| Tokyo run1 | 95.4% / 95.4% | 0.177 / 0.175 m |
+| Tokyo run2 | 95.9% / **97.8%** | 0.226 / **0.154 m** |
+| Tokyo run3 | 99.3% / 99.3% | 0.120 / 0.120 m |
+
+No run gets worse. On run2 the stop-and-go stretch at epochs 4657-5107
+drops from 0.71 to 0.46 m median, and 171 epochs come under 50 cm against 2
+going over. On run1 the 68 s stop at epochs 9899-10239 stays at 0.6 m: the
+vehicle arrived there already 0.3-0.5 m off and left without a fix, so there
+was no good position to tie the stop to. run2 now matches the README's
+`gtsam.cuda` batch figure (97.8%); run1 (97.4%) and run3 (99.5%) remain
+short of theirs.
