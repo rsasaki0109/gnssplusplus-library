@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -393,6 +394,28 @@ TcGraph buildTcGraph(const BatchMeasurements& m, const ImuSeries& imu,
         B(0), bias0,
         gtsam::noiseModel::Diagonal::Sigmas(
             (gtsam::Vector6() << 0.05, 0.05, 0.05, 0.005, 0.005, 0.005).finished())));
+
+    if (!cfg.zupt_tow.empty()) {
+        std::set<long> still;
+        for (double t : cfg.zupt_tow) still.insert(std::lround(t * 10));
+        const auto v_noise = gtsam::noiseModel::Isotropic::Sigma(3, cfg.zupt_sigma_v);
+        const auto p_noise = gtsam::noiseModel::Diagonal::Sigmas(
+            (gtsam::Vector6() << cfg.zupt_sigma_r, cfg.zupt_sigma_r, cfg.zupt_sigma_r,
+             cfg.zupt_sigma_p, cfg.zupt_sigma_p, cfg.zupt_sigma_p)
+                .finished());
+        bool prev = false;
+        for (int k = 0; k < n_ep; ++k) {
+            const bool now = still.count(std::lround(m.tow[k] * 10)) > 0;
+            if (now) {
+                graph.add(gtsam::PriorFactor<gtsam::Vector3>(V(k), gtsam::Vector3::Zero(), v_noise));
+                if (prev) {
+                    graph.add(gtsam::BetweenFactor<gtsam::Pose3>(X(k - 1), X(k), gtsam::Pose3(),
+                                                                 p_noise));
+                }
+            }
+            prev = now;
+        }
+    }
 
     addAmbiguities(graph, init, m.rows, cfg.sig_amb);
     auto add_dd = [&](const BatchDdRow& r) {

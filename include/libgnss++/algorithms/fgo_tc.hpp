@@ -474,6 +474,14 @@ struct BatchConfig {
     /// candidates, one epoch at a time (an epoch that conflicts with the
     /// relations already held is skipped whole). Empty = upstream behaviour.
     std::vector<BatchSeed> seeds;
+    /// Not upstream: epochs (by tow) at which the vehicle is known to stand
+    /// still. Each gets a zero-velocity prior (zupt_sigma_v, m/s), and each
+    /// pair of consecutive ones a zero-motion pose factor (zupt_sigma_p m,
+    /// zupt_sigma_r rad). Empty = upstream behaviour.
+    std::vector<double> zupt_tow;
+    double zupt_sigma_v = 0.01;
+    double zupt_sigma_p = 0.005;
+    double zupt_sigma_r = 0.01;
 };
 
 struct BatchResult {

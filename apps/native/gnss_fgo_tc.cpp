@@ -32,7 +32,7 @@ void usage() {
            "                   [--out epochs.csv] [--dump-fixed fixed.csv] [--quiet]\n"
            "                   [--batch | --hybrid] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
            "                   [--dump-frontend prefix] [--city-model gml lat lon h]\n"
-           "                   [--city-nlos-scale S] [--geoid-height M]\n"
+           "                   [--city-nlos-scale S] [--geoid-height M] [--zupt]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -45,7 +45,9 @@ void usage() {
            "--city-model <gml> <lat> <lon> <h> (with --hybrid) scales the sigma of DD rows\n"
            "whose target satellite has no line of sight from the sequential position\n"
            "through PLATEAU LOD1 walls by --city-nlos-scale (default 10); the origin is\n"
-           "ellipsoidal, --geoid-height (default 36.7 m) converts the model heights.\n";
+           "ellipsoidal, --geoid-height (default 36.7 m) converts the model heights.\n"
+           "--zupt (with --hybrid) adds zero-velocity and zero-motion factors to the batch\n"
+           "at epochs where the sequential speed stays below 0.05 m/s for +-1 s.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -231,6 +233,29 @@ void applyCityNlos(tc::BatchMeasurements& meas, const libgnss::models::CityModel
     std::fflush(stdout);
 }
 
+/// --zupt: epochs whose sequential speed, and that of every solved epoch
+/// within kZuptHalfWindowS of it, is below kZuptSpeed.
+constexpr double kZuptSpeed = 0.05;
+constexpr double kZuptHalfWindowS = 1.0;
+std::vector<double> stillEpochs(const std::vector<std::pair<double, double>>& speed) {
+    std::vector<double> out;
+    const std::size_t n = speed.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        bool still = true;
+        bool left = false, right = false;
+        for (std::size_t j = i; j-- > 0 && speed[i].first - speed[j].first <= kZuptHalfWindowS;) {
+            still = still && speed[j].second < kZuptSpeed;
+            left = true;
+        }
+        for (std::size_t j = i; j < n && speed[j].first - speed[i].first <= kZuptHalfWindowS; ++j) {
+            still = still && speed[j].second < kZuptSpeed;
+            if (j > i) right = true;
+        }
+        if (still && left && right) out.push_back(speed[i].first);
+    }
+    return out;
+}
+
 int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const libgnss::NavigationData& nav, const tc::SignalSelection& rov_sig,
                  const tc::SignalSelection& base_sig, const tc::ImuSeries& imu,
@@ -239,11 +264,22 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  double base_maxage, const std::string& out_path,
                  const std::string& dump_prefix, double screen_cyc,
                  std::vector<tc::BatchSeed> seeds, const CityOptions* city_opt = nullptr,
-                 const std::map<long, Eigen::Vector3d>* pos_of = nullptr) {
+                 const std::map<long, Eigen::Vector3d>* pos_of = nullptr,
+                 std::vector<double> zupt_tow = {}) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
     cfg.seeds = std::move(seeds);
+    cfg.zupt_tow = std::move(zupt_tow);
+    if (!cfg.zupt_tow.empty()) {
+        std::printf("zero-velocity epochs: %zu\n", cfg.zupt_tow.size());
+        if (!dump_prefix.empty()) {
+            std::ofstream z(dump_prefix + "_zupt.csv");
+            z << "tow\n";
+            z.precision(12);
+            for (double t : cfg.zupt_tow) z << t << '\n';
+        }
+    }
     std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
                 cfg.lever.z());
     std::fflush(stdout);
@@ -333,6 +369,7 @@ int main(int argc, char** argv) {
     std::string seed_path;
     bool hybrid = false;
     CityOptions city;
+    bool zupt = false;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -376,6 +413,8 @@ int main(int argc, char** argv) {
             city.h = std::atof(need("--city-model").c_str());
         } else if (a == "--geoid-height") {
             city.geoid = std::atof(need("--geoid-height").c_str());
+        } else if (a == "--zupt") {
+            zupt = true;
         } else if (a == "--city-nlos-scale") {
             city.scale = std::atof(need("--city-nlos-scale").c_str());
         } else if (a == "--batch-screen") {
@@ -439,6 +478,10 @@ int main(int argc, char** argv) {
     const Eigen::Vector3d pos0 =
         rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
 
+    if (zupt && !hybrid) {
+        std::cerr << "--zupt needs --hybrid (it uses the sequential velocity)\n";
+        return 2;
+    }
     if (!city.path.empty() && !hybrid) {
         std::cerr << "--city-model needs --hybrid (it uses the sequential positions)\n";
         return 2;
@@ -471,6 +514,7 @@ int main(int argc, char** argv) {
     }
     std::vector<tc::BatchSeed> hybrid_seeds;
     std::map<long, Eigen::Vector3d> hybrid_pos;
+    std::vector<std::pair<double, double>> hybrid_speed;  // (tow, |v|), solved epochs
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
                        rover.header().glonass_channels, cfg);
@@ -539,7 +583,10 @@ int main(int argc, char** argv) {
                 << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
         }
         if (hybrid) {
-            if (r.solved || r.fixed) hybrid_pos[std::lround(obs.time.tow * 10)] = r.ecef;
+            if (r.solved || r.fixed) {
+                hybrid_pos[std::lround(obs.time.tow * 10)] = r.ecef;
+                hybrid_speed.push_back({obs.time.tow, r.vel_enu.norm()});
+            }
             for (const auto& d : r.dd_int) {
                 hybrid_seeds.push_back({obs.time.tow, static_cast<int>(d[0]),
                                         static_cast<int>(d[1]), static_cast<int>(d[2]), d[3]});
@@ -572,7 +619,7 @@ int main(int argc, char** argv) {
     return runBatchMode(rover2, base2, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                         max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
                         std::move(hybrid_seeds), city.path.empty() ? nullptr : &city,
-                        &hybrid_pos);
+                        &hybrid_pos, zupt ? stillEpochs(hybrid_speed) : std::vector<double>{});
 }
 
 void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,
