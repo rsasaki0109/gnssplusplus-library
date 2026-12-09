@@ -7,6 +7,7 @@
 
 #include <libgnss++/algorithms/fgo_tc.hpp>
 #include <libgnss++/io/rinex.hpp>
+#include <libgnss++/models/city_model.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,8 @@ void usage() {
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
            "                   [--out epochs.csv] [--dump-fixed fixed.csv] [--quiet]\n"
            "                   [--batch | --hybrid] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
-           "                   [--dump-frontend prefix]\n"
+           "                   [--dump-frontend prefix] [--city-model gml lat lon h]\n"
+           "                   [--city-nlos-scale S] [--geoid-height M]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -39,7 +41,11 @@ void usage() {
            "LAMBDA on per-epoch arc covariances, TC fix, per-epoch FIX validation).\n"
            "--batch-seed enters the fixed DD integers a sequential run wrote with\n"
            "--dump-fixed before the batch LAMBDA candidates; --hybrid runs both in one\n"
-           "call (sequential pass, then the seeded batch; --out gets the batch CSV).\n";
+           "call (sequential pass, then the seeded batch; --out gets the batch CSV).\n"
+           "--city-model <gml> <lat> <lon> <h> (with --hybrid) scales the sigma of DD rows\n"
+           "whose target satellite has no line of sight from the sequential position\n"
+           "through PLATEAU LOD1 walls by --city-nlos-scale (default 10); the origin is\n"
+           "ellipsoidal, --geoid-height (default 36.7 m) converts the model heights.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -168,6 +174,63 @@ void dumpFrontend(const std::string& prefix, const tc::BatchMeasurements& m) {
     for (double x : m.tow) t << x << '\n';
 }
 
+/// --city-model: PLATEAU LOD1 walls for the --hybrid NLOS down-weighting.
+struct CityOptions {
+    std::string path;
+    double lat = 0.0, lon = 0.0, h = 0.0;
+    double geoid = 36.7;
+    double scale = 10.0;  ///< sigma multiplier of a DD row with an NLOS satellite
+};
+
+/// Scale the sigma of every DD row whose target satellite has no line of
+/// sight through the city model from the position `pos_of`
+/// gives for its epoch (epochs without a position are left alone).
+void applyCityNlos(tc::BatchMeasurements& meas, const libgnss::models::CityModel& city,
+                   const std::map<long, Eigen::Vector3d>& pos_of, double scale,
+                   const std::string& dump_path) {
+    std::vector<const Eigen::Vector3d*> pos(meas.tow.size(), nullptr);
+    for (std::size_t k = 0; k < meas.tow.size(); ++k) {
+        const auto it = pos_of.find(std::lround(meas.tow[k] * 10));
+        if (it != pos_of.end()) pos[k] = &it->second;
+    }
+    std::map<std::pair<int, int>, bool> los;  // (epoch, sat)
+    auto visible = [&](int k, int sat, const Eigen::Vector3d& sat_ecef) {
+        const auto key = std::make_pair(k, sat);
+        const auto it = los.find(key);
+        if (it != los.end()) return it->second;
+        const Eigen::Vector3d p = city.toEnu(*pos[k]);
+        const Eigen::Vector3d d = (city.toEnu(sat_ecef) - p).normalized();
+        const bool v = city.lineOfSight(p, d);
+        los.emplace(key, v);
+        return v;
+    };
+    long n_rows = 0, n_nlos = 0;
+    for (auto* rows : {&meas.rows, &meas.pr_rows, &meas.glo_cp_rows}) {
+        for (tc::BatchDdRow& r : *rows) {
+            if (r.epoch < 0 || r.epoch >= static_cast<int>(pos.size()) || !pos[r.epoch]) continue;
+            ++n_rows;
+            // Only the target: the reference satellite's error is common to every
+            // row of its group, and the reference is the strongest satellite,
+            // whose NLOS flag rarely shows in its residuals.
+            if (!visible(r.epoch, r.sat_tgt, r.sat[1])) {
+                r.weight *= scale;
+                ++n_nlos;
+            }
+        }
+    }
+    long sats_nlos = 0;
+    for (const auto& [k, v] : los) sats_nlos += !v;
+    if (!dump_path.empty()) {
+        std::ofstream out(dump_path);
+        out << "epoch,sat,los\n";
+        for (const auto& [k, v] : los) out << k.first << ',' << k.second << ',' << int(v) << '\n';
+    }
+    std::printf("city model: %ld of %zu satellite-epochs without line of sight, %ld of %ld DD "
+                "rows scaled by %g\n",
+                sats_nlos, los.size(), n_nlos, n_rows, scale);
+    std::fflush(stdout);
+}
+
 int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const libgnss::NavigationData& nav, const tc::SignalSelection& rov_sig,
                  const tc::SignalSelection& base_sig, const tc::ImuSeries& imu,
@@ -175,7 +238,8 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const Eigen::Vector3d& pos0, const tc::TcConfig& tcfg, long max_epochs,
                  double base_maxage, const std::string& out_path,
                  const std::string& dump_prefix, double screen_cyc,
-                 std::vector<tc::BatchSeed> seeds) {
+                 std::vector<tc::BatchSeed> seeds, const CityOptions* city_opt = nullptr,
+                 const std::map<long, Eigen::Vector3d>* pos_of = nullptr) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
@@ -183,7 +247,7 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
     std::printf("lever arm (FLU) %g %g %g, solver cpu\n", cfg.lever.x(), cfg.lever.y(),
                 cfg.lever.z());
     std::fflush(stdout);
-    const tc::BatchMeasurements meas =
+    tc::BatchMeasurements meas =
         tc::prepareBatch(rover, base, nav, rov_sig, base_sig, rover.header().glonass_channels,
                          base_ecef, pos0, max_epochs, tcfg.elmin_deg, tcfg.thres_slip,
                          base_maxage);
@@ -191,6 +255,14 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                 "Doppler rows, %d arcs\n",
                 meas.tow.size(), meas.rows.size(), meas.glo_cp_rows.size(), meas.pr_rows.size(),
                 meas.dop.size(), meas.n_arc);
+    if (city_opt && pos_of) {
+        const libgnss::models::CityModel city = libgnss::models::CityModel::loadCityGml(
+            city_opt->path, city_opt->lat, city_opt->lon, city_opt->h, city_opt->geoid);
+        std::printf("city model: %zu buildings, %zu wall triangles\n", city.buildingCount(),
+                    city.wallTriangleCount());
+        applyCityNlos(meas, city, *pos_of, city_opt->scale,
+                      dump_prefix.empty() ? std::string() : dump_prefix + "_los.csv");
+    }
     std::fflush(stdout);
     if (!dump_prefix.empty()) dumpFrontend(dump_prefix, meas);
     const tc::BatchResult res = tc::runBatch(meas, imu, cfg, [](const std::string& s) {
@@ -260,6 +332,7 @@ int main(int argc, char** argv) {
     std::string fixed_path;
     std::string seed_path;
     bool hybrid = false;
+    CityOptions city;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -296,6 +369,15 @@ int main(int argc, char** argv) {
             batch = true;
         } else if (a == "--hybrid") {
             hybrid = true;
+        } else if (a == "--city-model") {
+            city.path = need("--city-model");
+            city.lat = std::atof(need("--city-model").c_str());
+            city.lon = std::atof(need("--city-model").c_str());
+            city.h = std::atof(need("--city-model").c_str());
+        } else if (a == "--geoid-height") {
+            city.geoid = std::atof(need("--geoid-height").c_str());
+        } else if (a == "--city-nlos-scale") {
+            city.scale = std::atof(need("--city-nlos-scale").c_str());
         } else if (a == "--batch-screen") {
             batch_screen = std::atof(need("--batch-screen").c_str());
 
@@ -357,6 +439,10 @@ int main(int argc, char** argv) {
     const Eigen::Vector3d pos0 =
         rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
 
+    if (!city.path.empty() && !hybrid) {
+        std::cerr << "--city-model needs --hybrid (it uses the sequential positions)\n";
+        return 2;
+    }
     if (batch && hybrid) {
         std::cerr << "--batch and --hybrid are exclusive\n";
         return 2;
@@ -384,6 +470,7 @@ int main(int argc, char** argv) {
                             std::move(seeds));
     }
     std::vector<tc::BatchSeed> hybrid_seeds;
+    std::map<long, Eigen::Vector3d> hybrid_pos;
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
                        rover.header().glonass_channels, cfg);
@@ -452,6 +539,7 @@ int main(int argc, char** argv) {
                 << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
         }
         if (hybrid) {
+            if (r.solved || r.fixed) hybrid_pos[std::lround(obs.time.tow * 10)] = r.ecef;
             for (const auto& d : r.dd_int) {
                 hybrid_seeds.push_back({obs.time.tow, static_cast<int>(d[0]),
                                         static_cast<int>(d[1]), static_cast<int>(d[2]), d[3]});
@@ -483,7 +571,8 @@ int main(int argc, char** argv) {
     base2.setSignals(base_sig);
     return runBatchMode(rover2, base2, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                         max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
-                        std::move(hybrid_seeds));
+                        std::move(hybrid_seeds), city.path.empty() ? nullptr : &city,
+                        &hybrid_pos);
 }
 
 void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,
