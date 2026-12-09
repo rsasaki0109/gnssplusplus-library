@@ -176,3 +176,38 @@ The epochs still above 50 cm (552 / 374 / 110 on run1/2/3) fall in 9 / 7 / 3
 stretches, and in most of them neither pipeline has a correct fix (run1
 epochs 9899-10239, run2 4657-5107, run3 11562-11671). Those stretches need a
 better float solution rather than better ambiguity resolution.
+
+### PLATEAU NLOS down-weighting (not upstream, opt-in, no clear gain)
+
+`--hybrid --city-model <gml> <lat> <lon> <h>` ray-traces each DD row's
+target satellite through PLATEAU LOD1 walls from the sequential position of
+its epoch. Rows without line of sight get their sigma scaled by
+`--city-nlos-scale` (default 10). `--dump-frontend` adds `<prefix>_los.csv`.
+No truth is used.
+
+The flag finds bad measurements. On run1, checked against the reference
+trajectory:
+
+| DD rows | Median \|PR residual\| | PR p90 | Carrier \|frac\| > 0.25 cyc |
+|---|---:|---:|---:|
+| both satellites in view | 0.39 m | 1.26 m | 3.2% |
+| target without line of sight | 1.08 m | 33.28 m | 28.8% |
+| reference without line of sight | 0.41 m | 1.40 m | 8.8% |
+
+Positioning hardly improves, because the robust losses already handle the
+gross errors.
+
+The first version also scaled every row whose reference satellite was
+flagged. It made both run1 (95.4% to 93.3% <50 cm) and run2 (95.9% to
+95.0%) worse. The run1 diagnosis above then led to scaling the target only:
+
+| Run | <50 cm seeded / + city | 3D RMS seeded / + city |
+|---|---:|---:|
+| Tokyo run1 | 95.4% / 96.1% | 0.177 / 0.167 m |
+| Tokyo run2 | 95.9% / 95.1% | 0.226 / 0.213 m |
+| Tokyo run3 | 99.3% / 99.2% | 0.120 / 0.123 m |
+
+RMS improves on two runs and <50 cm on one, and run1 informed the design.
+The option therefore stays off. run1/run2 used a model cut to
+35.651-35.687 N, 139.759-139.800 E, and run3 one cut to 35.614-35.672 N,
+139.766-139.802 E (Project PLATEAU, MLIT, CC BY 4.0).
