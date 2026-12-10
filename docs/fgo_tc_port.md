@@ -336,3 +336,29 @@ for run1, and `--hybrid` adds the batch on top). It trails both
 and fixed RMS 1.412 / 0.101 / 0.275 m on this tree. Those figures differ
 from the README table (54.9 / 85.7 / 77.5%), which was measured on an
 earlier tree (develop `46c9af27`, Windows).
+
+## Out-of-sample check: PPC Nagoya
+
+The `--hybrid` and `--zupt` design and thresholds were set on Tokyo only.
+Nagoya run1-3 were run once, unchanged, with the same lever arm. Scoring is
+3D error against `reference.csv` over every reference epoch. The baseline is
+about 9.4 km, against a few km in Tokyo, so even the fixed epochs have a
+median error of about 0.1 m (Tokyo: 0.03 m).
+
+| Run | `gnss_fgo_parity` preset | `gnss_fgo_tc` sequential | `--hybrid` | `--hybrid --zupt` |
+|---|---:|---:|---:|---:|
+| Nagoya run1 | 51.3% | 91.6% (0.573 m) | 98.5% (0.392 m) | **98.6% (0.376 m)** |
+| Nagoya run2 | 52.8% | 66.0% (1.028 m) | 66.9% (1.014 m) | **66.9% (1.013 m)** |
+| Nagoya run3 | 26.0% | **97.1%** (0.258 m) | 94.6% (0.234 m) | 94.6% (**0.232 m**) |
+
+Values are <50 cm (3D RMS). `--zupt` again never hurts but adds little
+here. The seeded batch lowers RMS on all three runs and lifts run1 by 7 pp,
+but loses 2.5 pp of <50 cm on run3. The 259 epochs it loses there (against
+131 gained) sit in four stretches where the batch has few fixes (6-43%) and
+its float is 0.7-0.9 m off in height, while the sequential float stays within
+0.14-0.39 m. Neither pipeline models the troposphere (as upstream), but the
+rover heights match Tokyo, so that is not the cause. Nagoya run2 stays at
+about 67% for every pipeline. The preset trails all of them.
+
+So the recommendation holds for RMS and on average (<50 cm +3.4 pp over
+the sequential pass on Nagoya, +2.6 pp on Tokyo), but not for every run.
