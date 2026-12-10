@@ -295,3 +295,16 @@ measurement problem. Checked against the reference:
 Neither ZUPT, the height prior nor the LOD1 building model can correct this.
 A structure missing from the model, such as an elevated road, would explain
 it, but that is not verified.
+
+The stop is visible without truth. The batch's own DD carrier residuals
+have a median of 0.10 cycle there, against 0.02 cycle over the run. A
+10 s rolling median of the per-epoch median above 0.06 cycle flags 583 run1
+epochs: this stop, one at 11457-11489, and three shorter stretches. It flags
+nothing on run2, and the threshold was chosen on run1. In a one-off test
+with an uncommitted change, the carrier rows of the flagged epochs were
+turned into pseudorange-only rows (run1, `--hybrid --zupt`, flags taken from
+an earlier run's residuals). The stop got worse (median 0.60 to 0.81 m),
+because pseudorange and IMU are worse there than the corrupted carriers.
+Elsewhere it helped: 175 to 136 epochs over 50 cm outside the flagged
+epochs, and 0.59 to 0.12 m at 11457-11489. Overall: 95.4% to 95.7% <50 cm,
+0.175 to 0.190 m RMS. Not adopted.
