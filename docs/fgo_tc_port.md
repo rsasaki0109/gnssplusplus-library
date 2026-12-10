@@ -69,6 +69,12 @@ on PPC Tokyo only.
 | `src/algorithms/fgo_tc_batch_frontend.cpp` | `prepare` (raw P/L on the `qcedit` satellite set, epoch-indexed GF and Doppler slip arcs, SD Doppler rows) |
 | `src/algorithms/fgo_tc_batch.cpp` | GNSS-only WNOA graph, TC graph (CombinedImuFactor, mount, NHC, Huber then Cauchy), selected inversion for per-epoch arc covariances, LAMBDA with partial AR, union-find of integer relations, `add_fix` and `validate_fix` |
 
+**Recommended:** `gnss_fgo_tc ... --hybrid --zupt` (sequential pass, then
+the seeded batch with zero-velocity factors). On PPC Tokyo it gives <50 cm
+95.4 / 97.8 / 99.3% (3D RMS 0.175 / 0.154 / 0.120 m) and was not worse than
+`--hybrid` alone on any run. The other opt-in options below were mixed and
+stay off.
+
 It solves the whole run in one Levenberg-Marquardt problem, so peak memory
 is 3-6 GB per Tokyo run; run one at a time on a 16 GB machine.
 
