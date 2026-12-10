@@ -360,5 +360,5 @@ its float is 0.7-0.9 m off in height, while the sequential float stays within
 rover heights match Tokyo, so that is not the cause. Nagoya run2 stays at
 about 67% for every pipeline. The preset trails all of them.
 
-So the recommendation holds for RMS and on average (<50 cm +3.4 pp over
+So the recommendation holds for RMS and on average (<50 cm +1.8 pp over
 the sequential pass on Nagoya, +2.6 pp on Tokyo), but not for every run.
