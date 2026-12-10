@@ -216,12 +216,40 @@ regenerated from scratch.
 
 ### GNSS/IMU Tightly-Coupled FGO vs tightly-coupled-gnss-imu-fgo
 
-GTSAM fixed-lag factor-graph backend (tightly-coupled IMU, multi-frequency DD
-RTK, partial LAMBDA, fix-and-hold, CMC screening, CP-hold recovery,
-DDPR-anchored resets, FDE, varerr, surplus-satellite validation) on public PPC
-Tokyo replays, versus
+PPC Tokyo replays (rover/base/IMU) versus
 [inuex35/tightly-coupled-gnss-imu-fgo](https://github.com/inuex35/tightly-coupled-gnss-imu-fgo)
-on the same rover/base/IMU data:
+at `310f448`. All rows are scored the same way: 3D error against
+`reference.csv` over every reference epoch, with missing epochs counted as
+failures.
+
+| Pipeline | Tokyo run1 <50cm | run2 | run3 | Runtime (run1) |
+|---|---:|---:|---:|---:|
+| upstream sequential (local run) | 91.1% | 95.4% | 98.1% | ~1.5 h |
+| upstream batch (local CPU run) | 93.7% | 92.3% | 92.2% | 46 min |
+| upstream batch (published, `gtsam.cuda`) | 97.4% | 97.8% | **99.5%** | - |
+| libgnss++ `gnss_fgo_parity` preset | 46.1% | 83.0% | 72.7% | **106 s** |
+| libgnss++ `gnss_fgo_tc` (C++ port of the sequential pipeline) | 91.2% | 95.4% | 98.1% | ~16 min |
+| libgnss++ `gnss_fgo_tc --hybrid --zupt` | 95.4% | **97.8%** | 99.3% | sequential + batch |
+
+`gnss_fgo_tc` ports upstream's sequential fixed-lag smoother and its batch
+smoother (`--batch`). Each matches upstream run locally on the same data,
+and runs faster: the sequential port about 6x, the batch port 7-16x on CPU.
+`--hybrid` (not upstream) seeds the batch with the sequential run's fixed
+integers, and `--zupt` adds zero-velocity factors at stops detected from the
+sequential speed. That is the recommended setting. It is ahead of both
+upstream pipelines run on CPU and level with the published `gtsam.cuda`
+batch on run2, but still short of it on run1 and run3. The other options tried
+(source-epoch screen, PLATEAU NLOS down-weighting, road-surface height
+prior) stay off. The remaining run1 error sits in one stop with corrupted
+carrier phase; see [the port notes](docs/fgo_tc_port.md).
+
+The earlier preset (`gnss_fgo_parity`: fixed-lag backend with
+multi-frequency DD RTK, partial LAMBDA, fix-and-hold, CMC screening,
+CP-hold recovery, DDPR-anchored resets, FDE, varerr, surplus-satellite
+validation) is the fastest but trails on every run. Its comparison as
+originally published, scored by the `fgo-tokyo` reproduce lane (horizontal
+error, 0.11 s matching), and with the reference columns the reference
+published at the time:
 
 | Run | libgnss++ <50cm | Reference <50cm | libgnss++ fix | Reference fix | libgnss++ fixed RMS | Reference fixed RMS |
 |---|---:|---:|---:|---:|---:|---:|
@@ -229,32 +257,12 @@ on the same rover/base/IMU data:
 | Tokyo run2 | **85.7%** | 69.9% | **78.6%** | 60.8% | **0.109 m** | 0.277 m |
 | Tokyo run3 | **77.5%** | 67.9% | **69.3%** | 59.4% | **0.125 m** | 0.211 m |
 
-> **The reference columns are out of date.** They are the values the
-> reference published when this comparison was made. Its README at commit
-> `310f448` (2026-12-07) publishes far higher numbers for the same runs. Its
-> sequential fixed-lag smoother reports FIX 79.8 / 87.1 / 91.2% and
-> <50 cm 91.1 / 95.4 / 98.1% on Tokyo run1/2/3, and its batch smoother
-> <50 cm 97.4 / 97.8 / 99.5%. The changes since include C/N0-only weighting,
-> a Cauchy M-estimator, online NHC calibration, FFRT at p0 = 0.001 and
-> post-fit integer-jump slip resets. libgnss++ has not been re-run against
-> that revision, and its scoring may differ, but on those published
-> numbers libgnss++ now trails on every run.
->
-> That sequential pipeline is now ported to C++ as `gnss_fgo_tc` (GTSAM
-> builds). On Tokyo run1/2/3 it reproduces upstream `310f448` run locally
-> (FIX 79.9 / 87.1 / 91.2%, <50 cm 91.2 / 95.4 / 98.1%) in about a sixth of
-> the runtime. `gnss_fgo_tc --batch` ports the batch smoother. It matches
-> upstream's own CPU run (<50 cm 94.3 / 92.6 / 92.2% vs 93.7 / 92.3 / 92.2%)
-> at 7-16x the speed, but neither reaches the README's batch figures, which
-> were made with `gtsam.cuda`. Seeding the batch with the sequential run's
-> fixed integers (`--hybrid`, not upstream) reaches
-> <50 cm 95.4 / 95.9 / 99.3% (3D RMS 0.177 / 0.226 / 0.120 m), ahead of
-> both upstream pipelines run on CPU. Adding zero-velocity factors at
-> stops detected from the sequential speed (`--zupt`) lifts run2 to 97.8%
-> (RMS 0.154 m) and leaves run1/run3 unchanged. `--hybrid --zupt` is the
-> recommended setting. The other options tried (source-epoch screen, PLATEAU
-> NLOS down-weighting, road-surface height prior) stay off; see
-> [the port notes](docs/fgo_tc_port.md).
+> These values were measured on develop `46c9af27` (Windows). A Linux
+> GTSAM 4.3.0 run of the same lane on a later tree gives <50 cm
+> 61.7 / 85.9 / 76.2%, fix 55.3 / 79.1 / 68.4% and fixed RMS
+> 1.412 / 0.101 / 0.275 m, so `reproduce fgo-tokyo --check` currently
+> reports drift. The reference's own numbers are far higher at `310f448`
+> (see the table above).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)
