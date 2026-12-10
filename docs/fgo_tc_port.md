@@ -244,3 +244,30 @@ vehicle arrived there already 0.3-0.5 m off and left without a fix, so there
 was no good position to tie the stop to. run2 now matches the README's
 `gtsam.cuda` batch figure (97.8%); run1 (97.4%) and run3 (99.5%) remain
 short of theirs.
+
+### Road-surface height prior (not upstream, opt-in, mixed)
+
+`--hybrid --road-height-map <csv>` takes road-surface heights (lat, lon,
+ellipsoidal height, slope) and adds a Huber-weighted factor that pulls the
+antenna height (pose plus lever arm, along the local up) to road surface +
+offset at every epoch on the map. The offset and sigma come from the
+sequential FIX epochs, not from truth: the median and max(1.4826·MAD, 0.10 m)
+of antenna height minus road height. Slope × 0.5 m of horizontal uncertainty
+is added to each sigma. `--road-height-offset-m` / `--road-height-sigma-m`
+override them. The map was built once from PLATEAU road (TRAN) LOD3 meshes
+(1.5 m search radius). The design was fixed before the runs; run1's large up
+errors during stops motivated it.
+
+| Run | Epochs on map | Offset / sigma | <50 cm zupt / + road | 3D RMS zupt / + road |
+|---|---:|---:|---:|---:|
+| Tokyo run1 | 9074 / 11951 | 1.534 / 0.100 m | 95.4% / **96.1%** | 0.175 / **0.163 m** |
+| Tokyo run2 | 7573 / 9151 | 1.498 / 0.125 m | 97.8% / 96.9% | 0.154 / 0.162 m |
+| Tokyo run3 | 9149 / 15301 | 1.533 / 0.155 m | 99.3% / 99.2% | 0.120 / 0.126 m |
+
+(Both columns include `--zupt`.) run1 gains 90 epochs under 50 cm against 7
+lost. run2 loses 146 against 67 gained, almost all in the stop-and-go stretch
+at epochs 4563-5193, where the prior leaves the up error at a median of
++0.29 m: the mapped surface there does not match the road actually driven.
+run3 changes little. The run1 stop at epochs 9899-10239 stays at 0.59 m, so
+its error is not mainly vertical once the stop is tied together. The option
+therefore stays off.
