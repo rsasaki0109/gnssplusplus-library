@@ -241,7 +241,10 @@ upstream pipelines run on CPU and level with the published `gtsam.cuda`
 batch on run2, but still short of it on run1 and run3. The other options tried
 (source-epoch screen, PLATEAU NLOS down-weighting, road-surface height
 prior) stay off. The remaining run1 error sits in one stop with corrupted
-carrier phase; see [the port notes](docs/fgo_tc_port.md).
+carrier phase. On PPC Nagoya, which was not used for tuning, it gives
+<50 cm 98.6 / 66.9 / 94.6% against 91.6 / 66.0 / 97.1% for the sequential
+pass (preset: 51.3 / 52.8 / 26.0%). It has the lower RMS on every run but
+is worse on run3; see [the port notes](docs/fgo_tc_port.md).
 
 The earlier preset (`gnss_fgo_parity`: fixed-lag backend with
 multi-frequency DD RTK, partial LAMBDA, fix-and-hold, CMC screening,
