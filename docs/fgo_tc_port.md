@@ -362,3 +362,30 @@ about 67% for every pipeline. The preset trails all of them.
 
 So the recommendation holds for RMS and on average (<50 cm +1.8 pp over
 the sequential pass on Nagoya, +2.6 pp on Tokyo), but not for every run.
+
+### GNSS-only relation seeds (`--batch-gnss-seed`, off by default)
+
+On Nagoya run3 the TC float drifts in height (median +0.60 m, up to +2 m;
++0.31 m on run2, about ±0.1 m in Tokyo), while the GNSS-only batch graph
+stays unbiased. The TC ambiguity resolution does not reuse the GNSS-only
+integer relations, so those epochs end up float. `--batch-gnss-seed`
+(with `--batch` or `--hybrid`) adds the accepted GNSS-only relations as
+extra seed groups after the sequential seeds. An epoch that conflicts
+with a seed already entered is skipped whole.
+
+The option was designed after looking at Nagoya run3, so that run is
+in-sample. The other five runs were run once, unchanged:
+
+| Run | `--hybrid --zupt` | `+ --batch-gnss-seed` |
+|---|---:|---:|
+| Tokyo run1 | 95.4% (0.175 m) | **96.2% (0.166 m)** |
+| Tokyo run2 | 97.8% (**0.154 m**) | **98.0%** (0.160 m) |
+| Tokyo run3 | **99.3% (0.120 m)** | 99.1% (0.123 m) |
+| Nagoya run1 | 98.6% (0.376 m) | 98.6% (0.375 m) |
+| Nagoya run2 | **66.9% (1.013 m)** | 66.1% (1.017 m) |
+| Nagoya run3 (in-sample) | 94.6% (0.232 m) | **98.1% (0.166 m)** |
+
+Values are <50 cm (3D RMS). On the five out-of-sample runs the average
+change is 0.0 pp (+0.8, +0.2, -0.2, 0.0, -0.8). It fixes the case it was
+built for, but it is not a general gain, so it stays off and the
+recommendation stays `--hybrid --zupt`.
