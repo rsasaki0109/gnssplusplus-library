@@ -314,3 +314,25 @@ because pseudorange and IMU are worse there than the corrupted carriers.
 Elsewhere it helped: 175 to 136 epochs over 50 cm outside the flagged
 epochs, and 0.59 to 0.12 m at 11457-11489. Overall: 95.4% to 95.7% <50 cm,
 0.175 to 0.190 m RMS. Not adopted.
+
+## Against the libgnss++ FGO preset (`gnss_fgo_parity`)
+
+The README's earlier GNSS/IMU FGO comparison used `gnss_fgo_parity` with the
+`fgo-tokyo` reproduce preset (`--gf-slip-reset` arm). It was re-run on this
+tree (Linux, GTSAM 4.3.0) and scored the way upstream and `gnss_fgo_tc` are:
+3D error against `reference.csv` over every reference epoch, with missing
+epochs counted as failures.
+
+| Run | FIX preset / `gnss_fgo_tc` / `--hybrid --zupt` | 3D <50 cm preset / `gnss_fgo_tc` / `--hybrid --zupt` | Preset runtime |
+|---|---:|---:|---:|
+| Tokyo run1 | 55.1% / 79.9% / - | 46.1% / 91.2% / 95.4% | 106 s |
+| Tokyo run2 | 79.0% / 87.1% / - | 83.0% / 95.4% / 97.8% | 100 s |
+| Tokyo run3 | 68.4% / 91.2% / - | 72.7% / 98.1% / 99.3% | 162 s |
+
+The preset is the fastest of the three (`gnss_fgo_tc` takes about 16 min
+for run1, and `--hybrid` adds the batch on top). It trails both
+`gnss_fgo_tc` pipelines on every run. The lane's own scorer (horizontal error,
+0.11 s matching) gives <50 cm 61.7 / 85.9 / 76.2%, FIX 55.3 / 79.1 / 68.4%
+and fixed RMS 1.412 / 0.101 / 0.275 m on this tree. Those figures differ
+from the README table (54.9 / 85.7 / 77.5%), which was measured on an
+earlier tree (develop `46c9af27`, Windows).
