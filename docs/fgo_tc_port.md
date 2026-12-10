@@ -271,3 +271,27 @@ at epochs 4563-5193, where the prior leaves the up error at a median of
 run3 changes little. The run1 stop at epochs 9899-10239 stays at 0.59 m, so
 its error is not mainly vertical once the stop is tied together. The option
 therefore stays off.
+
+### run1 stop at epochs 9899-10302 (analysis)
+
+The 0.5-0.6 m error that ZUPT and the road prior leave on run1 is a
+measurement problem. Checked against the reference:
+
+- The reference is still for the whole stop (0.02 m spread, <0.12 m/s).
+- At the reference position the DD carriers are far from integer: only 25%
+  of rows fall within 0.1 cycle, against 84% in the 60 s before the stop
+  and about 20% for random fractions. The batch solution fits them only
+  somewhat better (43%).
+- The fixed relations are wrong for most satellite pairs. Their metric
+  error is the same on all three frequencies, so the integers settle on a
+  geometrically consistent position about 0.5 m off.
+- The PLATEAU LOD1 line-of-sight flag does not separate the bad rows here
+  (51.8% of rows with |frac| > 0.25 cycle in view, against 43.7% without
+  line of sight).
+- Both the sequential pass (FLOAT, 9-10 satellites) and the batch already
+  drift from 0.1 to 0.5 m on the approach (epochs 9825-9900). Upstream's
+  batch is at 1.07 m in the same stop.
+
+Neither ZUPT, the height prior nor the LOD1 building model can correct this.
+A structure missing from the model, such as an elevated road, would explain
+it, but that is not verified.
