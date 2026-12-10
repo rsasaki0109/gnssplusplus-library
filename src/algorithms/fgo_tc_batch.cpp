@@ -1155,6 +1155,7 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
     std::string info;
     double dt = 0.0;
     const auto groups = groupEpochs(meas.rows);
+    std::vector<SeedGroup> gnss_seeds;
     {
         auto [g_graph, g_init] = buildGnssGraph(meas, cfg);
         const gtsam::Values g_flt = solve(g_graph, g_init, cfg.max_iters, info, dt);
@@ -1165,6 +1166,15 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
         out.gnss_fix.resize(n_ep);
         for (int k = 0; k < n_ep; ++k) out.gnss_fix[k] = g_fix.at<gtsam::Point3>(X(k));
         log(fmt("GNSS-only batch: %zu integer relations, %.1fs", ar.accepted.size(), seconds(t0)));
+        if (cfg.gnss_seed) {
+            // ar.accepted is in candidate order; group consecutive entries by
+            // the epoch that resolved them.
+            for (std::size_t i = 0; i < ar.accepted.size(); ++i) {
+                const int k = ar.sources[i].first;
+                if (gnss_seeds.empty() || gnss_seeds.back().k != k) gnss_seeds.push_back({k, {}});
+                gnss_seeds.back().rel.push_back(ar.accepted[i]);
+            }
+        }
     }
 
     // --- tightly coupled float: Huber initial convergence -> Cauchy polish.
@@ -1199,14 +1209,18 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
         pair_sats[key] = r.sat_tgt;
     }
     long unmapped = 0;
-    const std::vector<SeedGroup> seeds = mapSeeds(meas, cfg.seeds, unmapped);
+    std::vector<SeedGroup> seeds = mapSeeds(meas, cfg.seeds, unmapped);
     if (!cfg.seeds.empty()) {
         log(fmt("seeds: %zu relations over %zu epochs, %ld unmapped", cfg.seeds.size() - unmapped,
                 seeds.size(), unmapped));
     }
+    if (cfg.gnss_seed) {
+        log(fmt("seeds: %zu GNSS-only epoch groups", gnss_seeds.size()));
+        seeds.insert(seeds.end(), gnss_seeds.begin(), gnss_seeds.end());
+    }
     const ResolveOut ar = resolve(groups, flt, cov, cfg.ratio, &pair_res, &pair_sats, 4,
-                                  cfg.seeds.empty() ? nullptr : &seeds);
-    if (!cfg.seeds.empty()) {
+                                  seeds.empty() ? nullptr : &seeds);
+    if (!seeds.empty()) {
         log(fmt("seeds: %d new relations, %d epochs conflicting",
                 static_cast<int>(ar.stats.count("seed_new") ? ar.stats.at("seed_new") : 0),
                 static_cast<int>(ar.stats.count("seed_conflict") ? ar.stats.at("seed_conflict") : 0)));

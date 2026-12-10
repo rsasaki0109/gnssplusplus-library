@@ -474,10 +474,11 @@ struct BatchConfig {
     /// candidates, one epoch at a time (an epoch that conflicts with the
     /// relations already held is skipped whole). Empty = upstream behaviour.
     std::vector<BatchSeed> seeds;
-    /// Not upstream: epochs (by tow) at which the vehicle is known to stand
-    /// still. Each gets a zero-velocity prior (zupt_sigma_v, m/s), and each
-    /// pair of consecutive ones a zero-motion pose factor (zupt_sigma_p m,
-    /// zupt_sigma_r rad). Empty = upstream behaviour.
+    /// Not upstream: also seed the TC ambiguity resolution with the integer
+    /// relations of the GNSS-only stage (after ``seeds``, before the TC LAMBDA
+    /// candidates; grouped by the epoch that resolved them, and an epoch that
+    /// conflicts is skipped whole). false = upstream behaviour.
+    bool gnss_seed = false;
     /// Not upstream: antenna height priors (e.g. road surface + antenna
     /// height): at ``tow`` the antenna is ``sigma`` m (Huber) from ``ecef``
     /// along the local vertical. Empty = upstream behaviour.
@@ -487,6 +488,10 @@ struct BatchConfig {
         double sigma = 0.1;
     };
     std::vector<HeightPrior> height_priors;
+    /// Not upstream: epochs (by tow) at which the vehicle is known to stand
+    /// still. Each gets a zero-velocity prior (zupt_sigma_v, m/s), and each
+    /// pair of consecutive ones a zero-motion pose factor (zupt_sigma_p m,
+    /// zupt_sigma_r rad). Empty = upstream behaviour.
     std::vector<double> zupt_tow;
     double zupt_sigma_v = 0.01;
     double zupt_sigma_p = 0.005;
