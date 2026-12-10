@@ -343,6 +343,29 @@ public:
     }
 };
 
+/// Not upstream: height of the antenna (pose * leverArm) along ``up`` (unit,
+/// nav frame) minus that of ``target`` (nav frame). A road-surface height prior.
+class AntennaHeightFactor : public gtsam::NoiseModelFactorN<gtsam::Pose3> {
+public:
+    AntennaHeightFactor(gtsam::Key pose, const gtsam::Point3& leverArm,
+                        const gtsam::Point3& target, const gtsam::Vector3& up,
+                        const gtsam::SharedNoiseModel& model)
+        : gtsam::NoiseModelFactorN<gtsam::Pose3>(model, pose), lever_(leverArm), target_(target), up_(up) {}
+
+    gtsam::Vector evaluateError(const gtsam::Pose3& pose,
+                                gtsam::OptionalMatrixType H = nullptr) const override {
+        gtsam::Matrix36 Hp;
+        const gtsam::Point3 antenna = pose.transformFrom(lever_, H ? &Hp : nullptr);
+        if (H) *H = up_.transpose() * Hp;
+        return gtsam::Vector1(up_.dot(antenna - target_));
+    }
+
+private:
+    gtsam::Point3 lever_;
+    gtsam::Point3 target_;
+    gtsam::Vector3 up_;
+};
+
 }  // namespace libgnss::fgo_tc
 
 #endif  // GNSSPP_HAS_GTSAM

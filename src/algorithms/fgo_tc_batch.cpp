@@ -395,6 +395,24 @@ TcGraph buildTcGraph(const BatchMeasurements& m, const ImuSeries& imu,
         gtsam::noiseModel::Diagonal::Sigmas(
             (gtsam::Vector6() << 0.05, 0.05, 0.05, 0.005, 0.005, 0.005).finished())));
 
+    if (!cfg.height_priors.empty()) {
+        std::map<long, int> ep;
+        for (int k = 0; k < n_ep; ++k) ep[std::lround(m.tow[k] * 10)] = k;
+        for (const auto& hp : cfg.height_priors) {
+            const auto e = ep.find(std::lround(hp.tow * 10));
+            if (e == ep.end()) continue;
+            const gtsam::Point3 target = ecef_T_nav.transformTo(gtsam::Point3(hp.ecef));
+            // Local vertical at the target, in the nav frame.
+            const double lat = std::atan2(hp.ecef.z(), std::hypot(hp.ecef.x(), hp.ecef.y()));
+            const double lon = std::atan2(hp.ecef.y(), hp.ecef.x());
+            const gtsam::Vector3 up_ecef(std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon),
+                                         std::sin(lat));
+            const gtsam::Vector3 up = ecef_T_nav.rotation().unrotate(up_ecef);
+            graph.add(AntennaHeightFactor(X(e->second), gtsam::Point3(cfg.lever), target, up,
+                                          huberNoise(hp.sigma, cfg.huber)));
+        }
+    }
+
     if (!cfg.zupt_tow.empty()) {
         std::set<long> still;
         for (double t : cfg.zupt_tow) still.insert(std::lround(t * 10));

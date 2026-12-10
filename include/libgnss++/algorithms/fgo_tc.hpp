@@ -478,6 +478,15 @@ struct BatchConfig {
     /// still. Each gets a zero-velocity prior (zupt_sigma_v, m/s), and each
     /// pair of consecutive ones a zero-motion pose factor (zupt_sigma_p m,
     /// zupt_sigma_r rad). Empty = upstream behaviour.
+    /// Not upstream: antenna height priors (e.g. road surface + antenna
+    /// height): at ``tow`` the antenna is ``sigma`` m (Huber) from ``ecef``
+    /// along the local vertical. Empty = upstream behaviour.
+    struct HeightPrior {
+        double tow = 0.0;
+        Eigen::Vector3d ecef = Eigen::Vector3d::Zero();
+        double sigma = 0.1;
+    };
+    std::vector<HeightPrior> height_priors;
     std::vector<double> zupt_tow;
     double zupt_sigma_v = 0.01;
     double zupt_sigma_p = 0.005;

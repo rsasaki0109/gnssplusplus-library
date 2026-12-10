@@ -8,6 +8,8 @@
 #include <libgnss++/algorithms/fgo_tc.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/city_model.hpp>
+#include <libgnss++/algorithms/road_height_map.hpp>
+#include <libgnss++/core/coordinates.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -33,6 +36,8 @@ void usage() {
            "                   [--batch | --hybrid] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
            "                   [--dump-frontend prefix] [--city-model gml lat lon h]\n"
            "                   [--city-nlos-scale S] [--geoid-height M] [--zupt]\n"
+           "                   [--road-height-map csv [--road-height-offset-m H]\n"
+           "                    [--road-height-sigma-m S]]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -47,7 +52,11 @@ void usage() {
            "through PLATEAU LOD1 walls by --city-nlos-scale (default 10); the origin is\n"
            "ellipsoidal, --geoid-height (default 36.7 m) converts the model heights.\n"
            "--zupt (with --hybrid) adds zero-velocity and zero-motion factors to the batch\n"
-           "at epochs where the sequential speed stays below 0.05 m/s for +-1 s.\n";
+           "at epochs where the sequential speed stays below 0.05 m/s for +-1 s.\n"
+           "--road-height-map (with --hybrid) adds an antenna height prior at the road\n"
+           "height (lat_deg,lon_deg,height_m CSV, ellipsoidal) under each sequential\n"
+           "position; offset and sigma default to the median and max(1.4826 MAD, 0.1 m)\n"
+           "of (height - road) over the sequential FIX epochs.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -233,6 +242,64 @@ void applyCityNlos(tc::BatchMeasurements& meas, const libgnss::models::CityModel
     std::fflush(stdout);
 }
 
+/// --road-height-map: antenna height priors at the sequential positions.
+struct RoadOptions {
+    std::string path;
+    double offset = NAN;  ///< antenna height above the road; NaN = from sequential FIX
+    double sigma = NAN;   ///< NaN = max(1.4826 MAD, 0.10) from sequential FIX
+    double radius = 1.5;
+    double horiz_sigma = 0.5;  ///< horizontal uncertainty folded in through the slope
+};
+
+std::vector<tc::BatchConfig::HeightPrior> roadHeightPriors(
+    const RoadOptions& opt, const std::map<long, Eigen::Vector3d>& pos_of,
+    const std::set<long>& fixed) {
+    const auto map = libgnss::road_height::loadRoadHeightCsv(opt.path);
+    struct Hit {
+        long key;
+        double lat, lon, h, road;
+        Eigen::Vector2d grad;
+    };
+    std::vector<Hit> hits;
+    for (const auto& [key, ecef] : pos_of) {
+        const auto surf = libgnss::road_height::lookupRoadSurface(map, ecef, opt.radius);
+        if (!surf) continue;
+        Hit h{key, 0, 0, 0, surf->height_m, surf->gradient};
+        libgnss::ecef2geodetic(ecef, h.lat, h.lon, h.h);
+        hits.push_back(h);
+    }
+    double offset = opt.offset, sigma = opt.sigma;
+    std::vector<double> res;
+    for (const Hit& h : hits) {
+        if (fixed.count(h.key)) res.push_back(h.h - h.road);
+    }
+    if (!std::isfinite(offset) || !std::isfinite(sigma)) {
+        if (res.empty()) {
+            std::printf("road height: no sequential FIX epoch on the map, prior off\n");
+            return {};
+        }
+        auto median = [](std::vector<double> v) {
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            return v[v.size() / 2];
+        };
+        const double med = median(res);
+        std::vector<double> dev;
+        for (double r : res) dev.push_back(std::abs(r - med));
+        if (!std::isfinite(offset)) offset = med;
+        if (!std::isfinite(sigma)) sigma = std::max(1.4826 * median(dev), 0.10);
+    }
+    std::vector<tc::BatchConfig::HeightPrior> out;
+    for (const Hit& h : hits) {
+        const double s = std::hypot(sigma, h.grad.norm() * opt.horiz_sigma);
+        out.push_back({h.key / 10.0, libgnss::geodetic2ecef(h.lat, h.lon, h.road + offset), s});
+    }
+    std::printf("road height: %zu of %zu epochs on the map, offset %.3f m, sigma %.3f m "
+                "(%zu sequential FIX epochs)\n",
+                out.size(), pos_of.size(), offset, sigma, res.size());
+    std::fflush(stdout);
+    return out;
+}
+
 /// --zupt: epochs whose sequential speed, and that of every solved epoch
 /// within kZuptHalfWindowS of it, is below kZuptSpeed.
 constexpr double kZuptSpeed = 0.05;
@@ -265,12 +332,14 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const std::string& dump_prefix, double screen_cyc,
                  std::vector<tc::BatchSeed> seeds, const CityOptions* city_opt = nullptr,
                  const std::map<long, Eigen::Vector3d>* pos_of = nullptr,
-                 std::vector<double> zupt_tow = {}) {
+                 std::vector<double> zupt_tow = {},
+                 std::vector<tc::BatchConfig::HeightPrior> height_priors = {}) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
     cfg.seeds = std::move(seeds);
     cfg.zupt_tow = std::move(zupt_tow);
+    cfg.height_priors = std::move(height_priors);
     if (!cfg.zupt_tow.empty()) {
         std::printf("zero-velocity epochs: %zu\n", cfg.zupt_tow.size());
         if (!dump_prefix.empty()) {
@@ -370,6 +439,7 @@ int main(int argc, char** argv) {
     bool hybrid = false;
     CityOptions city;
     bool zupt = false;
+    RoadOptions road;
     std::string dump_prefix;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -413,6 +483,12 @@ int main(int argc, char** argv) {
             city.h = std::atof(need("--city-model").c_str());
         } else if (a == "--geoid-height") {
             city.geoid = std::atof(need("--geoid-height").c_str());
+        } else if (a == "--road-height-map") {
+            road.path = need("--road-height-map");
+        } else if (a == "--road-height-offset-m") {
+            road.offset = std::atof(need("--road-height-offset-m").c_str());
+        } else if (a == "--road-height-sigma-m") {
+            road.sigma = std::atof(need("--road-height-sigma-m").c_str());
         } else if (a == "--zupt") {
             zupt = true;
         } else if (a == "--city-nlos-scale") {
@@ -478,6 +554,10 @@ int main(int argc, char** argv) {
     const Eigen::Vector3d pos0 =
         rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
 
+    if (!road.path.empty() && !hybrid) {
+        std::cerr << "--road-height-map needs --hybrid (it uses the sequential positions)\n";
+        return 2;
+    }
     if (zupt && !hybrid) {
         std::cerr << "--zupt needs --hybrid (it uses the sequential velocity)\n";
         return 2;
@@ -515,6 +595,7 @@ int main(int argc, char** argv) {
     std::vector<tc::BatchSeed> hybrid_seeds;
     std::map<long, Eigen::Vector3d> hybrid_pos;
     std::vector<std::pair<double, double>> hybrid_speed;  // (tow, |v|), solved epochs
+    std::set<long> hybrid_fixed;
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
                        rover.header().glonass_channels, cfg);
@@ -586,6 +667,7 @@ int main(int argc, char** argv) {
             if (r.solved || r.fixed) {
                 hybrid_pos[std::lround(obs.time.tow * 10)] = r.ecef;
                 hybrid_speed.push_back({obs.time.tow, r.vel_enu.norm()});
+                if (r.fixed) hybrid_fixed.insert(std::lround(obs.time.tow * 10));
             }
             for (const auto& d : r.dd_int) {
                 hybrid_seeds.push_back({obs.time.tow, static_cast<int>(d[0]),
@@ -619,7 +701,9 @@ int main(int argc, char** argv) {
     return runBatchMode(rover2, base2, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                         max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
                         std::move(hybrid_seeds), city.path.empty() ? nullptr : &city,
-                        &hybrid_pos, zupt ? stillEpochs(hybrid_speed) : std::vector<double>{});
+                        &hybrid_pos, zupt ? stillEpochs(hybrid_speed) : std::vector<double>{},
+                        road.path.empty() ? std::vector<tc::BatchConfig::HeightPrior>{}
+                                          : roadHeightPriors(road, hybrid_pos, hybrid_fixed));
 }
 
 void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,
