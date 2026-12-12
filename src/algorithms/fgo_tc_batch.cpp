@@ -171,6 +171,52 @@ void addGloAmbiguities(gtsam::NonlinearFactorGraph& graph, gtsam::Values& init,
 
 // ── GNSS-only graph ──
 
+/// Per-epoch DD pseudorange least squares (Gauss-Newton from the previous
+/// epoch), the GNSS-only graph's initial positions. Not upstream, which starts
+/// every epoch at pos0: the optimum is the same, LM just needs far fewer
+/// iterations. Epochs with fewer than four rows or no convergence keep the
+/// previous position.
+std::vector<gtsam::Point3> ddPseudorangePositions(const BatchMeasurements& m) {
+    const int n_ep = static_cast<int>(m.tow.size());
+    std::vector<std::vector<const BatchDdRow*>> by_ep(n_ep);
+    for (const auto* v : {&m.rows, &m.pr_rows, &m.glo_cp_rows}) {
+        for (const auto& r : *v) by_ep[r.epoch].push_back(&r);
+    }
+    std::vector<gtsam::Point3> out(n_ep, pt(m.pos0));
+    gtsam::Point3 x = pt(m.pos0);
+    for (int k = 0; k < n_ep; ++k) {
+        const auto& rows = by_ep[k];
+        if (rows.size() >= 4) {
+            gtsam::Point3 y = x;
+            bool ok = false;
+            for (int it = 0; it < 10; ++it) {
+                Eigen::Matrix3d H = Eigen::Matrix3d::Zero();
+                Eigen::Vector3d g = Eigen::Vector3d::Zero();
+                for (const BatchDdRow* r : rows) {
+                    const gtsam::gnss::DoubleDifferenceData dd{
+                        r->pr[0], r->pr[1], r->pr[2], r->pr[3], pt(r->sat[0]), pt(r->sat[1]),
+                        pt(r->sat[2]), pt(r->sat[3]), pt(m.rb)};
+                    gtsam::Matrix13 J;
+                    const double e = dd.model(y, J) - dd.observed();
+                    const double w = 1.0 / (r->weight * r->weight);
+                    H += w * J.transpose() * J;
+                    g += w * J.transpose() * e;
+                }
+                const Eigen::Vector3d dx = H.ldlt().solve(-g);
+                if (!dx.allFinite()) break;
+                y += dx;
+                if (dx.norm() < 1e-3) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (ok && (y - pt(m.rb)).norm() < 1e6) x = y;
+        }
+        out[k] = x;
+    }
+    return out;
+}
+
 std::pair<gtsam::NonlinearFactorGraph, gtsam::Values> buildGnssGraph(
     const BatchMeasurements& m, const BatchConfig& cfg) {
     const int n_ep = static_cast<int>(m.tow.size());
@@ -178,8 +224,9 @@ std::pair<gtsam::NonlinearFactorGraph, gtsam::Values> buildGnssGraph(
     gtsam::Values init;
     const gtsam::Point3 pos0 = pt(m.pos0), base = pt(m.rb);
     const gtsam::Vector3 q_psd = gtsam::Vector3::Constant(10.0);
+    const std::vector<gtsam::Point3> x0 = ddPseudorangePositions(m);
     for (int k = 0; k < n_ep; ++k) {
-        init.insert(X(k), pos0);
+        init.insert(X(k), x0[k]);
         init.insert(V(k), gtsam::Vector3(gtsam::Vector3::Zero()));
         if (k > 0) {
             graph.add(gtsam::WnoaMotionFactor<gtsam::Point3>(
