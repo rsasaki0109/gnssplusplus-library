@@ -389,3 +389,43 @@ Values are <50 cm (3D RMS). On the five out-of-sample runs the average
 change is 0.0 pp (+0.8, +0.2, -0.2, 0.0, -0.8). It fixes the case it was
 built for, but it is not a general gain, so it stays off and the
 recommendation stays `--hybrid --zupt`.
+
+### Why Nagoya run2 stays at about 67%
+
+Every pipeline scores about 67% <50 cm on Nagoya run2. With
+`--hybrid --zupt`, 3092 of the 3129 failing epochs fall in two stretches:
+
+| Stretch (TOW) | Epochs | Fix | Wrong fixes (>0.5 m) | Median 3D error |
+|---|---:|---:|---:|---:|
+| 555960-556380 | 1956 | 22% | 95% | 1.95 m |
+| 556620-556870 | 1136 | 35% | 87% | 0.79 m |
+
+Both are slow or stopped driving in a deep urban canyon near the start of
+the run. The front end is not dropping satellites there: about 15 satellites
+have carrier on both receivers, and the GF and Doppler slip detectors stay
+quiet while the car is stopped. The sky is simply narrow:
+
+- **Few DD rows:** 3-7 L1 DD rows per epoch while moving, against 50-60 in
+  the open.
+- **Short carrier arcs:** around TOW 556100-556120 only one carrier arc spans
+  ±15 s.
+- **Large pseudorange errors:** at the reference antenna position the DD
+  pseudorange residuals have a median of 1.6 m and a 90th percentile of
+  30-50 m (0.4 m and 1.1 m in the open part of the same run).
+
+The error jumps by about 2 m east and 1.2 m up during a slow turn at TOW
+556100-556120, when nearly every arc restarts. The zero-motion factors then
+hold that offset through the following stops.
+
+Two changes were tried on the first 3500 epochs. Neither is adopted:
+
+- **Down-weighting the pseudoranges:** with the pseudorange sigma tripled,
+  the stretch gets worse (median 1.97 m → 2.75 m). The pseudoranges are the
+  only absolute information there, and the IMU cannot bridge 20-30 s of slow
+  turning on its own.
+- **Keeping arcs across short gaps** (as RTKLIB does): carrying arcs across
+  data gaps of up to 1 s or 5 s barely adds arcs that span the turn (1 → 1
+  and 1 → 3 at TOW 556100). Most restarts there are real slips, not gaps.
+
+Nagoya run2 is limited by the data in these two stretches, not by a
+front-end or tuning issue we found.
