@@ -485,6 +485,25 @@ results the same and cut the run time:
 - **`--batch`:** positions differ by at most 0.4 mm and the FIX flags are
   identical.
 
-Peak memory is about 0.3 GB for the sequential pass and 4.2 GB for the
-batch. The batch time is now spread over the TC float (Huber and Cauchy,
-126 s), the TC fix (104 s), the GNSS-only stage (142 s) and AR (51 s).
+The arc-covariance setup now releases each intermediate (linearised graph,
+triplets, Jacobian) as soon as the next one is built. The output is
+byte-identical, and on 5000 epochs the batch peak drops from 1491 MB to
+1312 MB.
+
+The recommended `--hybrid --zupt` now takes 2276 s on the full run3 (peak
+3.7 GB, before about 4.2 GB), with <50 cm 99.3% and RMS 0.120 m. The batch
+time is spread over the TC float (Huber and Cauchy, 126 s), the TC fix
+(104 s), the GNSS-only stage (142 s) and AR (51 s).
+
+Tried and not kept:
+
+- **ISAM2 Cholesky factorization:** it diverges (km errors); the QR that
+  upstream uses is needed.
+- **COLAMD ordering:** 35% slower than METIS for the same result.
+- **Running the GNSS-only stage of `--hybrid` alongside the sequential pass
+  on a second thread:** the output is byte-identical, but the run took no
+  less time (2364 s; the sequential pass slows down) and peaked at 6.8 GB.
+
+The rest of the sequential pass is ISAM2 itself: about 50% in the per-epoch
+update and 18% in the joint marginal covariance for LAMBDA, which GTSAM
+already computes from a single joint Bayes net.
