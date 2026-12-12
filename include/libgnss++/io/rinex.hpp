@@ -341,6 +341,30 @@ private:
  */
 std::string defaultRinexTrackingCode(GNSSSystem system, SignalType signal);
 
+/// One value RINEXWriter writes for a satellite: tracking code ("1C"), kind
+/// (0 code, 1 phase, 2 Doppler, 3 C/N0), the value and the phase LLI.
+struct RinexObservationValue {
+    std::string code;
+    int kind = 0;
+    double value = 0.0;
+    int lli = 0;
+};
+
+/**
+ * @brief The values RINEXWriter::writeObservationEpoch() writes for one epoch.
+ *
+ * By satellite, with the writer's tracking-code resolution (observation types,
+ * rinex_tracking_observations, defaultRinexTrackingCode()) and before the
+ * fixed-width formatting. GLONASS FDMA channels go to `glonass_channels` when
+ * it is given.
+ */
+std::map<SatelliteId, std::vector<RinexObservationValue>> rinexObservationValues(
+    const ObservationData& obs_data, std::map<SatelliteId, int>* glonass_channels = nullptr);
+
+/// RINEXWriter's column order of two tracking codes of one system: band, then
+/// the library's attribute priority, then the attribute letter.
+bool rinexTrackingCodeLess(GNSSSystem system, const std::string& a, const std::string& b);
+
 /**
  * @brief RINEX file writer
  *

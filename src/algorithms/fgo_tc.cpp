@@ -7,6 +7,7 @@
 #include <libgnss++/algorithms/fgo_tc.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #ifdef GNSSPP_HAS_GTSAM
@@ -42,6 +43,13 @@ ImuGnssTc::ImuGnssTc(const NavigationData&, const Eigen::Vector3d&, const Eigen:
                      TcConfig) {}
 ImuGnssTc::~ImuGnssTc() = default;
 TcEpochResult ImuGnssTc::process(const ObsEpoch&, const ObsEpoch*) {
+    throw std::runtime_error("ImuGnssTc needs a GTSAM build");
+}
+void ImuGnssTc::appendImu(double, const Eigen::Vector3d&, const Eigen::Vector3d&) {
+    throw std::runtime_error("ImuGnssTc needs a GTSAM build");
+}
+double ImuGnssTc::lastImuTow() const { return -std::numeric_limits<double>::infinity(); }
+NavigationData& ImuGnssTc::navigation() {
     throw std::runtime_error("ImuGnssTc needs a GTSAM build");
 }
 bool ImuGnssTc::available() { return false; }
@@ -969,6 +977,23 @@ ImuGnssTc::ImuGnssTc(const NavigationData& nav, const Eigen::Vector3d& pos0,
 ImuGnssTc::~ImuGnssTc() = default;
 
 bool ImuGnssTc::available() { return true; }
+
+void ImuGnssTc::appendImu(double tow, const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro) {
+    ImuSeries& imu = impl_->imu;
+    if (!imu.tow.empty() && tow < imu.tow.back()) {
+        throw std::invalid_argument("appendImu: IMU samples must come in time order");
+    }
+    imu.tow.push_back(tow);
+    imu.acc.push_back(acc);
+    imu.gyro.push_back(gyro);
+}
+
+double ImuGnssTc::lastImuTow() const {
+    const ImuSeries& imu = impl_->imu;
+    return imu.tow.empty() ? -std::numeric_limits<double>::infinity() : imu.tow.back();
+}
+
+NavigationData& ImuGnssTc::navigation() { return impl_->nav; }
 
 TcEpochResult ImuGnssTc::process(const ObsEpoch& rover, const ObsEpoch* base) {
     Impl& s = *impl_;

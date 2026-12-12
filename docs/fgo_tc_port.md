@@ -31,6 +31,38 @@ C/N0 25 dB-Hz, 15 for GPS P(Y); AR mask 20 deg; 1 s lag). With a PPC
 `reference.csv` it prints upstream's per-epoch `Ep` lines and the same
 summary block. `--out` writes one CSV row per epoch.
 
+### Streaming input (`--rtcm`)
+
+```
+gnss_fgo_tc tcp://rover:2101 ntrip://user:pass@caster:2101/BASE rtcm - \
+            --rtcm [--gps-week W] [--warmup-epochs N] --out epochs.csv < imu.csv
+```
+
+With `--rtcm` the rover and base are RTCM 3 sources (a file, `tcp://`,
+`serial://` or `ntrip://`, as `libgnss::io::RTCMReader` opens them) and the
+sequential pass solves each epoch as it arrives. `--batch` and `--hybrid`
+need the whole run and are refused.
+
+- `<nav>` is a RINEX navigation file, or `rtcm` for the ephemerides in the
+  streams (added to the solver as they are received).
+- The IMU CSV is read only up to the first sample past each epoch, so a pipe
+  works; `-` reads standard input.
+- MSM epochs carry only the TOW. `--gps-week` dates them; without it the week
+  comes from the first GPS ephemeris in the base stream (a rover stream
+  without ephemerides uses the base's week).
+- The observation types are taken from the first `--warmup-epochs` epochs of
+  each stream (default 10); signals that appear only later are ignored.
+- `--out`, `--dump-fixed` and the log lines are flushed after every epoch.
+
+`RtcmObsReader` presents the stream exactly as `RinexObsReader` reads the
+`gnss_convert` RINEX of it: the same tracking codes, column order, F14.3
+value rounding, LLI bits, epoch-time arithmetic and F14.4 station position.
+On the 40 s Tokyo excerpt in `tests/fixtures/realtime_stress`, `--rtcm` with
+the same navigation file writes a byte-identical `--out` CSV to the RINEX
+input; with the stream ephemerides the summary is the same and positions
+differ by about 1e-9 m (RINEX navigation rounding). A `tcp://` replay with
+the IMU on standard input gives the same output as the file input.
+
 ## Parity with upstream (PPC Tokyo)
 
 Upstream was run unmodified at `310f448`. The same rover/base/nav/IMU files

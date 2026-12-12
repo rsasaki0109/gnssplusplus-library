@@ -3,7 +3,9 @@
 Runs the sequential, --batch and --hybrid --zupt pipelines on the 40 s PPC
 Tokyo run1 excerpt in tests/fixtures/realtime_stress (RTCM3 converted to RINEX
 with gnss_convert, 100 Hz IMU, 5 Hz reference) and checks the 3D error against
-the reference, the output CSV layout and the argument validation. The accuracy
+the reference, the output CSV layout and the argument validation. The --rtcm
+mode reads the RTCM3 streams directly and must give the RINEX path's output
+byte for byte when it uses the same navigation file. The accuracy
 bounds leave margin over the values at the time of writing (sequential 56% of
 epochs within 0.5 m; batch and hybrid 100%, 3D RMS 0.056 m).
 
@@ -116,8 +118,38 @@ class GnssFgoTcCliTest(unittest.TestCase):
         result = self.run_tc("--batch", "--out", str(self.dir / "noref.csv"), reference=False)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
 
+    def run_rtcm(self, nav: str, *options: str, imu: str | None = None,
+                 stdin: str | None = None) -> subprocess.CompletedProcess:
+        args = [str(self.tc), str(FIXTURE / "rover.rtcm"), str(FIXTURE / "base.rtcm"), nav,
+                imu or str(FIXTURE / "imu.csv"), str(FIXTURE / "reference.csv"), "--rtcm",
+                "--quiet", *options]
+        return subprocess.run(args, capture_output=True, text=True, input=stdin)
+
+    def test_rtcm_matches_rinex(self) -> None:
+        rinex = self.dir / "rinex_epochs.csv"
+        result = self.run_tc("--out", str(rinex))
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        streamed = self.dir / "rtcm_epochs.csv"
+        result = self.run_rtcm(str(self.dir / "base.nav"), "--gps-week", "2324", "--out",
+                               str(streamed))
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(streamed.read_text(encoding="utf-8"), rinex.read_text(encoding="utf-8"))
+
+    def test_rtcm_stream_ephemerides_and_stdin_imu(self) -> None:
+        out = self.dir / "rtcm_nav_epochs.csv"
+        imu = (FIXTURE / "imu.csv").read_text(encoding="utf-8")
+        result = self.run_rtcm("rtcm", "--out", str(out), imu="-", stdin=imu)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        with out.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), EPOCHS)
+        within, _ = self.accuracy(rows)
+        self.assertGreaterEqual(within, 0.45)
+
     def test_rejects_inconsistent_options(self) -> None:
-        for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",)):
+        for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",),
+                        ("--rtcm", "--batch"), ("--rtcm", "--hybrid"),
+                        ("--gps-week", "2324")):
             with self.subTest(options=options):
                 result = self.run_tc(*options)
                 self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
