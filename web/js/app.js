@@ -2,8 +2,10 @@
 // WebAssembly. Each run executes the unchanged native main() in a worker.
 
 import {
-  buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, defaultConvertNames, defaultPosName, DISPATCH_NAMES, HAS_PAGE_FORMATS, POST_MODES,
+  buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE, defaultConvertNames, defaultPosName,
+  DISPATCH_NAMES, HAS_PAGE_FORMATS, parseCanyonSummary, POST_MODES,
 } from './commands.js';
+import { canyonErrors, drawCanyonSky, drawStreetView, rms2d } from './canyon.js';
 import {
   parseSolution, parseVisibilityCsv, pointSolution, Q_LABELS, rinexFirstEpoch, rinexObsTimeSpan, runProblems, SYSTEMS,
 } from './formats.js';
@@ -72,6 +74,7 @@ function showTool(tool) {
   if (location.hash !== `#${tool}`) history.replaceState(null, '', `#${tool}`);
   if (tool === 'plot') plotView.render();
   if (tool === 'obs') obsView.render();
+  if (tool === 'canyon') drawCanyon();
 }
 
 // ---------------------------------------------------------------- files
@@ -1686,6 +1689,139 @@ async function runSamplePipeline() {
   }
 }
 
+// ---------------------------------------------------------------- canyon demo
+const canyonForm = $('#canyon-form');
+const canyonView = new RunView($('#tool-canyon [data-run]'), 'Set the street and press Simulate (about 10 s for 3 s of signal).');
+const CANYON_NAV = 'signal_sim.nav';
+let canyonResult = null;
+
+function canyonOptions() {
+  const v = formValues(canyonForm);
+  const percent = (text) => (Number(text) || 0) / 100;
+  return {
+    nav: v.nav,
+    azimuth: v.azimuth,
+    halfWidth: v.halfWidth,
+    height: v.height,
+    offset: v.offset === '' ? 0 : v.offset,
+    duration: v.duration,
+    cn0: v.cn0,
+    mapAzimuthError: v.mapAzimuthError === '' ? 0 : v.mapAzimuthError,
+    mapWidthError: percent(v.mapWidthError),
+    mapHeightError: percent(v.mapHeightError),
+  };
+}
+
+function updateCanyonLabels() {
+  $('output[data-for="azimuth"]', canyonForm).textContent = `${canyonForm.elements.azimuth.value}°`;
+  try {
+    canyonView.preview(buildCanyonCommands(canyonOptions()).sim.commandLine);
+  } catch (error) {
+    canyonView.preview(`# ${error.message}`);
+  }
+}
+
+/** The demo's ephemerides: fetched from samples/ the first time. */
+async function ensureCanyonNav() {
+  if (!workspace.get(CANYON_NAV)) {
+    const response = await fetch(`samples/${CANYON_NAV}`);
+    if (!response.ok) throw new Error(`could not fetch samples/${CANYON_NAV} (${response.status})`);
+    await workspace.add(CANYON_NAV, await response.blob(), 'sample');
+    canyonForm.elements.nav.value = CANYON_NAV;
+  }
+  if (!canyonForm.elements.nav.value) canyonForm.elements.nav.value = CANYON_NAV;
+}
+
+async function readCanyonErrors(name) {
+  try {
+    return canyonErrors(parseSolution(name, await workspace.text(name)), CANYON_SCENE);
+  } catch {
+    return []; // no fix at all
+  }
+}
+
+async function runCanyon() {
+  await ensureCanyonNav();
+  const opts = canyonOptions();
+  const cmds = buildCanyonCommands(opts);
+  for (const cmd of [cmds.sim, cmds.rx, cmds.spp, cmds.map]) {
+    const result = await runCommand(cmd, canyonView, canyonForm);
+    if (cmd === cmds.rx) workspace.remove('canyon.bin'); // tens of MB of samples
+    if (result.aborted) return result;
+    if (result.exitCode !== 0) throw new Error(`gnss ${DISPATCH_NAMES[cmd.tool]} failed (exit code ${result.exitCode})`);
+  }
+  canyonResult = {
+    opts,
+    satellites: parseCanyonSummary(await workspace.text('canyon_sim.json')),
+    spp: await readCanyonErrors('canyon_spp.pos'),
+    map: await readCanyonErrors('canyon_map.pos'),
+  };
+  drawCanyon();
+  const spp = rms2d(canyonResult.spp);
+  const map = rms2d(canyonResult.map);
+  const fmt = (v) => (v === null ? 'no fix' : `${v.toFixed(1)} m`);
+  setStatus(`Canyon demo: SPP ${fmt(spp)}, map-aided ${fmt(map)} (2D RMS)`);
+  return { exitCode: 0 };
+}
+
+function canyonColors() {
+  return {
+    bg: cssVar('--plot-bg', '#fff'),
+    grid: cssVar('--plot-grid', '#eee'),
+    building: cssVar('--line', '#d6d0c4'),
+    ink: cssVar('--ink', '#111'),
+    muted: cssVar('--muted', '#888'),
+    spp: cssVar('--q-single', '#dc2626'),
+    map: cssVar('--q-fix', '#16a34a'),
+    mapWall: cssVar('--accent', '#0f766e'),
+    kind: {
+      LOS: cssVar('--q-fix', '#16a34a'),
+      'LOS+multipath': cssVar('--q-float', '#f59e0b'),
+      NLOS: cssVar('--q-single', '#dc2626'),
+      blocked: cssVar('--muted', '#888'),
+    },
+  };
+}
+
+function drawCanyon() {
+  if (!canyonResult || $('#tool-canyon').hidden) return;
+  $('#canyon-grid').hidden = false;
+  const { opts, satellites, spp, map } = canyonResult;
+  const street = {
+    azimuth: Number(opts.azimuth), halfWidth: Number(opts.halfWidth), height: Number(opts.height), offset: Number(opts.offset),
+  };
+  const mapStreet = {
+    azimuth: street.azimuth + Number(opts.mapAzimuthError),
+    halfWidth: street.halfWidth * (1 + opts.mapWidthError),
+  };
+  const colors = canyonColors();
+  drawStreetView($('#cv-canyon-street'), { street, mapStreet, spp, map, colors });
+  drawCanyonSky($('#cv-canyon-sky'), { street, satellites, colors });
+
+  const row = (label, errors) => {
+    const rms = rms2d(errors);
+    const max = errors.length ? Math.max(...errors.map(([e, n]) => Math.hypot(e, n))) : null;
+    const f = (v) => (v === null ? '–' : v.toFixed(2));
+    return `<tr><th>${label}</th><td>${errors.length}</td><td>${f(rms)}</td><td>${f(max)}</td></tr>`;
+  };
+  const kinds = ['LOS', 'LOS+multipath', 'NLOS', 'blocked'];
+  const counts = kinds.map((k) => `${k} ${satellites.filter((s) => s.kind === k).length}`).join(' · ');
+  $('#canyon-stats').innerHTML = `<table>
+    <tr><th></th><th>Epochs</th><th>2D RMS (m)</th><th>Max (m)</th></tr>
+    ${row('SPP', spp)}${row('Map-aided', map)}
+  </table><p class="hint">Street azimuth ${street.azimuth}°, half width ${street.halfWidth} m, walls ${street.height} m above the antenna, antenna ${street.offset} m right of the centre line. Satellites: ${counts}.</p>`;
+}
+
+canyonForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  runCanyon().catch(reportTo(canyonView));
+});
+canyonForm.addEventListener('input', updateCanyonLabels);
+canyonForm.elements.azimuth.addEventListener('change', () => {
+  if (canyonForm.elements.auto.checked && engineReady && !activeJob) runCanyon().catch(reportTo(canyonView));
+});
+window.addEventListener('resize', () => drawCanyon());
+
 // ---------------------------------------------------------------- boot
 workspace.addEventListener('change', (event) => {
   persistChange(event.detail);
@@ -1733,6 +1869,8 @@ window.addEventListener('drop', (event) => {
 persistForm(postForm, 'post');
 persistForm(convForm, 'conv');
 persistForm(obsForm, 'obs');
+persistForm(canyonForm, 'canyon');
+updateCanyonLabels();
 renderFiles();
 refreshFileSelectors();
 updatePostVisibility();
@@ -1742,7 +1880,7 @@ updateInfo();
 updateObsVisibility();
 updateObsPreview();
 const initialTool = location.hash.slice(1);
-showTool(['post', 'conv', 'plot', 'obs', 'info'].includes(initialTool) ? initialTool : 'post');
+showTool(['post', 'conv', 'plot', 'obs', 'info', 'canyon'].includes(initialTool) ? initialTool : 'post');
 
 (async () => {
   engineReady = await wasmAvailable();

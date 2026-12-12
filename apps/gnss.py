@@ -301,6 +301,16 @@ COMMANDS = {
         "target": "gnss_visibility",
         "summary": "Analyze satellite visibility from rover/nav RINEX into azimuth/elevation/SNR CSV and summary JSON.",
     },
+    "signal-sim": {
+        "kind": "binary",
+        "target": "gnss_signal_sim",
+        "summary": "Simulate GPS L1 C/A baseband I/Q samples for a static receiver from broadcast nav.",
+    },
+    "signal-rx": {
+        "kind": "binary",
+        "target": "gnss_signal_rx",
+        "summary": "Software GPS L1 C/A receiver: I/Q samples to RINEX observations.",
+    },
     "visibility-plot": {
         "kind": "python",
         "target": python_target("gnss_visibility_plot.py"),

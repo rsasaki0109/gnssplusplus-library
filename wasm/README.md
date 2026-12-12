@@ -31,7 +31,8 @@ tests).
 
 `build-wasm/wasm/dist/<tool>.js` + `<tool>.wasm` for `gnss_convert`,
 `gnss_rinex_info`, `gnss_visibility`, `gnss_spp`, `gnss_solve`, `gnss_fuse`,
-`gnss_ppp` and `gnss_fgo` (Eigen backend; GTSAM is not built). Each `.js` is an
+`gnss_ppp`, `gnss_fgo` (Eigen backend; GTSAM is not built), and
+`gnss_signal_sim` / `gnss_signal_rx` (the Canyon demo). Each `.js` is an
 ES module whose default export is an Emscripten module factory:
 
 ```js

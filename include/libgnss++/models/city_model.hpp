@@ -1,0 +1,152 @@
+#pragma once
+
+#include <libgnss++/core/types.hpp>
+
+#include <string>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace libgnss {
+namespace models {
+
+/// A specular reflection of one satellite's signal off a building wall.
+struct CityReflection {
+    double excess_m = 0.0;            ///< extra path length over the direct ray
+    Vector3d point_enu = Vector3d::Zero();
+};
+
+/// What reaches an antenna from one satellite through a city model.
+struct CityPaths {
+    bool los = true;
+    std::vector<CityReflection> reflections;  ///< sorted by excess, shortest first
+};
+
+/// Building walls of a 3D city model as triangles in a local East-North-Up
+/// frame, for GNSS line-of-sight and single-bounce reflection tests.
+///
+/// Only vertical walls are kept: an antenna at street level can only lose a
+/// satellite through a wall (a ray that enters a closed building from
+/// outside and below its roof crosses a wall first), and only walls give
+/// the specular reflections that make NLOS pseudoranges. Footprints are kept
+/// for an indoor test. A uniform 2D grid over the walls makes a ray test
+/// visit only the cells along its horizontal track.
+class CityModel {
+public:
+    CityModel() = default;
+
+    /// LOD1 solids (`bldg:lod1Solid` posLists) of a PLATEAU / CityGML file in
+    /// EPSG:6697 (latitude, longitude, height above mean sea level), and the
+    /// surfaces of its bridges (every posList of a `brid:Bridge`, as
+    /// addOverhead()). Heights
+    /// become ellipsoidal by adding `geoid_height_m` (about 36.7 m around
+    /// Tokyo). The ENU origin is `origin_lat_deg`, `origin_lon_deg`,
+    /// `origin_height_m` (ellipsoidal). Buildings with no vertex within
+    /// `radius_m` of the origin are skipped (<= 0: keep all).
+    static CityModel loadCityGml(const std::string& path, double origin_lat_deg,
+                                 double origin_lon_deg, double origin_height_m,
+                                 double geoid_height_m, double radius_m = 0.0);
+
+    /// Add a vertical-walled building from its footprint (ENU, counter- or
+    /// clockwise, not closed) between two heights. For tests and synthetic
+    /// scenes.
+    void addBuilding(const std::vector<Vector3d>& footprint_enu, double bottom_up_m,
+                     double top_up_m);
+
+    /// Add an overhead structure's surface (a bridge or elevated road, ENU
+    /// polygon, any orientation). It blocks a ray only where the ray is more
+    /// than `kOverheadClearanceM` above where it started, so an antenna on a
+    /// deck still sees the sky, and it reflects nothing.
+    void addOverhead(const std::vector<Vector3d>& polygon_enu);
+    static constexpr double kOverheadClearanceM = 1.0;
+    std::size_t overheadTriangleCount() const { return overhead_count_; }
+
+    /// Heights (ENU up, ascending) of the overhead structures' near-horizontal
+    /// surfaces above a horizontal point: the decks a vehicle could be
+    /// driving on there. Surfaces within `kDeckMergeM` of each other count
+    /// once (a deck's top and bottom). Empty where there is no structure.
+    std::vector<double> deckLevels(double x, double y) const;
+    static constexpr double kDeckCellM = 2.0;
+    static constexpr double kDeckMergeM = 2.5;
+
+    /// Finish construction (builds the grid). Called by loadCityGml().
+    void finalize(double cell_size_m = 10.0);
+
+    std::size_t wallTriangleCount() const { return triangles_.size() - overhead_count_; }
+    std::size_t buildingCount() const { return footprints_.size(); }
+    const Vector3d& originEcef() const { return origin_ecef_; }
+    double originLat() const { return lat0_; }
+    double originLon() const { return lon0_; }
+    void setOrigin(double lat_rad, double lon_rad, double height_m);
+
+    Vector3d toEnu(const Vector3d& ecef) const;
+    Vector3d toEcef(const Vector3d& enu) const;
+
+    /// True when no wall crosses the ray from `p_enu` along unit `dir_enu`.
+    bool lineOfSight(const Vector3d& p_enu, const Vector3d& dir_enu) const;
+
+    /// True when `p_enu` is inside a building footprint below its roof.
+    bool indoor(const Vector3d& p_enu) const;
+
+    /// Ground height (ENU up) at a horizontal point, from the bases of the
+    /// buildings around it: a LOD1 solid stands on the terrain, so its
+    /// lowest vertex is the ground there. Inverse-distance weighted over
+    /// the buildings within `kGroundRadiusM`, on a `kGroundCellM` raster
+    /// built by finalize(). NaN where no building is near.
+    double groundUp(double x, double y) const;
+    static constexpr double kGroundCellM = 5.0;
+    static constexpr double kGroundRadiusM = 60.0;
+
+    /// Direct path and up to `max_reflections` wall reflections (shortest
+    /// excess first) of a satellite at `azimuth`, `elevation` (radians),
+    /// considering walls within `max_distance_m` horizontally.
+    /// With `reflections_when_los` false, reflections are only searched for
+    /// a satellite without line of sight (what a receiver would track).
+    CityPaths paths(const Vector3d& p_enu, double azimuth, double elevation,
+                    int max_reflections = 2, double max_distance_m = 150.0,
+                    bool reflections_when_los = true) const;
+
+private:
+    struct Triangle {
+        Vector3d a, b, c;
+        Vector3d normal;  // unit, horizontal for walls
+        int building = -1;
+        bool overhead = false;  // addOverhead(): blocks from above, no reflection
+        double z_max = 0.0;     // set by finalize()
+    };
+    struct Footprint {
+        std::vector<Vector3d> ring;  // ENU, z ignored
+        double bottom = 0.0;
+        double top = 0.0;
+        double min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0;
+    };
+
+    bool rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
+                         double max_t, double* hit_t = nullptr) const;
+    bool segmentClear(const Vector3d& p, const Vector3d& d, double max_t, int skip) const;
+    template <typename Fn>
+    void forCellsAlong(double x0, double y0, double dx, double dy, double length, Fn&& fn) const;
+    int cellIndex(int ix, int iy) const { return iy * nx_ + ix; }
+
+    std::vector<Triangle> triangles_;
+    std::vector<Footprint> footprints_;
+    std::vector<std::vector<int>> cells_;       // every triangle (line of sight)
+    std::vector<std::vector<int>> wall_cells_;  // reflectors only
+    std::vector<std::vector<int>> footprint_cells_;  // footprints by bounding box
+    void buildDecks();
+    std::unordered_map<std::int64_t, std::vector<double>> decks_;  // by kDeckCellM cell
+    double cell_ = 10.0;
+    double min_x_ = 0.0, min_y_ = 0.0;
+    int nx_ = 0, ny_ = 0;
+    double max_up_ = 0.0;
+    std::size_t overhead_count_ = 0;
+    void buildGround();
+    std::vector<double> ground_;  // raster nodes, NaN without data
+    double ground_x0_ = 0.0, ground_y0_ = 0.0;
+    int ground_nx_ = 0, ground_ny_ = 0;
+    Vector3d origin_ecef_ = Vector3d::Zero();
+    double lat0_ = 0.0, lon0_ = 0.0, h0_ = 0.0;
+};
+
+}  // namespace models
+}  // namespace libgnss

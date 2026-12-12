@@ -94,6 +94,14 @@ gnsspp_add_wasm_tool(gnss_ppp
         ${GNSSPP_NATIVE_APP_DIR}/gnss_ppp.cpp
         ${GNSSPP_NATIVE_APP_DIR}/cli_toml_config.cpp
     LIBS gnss_lib gnss_lib_solvers)
+# I/Q signal simulator and software receiver (docs/signal_simulation.md),
+# for the urban canyon demo.
+gnsspp_add_wasm_tool(gnss_signal_sim
+    SOURCES ${GNSSPP_NATIVE_APP_DIR}/gnss_signal_sim.cpp
+    LIBS gnss_lib gnss_lib_solvers)
+gnsspp_add_wasm_tool(gnss_signal_rx
+    SOURCES ${GNSSPP_NATIVE_APP_DIR}/gnss_signal_rx.cpp
+    LIBS gnss_lib gnss_lib_solvers)
 # Eigen backend only: GTSAM is not built for the browser.
 gnsspp_add_wasm_tool(gnss_fgo
     SOURCES ${GNSSPP_NATIVE_APP_DIR}/gnss_fgo.cpp

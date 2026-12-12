@@ -1,0 +1,110 @@
+#pragma once
+
+#include <libgnss++/core/observation.hpp>
+#include <libgnss++/core/types.hpp>
+
+#include <complex>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace libgnss {
+namespace signal {
+
+/// GPS L1 C/A software receiver (CPU, post-processing).
+///
+/// acquire(): FFT circular code correlation over a Doppler grid, noncoherent
+/// over `acquisition_ms` code periods. track(): early/prompt/late DLL with
+/// carrier aiding, FLL pull-in, then a Costas PLL, one update per code period.
+/// Bit sync from the prompt sign changes, frame sync from the LNAV preamble
+/// with TLM/HOW parity, and the time of week from the HOW. observations():
+/// C1C, L1C, D1C and S1C at a fixed receiver-time interval.
+struct SoftwareReceiverConfig {
+    double sample_rate_hz = 2.048e6;
+    double if_hz = 0.0;
+    double doppler_search_hz = 5000.0;
+    double doppler_step_hz = 250.0;
+    int acquisition_ms = 20;
+    /// Peak over the second-highest peak (more than one chip away).
+    double acquisition_threshold = 2.0;
+    double fll_pull_in_s = 0.25;
+    double dll_pull_in_bandwidth_hz = 10.0;
+    double dll_bandwidth_hz = 1.0;
+    double pll_bandwidth_hz = 20.0;
+    double early_late_spacing_chips = 0.5;
+    double observation_interval_s = 0.1;
+    /// GPS week of the capture (the LNAV HOW carries only the time of week).
+    int gps_week = 0;
+    /// GPS time of the first sample, when known. Without it the receiver
+    /// clock is set so that the earliest transmit time plus 68 ms falls on
+    /// a whole millisecond at the first sample (the usual cold-start rule);
+    /// the SPP clock bias absorbs the offset.
+    std::optional<double> capture_start_tow;
+    /// Only these PRNs (empty: search 1-32).
+    std::vector<int> prns;
+};
+
+struct AcquisitionResult {
+    int prn = 0;
+    bool detected = false;
+    double doppler_hz = 0.0;
+    double code_phase_samples = 0.0;  ///< samples from the block start to a code epoch
+    double peak_ratio = 0.0;
+};
+
+/// Per-millisecond tracking output of one channel.
+struct TrackingEpoch {
+    double code_epoch_s = 0.0;   ///< receiver time (s from the first sample) of the code epoch
+    double carrier_cycles = 0.0; ///< NCO phase at that epoch, cycles
+    double carrier_hz = 0.0;     ///< NCO frequency (IF + Doppler)
+    float prompt_i = 0.0f;
+    float prompt_q = 0.0f;
+};
+
+struct ChannelResult {
+    int prn = 0;
+    AcquisitionResult acquisition;
+    std::vector<TrackingEpoch> epochs;
+    bool bit_synced = false;
+    int bit_edge_ms = -1;         ///< epoch index of a bit edge
+    bool frame_synced = false;
+    int subframe_start_ms = -1;   ///< epoch index where a subframe starts
+    double subframe_start_tow = 0.0;
+    bool inverted = false;        ///< Costas half-cycle: prompt I sign vs data
+    double cn0_dbhz = 0.0;
+    std::vector<int8_t> bits;     ///< +1/-1 data bits from bit_edge_ms
+};
+
+class SoftwareReceiver {
+public:
+    explicit SoftwareReceiver(const SoftwareReceiverConfig& config);
+
+    AcquisitionResult acquire(const std::vector<std::complex<float>>& samples, int prn) const;
+    /// Acquire several PRNs at once (the carrier wipe-off and forward FFT of
+    /// each Doppler bin are shared).
+    std::vector<AcquisitionResult> acquire(const std::vector<std::complex<float>>& samples,
+                                           const std::vector<int>& prns) const;
+
+    ChannelResult track(const std::vector<std::complex<float>>& samples,
+                        const AcquisitionResult& acquisition) const;
+
+    /// Acquire and track every configured PRN, then bit/frame sync.
+    std::vector<ChannelResult> process(const std::vector<std::complex<float>>& samples) const;
+
+    /// Measurement epochs from frame-synced channels.
+    std::vector<ObservationData> observations(const std::vector<ChannelResult>& channels,
+                                              double capture_duration_s) const;
+
+private:
+    void synchronise(ChannelResult& channel) const;
+
+    SoftwareReceiverConfig config_;
+};
+
+/// Read interleaved sc8 / sc16 I/Q from a file into complex samples.
+std::vector<std::complex<float>> readIqFile(const std::string& path, int bits,
+                                            std::size_t max_samples = 0);
+
+}  // namespace signal
+}  // namespace libgnss

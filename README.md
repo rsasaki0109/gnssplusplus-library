@@ -22,6 +22,7 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Inputs/tools: RINEX, RTCM, UBX, SBF, NMEA, BINEX, QZSS L6
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
+- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),
@@ -39,7 +40,7 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-![Browser GUI: PPC Tokyo run1 RTK coloured by error vs the reference, over OpenStreetMap](docs/web_app_plot_map.png)
+![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 
 The fastest command-line run uses the published runtime image; no local build is
 needed:
@@ -110,7 +111,7 @@ See the [v0.6.2 release highlights](docs/releases/v0.6.2.md) and
 | Area | Public comparison | Evidence / status |
 |---|---|---|
 | RTK | PPC Tokyo/Nagoya vs RTKLIB `demo5` b34k | +56.9 pp fix rate, +44.9 pp official score, -11.33 m P95 H delta (six-run average; demo5 publishes mostly FLOAT/SINGLE on more epochs, so Positioning is -9.7 pp) |
-| GNSS/IMU FGO | PPC Tokyo vs `tightly-coupled-gnss-imu-fgo` | Higher fix rate on all 3 runs (avg +10.7 pp); <50 cm fraction higher on 2 of 3 runs (avg +7.9 pp, run1 -1.8 pp); fixed-only RMS wins 2 of 3 runs |
+| GNSS/IMU FGO | PPC Tokyo vs `tightly-coupled-gnss-imu-fgo` (its earlier published values) | Higher fix rate on all 3 runs (avg +10.7 pp); <50 cm fraction higher on 2 of 3 runs (avg +7.9 pp, run1 -1.8 pp); fixed-only RMS wins 2 of 3 runs. The reference's current README (2026-12-07) reports far higher numbers; see the section below |
 | CLAS PPP | Six PPC Tokyo/Nagoya runs vs MRTKLIB CLAS | 27.232% aggregate FIX, 0.361 m FIX RMS2D, and zero FIX epochs above 3 m across 58,259 scored epochs; every run passes the MRTKLIB v0.4.2 FIX-rate and FIX-RMS2D hard gates |
 | Urban RTK | UrbanNav Tokyo Odaiba vs RTKLIB `demo5` b34k, both multi-GNSS | `--preset urban` 7467 vs 5839 fixes with fewer wrong fixes (9/0/0 vs 19/4/4 beyond 0.5/2/3 m) and lower Hmed/Hp95/Vp95 (0.046/4.86/10.77 vs 0.190/7.86/15.72 m); default profile 1298 fixes with lower Hp95/Vp95 (4.78/11.54 m); both solvers use the surveyed base position |
 | SPP | PPC SPP adaptive robust + policy gate (Tokyo run1, Nagoya run1-3) | No P95 H regression with <=1 pp positioning drop on the 4 checked runs |
@@ -215,18 +216,56 @@ regenerated from scratch.
 
 ### GNSS/IMU Tightly-Coupled FGO vs tightly-coupled-gnss-imu-fgo
 
-GTSAM fixed-lag factor-graph backend (tightly-coupled IMU, multi-frequency DD
-RTK, partial LAMBDA, fix-and-hold, CMC screening, CP-hold recovery,
-DDPR-anchored resets, FDE, varerr, surplus-satellite validation) on public PPC
-Tokyo replays, versus
+PPC Tokyo replays (rover/base/IMU) versus
 [inuex35/tightly-coupled-gnss-imu-fgo](https://github.com/inuex35/tightly-coupled-gnss-imu-fgo)
-on the same rover/base/IMU data:
+at `310f448`. All rows are scored the same way: 3D error against
+`reference.csv` over every reference epoch, with missing epochs counted as
+failures.
+
+| Pipeline | Tokyo run1 <50cm | run2 | run3 | Runtime (run1) |
+|---|---:|---:|---:|---:|
+| upstream sequential (local run) | 91.1% | 95.4% | 98.1% | ~1.5 h |
+| upstream batch (local CPU run) | 93.7% | 92.3% | 92.2% | 46 min |
+| upstream batch (published, `gtsam.cuda`) | 97.4% | 97.8% | **99.5%** | - |
+| libgnss++ `gnss_fgo_parity` preset | 46.1% | 83.0% | 72.7% | **106 s** |
+| libgnss++ `gnss_fgo_tc` (C++ port of the sequential pipeline) | 91.2% | 95.4% | 98.1% | ~16 min |
+| libgnss++ `gnss_fgo_tc --hybrid --zupt` | 95.4% | **97.8%** | 99.3% | sequential + batch |
+
+`gnss_fgo_tc` ports upstream's sequential fixed-lag smoother and its batch
+smoother (`--batch`). Each matches upstream run locally on the same data,
+and runs faster: the sequential port about 6x, the batch port 7-16x on CPU.
+`--hybrid` (not upstream) seeds the batch with the sequential run's fixed
+integers, and `--zupt` adds zero-velocity factors at stops detected from the
+sequential speed. That is the recommended setting. It is ahead of both
+upstream pipelines run on CPU and level with the published `gtsam.cuda`
+batch on run2, but still short of it on run1 and run3. The other options tried
+(source-epoch screen, PLATEAU NLOS down-weighting, road-surface height
+prior) stay off. The remaining run1 error sits in one stop with corrupted
+carrier phase. On PPC Nagoya, which was not used for tuning, it gives
+<50 cm 98.6 / 66.9 / 94.6% against 91.6 / 66.0 / 97.1% for the sequential
+pass (preset: 51.3 / 52.8 / 26.0%). It has the lower RMS on every run but
+is worse on run3; see [the port notes](docs/fgo_tc_port.md).
+
+The earlier preset (`gnss_fgo_parity`: fixed-lag backend with
+multi-frequency DD RTK, partial LAMBDA, fix-and-hold, CMC screening,
+CP-hold recovery, DDPR-anchored resets, FDE, varerr, surplus-satellite
+validation) is the fastest but trails on every run. Its comparison as
+originally published, scored by the `fgo-tokyo` reproduce lane (horizontal
+error, 0.11 s matching), and with the reference columns the reference
+published at the time:
 
 | Run | libgnss++ <50cm | Reference <50cm | libgnss++ fix | Reference fix | libgnss++ fixed RMS | Reference fixed RMS |
 |---|---:|---:|---:|---:|---:|---:|
 | Tokyo run1 | 54.9% | **56.7%** | **53.8%** | 49.5% | 1.180 m | **0.815 m** |
 | Tokyo run2 | **85.7%** | 69.9% | **78.6%** | 60.8% | **0.109 m** | 0.277 m |
 | Tokyo run3 | **77.5%** | 67.9% | **69.3%** | 59.4% | **0.125 m** | 0.211 m |
+
+> These values were measured on develop `46c9af27` (Windows). A Linux
+> GTSAM 4.3.0 run of the same lane on a later tree gives <50 cm
+> 61.7 / 85.9 / 76.2%, fix 55.3 / 79.1 / 68.4% and fixed RMS
+> 1.412 / 0.101 / 0.275 m, so `reproduce fgo-tokyo --check` currently
+> reports drift. The reference's own numbers are far higher at `310f448`
+> (see the table above).
 
 ![Tokyo run1 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run1.png)
 ![Tokyo run2 GNSS/IMU FGO](docs/gnss_imu_fgo_tokyo_run2.png)
@@ -373,6 +412,19 @@ and raises FIX within 0.3 m from 17.26% to 19.28% of epochs, at a six-run
 FIX rate of 25.70%.
 tokyo/run2 drops below its MRTKLIB v0.4.2 target, so this stays opt-in too.
 
+An opt-in code-consistency profile adds Galileo and uses the code residuals at
+the float position to decide when the SPP seed is the outlier (NLOS) rather
+than the float. Against MRTKLIB v0.7.19 on the same six runs and the same
+scoring (Nagoya datum-aligned), it wins on every run on each of these:
+
+- FIX rate: 47.12% against 41.16% over the six runs;
+- FIX within 0.3 m: 42.57% of epochs against 34.31%;
+- FIX RMS2D and FIX p68: lower.
+
+It also has 68 FIX epochs above 3 m against 870. It has more wrong fixes
+than the default, which has none, so it stays opt-in. See the
+[profile note](docs/ppc_clas_code_consistency_profile.md).
+
 The production defaults are held floor 4 and maximum reduced-publication
 streak 5. Set `GNSS_PPP_CLAS_AR_HELD_MIN_DD_ROWS=6` and
 `GNSS_PPP_CLAS_AR_HELD_MAX_PUBLICATION_STREAK=1` to reproduce the previous
@@ -495,6 +547,7 @@ docker run --rm -it -p 8085:8085 -v "$PWD:/workspace" \
 - [Dataset gallery](docs/dataset_gallery.md)
 - [Interfaces](docs/interfaces.md)
 - [Architecture](docs/architecture.md)
+- [GPS L1 C/A signal simulator and software receiver](docs/signal_simulation.md)
 - [Reference analyses](docs/references/index.md)
 - [Community onboarding](docs/community.md)
 - [Contributing](CONTRIBUTING.md)

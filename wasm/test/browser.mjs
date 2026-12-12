@@ -5,7 +5,7 @@
 // <site dir> is the output of wasm/assemble_site.py's parent (the GUI under
 // <site dir>/app/). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -320,6 +320,26 @@ try {
     log(`plot convergence: HAS IDD H < 0.2 m after ${hMin} min`);
     await shot('web_app_convergence.png', page.locator('#plot-grid'));
   }
+
+  // Canyon demo: moving the street azimuth slider re-runs simulate -> receive
+  // -> SPP / map-aided when it is released.
+  await page.click('button[data-tool="canyon"]');
+  await page.fill('#canyon-form input[name="duration"]', '3');
+  const tc = Date.now();
+  await page.locator('#canyon-form input[name="azimuth"]').fill('135');
+  assert.equal(await text('#canyon-form output[data-for="azimuth"]'), '135°');
+  await page.waitForFunction(() => /Canyon demo:|Run failed|Error/.test(document.querySelector('#status').textContent), null, { timeout: 300000 });
+  const canyonStatus = await text('#status');
+  const [, canyonSpp, canyonMap] = canyonStatus.match(/Canyon demo: SPP ([\d.]+) m, map-aided ([\d.]+) m/) || [];
+  assert.ok(Number(canyonMap) < 4 && Number(canyonSpp) > 10, canyonStatus);
+  assert.ok(await page.isVisible('#cv-canyon-street') && await page.isVisible('#cv-canyon-sky'), 'canyon views');
+  assert.match(await text('#canyon-stats'), /Map-aided/);
+  assert.equal(await page.inputValue('#canyon-form select[name="nav"]'), 'signal_sim.nav');
+  const canyonFiles = await files();
+  assert.ok(canyonFiles.includes('canyon_map.pos') && canyonFiles.includes('signal_sim.nav'), canyonFiles.join(' '));
+  assert.ok(!canyonFiles.includes('canyon.bin'), 'the I/Q capture is dropped after the receiver run');
+  await shot('web_app_canyon.png', page.locator('#tool-canyon'));
+  log(`canyon demo: ${((Date.now() - tc) / 1000).toFixed(1)} s · ${canyonStatus}`);
 
   // A failed run shows its error line above the log, not only in it.
   await page.setInputFiles('#file-input', {

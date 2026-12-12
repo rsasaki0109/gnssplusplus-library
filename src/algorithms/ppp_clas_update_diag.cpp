@@ -220,6 +220,20 @@ EpochUpdateResult runEpochMeasurementUpdate(
         ambiguity_reset_function,
         debug_enabled);
 
+    {
+        std::vector<double> code_abs;
+        for (const auto& row : measurement_build_result.measurements) {
+            if (!row.is_phase && row.freq_index == 0) {
+                code_abs.push_back(std::abs(row.residual));
+            }
+        }
+        if (!code_abs.empty()) {
+            const auto mid = code_abs.begin() + code_abs.size() / 2;
+            std::nth_element(code_abs.begin(), mid, code_abs.end());
+            result.prefit_code_l1_median_abs_m = *mid;
+        }
+    }
+
     if (measurement_build_result.measurements.size() < 5) {
         return result;
     }

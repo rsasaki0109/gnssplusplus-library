@@ -770,10 +770,12 @@ KalmanUpdateStats applyMeasurementUpdate(
                 pair_rejected_rows.count(i) == 0 &&
                 S(i, i) > 0.0 &&
                 z(i) * z(i) < S(i, i) * threshold * threshold;
-            if (ppp_internal::pppDebugEnabled() && row.is_phase &&
-                (!row_accepted ||
-                 row.satellite.system == GNSSSystem::QZSS)) {
-                std::cerr << "[CLAS-PHASE-GATE] tow="
+            if (ppp_internal::pppDebugEnabled() &&
+                ((row.is_phase &&
+                  (!row_accepted ||
+                   row.satellite.system == GNSSSystem::QZSS)) ||
+                 (!row.is_phase && std::abs(z(i)) > 3.0))) {
+                std::cerr << (row.is_phase ? "[CLAS-PHASE-GATE] tow=" : "[CLAS-CODE-GATE] tow=")
                           << (seed_solution != nullptr
                                   ? seed_solution->time.tow
                                   : -1.0)

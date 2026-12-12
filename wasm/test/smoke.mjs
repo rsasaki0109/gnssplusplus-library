@@ -6,7 +6,8 @@
 //
 // RTCM3 -> RINEX (gnss_convert), RINEX info, visibility (gnss_visibility),
 // kinematic RTK (gnss_solve), SPP and static PPP on the repository fixtures,
-// with accuracy checks against the fixture reference trajectory. With
+// with accuracy checks against the fixture reference trajectory, and the
+// urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
 // CLAS corrections on public samples (PPP_SAMPLES below), checked against
 // the native gnss ppp results of the same commands.
@@ -18,8 +19,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { runTool } from '../../web/js/engine.js';
 import {
-  buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand,
+  buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE,
 } from '../../web/js/commands.js';
+import { canyonErrors, rms2d } from '../../web/js/canyon.js';
 import { parseSolution, parseVisibilityCsv, Q } from '../../web/js/formats.js';
 import { errorSummary, isFixQuality, referenceErrors } from '../../web/js/analysis.js';
 import { exportOptionsToml } from '../../web/js/options.js';
@@ -35,6 +37,7 @@ const FIXTURES = {
   'synthetic_ppp.obs': 'demo/fixtures/synthetic_ppp.obs',
   'synthetic_ppp.sp3': 'demo/fixtures/synthetic_ppp.sp3',
   'synthetic_ppp.clk': 'demo/fixtures/synthetic_ppp.clk',
+  'signal_sim.nav': 'tests/fixtures/signal_sim/base.nav',
 };
 
 // Public PPP correction samples, relative to the --samples directory:
@@ -277,6 +280,20 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     assert.equal(clas.n, 300);
     assert.ok(clasDelta < 0.05, `CLAS final position ${clasDelta} m from native`);
   }
+
+  // Canyon demo: I/Q in a 135 deg street -> software receiver -> SPP vs
+  // map-aided ranging (2D RMS: native SPP 38.8 m, map-aided 1.8 m; wasm
+  // floating point gives slightly different tracking, 42.2 m and 2.5 m).
+  const canyon = buildCanyonCommands({ nav: 'signal_sim.nav', azimuth: 135, halfWidth: 10, height: 25, duration: 3 });
+  for (const cmd of [canyon.sim, canyon.rx, canyon.spp, canyon.map]) await run(cmd);
+  const canyonSats = JSON.parse(text('canyon_sim.json')).satellites;
+  const canyonSpp = rms2d(canyonErrors(parseSolution('canyon_spp.pos', text('canyon_spp.pos')), CANYON_SCENE));
+  const canyonMap = rms2d(canyonErrors(parseSolution('canyon_map.pos', text('canyon_map.pos')), CANYON_SCENE));
+  log(`Canyon: ${canyonSats.filter((s) => s.propagation === 'NLOS').length} NLOS of ${canyonSats.length}, `
+    + `SPP ${canyonSpp.toFixed(2)} m, map-aided ${canyonMap.toFixed(2)} m 2D RMS`);
+  assert.ok(canyonSats.some((s) => s.propagation === 'NLOS'));
+  assert.ok(canyonMap < 4, `map-aided 2D RMS ${canyonMap} m`);
+  assert.ok(canyonSpp > 10, `SPP 2D RMS ${canyonSpp} m (expected the NLOS bias)`);
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

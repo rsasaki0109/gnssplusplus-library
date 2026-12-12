@@ -1,0 +1,127 @@
+"""End-to-end regression tests for gnss_fgo_tc (IMU/GNSS tightly coupled FGO).
+
+Runs the sequential, --batch and --hybrid --zupt pipelines on the 40 s PPC
+Tokyo run1 excerpt in tests/fixtures/realtime_stress (RTCM3 converted to RINEX
+with gnss_convert, 100 Hz IMU, 5 Hz reference) and checks the 3D error against
+the reference, the output CSV layout and the argument validation. The accuracy
+bounds leave margin over the values at the time of writing (sequential 56% of
+epochs within 0.5 m; batch and hybrid 100%, 3D RMS 0.056 m).
+
+gnss_fgo_tc is only built with the optional GTSAM backend; without it the
+tests skip.
+"""
+
+from __future__ import annotations
+
+import csv
+import math
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "fixtures" / "realtime_stress"
+EPOCHS = 201  # 40 s at 5 Hz, both ends included
+
+
+def find_executable(name: str) -> Path:
+    binary_dir = Path(os.environ["GNSSPP_BINARY_DIR"])
+    executable = f"{name}.exe" if os.name == "nt" else name
+    candidates = [
+        binary_dir / "apps" / executable,
+        *(binary_dir / "apps" / config / executable for config in ("Release", "RelWithDebInfo", "Debug")),
+    ]
+    found = next((c for c in candidates if c.is_file()), None)
+    if found is None:
+        raise RuntimeError(f"{name} executable not found; checked: {', '.join(map(str, candidates))}")
+    return found
+
+
+class GnssFgoTcCliTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            cls.tc = find_executable("gnss_fgo_tc")  # only built with GTSAM
+        except RuntimeError as exc:
+            raise unittest.SkipTest(str(exc)) from exc
+        cls.temp = tempfile.TemporaryDirectory(prefix="gnss_fgo_tc_cli_")
+        cls.dir = Path(cls.temp.name)
+        probe = subprocess.run([str(cls.tc), "x", "x", "x", "x"], capture_output=True, text=True)
+        if "needs a build with GTSAM" in probe.stderr:
+            cls.temp.cleanup()
+            raise unittest.SkipTest("gnss_fgo_tc was built without GTSAM")
+        convert = find_executable("gnss_convert")
+        for name, nav in (("rover", False), ("base", True)):
+            args = [str(convert), "--input", str(FIXTURE / f"{name}.rtcm"), "--format", "rtcm",
+                    "--gps-week", "2324", "--obs-out", str(cls.dir / f"{name}.obs"), "--quiet"]
+            if nav:
+                args += ["--nav-out", str(cls.dir / "base.nav")]
+            subprocess.run(args, check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def run_tc(self, *options: str, reference: bool = True) -> subprocess.CompletedProcess:
+        args = [str(self.tc), str(self.dir / "rover.obs"), str(self.dir / "base.obs"),
+                str(self.dir / "base.nav"), str(FIXTURE / "imu.csv")]
+        if reference:
+            args.append(str(FIXTURE / "reference.csv"))
+        return subprocess.run([*args, "--quiet", *options], capture_output=True, text=True)
+
+    def solve(self, *options: str) -> list[dict[str, str]]:
+        out = self.dir / "epochs.csv"
+        out.unlink(missing_ok=True)
+        result = self.run_tc(*options, "--out", str(out))
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        with out.open(newline="", encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+
+    def accuracy(self, rows: list[dict[str, str]]) -> tuple[float, float]:
+        err = [float(r["err3d"]) for r in rows]
+        self.assertTrue(all(math.isfinite(e) for e in err))
+        within = sum(e < 0.5 for e in err) / len(err)
+        rms = math.sqrt(sum(e * e for e in err) / len(err))
+        return within, rms
+
+    def test_sequential(self) -> None:
+        rows = self.solve()
+        self.assertEqual(len(rows), EPOCHS)
+        self.assertEqual(list(rows[0])[:8], ["ep", "tow", "tag", "nb", "x", "y", "z", "err3d"])
+        self.assertTrue({r["tag"] for r in rows} <= {"FIX", "FLT"})
+        self.assertTrue(any(r["tag"] == "FIX" for r in rows))
+        within, rms = self.accuracy(rows)
+        self.assertGreaterEqual(within, 0.45)
+        fixed = [float(r["err3d"]) for r in rows if r["tag"] == "FIX"]
+        self.assertLess(math.sqrt(sum(e * e for e in fixed) / len(fixed)), 0.10)
+
+    def check_batch(self, rows: list[dict[str, str]]) -> None:
+        self.assertEqual(len(rows), EPOCHS)
+        self.assertEqual(list(rows[0])[:9], ["ep", "tow", "fix", "fix_rejected", "ratio_pass",
+                                             "x", "y", "z", "err3d"])
+        within, rms = self.accuracy(rows)
+        self.assertGreaterEqual(within, 0.98)
+        self.assertLess(rms, 0.10)
+        self.assertGreaterEqual(sum(r["fix"] == "1" for r in rows) / len(rows), 0.8)
+
+    def test_batch(self) -> None:
+        self.check_batch(self.solve("--batch"))
+
+    def test_hybrid_with_zero_velocity(self) -> None:
+        self.check_batch(self.solve("--hybrid", "--zupt"))
+
+    def test_runs_without_a_reference(self) -> None:
+        result = self.run_tc("--batch", "--out", str(self.dir / "noref.csv"), reference=False)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_rejects_inconsistent_options(self) -> None:
+        for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",)):
+            with self.subTest(options=options):
+                result = self.run_tc(*options)
+                self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
