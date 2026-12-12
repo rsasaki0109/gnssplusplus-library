@@ -34,7 +34,7 @@ void usage() {
            "                   [--armode 0|1|2] [--elmin DEG] [--cnr-min DBHZ]\n"
            "                   [--out epochs.csv] [--dump-fixed fixed.csv] [--quiet]\n"
            "                   [--batch | --hybrid] [--batch-screen CYC] [--batch-seed fixed.csv]\n"
-           "                   [--batch-gnss-seed] [--batch-atmo]\n"
+           "                   [--batch-gnss-seed]\n"
            "                   [--dump-frontend prefix] [--city-model gml lat lon h]\n"
            "                   [--city-nlos-scale S] [--geoid-height M] [--zupt]\n"
            "                   [--road-height-map csv [--road-height-offset-m H]\n"
@@ -50,9 +50,6 @@ void usage() {
            "call (sequential pass, then the seeded batch; --out gets the batch CSV).\n"
            "--batch-gnss-seed also enters the GNSS-only stage's integer relations\n"
            "(after the sequential seeds, before the TC LAMBDA candidates).\n"
-           "--batch-atmo estimates the residual DD atmosphere in the batch (a relative\n"
-           "zenith troposphere delay and per-satellite slant ionosphere delays, 30 s\n"
-           "windows joined by a random walk), for medium baselines.\n"
            "--city-model <gml> <lat> <lon> <h> (with --hybrid) scales the sigma of DD rows\n"
            "whose target satellite has no line of sight from the sequential position\n"
            "through PLATEAU LOD1 walls by --city-nlos-scale (default 10); the origin is\n"
@@ -340,7 +337,7 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const std::map<long, Eigen::Vector3d>* pos_of = nullptr,
                  std::vector<double> zupt_tow = {},
                  std::vector<tc::BatchConfig::HeightPrior> height_priors = {},
-                 bool gnss_seed = false, bool atmo = false) {
+                 bool gnss_seed = false) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
@@ -348,7 +345,6 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
     cfg.zupt_tow = std::move(zupt_tow);
     cfg.height_priors = std::move(height_priors);
     cfg.gnss_seed = gnss_seed;
-    cfg.atmo = atmo;
     if (!cfg.zupt_tow.empty()) {
         std::printf("zero-velocity epochs: %zu\n", cfg.zupt_tow.size());
         if (!dump_prefix.empty()) {
@@ -444,7 +440,6 @@ int main(int argc, char** argv) {
     bool batch = false;
     double batch_screen = 0.0;
     bool batch_gnss_seed = false;
-    bool batch_atmo = false;
     std::string fixed_path;
     std::string seed_path;
     bool hybrid = false;
@@ -502,8 +497,6 @@ int main(int argc, char** argv) {
             road.sigma = std::atof(need("--road-height-sigma-m").c_str());
         } else if (a == "--batch-gnss-seed") {
             batch_gnss_seed = true;
-        } else if (a == "--batch-atmo") {
-            batch_atmo = true;
         } else if (a == "--zupt") {
             zupt = true;
         } else if (a == "--city-nlos-scale") {
@@ -577,10 +570,6 @@ int main(int argc, char** argv) {
         std::cerr << "--batch-gnss-seed needs --batch or --hybrid\n";
         return 2;
     }
-    if (batch_atmo && !hybrid && !batch) {
-        std::cerr << "--batch-atmo needs --batch or --hybrid\n";
-        return 2;
-    }
     if (zupt && !hybrid) {
         std::cerr << "--zupt needs --hybrid (it uses the sequential velocity)\n";
         return 2;
@@ -613,8 +602,7 @@ int main(int argc, char** argv) {
         }
         return runBatchMode(rover, base, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                             max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
-                            std::move(seeds), nullptr, nullptr, {}, {}, batch_gnss_seed,
-                            batch_atmo);
+                            std::move(seeds), nullptr, nullptr, {}, {}, batch_gnss_seed);
     }
     std::vector<tc::BatchSeed> hybrid_seeds;
     std::map<long, Eigen::Vector3d> hybrid_pos;
@@ -728,7 +716,7 @@ int main(int argc, char** argv) {
                         &hybrid_pos, zupt ? stillEpochs(hybrid_speed) : std::vector<double>{},
                         road.path.empty() ? std::vector<tc::BatchConfig::HeightPrior>{}
                                           : roadHeightPriors(road, hybrid_pos, hybrid_fixed),
-                        batch_gnss_seed, batch_atmo);
+                        batch_gnss_seed);
 }
 
 void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,

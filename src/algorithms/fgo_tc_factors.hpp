@@ -18,53 +18,8 @@
 #include <gtsam/nonlinear/NoiseModelFactorN.h>
 
 #include <memory>
-#include <vector>
 
 namespace libgnss::fgo_tc {
-
-/// A one-row GNSS factor plus a linear term sum_j coef_j * x_j over extra
-/// scalar variables (e.g. a relative zenith troposphere delay and per-satellite
-/// ionosphere delays). Keeps the inner factor's noise model.
-class LinearTermsFactor : public gtsam::NoiseModelFactor {
-    gtsam::NoiseModelFactor::shared_ptr inner_;
-    std::vector<double> coef_;
-
-    static gtsam::KeyVector joinKeys(const gtsam::KeyVector& a, const gtsam::KeyVector& b) {
-        gtsam::KeyVector k(a);
-        k.insert(k.end(), b.begin(), b.end());
-        return k;
-    }
-
-public:
-    LinearTermsFactor(gtsam::NoiseModelFactor::shared_ptr inner, const gtsam::KeyVector& extra,
-                      std::vector<double> coef)
-        : gtsam::NoiseModelFactor(inner->noiseModel(), joinKeys(inner->keys(), extra)),
-          inner_(std::move(inner)),
-          coef_(std::move(coef)) {}
-
-    gtsam::NonlinearFactor::shared_ptr clone() const override {
-        return std::make_shared<LinearTermsFactor>(*this);
-    }
-
-    gtsam::Vector unwhitenedError(const gtsam::Values& x,
-                                  gtsam::OptionalMatrixVecType H = nullptr) const override {
-        const std::size_t ni = inner_->size();
-        gtsam::Vector e;
-        if (H) {
-            std::vector<gtsam::Matrix> Hi(ni);
-            e = inner_->unwhitenedError(x, &Hi);
-            H->resize(size());
-            for (std::size_t i = 0; i < ni; ++i) (*H)[i] = Hi[i];
-        } else {
-            e = inner_->unwhitenedError(x);
-        }
-        for (std::size_t j = 0; j < coef_.size(); ++j) {
-            e(0) += coef_[j] * x.at<double>(keys()[ni + j]);
-            if (H) (*H)[ni + j] = gtsam::Matrix11::Constant(coef_[j]);
-        }
-        return e;
-    }
-};
 
 /// Linearised two-wavelength SD range-rate model shared by the Doppler factors:
 /// error = offset + velCoeff . v_receiver (ECEF).

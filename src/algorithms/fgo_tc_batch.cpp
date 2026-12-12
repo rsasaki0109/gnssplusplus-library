@@ -12,9 +12,7 @@
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
-#include <cstdint>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -63,8 +61,6 @@ Key gloN(int a) { return Symbol('l', a); }
 Key gloIfb(int f) { return Symbol('g', f); }
 Key gloCodeIfb(int f) { return Symbol('c', f); }
 const Key kMount = Symbol('m', 0);
-Key Trop(int w) { return Symbol('z', w); }
-Key Iono(int sat, int w) { return Symbol('i', static_cast<std::uint64_t>(sat) * 100000 + w); }
 
 double seconds(Clock::time_point t0) {
     return std::chrono::duration<double>(Clock::now() - t0).count();
@@ -125,105 +121,6 @@ void iterSdDoppler(const std::vector<BatchDopplerRow>& dop, int n_ep, double sig
         }
         lo = hi;
     }
-}
-
-// ── residual atmosphere (BatchConfig::atmo) ──
-
-/// Time windows of the piecewise-constant atmosphere variables.
-struct AtmoLayout {
-    bool on = false;
-    std::vector<int> win;        ///< window of each epoch
-    std::vector<int> win_first;  ///< first epoch of each window
-    std::map<int, std::pair<int, int>> sat_win;  ///< first / last window per satellite
-    Eigen::Vector3d up = Eigen::Vector3d::UnitZ();
-    Eigen::Vector3d origin = Eigen::Vector3d::Zero();
-    double iono_scale = 1.0;     ///< baseline / 10 km
-};
-
-AtmoLayout atmoLayout(const BatchMeasurements& m, const BatchConfig& cfg) {
-    AtmoLayout a;
-    if (!cfg.atmo || m.tow.empty()) return a;
-    a.on = true;
-    const int n_ep = static_cast<int>(m.tow.size());
-    a.win.resize(n_ep);
-    long prev = std::numeric_limits<long>::min();
-    for (int k = 0; k < n_ep; ++k) {
-        const long b = static_cast<long>(std::floor((m.tow[k] - m.tow[0]) / cfg.atmo_window));
-        if (b != prev) {
-            a.win_first.push_back(k);
-            prev = b;
-        }
-        a.win[k] = static_cast<int>(a.win_first.size()) - 1;
-    }
-    auto note = [&](const BatchDdRow& r) {
-        const int w = a.win[r.epoch];
-        for (int s : {r.sat_ref, r.sat_tgt}) {
-            auto it = a.sat_win.find(s);
-            if (it == a.sat_win.end()) a.sat_win[s] = {w, w};
-            else it->second.second = std::max(it->second.second, w);
-        }
-    };
-    for (const auto& r : m.rows) note(r);
-    for (const auto& r : m.pr_rows) note(r);
-    for (const auto& r : m.glo_cp_rows) note(r);
-    a.origin = m.rb;
-    a.up = m.rb.normalized();
-    a.iono_scale = std::max((m.pos0 - m.rb).norm(), 1000.0) / 1e4;
-    return a;
-}
-
-/// Prior on the first window and a random walk between windows.
-void addAtmoVariables(gtsam::NonlinearFactorGraph& graph, gtsam::Values& init,
-                      const AtmoLayout& a, const BatchConfig& cfg) {
-    if (!a.on) return;
-    const int nw = static_cast<int>(a.win_first.size());
-    auto chain = [&](auto key, int w0, int w1, double sigma, double rw) {
-        for (int w = w0; w <= w1; ++w) {
-            init.insert(key(w), 0.0);
-            if (w == w0) {
-                graph.add(gtsam::PriorFactor<double>(
-                    key(w), 0.0, gtsam::noiseModel::Isotropic::Sigma(1, sigma)));
-            } else {
-                graph.add(gtsam::BetweenFactor<double>(
-                    key(w - 1), key(w), 0.0,
-                    gtsam::noiseModel::Isotropic::Sigma(1, rw * std::sqrt(cfg.atmo_window))));
-            }
-        }
-    };
-    chain([](int w) { return Trop(w); }, 0, nw - 1, cfg.trop_sigma, cfg.trop_rw);
-    for (const auto& [sat, range] : a.sat_win) {
-        chain([sat = sat](int w) { return Iono(sat, w); }, range.first, range.second,
-              cfg.iono_sigma * a.iono_scale, cfg.iono_rw * a.iono_scale);
-    }
-}
-
-/// Adds ``f`` to ``graph``, with the atmosphere terms of row ``r`` when on.
-/// Code sees +I, carrier -I; both see the troposphere.
-template <class F>
-void addGnss(gtsam::NonlinearFactorGraph& graph, const AtmoLayout& a, const BatchDdRow& r,
-             bool carrier, F&& f) {
-    if (!a.on) {
-        graph.add(std::forward<F>(f));
-        return;
-    }
-    constexpr double kLamL1 = 299792458.0 / 1575.42e6;
-    auto mapping = [&](const Eigen::Vector3d& sat) {
-        const Eigen::Vector3d los = (sat - a.origin).normalized();
-        return 1.0 / std::max(los.dot(a.up), 0.1);
-    };
-    const int w = a.win[r.epoch];
-    gtsam::KeyVector keys{Trop(w)};
-    std::vector<double> coef{mapping(r.sat[0]) - mapping(r.sat[1])};
-    if (r.lam_ref > 0.0 && r.lam_tgt > 0.0) {
-        const double qr = std::pow(r.lam_ref / kLamL1, 2), qt = std::pow(r.lam_tgt / kLamL1, 2);
-        const double sgn = carrier ? -1.0 : 1.0;
-        keys.push_back(Iono(r.sat_ref, w));
-        coef.push_back(sgn * qr);
-        keys.push_back(Iono(r.sat_tgt, w));
-        coef.push_back(-sgn * qt);
-    }
-    graph.add(LinearTermsFactor(std::make_shared<std::decay_t<F>>(std::forward<F>(f)), keys,
-                                std::move(coef)));
 }
 
 void addAmbiguities(gtsam::NonlinearFactorGraph& graph, gtsam::Values& init,
@@ -295,21 +192,16 @@ std::pair<gtsam::NonlinearFactorGraph, gtsam::Values> buildGnssGraph(
     graph.add(gtsam::PriorFactor<gtsam::Vector3>(V(0), gtsam::Vector3::Zero(),
                                                  gtsam::noiseModel::Isotropic::Sigma(3, 50.0)));
     addAmbiguities(graph, init, m.rows, cfg.sig_amb);
-    const AtmoLayout atmo = atmoLayout(m, cfg);
-    addAtmoVariables(graph, init, atmo, cfg);
     auto add_dd = [&](const BatchDdRow& r) {
         const int k = r.epoch;
-        addGnss(graph, atmo, r, false,
-                gtsam::DoubleDifferencePseudorangeFactor(
-                    X(k), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]), pt(r.sat[1]),
-                    pt(r.sat[2]), pt(r.sat[3]), base,
-                    huberNoise(cfg.sig_pr * r.weight, cfg.huber)));
+        graph.add(gtsam::DoubleDifferencePseudorangeFactor(
+            X(k), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]), pt(r.sat[1]),
+            pt(r.sat[2]), pt(r.sat[3]), base, huberNoise(cfg.sig_pr * r.weight, cfg.huber)));
         if (r.arc_ref >= 0) {
-            addGnss(graph, atmo, r, true,
-                    gtsam::DoubleDifferenceCarrierPhaseFactor(
-                        X(k), N(r.arc_ref), N(r.arc_tgt), r.cp[0], r.cp[1], r.cp[2], r.cp[3],
-                        pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base,
-                        r.lam_ref, huberNoise(cfg.sig_cp * r.weight, cfg.huber)));
+            graph.add(gtsam::DoubleDifferenceCarrierPhaseFactor(
+                X(k), N(r.arc_ref), N(r.arc_tgt), r.cp[0], r.cp[1], r.cp[2], r.cp[3],
+                pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.lam_ref,
+                huberNoise(cfg.sig_cp * r.weight, cfg.huber)));
         }
     };
     for (const auto& r : m.rows) add_dd(r);
@@ -318,17 +210,14 @@ std::pair<gtsam::NonlinearFactorGraph, gtsam::Values> buildGnssGraph(
         addGloAmbiguities(graph, init, m.glo_cp_rows, cfg.sig_amb);
         for (const auto& r : m.glo_cp_rows) {
             const int k = r.epoch, f = r.freq;
-            addGnss(graph, atmo, r, false,
-                    DoubleDifferencePseudorangeIfbFactor(
-                        X(k), gloCodeIfb(f), r.pr[0], r.pr[1], r.pr[2], r.pr[3],
-                        pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.dch,
-                        huberNoise(cfg.sig_pr * r.weight, cfg.huber)));
-            addGnss(graph, atmo, r, true,
-                    DoubleDifferenceCarrierPhaseIfbFactor(
-                        X(k), gloN(r.arc_ref), gloN(r.arc_tgt), gloIfb(f), r.cp[0], r.cp[1],
-                        r.cp[2], r.cp[3], pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]),
-                        pt(r.sat[3]), base, r.lam_ref, r.lam_tgt, r.dch,
-                        huberNoise(cfg.sig_cp * r.weight, cfg.huber)));
+            graph.add(DoubleDifferencePseudorangeIfbFactor(
+                X(k), gloCodeIfb(f), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]),
+                pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.dch,
+                huberNoise(cfg.sig_pr * r.weight, cfg.huber)));
+            graph.add(DoubleDifferenceCarrierPhaseIfbFactor(
+                X(k), gloN(r.arc_ref), gloN(r.arc_tgt), gloIfb(f), r.cp[0], r.cp[1], r.cp[2],
+                r.cp[3], pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base,
+                r.lam_ref, r.lam_tgt, r.dch, huberNoise(cfg.sig_cp * r.weight, cfg.huber)));
         }
     }
     iterSdDoppler(m.dop, n_ep, cfg.dop_sigma0,
@@ -547,23 +436,19 @@ TcGraph buildTcGraph(const BatchMeasurements& m, const ImuSeries& imu,
     }
 
     addAmbiguities(graph, init, m.rows, cfg.sig_amb);
-    const AtmoLayout atmo = atmoLayout(m, cfg);
-    addAtmoVariables(graph, init, atmo, cfg);
     auto add_dd = [&](const BatchDdRow& r) {
         const int k = r.epoch;
         out.idx_pr.push_back(graph.size());
-        addGnss(graph, atmo, r, false,
-                gtsam::DoubleDifferencePseudorangeFactorArm(
-                    X(k), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]), pt(r.sat[1]),
-                    pt(r.sat[2]), pt(r.sat[3]), base, lever, ecef_T_nav,
-                    gnss_noise(cfg.sig_pr * r.weight)));
+        graph.add(gtsam::DoubleDifferencePseudorangeFactorArm(
+            X(k), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]), pt(r.sat[1]),
+            pt(r.sat[2]), pt(r.sat[3]), base, lever, ecef_T_nav,
+            gnss_noise(cfg.sig_pr * r.weight)));
         if (r.arc_ref >= 0) {
             out.idx_cp.push_back(graph.size());
-            addGnss(graph, atmo, r, true,
-                    gtsam::DoubleDifferenceCarrierPhaseFactorArm(
-                        X(k), N(r.arc_ref), N(r.arc_tgt), r.cp[0], r.cp[1], r.cp[2], r.cp[3],
-                        pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base,
-                        r.lam_ref, lever, ecef_T_nav, gnss_noise(cfg.sig_cp * r.weight)));
+            graph.add(gtsam::DoubleDifferenceCarrierPhaseFactorArm(
+                X(k), N(r.arc_ref), N(r.arc_tgt), r.cp[0], r.cp[1], r.cp[2], r.cp[3],
+                pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.lam_ref, lever,
+                ecef_T_nav, gnss_noise(cfg.sig_cp * r.weight)));
         }
     };
     for (const auto& r : m.rows) add_dd(r);
@@ -573,18 +458,16 @@ TcGraph buildTcGraph(const BatchMeasurements& m, const ImuSeries& imu,
         for (const auto& r : m.glo_cp_rows) {
             const int k = r.epoch, f = r.freq;
             out.idx_pr.push_back(graph.size());
-            addGnss(graph, atmo, r, false,
-                    DoubleDifferencePseudorangeIfbFactorArm(
-                        X(k), gloCodeIfb(f), r.pr[0], r.pr[1], r.pr[2], r.pr[3],
-                        pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.dch,
-                        lever, ecef_T_nav, gnss_noise(cfg.sig_pr * r.weight)));
+            graph.add(DoubleDifferencePseudorangeIfbFactorArm(
+                X(k), gloCodeIfb(f), r.pr[0], r.pr[1], r.pr[2], r.pr[3], pt(r.sat[0]),
+                pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base, r.dch, lever, ecef_T_nav,
+                gnss_noise(cfg.sig_pr * r.weight)));
             out.idx_glo_cp.push_back(graph.size());
-            addGnss(graph, atmo, r, true,
-                    DoubleDifferenceCarrierPhaseIfbFactorArm(
-                        X(k), gloN(r.arc_ref), gloN(r.arc_tgt), gloIfb(f), r.cp[0], r.cp[1],
-                        r.cp[2], r.cp[3], pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]),
-                        pt(r.sat[3]), base, r.lam_ref, r.lam_tgt, r.dch, lever, ecef_T_nav,
-                        gnss_noise(cfg.sig_cp * r.weight)));
+            graph.add(DoubleDifferenceCarrierPhaseIfbFactorArm(
+                X(k), gloN(r.arc_ref), gloN(r.arc_tgt), gloIfb(f), r.cp[0], r.cp[1], r.cp[2],
+                r.cp[3], pt(r.sat[0]), pt(r.sat[1]), pt(r.sat[2]), pt(r.sat[3]), base,
+                r.lam_ref, r.lam_tgt, r.dch, lever, ecef_T_nav,
+                gnss_noise(cfg.sig_cp * r.weight)));
         }
     }
     iterSdDoppler(m.dop, n_ep, cfg.dop_sigma0,
@@ -678,7 +561,7 @@ struct ChainSetup {
 
 ChainSetup tcChainSetup(const gtsam::NonlinearFactorGraph& graph, const gtsam::Values& values,
                         const std::map<int, EpochGroup>& groups, int n_ep,
-                        const std::vector<BatchDdRow>& glo_rows, const AtmoLayout& atmo) {
+                        const std::vector<BatchDdRow>& glo_rows) {
     ChainSetup cs;
     const auto lin = graph.linearize(values);
     const gtsam::KeySet keys = lin->keys();
@@ -743,16 +626,6 @@ ChainSetup tcChainSetup(const gtsam::NonlinearFactorGraph& graph, const gtsam::V
                 e0 = std::max(id - 1, 0);
                 e1 = id;
                 break;
-            case 'z':
-            case 'i': {
-                // Window w enters with its first epoch and stays until the
-                // next window (joined by the random walk) has entered.
-                const int w = static_cast<int>(sym.index() % 100000);
-                const int nw = static_cast<int>(atmo.win_first.size());
-                e0 = atmo.win_first.at(w);
-                e1 = w + 1 < nw ? atmo.win_first[w + 1] : n_ep - 1;
-                break;
-            }
             default:
                 break;
         }
@@ -882,9 +755,8 @@ std::map<int, Eigen::MatrixXd> selectedInverse(const ChainSetup& cs, int n_ep,
 std::map<int, Eigen::MatrixXd> arcCovariances(const gtsam::NonlinearFactorGraph& graph,
                                               const gtsam::Values& values,
                                               const std::map<int, EpochGroup>& groups, int n_ep,
-                                              const std::vector<BatchDdRow>& glo_rows,
-                                              const AtmoLayout& atmo) {
-    const ChainSetup cs = tcChainSetup(graph, values, groups, n_ep, glo_rows, atmo);
+                                              const std::vector<BatchDdRow>& glo_rows) {
+    const ChainSetup cs = tcChainSetup(graph, values, groups, n_ep, glo_rows);
     std::map<int, std::vector<int>> epoch_cols;
     for (const auto& [k, g] : groups) {
         std::vector<int> cols;
@@ -1283,12 +1155,11 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
     std::string info;
     double dt = 0.0;
     const auto groups = groupEpochs(meas.rows);
-    const AtmoLayout atmo = atmoLayout(meas, cfg);
     std::vector<SeedGroup> gnss_seeds;
     {
         auto [g_graph, g_init] = buildGnssGraph(meas, cfg);
         const gtsam::Values g_flt = solve(g_graph, g_init, cfg.max_iters, info, dt);
-        const auto cov = arcCovariances(g_graph, g_flt, groups, n_ep, meas.glo_cp_rows, atmo);
+        const auto cov = arcCovariances(g_graph, g_flt, groups, n_ep, meas.glo_cp_rows);
         const ResolveOut ar = resolve(groups, g_flt, cov, cfg.ratio, nullptr, nullptr);
         const gtsam::Values g_fix =
             solve(addFix(g_graph, ar.accepted, cfg.sig_fix), g_flt, cfg.max_iters, info, dt);
@@ -1325,7 +1196,7 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
 
     // --- ambiguity resolution on carrier rows.
     t0 = Clock::now();
-    auto cov = arcCovariances(c.graph, flt, groups, n_ep, meas.glo_cp_rows, atmo);
+    auto cov = arcCovariances(c.graph, flt, groups, n_ep, meas.glo_cp_rows);
     const auto flt_cp_res = residuals(c.graph, flt, c.idx_cp);
     std::map<PairKey, double> pair_res;
     std::map<PairKey, int> pair_sats;
