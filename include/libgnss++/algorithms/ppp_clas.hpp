@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <libgnss++/algorithms/ppp_osr_types.hpp>
 #include <libgnss++/algorithms/ppp_atmosphere.hpp>
 #include <libgnss++/algorithms/ppp_shared.hpp>
@@ -106,6 +107,9 @@ struct KalmanUpdateStats {
 struct EpochUpdateResult {
     bool updated = false;
     bool insufficient_valid_satellites = false;
+    // Median |prefit residual| of the first-frequency code rows at the
+    // predicted state (NaN when there are none).
+    double prefit_code_l1_median_abs_m = std::numeric_limits<double>::quiet_NaN();
     KalmanUpdateStats update_stats;
 };
 

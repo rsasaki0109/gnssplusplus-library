@@ -148,6 +148,10 @@ set(GNSS_SOURCES
     src/core/solution.cpp
     src/core/types.cpp
     src/core/glonass_provenance.cpp
+    src/models/city_model.cpp
+    src/signal/gps_l1ca.cpp
+    src/signal/signal_simulator.cpp
+    src/signal/software_receiver.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
     src/fusion/preintegration.cpp
@@ -233,6 +237,10 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/spp.cpp
     src/algorithms/barometer_height.cpp
     src/algorithms/spp_velocity.cpp
+    src/algorithms/canyon_positioning.cpp
+    src/algorithms/city_particle_filter.cpp
+    src/algorithms/carrier_velocity.cpp
+    src/algorithms/code_differential.cpp
     src/algorithms/raw_p_seed.cpp
     src/algorithms/lambda.cpp
     src/core/navigation.cpp
@@ -256,6 +264,11 @@ set(GNSS_SOLVER_SOURCES
     src/algorithms/fgo_shadows.cpp
     src/algorithms/pdc_state_bridge.cpp
     src/algorithms/ppp_env_overrides.cpp
+    src/algorithms/fgo_tc_frontend.cpp
+    src/algorithms/fgo_tc_ambiguity.cpp
+    src/algorithms/fgo_tc.cpp
+    src/algorithms/fgo_tc_batch_frontend.cpp
+    src/algorithms/fgo_tc_batch.cpp
 )
 
 # Production RTK applications must not inherit solver-archive extras such as

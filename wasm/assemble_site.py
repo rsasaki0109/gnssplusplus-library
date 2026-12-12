@@ -27,7 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = ROOT / "web"
-TOOLS = ("gnss_convert", "gnss_rinex_info", "gnss_visibility", "gnss_spp", "gnss_solve", "gnss_fuse", "gnss_ppp", "gnss_fgo")
+TOOLS = ("gnss_convert", "gnss_rinex_info", "gnss_visibility", "gnss_spp", "gnss_solve", "gnss_fuse", "gnss_ppp", "gnss_fgo",
+         "gnss_signal_sim", "gnss_signal_rx")
 # Sample inputs offered by the GUI ("Load files" / "Run demo pipeline").
 SAMPLES = {
     "rover.rtcm": "tests/fixtures/realtime_stress/rover.rtcm",
@@ -37,6 +38,7 @@ SAMPLES = {
     "synthetic_ppp.obs": "demo/fixtures/synthetic_ppp.obs",
     "synthetic_ppp.sp3": "demo/fixtures/synthetic_ppp.sp3",
     "synthetic_ppp.clk": "demo/fixtures/synthetic_ppp.clk",
+    "signal_sim.nav": "tests/fixtures/signal_sim/base.nav",
 }
 SAMPLE_NOTES = """Sample inputs for the libgnss++ browser GUI.
 
@@ -48,6 +50,9 @@ tests/fixtures/realtime_stress/README.md.
 
 synthetic_ppp.*: the project-authored deterministic PPP fixture from
 demo/fixtures/ (synthetic; not an accuracy benchmark).
+
+signal_sim.nav: GPS broadcast ephemerides of 2024-07-23 (GPS week 2324) that
+the Canyon demo simulates signals from (tests/fixtures/signal_sim/base.nav).
 """
 
 

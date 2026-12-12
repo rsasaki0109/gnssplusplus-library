@@ -1,0 +1,729 @@
+#include <libgnss++/models/city_model.hpp>
+
+#include <libgnss++/core/coordinates.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+
+namespace libgnss {
+namespace models {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kEps = 1e-6;
+
+// Newell's polygon normal (unnormalised).
+Vector3d polygonNormal(const std::vector<Vector3d>& ring) {
+    Vector3d n = Vector3d::Zero();
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const Vector3d& a = ring[i];
+        const Vector3d& b = ring[(i + 1) % ring.size()];
+        n.x() += (a.y() - b.y()) * (a.z() + b.z());
+        n.y() += (a.z() - b.z()) * (a.x() + b.x());
+        n.z() += (a.x() - b.x()) * (a.y() + b.y());
+    }
+    return n;
+}
+
+}  // namespace
+
+void CityModel::setOrigin(double lat_rad, double lon_rad, double height_m) {
+    lat0_ = lat_rad;
+    lon0_ = lon_rad;
+    h0_ = height_m;
+    origin_ecef_ = geodetic2ecef(lat_rad, lon_rad, height_m);
+}
+
+Vector3d CityModel::toEnu(const Vector3d& ecef) const {
+    return ecef2enu(ecef - origin_ecef_, lat0_, lon0_);
+}
+
+Vector3d CityModel::toEcef(const Vector3d& enu) const {
+    return origin_ecef_ + enu2ecef(enu, lat0_, lon0_);
+}
+
+CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
+                                 double origin_lon_deg, double origin_height_m,
+                                 double geoid_height_m, double radius_m) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error("cannot open city model: " + path);
+    }
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    const std::string text = buffer.str();
+
+    CityModel model;
+    model.setOrigin(origin_lat_deg * kPi / 180.0, origin_lon_deg * kPi / 180.0, origin_height_m);
+
+    const std::string solid_open = "<bldg:lod1Solid>";
+    const std::string solid_close = "</bldg:lod1Solid>";
+    const std::string pos_open = "<gml:posList";
+    const std::string pos_close = "</gml:posList>";
+    std::size_t at = 0;
+    while ((at = text.find(solid_open, at)) != std::string::npos) {
+        const std::size_t end = text.find(solid_close, at);
+        if (end == std::string::npos) {
+            break;
+        }
+        std::vector<std::vector<Vector3d>> rings;
+        std::size_t p = at;
+        while ((p = text.find(pos_open, p)) != std::string::npos && p < end) {
+            const std::size_t start = text.find('>', p) + 1;
+            const std::size_t stop = text.find(pos_close, start);
+            std::istringstream values(text.substr(start, stop - start));
+            std::vector<Vector3d> ring;
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            while (values >> lat >> lon >> h) {
+                ring.push_back(model.toEnu(geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0,
+                                                         h + geoid_height_m)));
+            }
+            if (ring.size() >= 2 && (ring.front() - ring.back()).norm() < 1e-6) {
+                ring.pop_back();
+            }
+            if (ring.size() >= 3) {
+                rings.push_back(std::move(ring));
+            }
+            p = stop;
+        }
+        at = end + solid_close.size();
+        if (rings.empty()) {
+            continue;
+        }
+        bool near = radius_m <= 0.0;
+        double bottom = std::numeric_limits<double>::infinity();
+        double top = -std::numeric_limits<double>::infinity();
+        for (const auto& ring : rings) {
+            for (const auto& v : ring) {
+                near = near || std::hypot(v.x(), v.y()) <= radius_m;
+                bottom = std::min(bottom, v.z());
+                top = std::max(top, v.z());
+            }
+        }
+        if (!near) {
+            continue;
+        }
+        const int building = static_cast<int>(model.footprints_.size());
+        Footprint fp;
+        fp.bottom = bottom;
+        fp.top = top;
+        double best_mean = std::numeric_limits<double>::infinity();
+        for (const auto& ring : rings) {
+            const Vector3d n = polygonNormal(ring);
+            const double len = n.norm();
+            if (len < kEps) {
+                continue;
+            }
+            if (std::abs(n.z()) / len > 0.9) {
+                // Horizontal: the lowest is the footprint.
+                double mean = 0.0;
+                for (const auto& v : ring) {
+                    mean += v.z();
+                }
+                mean /= static_cast<double>(ring.size());
+                if (mean < best_mean) {
+                    best_mean = mean;
+                    fp.ring = ring;
+                }
+            } else if (std::abs(n.z()) / len < 0.1) {
+                const Vector3d unit(n.x() / len, n.y() / len, 0.0);
+                const Vector3d horizontal = unit.normalized();
+                for (std::size_t i = 1; i + 1 < ring.size(); ++i) {
+                    model.triangles_.push_back({ring[0], ring[i], ring[i + 1], horizontal, building});
+                }
+            }
+        }
+        if (!fp.ring.empty()) {
+            fp.min_x = fp.max_x = fp.ring[0].x();
+            fp.min_y = fp.max_y = fp.ring[0].y();
+            for (const auto& v : fp.ring) {
+                fp.min_x = std::min(fp.min_x, v.x());
+                fp.max_x = std::max(fp.max_x, v.x());
+                fp.min_y = std::min(fp.min_y, v.y());
+                fp.max_y = std::max(fp.max_y, v.y());
+            }
+        }
+        model.footprints_.push_back(std::move(fp));
+    }
+
+    // Bridges and elevated roads: every surface blocks from above.
+    const std::string bridge_open = "<brid:Bridge";
+    const std::string bridge_close = "</brid:Bridge>";
+    at = 0;
+    while ((at = text.find(bridge_open, at)) != std::string::npos) {
+        const std::size_t end = text.find(bridge_close, at);
+        if (end == std::string::npos) {
+            break;
+        }
+        std::vector<std::vector<Vector3d>> polygons;
+        bool near = radius_m <= 0.0;
+        std::size_t p = at;
+        while ((p = text.find(pos_open, p)) != std::string::npos && p < end) {
+            const std::size_t start = text.find('>', p) + 1;
+            const std::size_t stop = text.find(pos_close, start);
+            std::istringstream values(text.substr(start, stop - start));
+            std::vector<Vector3d> ring;
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            while (values >> lat >> lon >> h) {
+                ring.push_back(model.toEnu(geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0,
+                                                         h + geoid_height_m)));
+                near = near || std::hypot(ring.back().x(), ring.back().y()) <= radius_m;
+            }
+            if (ring.size() >= 2 && (ring.front() - ring.back()).norm() < 1e-6) {
+                ring.pop_back();
+            }
+            if (ring.size() >= 3) {
+                polygons.push_back(std::move(ring));
+            }
+            p = stop;
+        }
+        if (near) {
+            for (const auto& polygon : polygons) {
+                model.addOverhead(polygon);
+            }
+        }
+        at = end + bridge_close.size();
+    }
+    model.finalize();
+    return model;
+}
+
+void CityModel::addOverhead(const std::vector<Vector3d>& polygon_enu) {
+    if (polygon_enu.size() < 3) {
+        return;
+    }
+    const Vector3d n = polygonNormal(polygon_enu);
+    if (n.norm() < kEps) {
+        return;
+    }
+    for (std::size_t i = 1; i + 1 < polygon_enu.size(); ++i) {
+        Triangle t{polygon_enu[0], polygon_enu[i], polygon_enu[i + 1], n.normalized(), -1};
+        t.overhead = true;
+        triangles_.push_back(t);
+        ++overhead_count_;
+    }
+}
+
+void CityModel::addBuilding(const std::vector<Vector3d>& footprint_enu, double bottom_up_m,
+                            double top_up_m) {
+    if (footprint_enu.size() < 3) {
+        throw std::invalid_argument("CityModel::addBuilding: footprint needs 3+ vertices");
+    }
+    const int building = static_cast<int>(footprints_.size());
+    Footprint fp;
+    fp.bottom = bottom_up_m;
+    fp.top = top_up_m;
+    fp.min_x = fp.max_x = footprint_enu[0].x();
+    fp.min_y = fp.max_y = footprint_enu[0].y();
+    for (std::size_t i = 0; i < footprint_enu.size(); ++i) {
+        const Vector3d a(footprint_enu[i].x(), footprint_enu[i].y(), bottom_up_m);
+        const Vector3d& nb = footprint_enu[(i + 1) % footprint_enu.size()];
+        const Vector3d b(nb.x(), nb.y(), bottom_up_m);
+        const Vector3d a_top(a.x(), a.y(), top_up_m);
+        const Vector3d b_top(b.x(), b.y(), top_up_m);
+        const Vector3d edge = b - a;
+        const Vector3d normal = Vector3d(edge.y(), -edge.x(), 0.0).normalized();
+        triangles_.push_back({a, b, b_top, normal, building});
+        triangles_.push_back({a, b_top, a_top, normal, building});
+        fp.ring.push_back(a);
+        fp.min_x = std::min(fp.min_x, a.x());
+        fp.max_x = std::max(fp.max_x, a.x());
+        fp.min_y = std::min(fp.min_y, a.y());
+        fp.max_y = std::max(fp.max_y, a.y());
+    }
+    footprints_.push_back(std::move(fp));
+}
+
+void CityModel::buildGround() {
+    ground_.clear();
+    ground_nx_ = ground_ny_ = 0;
+    if (footprints_.empty()) {
+        return;
+    }
+    double x0 = std::numeric_limits<double>::infinity();
+    double y0 = x0;
+    double x1 = -x0;
+    double y1 = -x0;
+    for (const auto& fp : footprints_) {
+        if (fp.ring.empty()) {
+            continue;
+        }
+        x0 = std::min(x0, fp.min_x);
+        y0 = std::min(y0, fp.min_y);
+        x1 = std::max(x1, fp.max_x);
+        y1 = std::max(y1, fp.max_y);
+    }
+    if (!std::isfinite(x0)) {
+        return;
+    }
+    ground_x0_ = x0 - kGroundRadiusM;
+    ground_y0_ = y0 - kGroundRadiusM;
+    ground_nx_ = static_cast<int>(std::ceil((x1 - x0 + 2.0 * kGroundRadiusM) / kGroundCellM)) + 1;
+    ground_ny_ = static_cast<int>(std::ceil((y1 - y0 + 2.0 * kGroundRadiusM) / kGroundCellM)) + 1;
+    const std::size_t size = static_cast<std::size_t>(ground_nx_) * static_cast<std::size_t>(ground_ny_);
+    std::vector<double> num(size, 0.0);
+    std::vector<double> den(size, 0.0);
+    // Each building adds its base height to the nodes around it, weighted by
+    // 1 / d^2 (d the distance to its nearest footprint vertex, at least one
+    // cell).
+    for (const auto& fp : footprints_) {
+        if (fp.ring.empty()) {
+            continue;
+        }
+        const int ix0 = std::max(0, static_cast<int>(std::floor((fp.min_x - kGroundRadiusM - ground_x0_) / kGroundCellM)));
+        const int ix1 = std::min(ground_nx_ - 1, static_cast<int>(std::ceil((fp.max_x + kGroundRadiusM - ground_x0_) / kGroundCellM)));
+        const int iy0 = std::max(0, static_cast<int>(std::floor((fp.min_y - kGroundRadiusM - ground_y0_) / kGroundCellM)));
+        const int iy1 = std::min(ground_ny_ - 1, static_cast<int>(std::ceil((fp.max_y + kGroundRadiusM - ground_y0_) / kGroundCellM)));
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            const double y = ground_y0_ + iy * kGroundCellM;
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                const double x = ground_x0_ + ix * kGroundCellM;
+                double d2 = std::numeric_limits<double>::infinity();
+                for (const auto& v : fp.ring) {
+                    d2 = std::min(d2, (v.x() - x) * (v.x() - x) + (v.y() - y) * (v.y() - y));
+                }
+                if (d2 > kGroundRadiusM * kGroundRadiusM) {
+                    continue;
+                }
+                const double w = 1.0 / std::max(d2, kGroundCellM * kGroundCellM);
+                const std::size_t k = static_cast<std::size_t>(iy) * ground_nx_ + ix;
+                num[k] += w * fp.bottom;
+                den[k] += w;
+            }
+        }
+    }
+    ground_.assign(size, std::numeric_limits<double>::quiet_NaN());
+    for (std::size_t k = 0; k < size; ++k) {
+        if (den[k] > 0.0) {
+            ground_[k] = num[k] / den[k];
+        }
+    }
+}
+
+double CityModel::groundUp(double x, double y) const {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (ground_.empty()) {
+        return nan;
+    }
+    const double fx = (x - ground_x0_) / kGroundCellM;
+    const double fy = (y - ground_y0_) / kGroundCellM;
+    const int ix = static_cast<int>(std::floor(fx));
+    const int iy = static_cast<int>(std::floor(fy));
+    if (ix < 0 || iy < 0 || ix + 1 >= ground_nx_ || iy + 1 >= ground_ny_) {
+        return nan;
+    }
+    const double tx = fx - ix;
+    const double ty = fy - iy;
+    // Bilinear over the nodes that have data.
+    double sum = 0.0;
+    double wsum = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            const double g = ground_[static_cast<std::size_t>(iy + j) * ground_nx_ + ix + i];
+            const double w = (i ? tx : 1.0 - tx) * (j ? ty : 1.0 - ty);
+            if (std::isfinite(g) && w > 0.0) {
+                sum += w * g;
+                wsum += w;
+            }
+        }
+    }
+    return wsum > 0.0 ? sum / wsum : nan;
+}
+
+namespace {
+std::int64_t deckKey(int ix, int iy) {
+    return (static_cast<std::int64_t>(ix) + (1 << 24)) * (std::int64_t(1) << 26) + (iy + (1 << 24));
+}
+}  // namespace
+
+void CityModel::buildDecks() {
+    decks_.clear();
+    for (const auto& t : triangles_) {
+        if (!t.overhead || std::abs(t.normal.z()) < 0.3) {
+            continue;
+        }
+        // Cells whose centre lies inside the triangle (horizontally); the
+        // surface height there from the triangle's plane.
+        const double x0 = std::min({t.a.x(), t.b.x(), t.c.x()});
+        const double x1 = std::max({t.a.x(), t.b.x(), t.c.x()});
+        const double y0 = std::min({t.a.y(), t.b.y(), t.c.y()});
+        const double y1 = std::max({t.a.y(), t.b.y(), t.c.y()});
+        const double det = (t.b.y() - t.c.y()) * (t.a.x() - t.c.x()) +
+                           (t.c.x() - t.b.x()) * (t.a.y() - t.c.y());
+        if (std::abs(det) < 1e-9) {
+            continue;
+        }
+        for (int iy = static_cast<int>(std::floor(y0 / kDeckCellM));
+             iy <= static_cast<int>(std::floor(y1 / kDeckCellM)); ++iy) {
+            for (int ix = static_cast<int>(std::floor(x0 / kDeckCellM));
+                 ix <= static_cast<int>(std::floor(x1 / kDeckCellM)); ++ix) {
+                const double x = (ix + 0.5) * kDeckCellM;
+                const double y = (iy + 0.5) * kDeckCellM;
+                const double l1 = ((t.b.y() - t.c.y()) * (x - t.c.x()) +
+                                   (t.c.x() - t.b.x()) * (y - t.c.y())) / det;
+                const double l2 = ((t.c.y() - t.a.y()) * (x - t.c.x()) +
+                                   (t.a.x() - t.c.x()) * (y - t.c.y())) / det;
+                const double l3 = 1.0 - l1 - l2;
+                if (l1 < 0.0 || l2 < 0.0 || l3 < 0.0) {
+                    continue;
+                }
+                decks_[deckKey(ix, iy)].push_back(l1 * t.a.z() + l2 * t.b.z() + l3 * t.c.z());
+            }
+        }
+    }
+    for (auto& [key, levels] : decks_) {
+        std::sort(levels.begin(), levels.end());
+        std::vector<double> merged;
+        for (double z : levels) {
+            if (merged.empty() || z - merged.back() > kDeckMergeM) {
+                merged.push_back(z);
+            } else {
+                merged.back() = z;  // keep the top of a deck
+            }
+        }
+        levels.swap(merged);
+    }
+}
+
+std::vector<double> CityModel::deckLevels(double x, double y) const {
+    const auto it = decks_.find(deckKey(static_cast<int>(std::floor(x / kDeckCellM)),
+                                        static_cast<int>(std::floor(y / kDeckCellM))));
+    return it == decks_.end() ? std::vector<double>{} : it->second;
+}
+
+void CityModel::finalize(double cell_size_m) {
+    cell_ = cell_size_m;
+    cells_.clear();
+    wall_cells_.clear();
+    footprint_cells_.clear();
+    buildGround();
+    buildDecks();
+    if (triangles_.empty()) {
+        nx_ = ny_ = 0;
+        max_up_ = 0.0;
+        return;
+    }
+    double max_x = -std::numeric_limits<double>::infinity();
+    double max_y = max_x;
+    min_x_ = min_y_ = std::numeric_limits<double>::infinity();
+    max_up_ = -std::numeric_limits<double>::infinity();
+    for (const auto& t : triangles_) {
+        for (const Vector3d* v : {&t.a, &t.b, &t.c}) {
+            min_x_ = std::min(min_x_, v->x());
+            min_y_ = std::min(min_y_, v->y());
+            max_x = std::max(max_x, v->x());
+            max_y = std::max(max_y, v->y());
+            max_up_ = std::max(max_up_, v->z());
+        }
+    }
+    nx_ = std::max(1, static_cast<int>(std::ceil((max_x - min_x_) / cell_)) + 1);
+    ny_ = std::max(1, static_cast<int>(std::ceil((max_y - min_y_) / cell_)) + 1);
+    cells_.assign(static_cast<std::size_t>(nx_) * static_cast<std::size_t>(ny_), {});
+    wall_cells_.assign(cells_.size(), {});
+    footprint_cells_.assign(cells_.size(), {});
+    for (int b = 0; b < static_cast<int>(footprints_.size()); ++b) {
+        const Footprint& fp = footprints_[static_cast<std::size_t>(b)];
+        if (fp.ring.size() < 3) {
+            continue;
+        }
+        const int ix0 = std::clamp(static_cast<int>((fp.min_x - min_x_) / cell_), 0, nx_ - 1);
+        const int ix1 = std::clamp(static_cast<int>((fp.max_x - min_x_) / cell_), 0, nx_ - 1);
+        const int iy0 = std::clamp(static_cast<int>((fp.min_y - min_y_) / cell_), 0, ny_ - 1);
+        const int iy1 = std::clamp(static_cast<int>((fp.max_y - min_y_) / cell_), 0, ny_ - 1);
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                footprint_cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(b);
+            }
+        }
+    }
+    for (auto& t : triangles_) {
+        t.z_max = std::max({t.a.z(), t.b.z(), t.c.z()});
+    }
+    for (int i = 0; i < static_cast<int>(triangles_.size()); ++i) {
+        const auto& t = triangles_[static_cast<std::size_t>(i)];
+        const double x0 = std::min({t.a.x(), t.b.x(), t.c.x()});
+        const double x1 = std::max({t.a.x(), t.b.x(), t.c.x()});
+        const double y0 = std::min({t.a.y(), t.b.y(), t.c.y()});
+        const double y1 = std::max({t.a.y(), t.b.y(), t.c.y()});
+        const int ix0 = std::clamp(static_cast<int>((x0 - min_x_) / cell_), 0, nx_ - 1);
+        const int ix1 = std::clamp(static_cast<int>((x1 - min_x_) / cell_), 0, nx_ - 1);
+        const int iy0 = std::clamp(static_cast<int>((y0 - min_y_) / cell_), 0, ny_ - 1);
+        const int iy1 = std::clamp(static_cast<int>((y1 - min_y_) / cell_), 0, ny_ - 1);
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            for (int ix = ix0; ix <= ix1; ++ix) {
+                cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
+                if (!t.overhead) {
+                    wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
+                }
+            }
+        }
+    }
+}
+
+bool CityModel::rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
+                                double max_t, double* hit_t) const {
+    // Moller-Trumbore.
+    const Vector3d e1 = t.b - t.a;
+    const Vector3d e2 = t.c - t.a;
+    const Vector3d h = d.cross(e2);
+    const double det = e1.dot(h);
+    if (std::abs(det) < 1e-12) {
+        return false;
+    }
+    const double inv = 1.0 / det;
+    const Vector3d s = p - t.a;
+    const double u = inv * s.dot(h);
+    if (u < 0.0 || u > 1.0) {
+        return false;
+    }
+    const Vector3d q = s.cross(e1);
+    const double v = inv * d.dot(q);
+    if (v < 0.0 || u + v > 1.0) {
+        return false;
+    }
+    const double dist = inv * e2.dot(q);
+    if (hit_t) {
+        *hit_t = dist;
+    }
+    return dist > 1e-4 && dist < max_t;
+}
+
+template <typename Fn>
+void CityModel::forCellsAlong(double x0, double y0, double dx, double dy, double length,
+                              Fn&& fn) const {
+    if (nx_ == 0) {
+        return;
+    }
+    // Clip the horizontal segment to the grid box (Amanatides-Woo traversal).
+    const double gx1 = min_x_ + nx_ * cell_;
+    const double gy1 = min_y_ + ny_ * cell_;
+    double t0 = 0.0;
+    double t1 = length;
+    const auto clip = [&](double origin, double dir, double lo, double hi) {
+        if (std::abs(dir) < 1e-12) {
+            return origin >= lo && origin <= hi;
+        }
+        double a = (lo - origin) / dir;
+        double b = (hi - origin) / dir;
+        if (a > b) {
+            std::swap(a, b);
+        }
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+        return t0 <= t1;
+    };
+    if (!clip(x0, dx, min_x_, gx1) || !clip(y0, dy, min_y_, gy1)) {
+        return;
+    }
+    const double sx = x0 + dx * t0;
+    const double sy = y0 + dy * t0;
+    int ix = std::clamp(static_cast<int>((sx - min_x_) / cell_), 0, nx_ - 1);
+    int iy = std::clamp(static_cast<int>((sy - min_y_) / cell_), 0, ny_ - 1);
+    const int step_x = dx > 0 ? 1 : -1;
+    const int step_y = dy > 0 ? 1 : -1;
+    const double inf = std::numeric_limits<double>::infinity();
+    const double delta_x = std::abs(dx) > 1e-12 ? cell_ / std::abs(dx) : inf;
+    const double delta_y = std::abs(dy) > 1e-12 ? cell_ / std::abs(dy) : inf;
+    double next_x = std::abs(dx) > 1e-12
+                        ? t0 + ((min_x_ + (ix + (dx > 0 ? 1 : 0)) * cell_) - sx) / dx
+                        : inf;
+    double next_y = std::abs(dy) > 1e-12
+                        ? t0 + ((min_y_ + (iy + (dy > 0 ? 1 : 0)) * cell_) - sy) / dy
+                        : inf;
+    double enter = t0;  // horizontal distance at which the segment enters the cell
+    while (true) {
+        if (!fn(cellIndex(ix, iy), enter)) {
+            return;
+        }
+        enter = std::min(next_x, next_y);
+        if (next_x < next_y) {
+            if (next_x > t1) {
+                return;
+            }
+            ix += step_x;
+            next_x += delta_x;
+        } else {
+            if (next_y > t1) {
+                return;
+            }
+            iy += step_y;
+            next_y += delta_y;
+        }
+        if (ix < 0 || iy < 0 || ix >= nx_ || iy >= ny_) {
+            return;
+        }
+    }
+}
+
+bool CityModel::segmentClear(const Vector3d& p, const Vector3d& d, double max_t, int skip) const {
+    if (nx_ == 0) {
+        return true;
+    }
+    const double horizontal = std::hypot(d.x(), d.y());
+    double length = max_t * horizontal;
+    if (d.z() > 0.0) {
+        if (p.z() >= max_up_) {
+            return true;
+        }
+        length = std::min(length, (max_up_ - p.z()) / d.z() * horizontal);
+    }
+    if (horizontal < 1e-9) {
+        length = 0.0;
+    }
+    bool clear = true;
+    const double hx = horizontal > 1e-9 ? d.x() / horizontal : 0.0;
+    const double hy = horizontal > 1e-9 ? d.y() / horizontal : 0.0;
+    // Height the ray has reached per metre of horizontal travel: a rising
+    // ray cannot hit a triangle that ends below where it enters the cell.
+    const double rise = horizontal > 1e-9 ? d.z() / horizontal : 0.0;
+    forCellsAlong(p.x(), p.y(), hx, hy, length + cell_ * 1e-3, [&](int cell, double enter) {
+        const double ray_z = rise > 0.0 ? p.z() + rise * std::max(enter, 0.0)
+                                        : -std::numeric_limits<double>::infinity();
+        for (int idx : cells_[static_cast<std::size_t>(cell)]) {
+            if (idx == skip) {
+                continue;
+            }
+            const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
+            if (t.z_max < ray_z - 1e-6 ||
+                (t.overhead && rise > 0.0 && t.z_max < p.z() + kOverheadClearanceM)) {
+                continue;
+            }
+            double hit = 0.0;
+            if (rayHitsTriangle(t, p, d, max_t, &hit) &&
+                (!t.overhead || hit * d.z() > kOverheadClearanceM)) {
+                clear = false;
+                return false;
+            }
+        }
+        return true;
+    });
+    return clear;
+}
+
+bool CityModel::lineOfSight(const Vector3d& p_enu, const Vector3d& dir_enu) const {
+    if (dir_enu.z() <= 0.0) {
+        return false;
+    }
+    return segmentClear(p_enu, dir_enu, std::numeric_limits<double>::infinity(), -1);
+}
+
+bool CityModel::indoor(const Vector3d& p) const {
+    // Footprints lie inside the wall grid: look only at the point's cell.
+    if (footprint_cells_.empty()) {
+        return false;
+    }
+    const int ix = static_cast<int>(std::floor((p.x() - min_x_) / cell_));
+    const int iy = static_cast<int>(std::floor((p.y() - min_y_) / cell_));
+    if (ix < 0 || iy < 0 || ix >= nx_ || iy >= ny_) {
+        return false;
+    }
+    for (int id : footprint_cells_[static_cast<std::size_t>(cellIndex(ix, iy))]) {
+        const Footprint& fp = footprints_[static_cast<std::size_t>(id)];
+        if (fp.ring.size() < 3 || p.x() < fp.min_x || p.x() > fp.max_x || p.y() < fp.min_y ||
+            p.y() > fp.max_y || p.z() > fp.top) {
+            continue;
+        }
+        bool inside = false;
+        for (std::size_t i = 0, j = fp.ring.size() - 1; i < fp.ring.size(); j = i++) {
+            const Vector3d& a = fp.ring[i];
+            const Vector3d& b = fp.ring[j];
+            if ((a.y() > p.y()) != (b.y() > p.y()) &&
+                p.x() < (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y()) + a.x()) {
+                inside = !inside;
+            }
+        }
+        if (inside) {
+            return true;
+        }
+    }
+    return false;
+}
+
+CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
+                           int max_reflections, double max_distance_m,
+                           bool reflections_when_los) const {
+    CityPaths out;
+    const Vector3d u(std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+                     std::sin(elevation));
+    out.los = lineOfSight(p, u);
+    if (max_reflections <= 0 || nx_ == 0 || (out.los && !reflections_when_los)) {
+        return out;
+    }
+    // Walls within max_distance_m horizontally.
+    const int r = static_cast<int>(std::ceil(max_distance_m / cell_));
+    const int cx = static_cast<int>(std::floor((p.x() - min_x_) / cell_));
+    const int cy = static_cast<int>(std::floor((p.y() - min_y_) / cell_));
+    std::vector<int> candidates;
+    for (int iy = std::max(0, cy - r); iy <= std::min(ny_ - 1, cy + r); ++iy) {
+        for (int ix = std::max(0, cx - r); ix <= std::min(nx_ - 1, cx + r); ++ix) {
+            const auto& cell = wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))];
+            candidates.insert(candidates.end(), cell.begin(), cell.end());
+        }
+    }
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+    for (int idx : candidates) {
+        const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
+        Vector3d n = t.normal;
+        double d = (p - t.a).dot(n);
+        if (d < 0.0) {
+            n = -n;
+            d = -d;
+        }
+        const double un = u.dot(n);
+        if (d < 1e-3 || un <= 1e-6 || d > max_distance_m) {
+            continue;  // satellite behind the wall
+        }
+        // Image of the antenna behind the wall; the reflected ray leaves the
+        // wall at P towards the satellite.
+        const Vector3d image = p - 2.0 * d * n;
+        const Vector3d point = image + (d / un) * u;
+        // Inside the triangle (barycentric)?
+        const Vector3d v0 = t.c - t.a;
+        const Vector3d v1 = t.b - t.a;
+        const Vector3d v2 = point - t.a;
+        const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1);
+        const double d20 = v2.dot(v0), d21 = v2.dot(v1);
+        const double denom = d00 * d11 - d01 * d01;
+        if (std::abs(denom) < 1e-12) {
+            continue;
+        }
+        const double a = (d11 * d20 - d01 * d21) / denom;
+        const double b = (d00 * d21 - d01 * d20) / denom;
+        if (a < 0.0 || b < 0.0 || a + b > 1.0) {
+            continue;
+        }
+        const Vector3d to_point = point - p;
+        const double leg = to_point.norm();
+        if (!segmentClear(p, to_point / leg, leg - 1e-3, idx) ||
+            !segmentClear(point + 1e-3 * n, u, std::numeric_limits<double>::infinity(), idx)) {
+            continue;
+        }
+        const double excess = 2.0 * d * un;
+        bool duplicate = false;
+        for (const auto& e : out.reflections) {
+            duplicate = duplicate || std::abs(e.excess_m - excess) < 1e-3;
+        }
+        if (!duplicate) {
+            out.reflections.push_back({excess, point});
+        }
+    }
+    std::sort(out.reflections.begin(), out.reflections.end(),
+              [](const CityReflection& x, const CityReflection& y) { return x.excess_m < y.excess_m; });
+    if (static_cast<int>(out.reflections.size()) > max_reflections) {
+        out.reflections.resize(static_cast<std::size_t>(max_reflections));
+    }
+    return out;
+}
+
+}  // namespace models
+}  // namespace libgnss

@@ -1,0 +1,1273 @@
+#include <gtest/gtest.h>
+
+#include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/carrier_velocity.hpp>
+#include <libgnss++/algorithms/city_particle_filter.hpp>
+#include <libgnss++/algorithms/code_differential.hpp>
+#include <libgnss++/algorithms/spp.hpp>
+#include <libgnss++/core/constants.hpp>
+#include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/io/rinex.hpp>
+#include <libgnss++/models/urban_canyon.hpp>
+#include <libgnss++/signal/gps_l1ca.hpp>
+#include <libgnss++/signal/signal_simulator.hpp>
+#include <libgnss++/signal/software_receiver.hpp>
+
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace libgnss;
+using namespace libgnss::signal;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+std::string fixturePath(const std::string& name) {
+    return std::string(GNSSPP_SOURCE_DIR) + "/tests/fixtures/signal_sim/" + name;
+}
+
+NavigationData loadNav() {
+    NavigationData nav;
+    io::RINEXReader reader;
+    EXPECT_TRUE(reader.open(fixturePath("base.nav")));
+    EXPECT_TRUE(reader.readNavigationData(nav));
+    return nav;
+}
+
+Vector3d tokyoEcef() {
+    return geodetic2ecef(35.6812 * kPi / 180.0, 139.7671 * kPi / 180.0, 40.0);
+}
+
+int firstTenChipsOctal(int prn) {
+    const auto& code = caCode(prn);
+    int value = 0;
+    for (int i = 0; i < 10; ++i) {
+        value = (value << 1) | (code[static_cast<std::size_t>(i)] < 0 ? 1 : 0);
+    }
+    return value;
+}
+
+}  // namespace
+
+TEST(SignalGpsL1Ca, CaCodeFirstChipsMatchIsGps200) {
+    // IS-GPS-200 Table 3-Ia, "first 10 chips" in octal.
+    const std::map<int, int> expected = {{1, 01440}, {2, 01620}, {3, 01710}, {4, 01744},
+                                         {5, 01133}, {6, 01455}, {7, 01131}, {8, 01454},
+                                         {9, 01626}, {10, 01504}};
+    for (const auto& [prn, octal] : expected) {
+        EXPECT_EQ(firstTenChipsOctal(prn), octal) << "PRN " << prn;
+    }
+    EXPECT_THROW(caCode(0), std::out_of_range);
+    EXPECT_THROW(caCode(33), std::out_of_range);
+}
+
+TEST(SignalGpsL1Ca, CaCodesAreBalancedAndNearlyOrthogonal) {
+    for (int prn = 1; prn <= 32; ++prn) {
+        int sum = 0;
+        for (int8_t c : caCode(prn)) {
+            sum += c;
+        }
+        EXPECT_EQ(sum, -1) << "PRN " << prn;  // Gold codes: 512 ones, 511 zeros
+    }
+    // Cross-correlation of Gold codes takes only -1, -65 and 63.
+    const auto& a = caCode(1);
+    const auto& b = caCode(2);
+    for (int shift = 0; shift < kCaCodeLength; shift += 37) {
+        int sum = 0;
+        for (int i = 0; i < kCaCodeLength; ++i) {
+            sum += a[static_cast<std::size_t>(i)] *
+                   b[static_cast<std::size_t>((i + shift) % kCaCodeLength)];
+        }
+        EXPECT_TRUE(sum == -1 || sum == -65 || sum == 63) << sum;
+    }
+}
+
+TEST(SignalGpsL1Ca, LnavParityRoundTripAndPolarityInvariance) {
+    std::mt19937 rng(7);
+    for (int trial = 0; trial < 200; ++trial) {
+        std::array<uint8_t, 24> data{};
+        for (auto& b : data) {
+            b = static_cast<uint8_t>(rng() & 1U);
+        }
+        const uint8_t d29 = static_cast<uint8_t>(rng() & 1U);
+        const uint8_t d30 = static_cast<uint8_t>(rng() & 1U);
+        LnavWord word = encodeLnavWord(data, d29, d30);
+        std::array<uint8_t, 24> decoded{};
+        ASSERT_TRUE(checkLnavWord(word, d29, d30, &decoded));
+        EXPECT_EQ(decoded, data);
+
+        // A Costas half-cycle flips every received bit, D29*/D30* included.
+        LnavWord inverted = word;
+        for (auto& b : inverted) {
+            b ^= 1U;
+        }
+        ASSERT_TRUE(checkLnavWord(inverted, d29 ^ 1U, d30 ^ 1U, &decoded));
+        EXPECT_EQ(decoded, data);
+
+        word[static_cast<std::size_t>(rng() % 30)] ^= 1U;
+        EXPECT_FALSE(checkLnavWord(word, d29, d30));
+    }
+}
+
+TEST(SignalGpsL1Ca, LnavSubframeCarriesTowAndChainsParity) {
+    const double start = 187200.0;
+    uint8_t d29 = 0;
+    uint8_t d30 = 0;
+    for (int sf = 0; sf < 6; ++sf) {
+        const double tow = start + 6.0 * sf;
+        const auto bits = lnavSubframeBits(tow);
+        for (int w = 0; w < 10; ++w) {
+            LnavWord word{};
+            for (int i = 0; i < 30; ++i) {
+                word[static_cast<std::size_t>(i)] = bits[static_cast<std::size_t>(30 * w + i)];
+            }
+            std::array<uint8_t, 24> d{};
+            ASSERT_TRUE(checkLnavWord(word, d29, d30, &d)) << "subframe " << sf << " word " << w;
+            if (w == 0) {
+                int preamble = 0;
+                for (int i = 0; i < 8; ++i) {
+                    preamble = (preamble << 1) | d[static_cast<std::size_t>(i)];
+                }
+                EXPECT_EQ(preamble, 0x8B);
+            } else if (w == 1) {
+                int count = 0;
+                for (int i = 0; i < 17; ++i) {
+                    count = (count << 1) | d[static_cast<std::size_t>(i)];
+                }
+                EXPECT_EQ(count, static_cast<int>(tow / 6.0) + 1);
+                const int id = (d[19] << 2) | (d[20] << 1) | d[21];
+                EXPECT_EQ(id, static_cast<int>(std::llround(tow / 6.0)) % 5 + 1);
+            }
+            if (w == 1 || w == 9) {
+                EXPECT_EQ(word[28], 0);
+                EXPECT_EQ(word[29], 0);
+            }
+            d29 = word[28];
+            d30 = word[29];
+        }
+    }
+    EXPECT_EQ(lnavDataBit(start), lnavSubframeBits(start)[0] ? -1 : 1);
+}
+
+TEST(SignalGpsL1Ca, FftMatchesDft) {
+    const std::size_t n = 64;
+    std::vector<std::complex<float>> x(n);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> g;
+    for (auto& v : x) {
+        v = {g(rng), g(rng)};
+    }
+    auto y = x;
+    fft(y, false);
+    for (std::size_t k = 0; k < n; ++k) {
+        std::complex<double> sum(0.0, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double a = -2.0 * kPi * static_cast<double>(k * i) / static_cast<double>(n);
+            sum += std::complex<double>(x[i]) * std::complex<double>(std::cos(a), std::sin(a));
+        }
+        EXPECT_NEAR(y[k].real(), sum.real(), 1e-3);
+        EXPECT_NEAR(y[k].imag(), sum.imag(), 1e-3);
+    }
+    fft(y, true);
+    for (std::size_t i = 0; i < n; ++i) {
+        EXPECT_NEAR(y[i].real(), x[i].real(), 1e-4);
+        EXPECT_NEAR(y[i].imag(), x[i].imag(), 1e-4);
+    }
+    std::vector<std::complex<float>> bad(48);
+    EXPECT_THROW(fft(bad, false), std::invalid_argument);
+}
+
+TEST(SignalSimulatorTest, AcquisitionFindsSimulatedDopplerAndCodePhase) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, 187199.5);
+    cfg.duration_s = 0.02;
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.prns = {5, 13};
+    SignalSimulator sim(cfg, nav);
+    ASSERT_EQ(sim.satellites().size(), 2u);
+    const auto samples = sim.generateAll();
+    ASSERT_EQ(samples.size(), sim.totalSamples());
+
+    SoftwareReceiverConfig rcfg;
+    SoftwareReceiver rx(rcfg);
+    const double samples_per_chip = cfg.sample_rate_hz / kCaChipRateHz;
+    for (const auto& sat : sim.satellites()) {
+        const auto acq = rx.acquire(samples, sat.prn);
+        EXPECT_TRUE(acq.detected) << "PRN " << sat.prn;
+        EXPECT_NEAR(acq.doppler_hz, sat.doppler_hz, rcfg.doppler_step_hz);
+        // The first code epoch is (1023 - code phase) chips after sample 0.
+        double expected = (kCaCodeLength - sat.code_phase_chips) * samples_per_chip;
+        expected = std::fmod(expected, cfg.sample_rate_hz * kCaCodePeriodS);
+        double diff = std::abs(acq.code_phase_samples - expected);
+        diff = std::min(diff, cfg.sample_rate_hz * kCaCodePeriodS - diff);
+        EXPECT_LT(diff, 1.0) << "PRN " << sat.prn;
+    }
+    // A satellite that is not in the capture is not detected.
+    EXPECT_FALSE(rx.acquire(samples, 1).detected);
+}
+
+namespace {
+
+constexpr double kStartTow = 187199.5;
+constexpr double kDuration = 3.0;
+
+// One simulated capture, acquired and tracked once for all end-to-end tests.
+struct EndToEnd {
+    NavigationData nav;
+    std::unique_ptr<SignalSimulator> sim;
+    std::vector<ChannelResult> channels;
+};
+
+const EndToEnd& endToEnd() {
+    static const EndToEnd* shared = [] {
+        auto* e = new EndToEnd;
+        e->nav = loadNav();
+        SignalSimulatorConfig cfg;
+        cfg.start = GNSSTime(2324, kStartTow);
+        cfg.duration_s = kDuration;
+        cfg.receiver_ecef = tokyoEcef();
+        e->sim = std::make_unique<SignalSimulator>(cfg, e->nav);
+        const auto samples = e->sim->generateAll();
+        SoftwareReceiverConfig rcfg;
+        e->channels = SoftwareReceiver(rcfg).process(samples);
+        return e;
+    }();
+    return *shared;
+}
+
+std::vector<ObservationData> observationsFor(std::optional<double> start_tow) {
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = start_tow;
+    return SoftwareReceiver(rcfg).observations(endToEnd().channels, kDuration);
+}
+
+}  // namespace
+
+TEST(SignalSimulatorTest, EndToEndTracksDecodesTowAndMatchesTruePseudoranges) {
+    const auto& e = endToEnd();
+    ASSERT_GE(e.sim->satellites().size(), 8u);
+    ASSERT_EQ(e.channels.size(), e.sim->satellites().size());
+    for (const auto& ch : e.channels) {
+        EXPECT_TRUE(ch.frame_synced) << "PRN " << ch.prn;
+        EXPECT_DOUBLE_EQ(ch.subframe_start_tow, 187200.0) << "PRN " << ch.prn;
+        EXPECT_NEAR(ch.cn0_dbhz, 45.0, 3.0) << "PRN " << ch.prn;
+    }
+
+    // With the true start time the receiver clock is ideal, so the measured
+    // pseudoranges must equal the simulated ones up to tracking noise.
+    const auto epochs = observationsFor(kStartTow);
+    ASSERT_GT(epochs.size(), 20u);
+    double sum2 = 0.0;
+    double doppler_sum2 = 0.0;
+    std::size_t n = 0;
+    for (const auto& ep : epochs) {
+        EXPECT_EQ(ep.time.week, 2324);
+        for (const auto& o : ep.observations) {
+            const double err = o.pseudorange - e.sim->truePseudorange(o.satellite.prn, ep.time);
+            if (std::getenv("SIGNAL_SIM_TRACE")) {
+                std::printf("TRACE %.1f G%02d %.2f\n", ep.time.tow, o.satellite.prn, err);
+            }
+            EXPECT_LT(std::abs(err), 15.0) << "G" << int(o.satellite.prn) << " at " << ep.time.tow;
+            sum2 += err * err;
+            ++n;
+            // Doppler against the true range rate (no ionosphere in this nav).
+            const double rate = (e.sim->truePseudorange(o.satellite.prn, ep.time + 5e-4) -
+                                 e.sim->truePseudorange(o.satellite.prn, ep.time - 5e-4)) /
+                                1e-3;
+            EXPECT_NEAR(o.doppler, -rate / constants::GPS_L1_WAVELENGTH, 15.0)
+                << "G" << int(o.satellite.prn) << " at " << ep.time.tow;
+            doppler_sum2 += std::pow(o.doppler + rate / constants::GPS_L1_WAVELENGTH, 2.0);
+        }
+    }
+    EXPECT_LT(std::sqrt(doppler_sum2 / static_cast<double>(n)), 5.0);
+    EXPECT_LT(std::sqrt(sum2 / static_cast<double>(n)), 4.0);
+}
+
+TEST(SignalSimulatorTest, EndToEndRinexAndSppRecoverReceiverPosition) {
+    const auto& e = endToEnd();
+    // Cold start: the receiver sets its own clock from the decoded TOW.
+    const auto epochs = observationsFor(std::nullopt);
+    ASSERT_GT(epochs.size(), 20u);
+
+    const auto path = std::filesystem::temp_directory_path() / "libgnss_signal_rx_e2e.obs";
+    {
+        io::RINEXReader::RINEXHeader header;
+        header.version = 3.04;
+        header.file_type = io::RINEXReader::FileType::OBSERVATION;
+        header.satellite_system = "G";
+        header.program = "signal test";
+        header.marker_name = "SIM";
+        io::RINEXWriter writer;
+        ASSERT_TRUE(writer.createObservationFile(path.string(), header));
+        for (const auto& ep : epochs) {
+            ASSERT_TRUE(writer.writeObservationEpoch(ep));
+        }
+        writer.close();
+    }
+
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(path.string()));
+    io::RINEXReader::RINEXHeader header;
+    ASSERT_TRUE(reader.readHeader(header));
+    SPPProcessor spp;
+    const Vector3d truth = tokyoEcef();
+    ObservationData obs;
+    std::size_t solved = 0;
+    double sum2 = 0.0;
+    double clock_m = 0.0;
+    while (reader.readObservationEpoch(obs)) {
+        const PositionSolution sol = spp.processEpoch(obs, e.nav);
+        if (!sol.isValid()) {
+            continue;
+        }
+        const double err = (sol.position_ecef - truth).norm();
+        EXPECT_LT(err, 20.0) << "tow " << obs.time.tow;
+        sum2 += err * err;
+        clock_m = sol.receiver_clock_bias;  // metres
+        ++solved;
+    }
+    std::filesystem::remove(path);
+    EXPECT_GT(solved, 20u);
+    EXPECT_LT(std::sqrt(sum2 / static_cast<double>(solved)), 6.0);
+    // The cold-start clock is within the 68 ms rule of GPS time.
+    EXPECT_LT(std::abs(clock_m), 0.03 * constants::SPEED_OF_LIGHT) << clock_m;
+}
+
+TEST(SignalSimulatorTest, UrbanCanyonBlocksAndReflects) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.canyon.enabled = true;
+    cfg.canyon.street_azimuth_deg = 135.0;
+    cfg.canyon.half_width_m = 10.0;
+    cfg.canyon.building_height_m = 25.0;
+    SignalSimulator sim(cfg, nav);
+    std::map<int, PropagationKind> kind;
+    for (const auto& s : sim.satellites()) {
+        kind[s.prn] = s.kind;
+        const double across = std::abs(std::sin((s.azimuth_deg - 135.0) * kPi / 180.0));
+        const double rise = 10.0 / std::max(across, 1e-9) * std::tan(s.elevation_deg * kPi / 180.0);
+        // Line of sight exactly when the ray clears the wall top.
+        EXPECT_EQ(s.kind == PropagationKind::Los, rise >= 25.0) << "G" << s.prn;
+        if (s.kind == PropagationKind::Nlos) {
+            EXPECT_NEAR(s.echo_excess_m, 20.0 * across * std::cos(s.elevation_deg * kPi / 180.0),
+                        1e-6);
+            EXPECT_NEAR(s.echo_relative_db, -6.0, 1e-9);
+        }
+    }
+    // Along the street (G29 at azimuth 315) nothing blocks; across it, low
+    // satellites are blocked or only reflected.
+    EXPECT_EQ(kind[29], PropagationKind::Los);
+    EXPECT_EQ(kind[11], PropagationKind::Los);
+    EXPECT_EQ(kind[5], PropagationKind::Nlos);
+    EXPECT_EQ(kind[30], PropagationKind::Nlos);
+    EXPECT_EQ(kind[9], PropagationKind::Blocked);
+}
+
+TEST(SignalSimulatorTest, NlosAndMultipathBiasTrackedPseudoranges) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = kDuration;
+    cfg.receiver_ecef = tokyoEcef();
+    // No two Dopplers here are close to a multiple of 1 kHz apart, where C/A
+    // cross-correlation beats slowly and biases the DLL by metres (G05 and
+    // G20 at this epoch are 999.7 Hz apart).
+    cfg.prns = {5, 9, 11, 13};
+    // G05: reflection only (NLOS), 15 m longer, 6 dB weaker.
+    cfg.los_blocked = {5};
+    cfg.echoes.push_back({5, 15.0, -6.0, 180.0});
+    // G13: line of sight plus a 10 dB weaker echo 30 m later.
+    cfg.echoes.push_back({13, 30.0, -10.0, 0.0});
+    SignalSimulator sim(cfg, nav);
+    ASSERT_EQ(sim.satellites().size(), 4u);
+    const auto samples = sim.generateAll();
+
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = kStartTow;
+    SoftwareReceiver rx(rcfg);
+    const auto channels = rx.process(samples);
+    ASSERT_EQ(channels.size(), 4u);
+    std::map<int, double> cn0;
+    for (const auto& ch : channels) {
+        EXPECT_TRUE(ch.frame_synced) << "G" << ch.prn;
+        cn0[ch.prn] = ch.cn0_dbhz;
+    }
+    EXPECT_NEAR(cn0[5] - cn0[11], -6.0, 1.5);
+
+    std::map<int, std::vector<double>> bias;
+    for (const auto& ep : rx.observations(channels, kDuration)) {
+        for (const auto& o : ep.observations) {
+            bias[o.satellite.prn].push_back(o.pseudorange -
+                                            sim.truePseudorange(o.satellite.prn, ep.time));
+            if (std::getenv("SIGNAL_SIM_TRACE")) {
+                std::printf("TRACE %.1f G%02d %.2f\n", ep.time.tow, o.satellite.prn,
+                            bias[o.satellite.prn].back());
+            }
+        }
+    }
+    const auto mean = [](const std::vector<double>& v) {
+        double s = 0.0;
+        for (double x : v) {
+            s += x;
+        }
+        return s / static_cast<double>(v.size());
+    };
+    // NLOS: the receiver locks to the reflection, so C1C is long by the
+    // excess path.
+    EXPECT_NEAR(mean(bias[5]), 15.0, 3.0);
+    // Multipath pulls the DLL early or late (by the echo's carrier phase,
+    // here about 216 degrees: early), by less than the echo delay.
+    EXPECT_GT(std::abs(mean(bias[13])), 1.0);
+    EXPECT_LT(std::abs(mean(bias[13])), 30.0);
+    // Clean satellites stay unbiased.
+    EXPECT_NEAR(mean(bias[9]), 0.0, 2.0);
+    EXPECT_NEAR(mean(bias[11]), 0.0, 2.0);
+    for (const auto& [prn, b] : bias) {
+        std::printf("G%02d mean bias %.2f m (C/N0 %.1f)\n", prn, mean(b), cn0[prn]);
+    }
+}
+
+TEST(CanyonPositioningTest, MapAidedRangingCorrectsNlosAndFindsCrossStreetOffset) {
+    const NavigationData nav = loadNav();
+    const double street_az = 45.0;
+    const double offset = -4.0;  // antenna 4 m left of the centre line
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.canyon.enabled = true;
+    cfg.canyon.street_azimuth_deg = street_az;
+    cfg.canyon.half_width_m = 10.0;
+    cfg.canyon.building_height_m = 25.0;
+    cfg.canyon.cross_offset_m = offset;
+    SignalSimulator sim(cfg, nav);
+
+    // Pseudoranges as the receiver would track them: LOS exact, NLOS long by
+    // the reflection, blocked satellites absent; plus a receiver clock.
+    const double clock_m = 1234.5;
+    ObservationData obs(cfg.start);
+    int nlos = 0;
+    for (const auto& s : sim.satellites()) {
+        if (s.kind == PropagationKind::Blocked) {
+            continue;
+        }
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(s.prn, cfg.start) + clock_m +
+                        (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+        nlos += s.kind == PropagationKind::Nlos ? 1 : 0;
+    }
+    ASSERT_GE(nlos, 2);
+
+    double lat = 0.0;
+    double lon = 0.0;
+    double h = 0.0;
+    ecef2geodetic(cfg.receiver_ecef, lat, lon, h);
+    const double az = street_az * kPi / 180.0;
+    const Vector3d right_enu(std::cos(az), -std::sin(az), 0.0);
+    const Vector3d along_enu(std::sin(az), std::cos(az), 0.0);
+    CanyonMap map;
+    map.centre_point_ecef = cfg.receiver_ecef - enu2ecef(offset * right_enu, lat, lon);
+    map.street_azimuth_deg = street_az;
+    map.half_width_m = 10.0;
+    map.building_height_m = 25.0;
+    // Seed 25 m down the street, as a poor SPP fix would be.
+    const Vector3d seed = cfg.receiver_ecef + enu2ecef(25.0 * along_enu, lat, lon);
+
+    const auto r = solveCanyonPosition(obs, nav, map, seed);
+    ASSERT_TRUE(r.valid);
+    EXPECT_LT((r.position_ecef - cfg.receiver_ecef).norm(), 0.5);
+    EXPECT_NEAR(r.cross_m, offset, 0.3);
+    EXPECT_NEAR(r.clock_bias_m, clock_m, 0.5);
+    for (const auto& s : r.satellites) {
+        for (const auto& t : sim.satellites()) {
+            if (t.prn == s.satellite.prn) {
+                EXPECT_EQ(!s.predicted_los, t.kind == PropagationKind::Nlos) << "G" << t.prn;
+                EXPECT_LT(std::abs(s.residual_m), 0.5) << "G" << t.prn;
+            }
+        }
+    }
+
+    // Ordinary SPP on the same pseudoranges is pulled off by the NLOS rows.
+    SPPProcessor::SPPConfig spp_cfg;
+    spp_cfg.max_gdop = 0.0;
+    SPPProcessor spp(spp_cfg);
+    ObservationData seeded = obs;
+    seeded.receiver_position = cfg.receiver_ecef;
+    const auto sol = spp.processEpoch(seeded, nav);
+    if (sol.isValid()) {
+        EXPECT_GT((sol.position_ecef - cfg.receiver_ecef).norm(), 5.0);
+    }
+}
+
+namespace {
+
+std::string plateauFixture() {
+    return std::string(GNSSPP_SOURCE_DIR) + "/tests/fixtures/plateau/marunouchi_lod1.gml";
+}
+
+}  // namespace
+
+TEST(CityModelTest, SyntheticStreetMatchesCanyonFormula) {
+    // A north-south street 20 m wide between two long blocks rising 25 m
+    // above the antenna: the city ray tracer must agree with the closed-form
+    // canyon (line of sight, far-wall reflection and its excess path).
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    city.addBuilding({Vector3d(10, -400, 0), Vector3d(30, -400, 0), Vector3d(30, 400, 0),
+                      Vector3d(10, 400, 0)},
+                     -2.0, 25.0);
+    city.addBuilding({Vector3d(-30, -400, 0), Vector3d(-10, -400, 0), Vector3d(-10, 400, 0),
+                      Vector3d(-30, 400, 0)},
+                     -2.0, 25.0);
+    city.finalize();
+    EXPECT_EQ(city.buildingCount(), 2u);
+    EXPECT_EQ(city.wallTriangleCount(), 16u);
+    EXPECT_TRUE(city.indoor(Vector3d(20, 0, 0)));
+    EXPECT_FALSE(city.indoor(Vector3d(0, 0, 0)));
+    EXPECT_FALSE(city.indoor(Vector3d(20, 0, 30)));  // above the roof
+
+    for (const double offset : {0.0, 4.0, -6.0}) {
+        models::UrbanCanyonGeometry g;
+        g.half_width_m = 10.0;
+        g.building_height_m = 25.0;
+        g.cross_offset_m = offset;
+        const Vector3d p(offset, 0.0, 0.0);
+        int nlos = 0;
+        for (int az_deg = 30; az_deg <= 330; az_deg += 15) {
+            if (az_deg > 150 && az_deg < 210) {
+                continue;  // along the street: reflections beyond the blocks' ends
+            }
+            for (int el_deg = 10; el_deg <= 80; el_deg += 5) {
+                const double az = az_deg * kPi / 180.0;
+                const double el = el_deg * kPi / 180.0;
+                const auto expected = models::urbanCanyonPaths(g, az, el);
+                const auto got = city.paths(p, az, el);
+                ASSERT_EQ(got.los, expected.los) << az_deg << "/" << el_deg << " offset " << offset;
+                ASSERT_EQ(!got.reflections.empty(), expected.reflected)
+                    << az_deg << "/" << el_deg << " offset " << offset;
+                if (expected.reflected) {
+                    EXPECT_NEAR(got.reflections[0].excess_m, expected.excess_m, 1e-6);
+                }
+                nlos += !expected.los && expected.reflected ? 1 : 0;
+            }
+        }
+        EXPECT_GT(nlos, 10);
+    }
+}
+
+TEST(CityModelTest, GroundFollowsBuildingBases) {
+    // A street climbing to the east: blocks either side stand on the ground
+    // at 0 m (west) and 4 m (east). The ground in between is interpolated
+    // from their bases; far from any building there is none.
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    for (const double y : {-30.0, 10.0}) {
+        city.addBuilding({Vector3d(-60, y, 0), Vector3d(-40, y, 0), Vector3d(-40, y + 20, 0),
+                          Vector3d(-60, y + 20, 0)},
+                         0.0, 20.0);
+        city.addBuilding({Vector3d(40, y, 0), Vector3d(60, y, 0), Vector3d(60, y + 20, 0),
+                          Vector3d(40, y + 20, 0)},
+                         4.0, 24.0);
+    }
+    city.finalize();
+    EXPECT_NEAR(city.groundUp(-40.0, 0.0), 0.0, 0.3);
+    EXPECT_NEAR(city.groundUp(40.0, 0.0), 4.0, 0.3);
+    EXPECT_NEAR(city.groundUp(0.0, 0.0), 2.0, 0.3);
+    EXPECT_LT(city.groundUp(-20.0, 0.0), city.groundUp(20.0, 0.0));
+    EXPECT_TRUE(std::isnan(city.groundUp(500.0, 0.0)));
+
+    CityPositioningConfig config;
+    EXPECT_EQ(cityAntennaUp(city, config, 40.0, 0.0), 0.0);
+    config.follow_terrain = true;
+    config.antenna_height_m = 1.5;
+    EXPECT_NEAR(cityAntennaUp(city, config, 40.0, 0.0), 5.5, 0.3);
+    EXPECT_EQ(cityAntennaUp(city, config, 500.0, 0.0), 0.0);  // no ground: the plane
+}
+
+TEST(CityModelTest, OverheadDeckBlocksFromBelowOnly) {
+    // A 20 m wide elevated road 6 m above the street, running north: under
+    // it the sky straight up is gone, beside it a low satellite to the east
+    // passes; on the deck (and within the clearance under it) it is not in
+    // the way, and it is neither a building nor a reflector.
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    city.addOverhead({Vector3d(-10, -200, 6), Vector3d(10, -200, 6), Vector3d(10, 200, 6),
+                      Vector3d(-10, 200, 6)});
+    city.finalize();
+    EXPECT_EQ(city.overheadTriangleCount(), 2u);
+    EXPECT_EQ(city.wallTriangleCount(), 0u);
+    const Vector3d up(0, 0, 1);
+    const double el = 20.0 * kPi / 180.0;
+    const Vector3d east_low(std::cos(el), 0.0, std::sin(el));
+    EXPECT_FALSE(city.lineOfSight(Vector3d(0, 0, 0), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 0), east_low));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 8), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(0, 0, 5.5), up));
+    EXPECT_TRUE(city.lineOfSight(Vector3d(30, 0, 0), up));
+    EXPECT_FALSE(city.indoor(Vector3d(0, 0, 0)));
+    const auto paths = city.paths(Vector3d(0, 0, 0), kPi / 2.0, 80.0 * kPi / 180.0, 2);
+    EXPECT_FALSE(paths.los);
+    EXPECT_TRUE(paths.reflections.empty());
+
+    // The deck as a level a vehicle could drive on; a 1.5 m thick deck and a
+    // second one above it give two levels, at their tops.
+    ASSERT_EQ(city.deckLevels(0.0, 0.0).size(), 1u);
+    EXPECT_NEAR(city.deckLevels(0.0, 0.0)[0], 6.0, 1e-6);
+    EXPECT_TRUE(city.deckLevels(30.0, 0.0).empty());
+    models::CityModel stacked;
+    stacked.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    for (const double z : {6.0, 7.5, 18.0}) {
+        stacked.addOverhead({Vector3d(-10, -50, z), Vector3d(10, -50, z), Vector3d(10, 50, z),
+                             Vector3d(-10, 50, z)});
+    }
+    stacked.finalize();
+    const auto levels = stacked.deckLevels(1.0, 1.0);
+    ASSERT_EQ(levels.size(), 2u);
+    EXPECT_NEAR(levels[0], 7.5, 1e-6);
+    EXPECT_NEAR(levels[1], 18.0, 1e-6);
+}
+
+TEST(CityModelTest, LoadsPlateauLod1Fixture) {
+    const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
+                                                     36.7);
+    EXPECT_EQ(city.buildingCount(), 81u);
+    EXPECT_GT(city.wallTriangleCount(), 1000u);
+    // Street level at the two scenes used in docs/signal_simulation.md.
+    EXPECT_FALSE(city.indoor(Vector3d(90.0, -100.0, 0.0)));
+    EXPECT_FALSE(city.indoor(Vector3d(70.0, 100.0, 0.0)));
+    // The open sky straight up, and a building somewhere around.
+    EXPECT_TRUE(city.lineOfSight(Vector3d(90.0, -100.0, 0.0), Vector3d(0, 0, 1)));
+    int blocked = 0;
+    for (int az = 0; az < 360; az += 10) {
+        const double a = az * kPi / 180.0;
+        const double e = 15.0 * kPi / 180.0;
+        blocked += city.lineOfSight(Vector3d(90.0, -100.0, 0.0),
+                                    Vector3d(std::sin(a) * std::cos(e), std::cos(a) * std::cos(e),
+                                             std::sin(e)))
+                       ? 0
+                       : 1;
+    }
+    EXPECT_GT(blocked, 10);
+    const auto radius = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
+                                                       36.7, 100.0);
+    EXPECT_GT(radius.buildingCount(), 0u);
+    EXPECT_LT(radius.buildingCount(), city.buildingCount());
+}
+
+TEST(CityPositioningTest, PlateauMapAidedRangingRecoversStreetPosition) {
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(Vector3d(90.0, -100.0, 0.0));
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+
+    const double clock_m = -321.0;
+    ObservationData obs(cfg.start);
+    int nlos = 0;
+    int blocked = 0;
+    for (const auto& s : sim.satellites()) {
+        if (s.kind == PropagationKind::Blocked) {
+            ++blocked;
+            continue;
+        }
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(s.prn, cfg.start) + clock_m +
+                        (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+        nlos += s.kind == PropagationKind::Nlos ? 1 : 0;
+    }
+    ASSERT_GE(nlos, 3);
+    ASSERT_GE(blocked, 1);
+
+    // Seed 40 m off, as an SPP fix in this street is.
+    const Vector3d seed = city->toEcef(Vector3d(120.0, -75.0, 0.0));
+    const auto r = solveCityPosition(obs, nav, *city, seed);
+    ASSERT_TRUE(r.valid);
+    EXPECT_LT((r.enu - Vector3d(90.0, -100.0, 0.0)).norm(), 0.5);
+    EXPECT_NEAR(r.clock_bias_m, clock_m, 0.5);
+    EXPECT_GT(r.candidates, 1000);
+    for (const auto& s : r.satellites) {
+        for (const auto& t : sim.satellites()) {
+            if (t.prn == s.satellite.prn) {
+                EXPECT_EQ(!s.predicted_los, t.kind == PropagationKind::Nlos) << "G" << t.prn;
+                EXPECT_LT(std::abs(s.residual_m), 0.5) << "G" << t.prn;
+            }
+        }
+    }
+}
+
+TEST(CityParticleFilterTest, SettlesOnTheStreetDespiteAWrongSppFix) {
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    const Vector3d truth_enu(90.0, -100.0, 0.0);
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(truth_enu);
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+
+    const auto epochAt = [&](double dt) {
+        const GNSSTime t = cfg.start + dt;
+        ObservationData obs(t);
+        for (const auto& s : sim.satellites()) {
+            if (s.kind == PropagationKind::Blocked) {
+                continue;
+            }
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(s.prn, t) + 50.0 + 0.3 * dt +
+                            (s.kind == PropagationKind::Nlos ? s.echo_excess_m : 0.0);
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+
+    // The measurement model prefers the true point to its neighbours.
+    {
+        const ObservationData obs = epochAt(0.0);
+        const CityRangingEpoch epoch(obs, nav, *city);
+        EXPECT_GE(epoch.satelliteCount(), 6u);
+        const double at_truth = epoch.cost(truth_enu);
+        EXPECT_LT(at_truth, 1.0);
+        EXPECT_GT(epoch.cost(truth_enu + Vector3d(5.0, 0.0, 0.0)), at_truth + 10.0);
+    }
+
+    CityParticleFilterConfig pf_config;
+    pf_config.particles = 500;
+    CityParticleFilter pf(*city, pf_config);
+    EXPECT_FALSE(pf.update(epochAt(0.0), nav, nullptr, nullptr).valid);  // nothing to start from
+    EXPECT_FALSE(pf.initialized());
+
+    // A static receiver whose SPP fixes wander 25-40 m off, as in a canyon.
+    const Vector3d zero = Vector3d::Zero();
+    CityParticleFilterResult r;
+    for (int k = 0; k < 20; ++k) {
+        const double a = 0.7 * k;
+        const Vector3d spp = city->toEcef(truth_enu + Vector3d((25.0 + k % 4 * 5.0) * std::cos(a),
+                                                               (25.0 + k % 4 * 5.0) * std::sin(a),
+                                                               0.0));
+        r = pf.update(epochAt(k), nav, &spp, &zero);
+        ASSERT_TRUE(r.valid) << k;
+    }
+    EXPECT_LT((r.enu - truth_enu).norm(), 1.0);
+    EXPECT_LT(r.spread_m, 2.0);
+    EXPECT_GT(r.effective_particles, 1.0);
+
+    // Elevation / C/N0 weighting keeps exact pseudoranges exact.
+    CityPositioningConfig weighted;
+    weighted.weight_residuals = true;
+    const auto w = solveCityPosition(epochAt(0.0), nav, *city, city->toEcef(truth_enu), weighted);
+    ASSERT_TRUE(w.valid);
+    EXPECT_LT((w.enu - truth_enu).norm(), 0.5);
+    const CityRangingEpoch weighted_epoch(epochAt(0.0), nav, *city, weighted);
+    EXPECT_LT(weighted_epoch.cost(truth_enu), 1.0);
+}
+
+TEST(CodeDifferentialTest, BaseStationRemovesCommonRangeErrors) {
+    // Base and rover 1 km apart see the same per-satellite range errors (an
+    // orbit, clock or ionosphere the broadcast model gets wrong) and their
+    // own clocks. SPP on the rover is metres off; corrected by the base it
+    // is back on the truth.
+    const NavigationData nav = loadNav();
+    const Vector3d base = geodetic2ecef(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    const Vector3d rover = geodetic2ecef(35.6900 * kPi / 180.0, 139.7700 * kPi / 180.0, 45.0);
+    const auto epochAt = [&](const Vector3d& at, double t, double clock_m, int drop_prn) {
+        SignalSimulatorConfig cfg;
+        cfg.start = GNSSTime(2324, kStartTow);
+        cfg.receiver_ecef = at;
+        SignalSimulator sim(cfg, nav);
+        ObservationData obs(cfg.start + t);
+        for (const auto& s : sim.satellites()) {
+            if (s.prn == drop_prn) {
+                continue;
+            }
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(s.prn)),
+                          SignalType::GPS_L1CA);
+            const double common = 2.0 + static_cast<double>((s.prn * 7) % 13);
+            o.pseudorange = sim.truePseudorange(s.prn, obs.time) + clock_m + common;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+
+    ObservationData plain = epochAt(rover, 0.5, 30.0, -1);
+    SPPProcessor spp;
+    const auto before = spp.processEpoch(plain, nav);
+    ASSERT_TRUE(before.isValid());
+    EXPECT_GT((before.position_ecef - rover).norm(), 3.0);
+
+    CodeDifferential dgnss(base);
+    dgnss.addBaseEpoch(epochAt(base, 0.0, -80.0, -1), nav);
+    dgnss.addBaseEpoch(epochAt(base, 1.0, -80.0, -1), nav);
+    EXPECT_EQ(dgnss.baseEpochCount(), 2u);
+    ObservationData corrected = epochAt(rover, 0.5, 30.0, -1);
+    const int n = dgnss.apply(corrected);
+    EXPECT_EQ(n, static_cast<int>(corrected.observations.size()));
+    SPPProcessor spp2;
+    const auto after = spp2.processEpoch(corrected, nav);
+    ASSERT_TRUE(after.isValid());
+    EXPECT_LT((after.position_ecef - rover).norm(), 0.3);
+
+    // A satellite the base does not track is dropped; far from any base
+    // epoch nothing is corrected.
+    CodeDifferential partial(base);
+    const ObservationData base_missing = epochAt(base, 0.0, -80.0, corrected.observations[0].satellite.prn);
+    partial.addBaseEpoch(base_missing, nav);
+    ObservationData some = epochAt(rover, 0.0, 30.0, -1);
+    EXPECT_EQ(partial.apply(some), static_cast<int>(some.observations.size()) - 1);
+    EXPECT_FALSE(some.observations[0].has_pseudorange);
+    ObservationData late = epochAt(rover, 5.0, 30.0, -1);
+    EXPECT_EQ(partial.apply(late), 0);
+}
+
+TEST(CityShadowMatchingTest, CnoFitsThePredictedLineOfSight) {
+    // Strong signals where the PLATEAU fixture leaves line of sight, weak
+    // ones where it blocks: the true point explains the C/N0 better than
+    // places across the blocks.
+    EXPECT_GT(cityLineOfSightProbability(45.0, 0.8), 0.85);
+    EXPECT_LT(cityLineOfSightProbability(22.0, 0.8), 0.15);
+    EXPECT_GE(cityLineOfSightProbability(0.0, 0.8), 0.1);
+    EXPECT_LT(cityLineOfSightProbability(33.0, 1.4), cityLineOfSightProbability(33.0, 0.2));
+
+    const NavigationData nav = loadNav();
+    auto city = std::make_shared<models::CityModel>(
+        models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5, 36.7));
+    const Vector3d truth_enu(90.0, -100.0, 0.0);
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city->toEcef(truth_enu);
+    cfg.city = city;
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int blocked = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+        const bool los =
+            sat.kind == PropagationKind::Los || sat.kind == PropagationKind::LosMultipath;
+        o.snr = los ? 45.0 : 25.0;
+        blocked += !los;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GT(blocked, 0);
+    const CityRangingEpoch epoch(obs, nav, *city);
+    const double at_truth = epoch.shadowLogLikelihood(truth_enu);
+    EXPECT_GT(at_truth, -0.5 * static_cast<double>(epoch.satelliteCount()));
+    int worse = 0;
+    int outdoor = 0;
+    for (double dx = -60.0; dx <= 60.0; dx += 20.0) {
+        for (double dy = -60.0; dy <= 60.0; dy += 20.0) {
+            const Vector3d p = truth_enu + Vector3d(dx, dy, 0.0);
+            if ((dx == 0.0 && dy == 0.0) || city->indoor(p)) {
+                continue;
+            }
+            ++outdoor;
+            worse += epoch.shadowLogLikelihood(p) < at_truth;
+        }
+    }
+    ASSERT_GT(outdoor, 10);
+    EXPECT_GT(worse, outdoor * 3 / 4);
+}
+
+TEST(CityParticleFilterTest, CoastsUnderAStructure) {
+    // A deck from 20 m east onward, 8 m up. The receiver starts in the open
+    // and drives east at 10 m/s; under the deck its signals are weak and the
+    // model sees almost no sky either, so the filter moves on the velocity
+    // alone, for at most coast_max_s.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addOverhead({Vector3d(20, -2000, 8), Vector3d(2000, -2000, 8),
+                      Vector3d(2000, 2000, 8), Vector3d(20, 2000, 8)});
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt, double snr) {
+        // Pseudoranges of the start point: under the deck they only feed
+        // the (skipped) update.
+        ObservationData obs(cfg.start + dt);
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = snr;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    CityParticleFilterConfig config;
+    config.particles = 200;
+    config.init_sigma_m = 1.0;
+    config.reset_fraction = 0.0;
+    config.coast_max_s = 12.0;
+    const Vector3d spp = cfg.receiver_ecef;
+    const Vector3d velocity = enu2ecef(Vector3d(10.0, 0.0, 0.0), city.originLat(), city.originLon());
+
+    CityParticleFilter pf(city, config);
+    const auto first = pf.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    ASSERT_TRUE(first.valid);
+    EXPECT_FALSE(first.coasting);
+    Vector3d last = first.enu;
+    for (const double t : {10.0, 11.0, 12.0}) {
+        const auto r = pf.update(epochAt(t, 22.0), nav, nullptr, &velocity);
+        ASSERT_TRUE(r.valid) << t;
+        EXPECT_TRUE(r.coasting) << t;
+        EXPECT_NEAR(r.enu.x(), last.x() + (t == 10.0 ? 100.0 : 10.0), 2.0) << t;
+        EXPECT_NEAR(r.enu.y(), last.y(), 2.0) << t;
+        last = r.enu;
+    }
+    EXPECT_FALSE(pf.update(epochAt(13.0, 22.0), nav, nullptr, &velocity).coasting);  // limit
+
+    // Strong signals over the deck: the vehicle is on it, no coasting.
+    CityParticleFilter strong(city, config);
+    strong.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    const auto on_deck = strong.update(epochAt(10.0, 45.0), nav, nullptr, &velocity);
+    EXPECT_FALSE(on_deck.coasting);
+    // ... and the antenna is put on the deck (8 m), where the sky is open.
+    ASSERT_TRUE(on_deck.valid);
+    EXPECT_NEAR(on_deck.enu.z(), 8.0 + config.ranging.antenna_height_m, 0.5);
+
+    config.coast_when_blocked = false;
+    CityParticleFilter no_coast(city, config);
+    no_coast.update(epochAt(0.0, 45.0), nav, &spp, &velocity);
+    EXPECT_FALSE(no_coast.update(epochAt(10.0, 22.0), nav, nullptr, &velocity).coasting);
+}
+
+TEST(CityRangingEpochTest, RefineSolvesOnTheSatellitesInLineOfSight) {
+    // Open sky plus one wall: least squares from a start 5 m off lands on
+    // the truth, and a bad range is dropped.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (i++ == 0 ? 40.0 : 0.0);
+        o.snr = 47.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    CityPositioningConfig config;
+    const CityRangingEpoch epoch(obs, nav, city, config);
+    Vector3d refined;
+    int used = 0;
+    ASSERT_TRUE(epoch.refine(Vector3d(4.0, 3.0, 0.0), &refined, &used));
+    EXPECT_LT(std::hypot(refined.x(), refined.y()), 0.5);
+    EXPECT_EQ(used, i - 1);
+    // Inside a building there is nothing to refine.
+    EXPECT_FALSE(epoch.refine(Vector3d(505.0, 505.0, 0.0), &refined));
+}
+
+TEST(CityParticleFilterTest, PolishedFixTightensTheCloud) {
+    // Open street: the polish is kept, and fed back it narrows the cloud.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt) {
+        ObservationData obs(cfg.start + dt);
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = 47.0;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    const auto spreadAfter = [&](double feed) {
+        CityParticleFilterConfig config;
+        config.particles = 300;
+        config.refine_max_shift_m = 3.0;
+        config.refine_feed_sigma_m = feed;
+        CityParticleFilter pf(city, config);
+        const Vector3d spp = cfg.receiver_ecef;
+        CityParticleFilterResult r;
+        for (int k = 0; k < 5; ++k) {
+            r = pf.update(epochAt(k), nav, &spp, nullptr);
+            EXPECT_TRUE(r.valid);
+        }
+        EXPECT_TRUE(r.refined);
+        EXPECT_LT(std::hypot(r.enu.x(), r.enu.y()), 0.5);
+        return r.spread_m;
+    };
+    EXPECT_LT(spreadAfter(1.0), 0.8 * spreadAfter(0.0));
+}
+
+TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
+    // A receiver moving at (5, -3, 0.2) m/s ENU with a drifting clock: the
+    // time-differenced carrier gives the velocity back; a slipped satellite
+    // fails the Doppler-phase check.
+    const NavigationData nav = loadNav();
+    const double c = constants::SPEED_OF_LIGHT;
+    const double lat = 35.6812 * kPi / 180.0;
+    const double lon = 139.7650 * kPi / 180.0;
+    const Vector3d x0 = geodetic2ecef(lat, lon, 40.0);
+    const Vector3d v_enu(5.0, -3.0, 0.2);
+    const Matrix3d r = [&] {
+        Matrix3d m;
+        m << -std::sin(lon), -std::sin(lat) * std::cos(lon), std::cos(lat) * std::cos(lon),
+            std::cos(lon), -std::sin(lat) * std::sin(lon), std::cos(lat) * std::sin(lon), 0.0,
+            std::cos(lat), std::sin(lat);
+        return m;
+    }();
+    const Vector3d v = r * v_enu;
+    const double lambda = c / constants::GPS_L1_FREQ;
+    const GNSSTime t0(2324, kStartTow);
+    // Range, satellite clock and range rate as CarrierVelocity models them.
+    const auto model = [&](const Ephemeris& eph, const GNSSTime& t, const Vector3d& x,
+                           double* range, double* clk) {
+        Vector3d pos;
+        Vector3d vel;
+        double drift = 0.0;
+        GNSSTime tx = t - 0.075;
+        eph.calculateSatelliteState(tx, pos, vel, *clk, drift);
+        tx = t - (pos - x).norm() / c;
+        eph.calculateSatelliteState(tx, pos, vel, *clk, drift);
+        const double rho0 = (pos - x).norm() + c * *clk;
+        tx = t - rho0 / c - *clk;
+        eph.calculateSatelliteState(tx, pos, vel, *clk, drift);
+        const double theta = constants::OMEGA_E * (pos - x).norm() / c;
+        const Vector3d rot(std::cos(theta) * pos.x() + std::sin(theta) * pos.y(),
+                           -std::sin(theta) * pos.x() + std::cos(theta) * pos.y(), pos.z());
+        *range = (rot - x).norm();
+        return rho0;
+    };
+    const auto epochAt = [&](int k, int slip_prn) {
+        const GNSSTime t = t0 + static_cast<double>(k);
+        const Vector3d x = x0 + v * k;
+        const double receiver_clock_m = 100.0 + 30.0 * k;  // 30 m/s drift
+        ObservationData obs(t);
+        for (int prn = 1; prn <= 32; ++prn) {
+            const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
+            const Ephemeris* eph = nav.getEphemeris(sat, t);
+            if (eph == nullptr) {
+                continue;
+            }
+            double range = 0.0;
+            double clk = 0.0;
+            const double pr = model(*eph, t, x, &range, &clk);
+            const Vector3d up = r.col(2);
+            Vector3d pos;
+            Vector3d vel;
+            double c2 = 0.0;
+            double drift = 0.0;
+            eph->calculateSatelliteState(t, pos, vel, c2, drift);
+            if ((pos - x).normalized().dot(up) < 0.3) {
+                continue;
+            }
+            double range1 = 0.0;
+            double clk1 = 0.0;
+            model(*eph, t + 0.01, x + v * 0.01, &range1, &clk1);
+            const double rate = (range1 - c * clk1 - (range - c * clk)) / 0.01 + 30.0;
+            Observation o(sat, SignalType::GPS_L1CA);
+            o.pseudorange = pr;
+            o.has_pseudorange = true;
+            o.carrier_phase =
+                (range - c * clk + receiver_clock_m) / lambda + 1000.0 * prn +
+                (prn == slip_prn && k > 0 ? 25.0 : 0.0);
+            o.has_carrier_phase = true;
+            o.doppler = -rate / lambda;
+            o.has_doppler = true;
+            o.snr = 45.0;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    const ObservationData first = epochAt(0, 0);
+    ASSERT_GE(first.observations.size(), 7u);
+    const int slip_prn = first.observations.front().satellite.prn;
+    CarrierVelocity tdcp;
+    EXPECT_FALSE(tdcp.update(first, nav, x0).ok);  // nothing to difference yet
+    const auto result = tdcp.update(epochAt(1, slip_prn), nav, x0);
+    ASSERT_TRUE(result.ok);
+    EXPECT_LT((result.velocity_ecef - v).norm(), 0.02);
+    EXPECT_EQ(result.rows, static_cast<int>(first.observations.size()) - 1);
+    EXPECT_LT(result.sigma_mps, 0.05);
+}
+
+TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {
+    // Open sky; one satellite at 25 dB-Hz is 4 m long. MRTKLIB's C/N0
+    // variance (uncapped) lets it pull the polish less than the default
+    // weighting (at most 4x in sigma).
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        const bool weak = i++ == 0;
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (weak ? 4.0 : 0.0);
+        o.snr = weak ? 25.0 : 48.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    const auto errorWith = [&](bool cn0) {
+        CityPositioningConfig config;
+        config.weight_residuals = true;
+        config.cn0_variance = cn0;
+        const CityRangingEpoch epoch(obs, nav, city, config);
+        Vector3d refined;
+        int used = 0;
+        EXPECT_TRUE(epoch.refine(Vector3d::Zero(), &refined, &used));
+        EXPECT_EQ(used, i);  // 4 m is not an outlier
+        return refined.norm();
+    };
+    const double mrtklib = errorWith(true);
+    EXPECT_LT(mrtklib, 0.5 * errorWith(false));
+    EXPECT_LT(mrtklib, 0.1);
+}
+
+TEST(CityRangingEpochTest, CauchyLossTempersOneLongRange) {
+    // Open sky; one range 8 m long. Its square costs 64 m^2; the Cauchy
+    // loss with k = 6 m about 37 m^2.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    ObservationData obs(cfg.start);
+    int i = 0;
+    for (const auto& sat : sim.satellites()) {
+        Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                      SignalType::GPS_L1CA);
+        o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0 + (i++ == 0 ? 8.0 : 0.0);
+        o.snr = 47.0;
+        o.has_pseudorange = true;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    ASSERT_GE(i, 8);
+    const auto costWith = [&](double k) {
+        CityPositioningConfig config;
+        config.cauchy_k_m = k;
+        const CityRangingEpoch epoch(obs, nav, city, config);
+        return epoch.cost(Vector3d::Zero());
+    };
+    const double square = costWith(0.0);
+    const double cauchy = costWith(6.0);
+    EXPECT_NEAR(square, 64.0, 8.0);
+    EXPECT_NEAR(cauchy, 36.0 * std::log1p(64.0 / 36.0), 6.0);
+}
+
+TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
+    // Open street (no buildings): the SPP fix's sigma follows the share of
+    // satellites whose C/N0 says line of sight.
+    const NavigationData nav = loadNav();
+    models::CityModel city;
+    city.setOrigin(35.6812 * kPi / 180.0, 139.7650 * kPi / 180.0, 41.5);
+    city.addBuilding({Vector3d(500, 500, 0), Vector3d(510, 500, 0), Vector3d(510, 510, 0),
+                      Vector3d(500, 510, 0)},
+                     -2.0, 10.0);
+    city.finalize();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.receiver_ecef = city.toEcef(Vector3d::Zero());
+    SignalSimulator sim(cfg, nav);
+    const auto epochAt = [&](double dt, int weak) {
+        ObservationData obs(cfg.start + dt);
+        int i = 0;
+        for (const auto& sat : sim.satellites()) {
+            Observation o(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(sat.prn)),
+                          SignalType::GPS_L1CA);
+            o.pseudorange = sim.truePseudorange(sat.prn, obs.time) + 50.0;
+            o.snr = i++ < weak ? 20.0 : 47.0;
+            o.has_pseudorange = true;
+            o.valid = true;
+            obs.addObservation(o);
+        }
+        return obs;
+    };
+    const int n = static_cast<int>(epochAt(0.0, 0).observations.size());
+    ASSERT_GE(n, 8);
+    CityParticleFilterConfig config;
+    config.particles = 100;
+    config.spp_open_sigma_m = 2.0;
+    CityParticleFilter pf(city, config);
+    const Vector3d spp = cfg.receiver_ecef;
+    const auto open = pf.update(epochAt(0.0, 0), nav, &spp, nullptr);
+    ASSERT_TRUE(open.valid);
+    EXPECT_DOUBLE_EQ(open.spp_sigma_m, 2.0);
+    const int weak = n / 5;  // 80% or a little more in line of sight
+    const double f = static_cast<double>(n - weak) / n;
+    const auto partial = pf.update(epochAt(1.0, weak), nav, &spp, nullptr);
+    EXPECT_NEAR(partial.spp_sigma_m, 2.0 * std::pow(10.0, std::max(0.0, 0.9 - f) / 0.2), 1e-9);
+    EXPECT_GT(partial.spp_sigma_m, 2.0);
+    EXPECT_EQ(pf.update(epochAt(2.0, n / 2), nav, &spp, nullptr).spp_sigma_m, 0.0);  // closed
+    EXPECT_EQ(pf.update(epochAt(3.0, 0), nav, nullptr, nullptr).spp_sigma_m, 0.0);   // no fix
+}

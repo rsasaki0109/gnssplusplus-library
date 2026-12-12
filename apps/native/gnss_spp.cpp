@@ -12,7 +12,12 @@
 #include <stdexcept>
 #include <string>
 
+#include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/city_particle_filter.hpp>
+#include <libgnss++/algorithms/code_differential.hpp>
+#include <memory>
 #include <libgnss++/algorithms/spp.hpp>
+#include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/solution.hpp>
 #include <libgnss++/io/rinex.hpp>
@@ -42,6 +47,25 @@ struct Options {
     double elevation_mask_deg = 15.0;
     double snr_mask = 0.0;
     libgnss::SPPProcessor::SPPConfig spp_config;
+    bool use_canyon_map = false;
+    libgnss::CanyonMap canyon_map;
+    std::string city_model_path;
+    std::string dgnss_base_path;
+    double city_shadow_weight = 0.0;
+    bool city_coast = true;
+    double city_radius_m = 600.0;
+    double city_spp_open_sigma_m = 0.0;
+    double city_refine_m = 0.0;
+    double city_refine_feed_m = 0.0;
+    double city_tdcp_sigma = 0.0;
+    double city_hold_velocity_s = 0.0;
+    bool dgnss_base_position_set = false;
+    libgnss::Vector3d dgnss_base_position = libgnss::Vector3d::Zero();
+    double city_origin[3] = {0.0, 0.0, 0.0};
+    double geoid_height_m = 36.7;
+    libgnss::CityPositioningConfig city_config;
+    bool city_filter = false;
+    int city_particles = 1000;
     bool quiet = false;
 };
 
@@ -240,6 +264,73 @@ void printUsage(const char* program_name) {
         << "  --max-epochs <n>                  Stop after n epochs\n"
         << "  --elevation-mask-deg <deg>        Elevation mask in degrees (default: 15)\n"
         << "  --snr-mask <dbhz>                 Minimum SNR/CN0 threshold (default: 0)\n"
+        << "  --urban-canyon-map <lat> <lon> <h> <az> <w> <bh>\n"
+        << "                                    3D-map-aided ranging (GPS L1 C/A) in a street\n"
+        << "                                    canyon: centre-line point (deg, deg, antenna\n"
+        << "                                    height m), street azimuth (deg), half width and\n"
+        << "                                    building height above the antenna (m); NLOS\n"
+        << "                                    pseudoranges are corrected by the predicted\n"
+        << "                                    reflection (see docs/signal_simulation.md)\n"
+        << "  --dgnss <base.obs>                Code-differential GNSS: correct the rover's\n"
+        << "                                    pseudoranges with a base station's (GPS, QZSS,\n"
+        << "                                    Galileo, BeiDou; others are dropped)\n"
+        << "  --dgnss-base-position <x> <y> <z> Base ECEF position (m) for --dgnss (default:\n"
+        << "                                    the base file's APPROX POSITION XYZ)\n"
+        << "  --city-model <gml> <lat> <lon> <h>\n"
+        << "                                    3D-map-aided ranging (GPS L1 C/A) against a city\n"
+        << "                                    model (PLATEAU CityGML LOD1, EPSG:6697); the origin\n"
+        << "                                    (deg, deg, ellipsoidal antenna height m) sets the\n"
+        << "                                    antenna height and seeds the search when SPP fails\n"
+        << "  --geoid-height <m>                Geoid height for --city-model (default: 36.7)\n"
+        << "  --city-search <half m> <step m>   --city-model search square around the SPP fix\n"
+        << "                                    (default: 100 4)\n"
+        << "  --city-multi-gnss                 --city-model with GPS, QZSS, Galileo and BeiDou\n"
+        << "                                    (one clock each) instead of GPS L1 C/A only\n"
+        << "  --city-nlos <excess|late>         --city-model use of a satellite without line of\n"
+        << "                                    sight: subtract the predicted reflection (default),\n"
+        << "                                    or only require it to arrive late (real data)\n"
+        << "  --city-nlos-penalty <m>           Cost of a satellite without line of sight with\n"
+        << "                                    --city-nlos late (default: 5)\n"
+        << "  --city-weighting                  --city-model residuals weighted by elevation and\n"
+        << "                                    C/N0 like SPP's code variance\n"
+        << "  --city-weighting-cn0              --city-weighting with MRTKLIB's enhanced SPP seed\n"
+        << "                                    variance: elevation plus an uncapped C/N0 term\n"
+        << "  --city-cauchy <k>                 --city-model: Cauchy loss of this width [m] for line-\n"
+        << "                                    of-sight residuals instead of the square\n"
+        << "  --city-terrain <m>                --city-model antenna this high above the ground\n"
+        << "                                    the model's building bases outline (instead of\n"
+        << "                                    at the origin's height; e.g. 2 for a car roof)\n"
+        << "  --city-shadow <w>                 --city-filter shadow matching: weigh particles\n"
+        << "                                    by how well each satellite's C/N0 fits the line\n"
+        << "                                    of sight predicted there, w times (e.g. 1)\n"
+        << "  --city-refine <m>                 --city-filter: polish each fix by least squares on\n"
+        << "                                    the satellites in line of sight at the particle\n"
+        << "                                    mean, kept when it moves less than this (or twice\n"
+        << "                                    the particle spread)\n"
+        << "  --city-refine-feed <m>            --city-refine: also weigh the particles by the\n"
+        << "                                    polished fix as a measurement of this sigma\n"
+        << "  --city-tdcp <m/s>                 --city-filter: move the particles by the time-\n"
+        << "                                    differenced carrier velocity (this sigma) where\n"
+        << "                                    it passes its checks, before the Doppler velocity\n"
+        << "  --city-hold-velocity <s>          --city-filter: with no velocity, keep the last one\n"
+        << "                                    this long instead of a random walk\n"
+        << "  --city-spp-open <m>               --city-filter: use the SPP fix as a measurement of\n"
+        << "                                    this sigma under open sky (90% of the C/N0 in line\n"
+        << "                                    of sight), weaker as the sky closes, not below 70%\n"
+        << "  --city-radius <m>                 --city-model buildings loaded within this distance\n"
+        << "                                    of the origin (default: 600; <= 0: all)\n"
+        << "  --city-no-coast                   --city-filter: update even under a structure (the\n"
+        << "                                    C/N0 and the model both say almost nothing is in\n"
+        << "                                    view; by default it coasts on the velocity, 10 s)\n"
+        << "  --city-filter                     --city-model over time: a particle filter moved\n"
+        << "                                    by the Doppler velocity and weighted by the\n"
+        << "                                    city-model ranging cost (instead of one grid\n"
+        << "                                    search per epoch)\n"
+        << "  --city-particles <n>              Particles of --city-filter (default: 1000)\n"
+        << "  --city-seed-sigma <m>             Prior on the --city-model fix: it costs\n"
+        << "                                    (distance from the SPP fix / m)^2 (default: off);\n"
+        << "                                    with --city-filter, the SPP fix is a measurement\n"
+        << "                                    of this horizontal sigma\n"
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
@@ -322,6 +413,121 @@ Options parseArguments(int argc, char* argv[]) {
             options.elevation_mask_deg = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--snr-mask") {
             options.snr_mask = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--urban-canyon-map") {
+            double v[6];
+            for (double& x : v) {
+                x = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+            constexpr double kDeg = 3.14159265358979323846 / 180.0;
+            options.use_canyon_map = true;
+            options.canyon_map.centre_point_ecef = libgnss::geodetic2ecef(v[0] * kDeg, v[1] * kDeg, v[2]);
+            options.canyon_map.street_azimuth_deg = v[3];
+            options.canyon_map.half_width_m = v[4];
+            options.canyon_map.building_height_m = v[5];
+            if (!(v[4] > 0.0) || v[5] < 0.0) {
+                argumentError("--urban-canyon-map needs a positive half width and a non-negative height",
+                              argv[0]);
+            }
+        } else if (arg == "--dgnss") {
+            options.dgnss_base_path = requireValue(arg, i, argc, argv);
+        } else if (arg == "--dgnss-base-position") {
+            for (int k = 0; k < 3; ++k) {
+                options.dgnss_base_position[k] =
+                    libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+            options.dgnss_base_position_set = true;
+        } else if (arg == "--city-model") {
+            options.city_model_path = requireValue(arg, i, argc, argv);
+            for (double& x : options.city_origin) {
+                x = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            }
+        } else if (arg == "--city-search") {
+            options.city_config.search_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            options.city_config.grid_step_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_config.search_m > 0.0) || !(options.city_config.grid_step_m > 0.0)) {
+                argumentError("--city-search needs positive values", argv[0]);
+            }
+        } else if (arg == "--city-nlos") {
+            const std::string mode = requireValue(arg, i, argc, argv);
+            if (mode != "excess" && mode != "late") {
+                argumentError("--city-nlos must be excess or late", argv[0]);
+            }
+            options.city_config.one_sided_nlos = mode == "late";
+        } else if (arg == "--city-nlos-penalty") {
+            options.city_config.nlos_penalty_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-weighting") {
+            options.city_config.weight_residuals = true;
+        } else if (arg == "--city-cauchy") {
+            options.city_config.cauchy_k_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_config.cauchy_k_m >= 0.0)) {
+                argumentError("--city-cauchy must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-weighting-cn0") {
+            options.city_config.weight_residuals = true;
+            options.city_config.cn0_variance = true;
+        } else if (arg == "--city-terrain") {
+            options.city_config.follow_terrain = true;
+            options.city_config.antenna_height_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-shadow") {
+            options.city_shadow_weight =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_shadow_weight >= 0.0)) {
+                argumentError("--city-shadow must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-refine") {
+            options.city_refine_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_refine_m >= 0.0)) {
+                argumentError("--city-refine must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-refine-feed") {
+            options.city_refine_feed_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_refine_feed_m >= 0.0)) {
+                argumentError("--city-refine-feed must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-tdcp") {
+            options.city_tdcp_sigma =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_tdcp_sigma >= 0.0)) {
+                argumentError("--city-tdcp must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-hold-velocity") {
+            options.city_hold_velocity_s =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_hold_velocity_s >= 0.0)) {
+                argumentError("--city-hold-velocity must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-spp-open") {
+            options.city_spp_open_sigma_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+            if (!(options.city_spp_open_sigma_m >= 0.0)) {
+                argumentError("--city-spp-open must be non-negative", argv[0]);
+            }
+        } else if (arg == "--city-radius") {
+            options.city_radius_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-no-coast") {
+            options.city_coast = false;
+        } else if (arg == "--city-filter") {
+            options.city_filter = true;
+        } else if (arg == "--city-particles") {
+            options.city_particles = libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
+            if (options.city_particles < 10) {
+                argumentError("--city-particles must be at least 10", argv[0]);
+            }
+        } else if (arg == "--city-seed-sigma") {
+            options.city_config.seed_sigma_m =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--city-multi-gnss") {
+            options.city_config.multi_gnss = true;
+        } else if (arg == "--geoid-height") {
+            options.geoid_height_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--disable-outlier-detection") {
             options.spp_config.enable_outlier_detection = false;
         } else if (arg == "--outlier-threshold-sigma") {
@@ -718,6 +924,37 @@ bool writeSummaryJson(const std::string& path,
 int main(int argc, char* argv[]) {
     try {
         const Options options = parseArguments(argc, argv);
+        int canyon_epochs = 0;
+        int city_epochs = 0;
+        int city_coasted = 0;
+        int city_refined = 0;
+        int city_tdcp_epochs = 0;
+        std::unique_ptr<libgnss::models::CityModel> city_model;
+        if (!options.city_model_path.empty()) {
+            city_model = std::make_unique<libgnss::models::CityModel>(
+                libgnss::models::CityModel::loadCityGml(
+                    options.city_model_path, options.city_origin[0], options.city_origin[1],
+                    options.city_origin[2], options.geoid_height_m, options.city_radius_m));
+            std::cout << "City model: " << city_model->buildingCount() << " buildings, "
+                      << city_model->wallTriangleCount() << " wall triangles, "
+                      << city_model->overheadTriangleCount() << " bridge triangles\n";
+        }
+        std::unique_ptr<libgnss::CityParticleFilter> city_pf;
+        if (city_model && options.city_filter) {
+            libgnss::CityParticleFilterConfig pf_config;
+            pf_config.ranging = options.city_config;
+            pf_config.ranging.elevation_mask_deg = options.elevation_mask_deg;
+            pf_config.particles = options.city_particles;
+            pf_config.spp_sigma_m = options.city_config.seed_sigma_m;
+            pf_config.shadow_weight = options.city_shadow_weight;
+            pf_config.coast_when_blocked = options.city_coast;
+            pf_config.spp_open_sigma_m = options.city_spp_open_sigma_m;
+            pf_config.refine_max_shift_m = options.city_refine_m;
+            pf_config.refine_feed_sigma_m = options.city_refine_feed_m;
+            pf_config.carrier_velocity_sigma_mps = options.city_tdcp_sigma;
+            pf_config.hold_velocity_s = options.city_hold_velocity_s;
+            city_pf = std::make_unique<libgnss::CityParticleFilter>(*city_model, pf_config);
+        }
         const std::string output_error = libgnss_apps::prepareOutputFiles(
                 {options.out_path,
                  options.summary_json_path,
@@ -752,6 +989,34 @@ int main(int argc, char* argv[]) {
         }
         // Causal: only ephemerides already broadcast at the epoch.
         nav_data.setCausal(options.spp_config.causal);
+
+        std::unique_ptr<libgnss::CodeDifferential> dgnss;
+        int dgnss_epochs = 0;
+        if (!options.dgnss_base_path.empty()) {
+            libgnss::io::RINEXReader base_reader;
+            libgnss::io::RINEXReader::RINEXHeader base_header;
+            if (!base_reader.open(options.dgnss_base_path) || !base_reader.readHeader(base_header)) {
+                std::cerr << "Error: failed to read base observations: " << options.dgnss_base_path
+                          << "\n";
+                return 1;
+            }
+            const libgnss::Vector3d base_position = options.dgnss_base_position_set
+                                                        ? options.dgnss_base_position
+                                                        : base_header.approximate_position;
+            if (!(base_position.norm() > 6.0e6)) {
+                std::cerr << "Error: --dgnss needs the base position (no APPROX POSITION XYZ in "
+                          << options.dgnss_base_path << "; use --dgnss-base-position)\n";
+                return 1;
+            }
+            dgnss = std::make_unique<libgnss::CodeDifferential>(base_position);
+            libgnss::ObservationData base_obs;
+            while (base_reader.readObservationEpoch(base_obs)) {
+                dgnss->addBaseEpoch(base_obs, nav_data);
+            }
+            if (!options.quiet) {
+                std::cout << "DGNSS: " << dgnss->baseEpochCount() << " base epochs\n";
+            }
+        }
 
         libgnss::ProcessorConfig config;
         config.mode = libgnss::PositioningMode::SPP;
@@ -854,6 +1119,9 @@ int main(int argc, char* argv[]) {
             if (obs_header.approximate_position.norm() > 0.0) {
                 obs.receiver_position = obs_header.approximate_position;
             }
+            if (dgnss && dgnss->apply(obs) > 0) {
+                ++dgnss_epochs;
+            }
             const bool timing_enabled = timing_csv.is_open();
             const auto epoch_start = timing_enabled
                                          ? std::chrono::steady_clock::now()
@@ -866,7 +1134,74 @@ int main(int argc, char* argv[]) {
                                              baro_samples[baro_next].pressure_hpa);
                 ++baro_next;
             }
-            const auto epoch_solution = processor.processEpoch(obs, nav_data);
+            auto epoch_solution = processor.processEpoch(obs, nav_data);
+            if (options.use_canyon_map) {
+                const libgnss::Vector3d seed = epoch_solution.isValid()
+                                                   ? epoch_solution.position_ecef
+                                                   : options.canyon_map.centre_point_ecef;
+                const auto canyon = libgnss::solveCanyonPosition(obs, nav_data,
+                                                                 options.canyon_map, seed);
+                if (canyon.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = canyon.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(canyon.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.receiver_clock_bias = canyon.clock_bias_m;
+                    epoch_solution.num_satellites = static_cast<int>(canyon.satellites.size());
+                    ++canyon_epochs;
+                }
+            }
+            if (city_pf) {
+                const bool spp_ok = epoch_solution.isValid();
+                const libgnss::Vector3d spp_pos = epoch_solution.position_ecef;
+                const libgnss::Vector3d spp_vel = epoch_solution.velocity_ecef;
+                const auto pf = city_pf->update(
+                    obs, nav_data, spp_ok ? &spp_pos : nullptr,
+                    spp_ok && epoch_solution.has_velocity ? &spp_vel : nullptr);
+                if (pf.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = pf.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(pf.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.num_satellites = pf.satellites;
+                    ++city_epochs;
+                    city_coasted += pf.coasting;
+                    city_refined += pf.refined;
+                    city_tdcp_epochs += pf.carrier_velocity;
+                }
+            } else if (city_model) {
+                const libgnss::Vector3d seed = epoch_solution.isValid()
+                                                   ? epoch_solution.position_ecef
+                                                   : city_model->originEcef();
+                libgnss::CityPositioningConfig city_config = options.city_config;
+                city_config.elevation_mask_deg = options.elevation_mask_deg;
+                if (!epoch_solution.isValid()) {
+                    city_config.seed_sigma_m = 0.0;  // the origin is no estimate
+                }
+                const auto city = libgnss::solveCityPosition(obs, nav_data, *city_model, seed,
+                                                             city_config);
+                if (city.valid) {
+                    epoch_solution.time = obs.time;
+                    epoch_solution.status = libgnss::SolutionStatus::SPP;
+                    epoch_solution.position_ecef = city.position_ecef;
+                    double lat = 0.0;
+                    double lon = 0.0;
+                    double height = 0.0;
+                    libgnss::ecef2geodetic(city.position_ecef, lat, lon, height);
+                    epoch_solution.position_geodetic = libgnss::GeodeticCoord(lat, lon, height);
+                    epoch_solution.receiver_clock_bias = city.clock_bias_m;
+                    epoch_solution.num_satellites = static_cast<int>(city.satellites.size());
+                    ++city_epochs;
+                }
+            }
             summary.addSolution(epoch_solution);
             if (options.spp_config.baro.enabled) {
                 const auto& bd = processor.lastBaroDiagnostics();
@@ -1001,6 +1336,26 @@ int main(int argc, char* argv[]) {
                 std::cout << "DCB entries: " << processor.getLoadedDCBEntryCount()
                           << " corrections=" << summary.spp_dcb_corrections
                           << " meters=" << summary.spp_dcb_meters << "\n";
+            }
+            if (options.use_canyon_map) {
+                std::cout << "Urban canyon map: " << canyon_epochs << " epochs solved\n";
+            }
+            if (city_model) {
+                std::cout << "City model: " << city_epochs << " epochs solved";
+                if (city_pf) {
+                    std::cout << " (" << city_coasted << " coasting";
+                    if (options.city_refine_m > 0.0) {
+                        std::cout << ", " << city_refined << " refined";
+                    }
+                    if (options.city_tdcp_sigma > 0.0) {
+                        std::cout << ", " << city_tdcp_epochs << " carrier velocity";
+                    }
+                    std::cout << ")";
+                }
+                std::cout << "\n";
+            }
+            if (dgnss) {
+                std::cout << "DGNSS: " << dgnss_epochs << " epochs corrected\n";
             }
             std::cout << "Output: " << options.out_path << "\n";
             if (!options.summary_json_path.empty()) {

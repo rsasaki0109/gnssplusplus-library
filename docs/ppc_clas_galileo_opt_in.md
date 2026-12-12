@@ -8,6 +8,8 @@ On the six PPC runs the opt-in raises the FIX rate from 27.23% to 35.87%, and
 the share of epochs with a FIX within 0.3 m from 17.26% to 24.53%. It also
 adds 76 FIX epochs above 3 m, 69 of them in one 35 s window of tokyo/run1.
 Use it when more accurate fixes are worth an occasional large wrong fix.
+The [code-consistency profile](ppc_clas_code_consistency_profile.md) builds on
+it and removes most of those wrong fixes.
 
 Adding `GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA=1` gives a conservative Galileo
 profile. The ratio test that starts a FIX segment then uses MRTKLIB's 1%

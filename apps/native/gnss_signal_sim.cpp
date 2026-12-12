@@ -1,0 +1,340 @@
+// GPS L1 C/A baseband I/Q simulator: broadcast nav + static receiver -> sc8/sc16 file.
+#include "cli_numbers.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/core/navigation.hpp>
+#include <libgnss++/io/rinex.hpp>
+#include <libgnss++/signal/signal_simulator.hpp>
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+struct Options {
+    std::string nav_path;
+    std::string out_path;
+    std::string summary_json_path;
+    libgnss::signal::SignalSimulatorConfig sim;
+    bool has_position = false;
+    bool has_week = false;
+    bool has_tow = false;
+    int bits = 8;
+    double scale = 0.0;
+    bool quiet = false;
+    std::string city_path;
+    double geoid_height_m = 36.7;
+};
+
+void printUsage(const char* program_name) {
+    std::cout
+        << "Usage: " << program_name << " --nav <nav.rnx> --out <capture.bin> (--receiver-llh <lat> <lon> <h> | --receiver-ecef <x> <y> <z>) [options]\n"
+        << "Writes GPS L1 C/A complex baseband samples (interleaved I/Q) for a static receiver.\n"
+        << "Options:\n"
+        << "  --gps-week <week> --tow <s>      Start time of the first sample (default: the earliest GPS\n"
+        << "                                   ephemeris toe in the nav file)\n"
+        << "  --duration <s>                   Capture length (default: 1)\n"
+        << "  --sample-rate <Hz>               Complex sample rate (default: 2048000)\n"
+        << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
+        << "  --cn0 <dB-Hz>                    C/N0 of every satellite (default: 45)\n"
+        << "  --elevation-mask-deg <deg>       Skip satellites below this elevation (default: 10)\n"
+        << "  --prns <a,b,...>                 Only these GPS PRNs\n"
+        << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
+        << "  --scale <factor>                 Sample scale; noise sigma is 1 before scaling\n"
+        << "                                   (default: 16 for sc8, 1000 for sc16)\n"
+        << "  --seed <n>                       Noise seed (default: 1)\n"
+        << "  --no-noise                       Noise-free samples\n"
+        << "  --no-iono / --no-tropo           Leave out the ionosphere / troposphere delay\n"
+        << "  --urban-canyon <az> <w> <h>      Street running along azimuth az [deg] with walls w m\n"
+        << "                                   either side, h m above the antenna: walls block line\n"
+        << "                                   of sight and the far wall reflects (NLOS/multipath)\n"
+        << "  --reflection-loss-db <dB>        Power lost at a wall reflection (default: 6)\n"
+        << "  --canyon-cross-offset <m>        Antenna offset from the street centre line,\n"
+        << "                                   positive to the right of the street (default: 0)\n"
+        << "  --city-model <gml>               3D city model (PLATEAU CityGML LOD1, EPSG:6697) around\n"
+        << "                                   the receiver: walls block line of sight and reflect\n"
+        << "  --geoid-height <m>               Geoid height added to the model's heights (default: 36.7)\n"
+        << "  --echo <prn>,<excess m>,<dB>[,<phase deg>]\n"
+        << "                                   Extra path for one PRN (repeatable)\n"
+        << "  --block-los <a,b,...>            Remove the direct path of these PRNs\n"
+        << "  --summary-json <path>            Write the simulated satellites as JSON\n"
+        << "  --quiet                          Suppress stdout summary\n"
+        << "  -h, --help                       Show this help\n";
+}
+
+[[noreturn]] void argumentError(const std::string& message, const char* program_name) {
+    std::cerr << "Argument error: " << message << "\n\n";
+    printUsage(program_name);
+    std::exit(1);
+}
+
+std::vector<int> parsePrns(const std::string& arg, const std::string& value) {
+    std::vector<int> prns;
+    std::stringstream ss(value);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+        if (item.empty()) {
+            continue;
+        }
+        const int prn = libgnss_apps::optionInt(arg, item);
+        if (prn < 1 || prn > 32) {
+            throw std::invalid_argument(arg + ": PRN must be 1-32");
+        }
+        prns.push_back(prn);
+    }
+    return prns;
+}
+
+Options parseArguments(int argc, char* argv[]) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            printUsage(argv[0]);
+            std::exit(0);
+        } else if (arg == "--nav" && i + 1 < argc) {
+            o.nav_path = argv[++i];
+        } else if (arg == "--out" && i + 1 < argc) {
+            o.out_path = argv[++i];
+        } else if (arg == "--summary-json" && i + 1 < argc) {
+            o.summary_json_path = argv[++i];
+        } else if (arg == "--receiver-llh" && i + 3 < argc) {
+            const double lat = libgnss_apps::optionDouble(arg, argv[i + 1]);
+            const double lon = libgnss_apps::optionDouble(arg, argv[i + 2]);
+            const double h = libgnss_apps::optionDouble(arg, argv[i + 3]);
+            i += 3;
+            o.sim.receiver_ecef = libgnss::geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0, h);
+            o.has_position = true;
+        } else if (arg == "--receiver-ecef" && i + 3 < argc) {
+            o.sim.receiver_ecef = libgnss::Vector3d(libgnss_apps::optionDouble(arg, argv[i + 1]),
+                                                    libgnss_apps::optionDouble(arg, argv[i + 2]),
+                                                    libgnss_apps::optionDouble(arg, argv[i + 3]));
+            i += 3;
+            o.has_position = true;
+        } else if (arg == "--gps-week" && i + 1 < argc) {
+            o.sim.start.week = libgnss_apps::optionInt(arg, argv[++i]);
+            o.has_week = true;
+        } else if (arg == "--tow" && i + 1 < argc) {
+            o.sim.start.tow = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.has_tow = true;
+        } else if (arg == "--duration" && i + 1 < argc) {
+            o.sim.duration_s = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--sample-rate" && i + 1 < argc) {
+            o.sim.sample_rate_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--if" && i + 1 < argc) {
+            o.sim.if_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--cn0" && i + 1 < argc) {
+            o.sim.cn0_dbhz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--elevation-mask-deg" && i + 1 < argc) {
+            o.sim.elevation_mask_deg = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--prns" && i + 1 < argc) {
+            o.sim.prns = parsePrns(arg, argv[++i]);
+        } else if (arg == "--bits" && i + 1 < argc) {
+            o.bits = libgnss_apps::optionInt(arg, argv[++i]);
+        } else if (arg == "--scale" && i + 1 < argc) {
+            o.scale = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--seed" && i + 1 < argc) {
+            o.sim.noise_seed = static_cast<uint32_t>(libgnss_apps::optionUnsigned(arg, argv[++i]));
+        } else if (arg == "--urban-canyon" && i + 3 < argc) {
+            o.sim.canyon.enabled = true;
+            o.sim.canyon.street_azimuth_deg = libgnss_apps::optionDouble(arg, argv[i + 1]);
+            o.sim.canyon.half_width_m = libgnss_apps::optionDouble(arg, argv[i + 2]);
+            o.sim.canyon.building_height_m = libgnss_apps::optionDouble(arg, argv[i + 3]);
+            i += 3;
+            if (!(o.sim.canyon.half_width_m > 0.0) || o.sim.canyon.building_height_m < 0.0) {
+                argumentError("--urban-canyon needs a positive width and a non-negative height",
+                              argv[0]);
+            }
+        } else if (arg == "--city-model" && i + 1 < argc) {
+            o.city_path = argv[++i];
+        } else if (arg == "--geoid-height" && i + 1 < argc) {
+            o.geoid_height_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--canyon-cross-offset" && i + 1 < argc) {
+            o.sim.canyon.cross_offset_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--reflection-loss-db" && i + 1 < argc) {
+            o.sim.canyon.reflection_loss_db = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--echo" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string item;
+            std::vector<double> v;
+            while (std::getline(ss, item, ',')) {
+                v.push_back(libgnss_apps::optionDouble(arg, item));
+            }
+            if (v.size() < 3 || v.size() > 4 || v[0] < 1 || v[0] > 32 || !(v[1] > 0.0)) {
+                argumentError("--echo takes <prn 1-32>,<excess m > 0>,<dB>[,<phase deg>]", argv[0]);
+            }
+            libgnss::signal::SignalEcho echo;
+            echo.prn = static_cast<int>(v[0]);
+            echo.excess_delay_m = v[1];
+            echo.relative_power_db = v[2];
+            if (v.size() == 4) {
+                echo.phase_deg = v[3];
+            }
+            o.sim.echoes.push_back(echo);
+        } else if (arg == "--block-los" && i + 1 < argc) {
+            const auto prns = parsePrns(arg, argv[++i]);
+            o.sim.los_blocked.insert(o.sim.los_blocked.end(), prns.begin(), prns.end());
+        } else if (arg == "--no-noise") {
+            o.sim.add_noise = false;
+        } else if (arg == "--no-iono") {
+            o.sim.apply_ionosphere = false;
+        } else if (arg == "--no-tropo") {
+            o.sim.apply_troposphere = false;
+        } else if (arg == "--quiet") {
+            o.quiet = true;
+        } else {
+            argumentError("unknown or incomplete argument: " + arg, argv[0]);
+        }
+    }
+    if (o.nav_path.empty()) {
+        argumentError("--nav is required", argv[0]);
+    }
+    if (o.out_path.empty()) {
+        argumentError("--out is required", argv[0]);
+    }
+    if (!o.has_position || o.sim.receiver_ecef.norm() < 1.0) {
+        argumentError("--receiver-llh or --receiver-ecef is required", argv[0]);
+    }
+    if (std::abs(o.sim.canyon.cross_offset_m) >= o.sim.canyon.half_width_m) {
+        argumentError("--canyon-cross-offset must be inside the street", argv[0]);
+    }
+    if (o.has_week != o.has_tow) {
+        argumentError("--gps-week and --tow go together", argv[0]);
+    }
+    if (o.bits != 8 && o.bits != 16) {
+        argumentError("--bits must be 8 or 16", argv[0]);
+    }
+    if (!(o.sim.duration_s > 0.0)) {
+        argumentError("--duration must be positive", argv[0]);
+    }
+    if (o.scale <= 0.0) {
+        o.scale = o.bits == 8 ? 16.0 : 1000.0;
+    }
+    return o;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    try {
+        Options o = parseArguments(argc, argv);
+        libgnss::NavigationData nav;
+        libgnss::io::RINEXReader reader;
+        if (!reader.open(o.nav_path) || !reader.readNavigationData(nav)) {
+            std::cerr << "Error: cannot read navigation file " << o.nav_path << "\n";
+            return 1;
+        }
+        if (!o.has_week) {
+            bool found = false;
+            for (const auto& [sat, ephs] : nav.ephemeris_data) {
+                if (sat.system != libgnss::GNSSSystem::GPS) {
+                    continue;
+                }
+                for (const auto& eph : ephs) {
+                    if (!found || eph.toe - o.sim.start < 0.0) {
+                        o.sim.start = eph.toe;
+                        found = true;
+                    }
+                }
+            }
+            if (!found) {
+                std::cerr << "Error: no GPS ephemeris in " << o.nav_path << "\n";
+                return 1;
+            }
+        }
+
+        if (!o.city_path.empty()) {
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            libgnss::ecef2geodetic(o.sim.receiver_ecef, lat, lon, h);
+            auto city = std::make_shared<libgnss::models::CityModel>(
+                libgnss::models::CityModel::loadCityGml(o.city_path, lat * 180.0 / kPi,
+                                                        lon * 180.0 / kPi, h, o.geoid_height_m,
+                                                        500.0));
+            if (!o.quiet) {
+                std::cout << "City model: " << city->buildingCount() << " buildings, "
+                          << city->wallTriangleCount() << " wall triangles within 500 m\n";
+            }
+            if (city->indoor(city->toEnu(o.sim.receiver_ecef))) {
+                std::cerr << "Error: the receiver is inside a building of the city model\n";
+                return 1;
+            }
+            o.sim.city = city;
+        }
+        libgnss::signal::SignalSimulator sim(o.sim, nav);
+        if (sim.satellites().empty()) {
+            std::cerr << "Error: no GPS satellite with ephemeris above the mask at week "
+                      << o.sim.start.week << " tow " << o.sim.start.tow << "\n";
+            return 1;
+        }
+        std::ofstream out(o.out_path, std::ios::binary);
+        if (!out) {
+            std::cerr << "Error: cannot write " << o.out_path << "\n";
+            return 1;
+        }
+        const float scale = static_cast<float>(o.scale);
+        sim.generate([&](const std::complex<float>* s, std::size_t n) {
+            libgnss::signal::writeIqSamples(out, s, n, o.bits, scale);
+        });
+        out.close();
+
+        if (!o.summary_json_path.empty()) {
+            std::ofstream js(o.summary_json_path);
+            js << std::setprecision(12) << "{\n  \"gps_week\": " << o.sim.start.week
+               << ",\n  \"tow\": " << o.sim.start.tow << ",\n  \"duration_s\": " << o.sim.duration_s
+               << ",\n  \"sample_rate_hz\": " << o.sim.sample_rate_hz << ",\n  \"if_hz\": " << o.sim.if_hz
+               << ",\n  \"bits\": " << o.bits << ",\n  \"scale\": " << o.scale
+               << ",\n  \"receiver_ecef\": [" << o.sim.receiver_ecef.x() << ", "
+               << o.sim.receiver_ecef.y() << ", " << o.sim.receiver_ecef.z()
+               << "],\n  \"satellites\": [";
+            bool first = true;
+            for (const auto& s : sim.satellites()) {
+                js << (first ? "\n" : ",\n") << "    {\"prn\": " << s.prn << ", \"elevation_deg\": "
+                   << s.elevation_deg << ", \"azimuth_deg\": " << s.azimuth_deg
+                   << ", \"doppler_hz\": " << s.doppler_hz << ", \"code_phase_chips\": "
+                   << s.code_phase_chips << ", \"pseudorange_m\": " << s.pseudorange_m
+                   << ", \"propagation\": \"" << libgnss::signal::propagationKindName(s.kind)
+                   << "\", \"echo_excess_m\": " << s.echo_excess_m
+                   << ", \"echo_relative_db\": " << s.echo_relative_db << "}";
+                first = false;
+            }
+            js << "\n  ]\n}\n";
+        }
+
+        if (!o.quiet) {
+            std::cout << "Simulated " << sim.totalSamples() << " samples (" << o.sim.duration_s
+                      << " s at " << o.sim.sample_rate_hz << " Hz, sc" << o.bits << ") from week "
+                      << o.sim.start.week << " tow " << std::fixed << std::setprecision(3)
+                      << o.sim.start.tow << " -> " << o.out_path << "\n";
+            std::cout << " PRN   el[deg]  az[deg]  doppler[Hz]  code[chip]  path\n";
+            for (const auto& s : sim.satellites()) {
+                std::cout << " G" << std::setw(2) << std::setfill('0') << s.prn << std::setfill(' ')
+                          << std::setw(9) << std::setprecision(1) << s.elevation_deg << std::setw(9)
+                          << s.azimuth_deg << std::setw(13) << s.doppler_hz << std::setw(12)
+                          << std::setprecision(2) << s.code_phase_chips << "  "
+                          << libgnss::signal::propagationKindName(s.kind);
+                if (s.kind == libgnss::signal::PropagationKind::Nlos ||
+                    s.kind == libgnss::signal::PropagationKind::LosMultipath) {
+                    std::cout << " (echo +" << std::setprecision(1) << s.echo_excess_m << " m, "
+                              << s.echo_relative_db << " dB)";
+                }
+                std::cout << "\n";
+            }
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Error: " << e.what() << "\n";
+        return 1;
+    }
+}

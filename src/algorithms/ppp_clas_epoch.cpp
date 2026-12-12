@@ -571,6 +571,19 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
     // then initializes position from the current SPP solution and recreates
     // ionosphere/ambiguity states. Persistent OSR continuity contexts are not
     // part of x and intentionally survive this reset.
+    auto stash_clas_velocity = [&]() {
+        if (!pppEnvOverrides().clas_reset_keep_velocity || !filter_initialized_ ||
+            filter_state_.vel_index < 0 ||
+            filter_state_.vel_index + 2 >= filter_state_.state.size()) {
+            return;
+        }
+        const int vi = filter_state_.vel_index;
+        clas_carried_velocity_ = filter_state_.state.segment<3>(vi);
+        clas_carried_velocity_covariance_ =
+            filter_state_.covariance.block<3, 3>(vi, vi);
+        clas_carried_velocity_time_ = obs.time;
+        clas_carried_velocity_pending_ = true;
+    };
     constexpr int kMrtklibFloatResetEpochs = 15;
     bool clas_mrtklib_floatcnt_reset_this_epoch = false;
     if (clas_mrtklib_parity &&
@@ -582,6 +595,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                       << " spp_rr=" << seed.position_ecef.transpose()
                       << "\n";
         }
+        stash_clas_velocity();
         filter_state_ = PPPState{};
         filter_initialized_ = false;
         ambiguity_states_.clear();
@@ -685,6 +699,24 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         return solution;
     }
 
+    if (clas_carried_velocity_pending_ && filter_initialized_ &&
+        epoch_preparation.initialized_this_epoch) {
+        clas_carried_velocity_pending_ = false;
+        const int vi = filter_state_.vel_index;
+        if (std::abs(obs.time - clas_carried_velocity_time_) <= 2.0 &&
+            vi >= 0 && vi + 2 < filter_state_.state.size()) {
+            filter_state_.state.segment<3>(vi) = clas_carried_velocity_;
+            for (int i = 0; i < 3; ++i) {
+                filter_state_.covariance.row(vi + i).setZero();
+                filter_state_.covariance.col(vi + i).setZero();
+            }
+            filter_state_.covariance.block<3, 3>(vi, vi) =
+                clas_carried_velocity_covariance_;
+        }
+    } else if (clas_carried_velocity_pending_ &&
+               std::abs(obs.time - clas_carried_velocity_time_) > 2.0) {
+        clas_carried_velocity_pending_ = false;
+    }
     auto epoch_context = prepareClasEpochContext(
         obs,
         nav,
@@ -935,6 +967,8 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             return ambiguityStateIndex(satellite);
         },
         pppDebugEnabled());
+    clas_last_prefit_code_l1_median_abs_m_ =
+        epoch_update.prefit_code_l1_median_abs_m;
     if (!epoch_update.updated) {
         if (allow_hybrid_fallback) {
             return fallback_to_standard("measurement_update");
@@ -945,6 +979,9 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             // mrtk_ppp_rtk.c resets every kinematic state when stat remains
             // SOLQ_NONE after the ssat.vsat L1 count check. float_count is
             // neither incremented nor cleared on this SINGLE epoch.
+            if (!epoch_preparation.initialized_this_epoch) {
+                stash_clas_velocity();
+            }
             filter_state_ = PPPState{};
             filter_initialized_ = false;
             ambiguity_states_.clear();
@@ -1156,6 +1193,21 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         clas_maxdiff_hold_cont_hold_age_nfix >=
             clasHoldContinuationMinTrackRecordFixes();
 
+    const double untrusted_seed_ar_code_m =
+        pppEnvOverrides().clas_untrusted_seed_ar_code_m;
+    const bool clas_untrusted_seed_float_agrees_with_code =
+        clas_seed_untrusted_this_epoch && untrusted_seed_ar_code_m > 0.0 &&
+        std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+        clas_last_prefit_code_l1_median_abs_m_ < untrusted_seed_ar_code_m;
+    if (clas_seed_untrusted_this_epoch && pppDebugEnabled()) {
+        std::cerr << "[CLAS-AR-SUPPRESS] tow=" << obs.time.tow
+                  << " seed_failed=" << clas_seed_failed_before_continuity_fallback
+                  << " chi2=" << clas_seed_chi_square_failed_this_epoch
+                  << " maxdiff=" << clas_baseline_seed_maxdiff_this_epoch
+                  << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
+                  << " allow=" << clas_untrusted_seed_float_agrees_with_code
+                  << "\n";
+    }
     const auto ambiguity_resolution =
         ppp_clas::resolveAndValidateAmbiguities(
             filter_state_,
@@ -1171,7 +1223,8 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 // instead of blacking out the epoch.
                 return ppp_config_.enable_ambiguity_resolution &&
                        (!clas_seed_untrusted_this_epoch ||
-                        clas_maxdiff_hold_continuation_this_epoch) &&
+                        clas_maxdiff_hold_continuation_this_epoch ||
+                        clas_untrusted_seed_float_agrees_with_code) &&
                        resolveAmbiguities(obs, nav);
             },
             (ppp_config_.ar_method == PPPConfig::ARMethod::DD_WLNL)
@@ -1191,10 +1244,16 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             ppp_ar::clearWlnlHoldState(clas_wlnl_hold_);
         }
 
+        const double recovery_code_m = pppEnvOverrides().clas_recovery_code_m;
+        const bool recovery_float_agrees_with_code =
+            recovery_code_m > 0.0 &&
+            std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+            clas_last_prefit_code_l1_median_abs_m_ < recovery_code_m;
         if (ambiguity_resolution.accepted &&
             !ppp_shared::clasRecoveryFixIsSupported(
                 clas_seed_ar_recovery_this_epoch &&
-                    !clas_maxdiff_hold_continuation_this_epoch,
+                    !clas_maxdiff_hold_continuation_this_epoch &&
+                    !recovery_float_agrees_with_code,
                 last_fixed_ambiguities_,
                 last_ar_ratio_, kClasKinematicMinFixRatio)) {
             // Native's minimum-row fixes immediately after a maxdiff event
@@ -1360,10 +1419,15 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         // speculative reduced-row result into a later early-return epoch.
         last_clas_post_reset_floor_failed_ = false;
     }
+    const double fix_start_code_m = pppEnvOverrides().clas_fix_start_code_m;
+    const bool clas_fix_start_code_blocked =
+        fix_start_code_m > 0.0 && !had_fixed_last_epoch_ &&
+        std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+        clas_last_prefit_code_l1_median_abs_m_ > fix_start_code_m;
     const bool clas_post_reset_quarantined_fix_this_epoch =
         ambiguity_resolution.accepted &&
         !clas_kinematic_chisq_rejected &&
-        clas_post_reset_fix_quarantine_;
+        (clas_post_reset_fix_quarantine_ || clas_fix_start_code_blocked);
     bool ambiguity_fixed_epoch =
         ambiguity_resolution.accepted &&
         !clas_kinematic_chisq_rejected &&
@@ -1631,7 +1695,23 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
             (float_position - clas_maxdiff_seed->position_ecef).norm();
         if (spp_divergence_m > kMrtklibMaxSppDivergenceM) {
             ++clas_kinematic_spp_divergence_count_;
-            if (clas_kinematic_spp_divergence_count_ >
+            const double code_consistency_m =
+                pppEnvOverrides().clas_maxdiffp_code_consistency_m;
+            const bool float_agrees_with_code =
+                code_consistency_m > 0.0 &&
+                std::isfinite(clas_last_prefit_code_l1_median_abs_m_) &&
+                clas_last_prefit_code_l1_median_abs_m_ < code_consistency_m;
+            if (float_agrees_with_code &&
+                clas_kinematic_spp_divergence_count_ >
+                    kMrtklibMaxSppDivergenceEpochs &&
+                pppDebugEnabled()) {
+                std::cerr << "[CLAS-KIN-MAXDIFFP] skip reset dist="
+                          << spp_divergence_m << " tow=" << obs.time.tow
+                          << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
+                          << "\n";
+            }
+            if (!float_agrees_with_code &&
+                clas_kinematic_spp_divergence_count_ >
                     kMrtklibMaxSppDivergenceEpochs) {
                 if (pppDebugEnabled()) {
                     std::cerr << "[CLAS-KIN-MAXDIFFP] reset to SPP dist="
@@ -1662,6 +1742,11 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 clas_post_reset_saw_maxdiff_ = false;
                 last_clas_post_reset_floor_failed_ = false;
                 clas_post_reset_fix_quarantine_ = false;
+                const bool maxdiffp_position_only_flag =
+                    pppEnvOverrides().clas_maxdiffp_position_only;
+                if (!maxdiffp_position_only_flag) {
+                    stash_clas_velocity();
+                }
                 filter_state_.state.segment(filter_state_.pos_index, 3) =
                     clas_maxdiff_seed->position_ecef;
                 for (int i = 0; i < 3; ++i) {
@@ -1674,7 +1759,10 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                             : 100.0;
                     filter_state_.covariance(idx, idx) = spp_variance;
                 }
-                if (ppp_config_.use_dynamics_model &&
+                const bool maxdiffp_position_only =
+                    maxdiffp_position_only_flag;
+                if (!maxdiffp_position_only &&
+                    ppp_config_.use_dynamics_model &&
                     filter_state_.vel_index >= 0 &&
                     filter_state_.vel_index + 2 < filter_state_.covariance.rows()) {
                     filter_state_.state.segment(filter_state_.vel_index, 3).setZero();
@@ -1688,7 +1776,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                                 : ppp_config_.initial_velocity_variance;
                     }
                 }
-                if (clas_mrtklib_parity &&
+                if (!maxdiffp_position_only && clas_mrtklib_parity &&
                     filter_state_.accel_index >= 0 &&
                     filter_state_.accel_index + 2 <
                         filter_state_.covariance.rows()) {
@@ -1709,7 +1797,7 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
                 clas_kinematic_fix_candidate_streak_ = 0;
                 clas_kinematic_spp_divergence_count_ = 0;
                 ppp_ar::clearWlnlHoldState(clas_wlnl_hold_);
-                if (clas_mrtklib_parity && ppp_config_.use_dynamics_model) {
+                if (!maxdiffp_position_only && clas_mrtklib_parity && ppp_config_.use_dynamics_model) {
                     // Drop the stale ambiguity/ionosphere state attached to
                     // the pre-reset position. AR stays quarantined through
                     // the recovery window above while the filter rebuilds.
@@ -1728,6 +1816,21 @@ PositionSolution PPPProcessor::processEpochCLAS(const ObservationData& obs,
         }
     }
 
+    if (pppDebugEnabled()) {
+        // Per-epoch features for offline wrong-fix analysis (no effect on
+        // the solution).
+        std::cerr << std::setprecision(12) << "[CLAS-FEAT] tow=" << obs.time.tow
+                  << " status=" << static_cast<int>(solution.status)
+                  << " sol=" << solution.position_ecef.transpose()
+                  << " float=" << clas_float_position_ecef.transpose()
+                  << " seed_ok=" << (seed.isValid() ? 1 : 0)
+                  << " seed=" << seed.position_ecef.transpose()
+                  << " seed_ns=" << seed.num_satellites
+                  << " ratio=" << solution.ratio
+                  << " nfix=" << solution.num_fixed_ambiguities
+                  << " code_med=" << clas_last_prefit_code_l1_median_abs_m_
+                  << std::setprecision(6) << "\n";
+    }
     had_fixed_last_epoch_ =
         solution.status == SolutionStatus::PPP_FIXED && !clas_kinematic_fix_rejected;
     clas_reduced_dd_fix_last_epoch_ =

@@ -5,8 +5,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
-  buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, defaultPosName, splitArgs,
+  buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE, canyonCentreLine,
+  defaultPosName, parseCanyonSummary, splitArgs,
 } from '../js/commands.js';
+import { canyonErrors, rms2d, skylineElevation } from '../js/canyon.js';
 import {
   l6Service, parseSolution, parseVisibilityCsv, pointSolution, Q, rinexFirstEpoch, rinexObsTimeSpan, runProblems, sniffKind,
 } from '../js/formats.js';
@@ -839,4 +841,76 @@ test('run problems: the error lines and the warning count of a log', () => {
   // Words inside a line are not a status line.
   assert.deepEqual(runProblems([['out', 'SPP QC: outliers=0 Error budget ok'], ['out', 'Done']]),
     { errors: [], warnings: 0 });
+});
+
+test('canyon demo: signal-sim -> signal-rx -> spp and spp --urban-canyon-map', () => {
+  const cmds = buildCanyonCommands({
+    nav: 'signal_sim.nav', azimuth: '45', halfWidth: '10', height: '25', offset: '-4', duration: '3', cn0: '45',
+  });
+  assert.equal(cmds.sim.tool, 'gnss_signal_sim');
+  assert.equal(cmds.sim.commandLine,
+    'gnss signal-sim --nav signal_sim.nav --out canyon.bin --receiver-llh 35.6812 139.7671 40 --gps-week 2324 '
+    + '--tow 187199.5 --duration 3 --cn0 45 --seed 1 --urban-canyon 45 10 25 --canyon-cross-offset -4 '
+    + '--summary-json canyon_sim.json --quiet');
+  assert.deepEqual(cmds.sim.inputs, ['signal_sim.nav']);
+  assert.deepEqual(cmds.sim.outputs, ['canyon.bin', 'canyon_sim.json']);
+  assert.equal(cmds.rx.commandLine,
+    'gnss signal-rx --iq canyon.bin --gps-week 2324 --obs-out canyon.obs --interval 0.5 --quiet');
+  assert.deepEqual(cmds.rx.args.slice(0, 2), ['--iq', '/in/canyon.bin']);
+  assert.equal(cmds.spp.commandLine,
+    'gnss spp --obs canyon.obs --nav signal_sim.nav --out canyon_spp.pos --elevation-mask-deg 5');
+  const map = cmds.map.args;
+  const i = map.indexOf('--urban-canyon-map');
+  assert.ok(i > 0);
+  assert.deepEqual(map.slice(i + 4, i + 7), ['45', '10', '25']);
+  assert.equal(map[map.indexOf('--out') + 1], '/out/canyon_map.pos');
+
+  // The centre line is 4 m to the antenna's right (offset -4 = 4 m left of it).
+  const [lat, lon, h] = canyonCentreLine(CANYON_SCENE, 45, -4);
+  assert.equal(h, 40);
+  assert.equal(map[i + 1], String(Number(lat.toFixed(9))));
+  const toEnu = enuFrame(CANYON_SCENE.lat, CANYON_SCENE.lon, CANYON_SCENE.height);
+  const [e, n, u] = toEnu(...llhToEcef(lat, lon, h));
+  assert.ok(Math.abs(e - 4 * Math.cos(Math.PI / 4)) < 1e-3 && Math.abs(n + 4 * Math.sin(Math.PI / 4)) < 1e-3, `${e} ${n}`);
+  assert.ok(Math.abs(u) < 1e-3);
+
+  // Map errors: azimuth in degrees, width / height as fractions.
+  const wrong = buildCanyonCommands({
+    nav: 'n.nav', azimuth: 175, halfWidth: 10, height: 25, mapAzimuthError: 10, mapWidthError: 0.2, mapHeightError: -0.1,
+  }).map.args;
+  const j = wrong.indexOf('--urban-canyon-map');
+  assert.deepEqual(wrong.slice(j + 4, j + 7), ['185', '12', '22.5']);
+  assert.ok(!buildCanyonCommands({ nav: 'n.nav', azimuth: 0, halfWidth: 10, height: 25 }).sim.args.includes('--canyon-cross-offset'));
+
+  assert.throws(() => buildCanyonCommands({ azimuth: 0, halfWidth: 10, height: 25 }), /navigation/);
+  assert.throws(() => buildCanyonCommands({ nav: 'n', azimuth: 0, halfWidth: 10, height: 25, offset: 9.8 }), /walls/);
+  assert.throws(() => buildCanyonCommands({ nav: 'n', azimuth: 'x', halfWidth: 10, height: 25 }), /azimuth/);
+});
+
+test('canyon demo: summary, errors and skyline', () => {
+  const sats = parseCanyonSummary(JSON.stringify({
+    satellites: [
+      { prn: 5, elevation_deg: 38.2, azimuth_deg: 291.5, propagation: 'NLOS', echo_excess_m: 14.1 },
+      { prn: 11, elevation_deg: 82.7, azimuth_deg: 19.6, propagation: 'LOS', echo_excess_m: 0 },
+    ],
+  }));
+  assert.deepEqual(sats[0], { prn: 5, el: 38.2, az: 291.5, kind: 'NLOS', excess: 14.1 });
+  assert.equal(sats[1].kind, 'LOS');
+
+  const truth = llhToEcef(CANYON_SCENE.lat, CANYON_SCENE.lon, CANYON_SCENE.height);
+  const sol = { n: 2, x: [truth[0], truth[0]], y: [truth[1], truth[1]], z: [truth[2], truth[2] + 10] };
+  const errors = canyonErrors(sol, CANYON_SCENE);
+  assert.ok(Math.hypot(...errors[0]) < 1e-6);
+  assert.ok(Math.abs(Math.hypot(...errors[1]) - 10 * Math.cos(CANYON_SCENE.lat * Math.PI / 180)) < 1e-3);
+  assert.equal(rms2d([]), null);
+  assert.ok(Math.abs(rms2d([[3, 4], [0, 0]]) - Math.sqrt(12.5)) < 1e-12);
+
+  // North-south street, 10 m to each wall, walls 10 m up: 45 deg across it,
+  // open along it; an offset to the right lowers the left wall.
+  const street = { azimuth: 0, halfWidth: 10, height: 10, offset: 0 };
+  assert.ok(Math.abs(skylineElevation(street, 90) - 45) < 1e-9);
+  assert.ok(Math.abs(skylineElevation(street, 270) - 45) < 1e-9);
+  assert.equal(skylineElevation(street, 0), 0);
+  const right = { ...street, offset: 5 };
+  assert.ok(skylineElevation(right, 90) > 45 && skylineElevation(right, 270) < 45);
 });

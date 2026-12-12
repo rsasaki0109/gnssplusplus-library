@@ -1,0 +1,205 @@
+// GPS L1 C/A software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
+#include "cli_numbers.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <libgnss++/io/rinex.hpp>
+#include <libgnss++/signal/software_receiver.hpp>
+
+namespace {
+
+struct Options {
+    std::string iq_path;
+    std::string obs_path;
+    std::string summary_json_path;
+    libgnss::signal::SoftwareReceiverConfig rx;
+    int bits = 8;
+    double max_seconds = 0.0;
+    bool has_week = false;
+    bool quiet = false;
+};
+
+void printUsage(const char* program_name) {
+    std::cout
+        << "Usage: " << program_name << " --iq <capture.bin> --gps-week <week> --obs-out <out.obs> [options]\n"
+        << "Acquires and tracks GPS L1 C/A in a complex baseband capture, decodes the LNAV time\n"
+        << "of week and writes C1C/L1C/D1C/S1C observations. Solve them with gnss spp and the\n"
+        << "broadcast nav of the same day.\n"
+        << "Options:\n"
+        << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
+        << "  --sample-rate <Hz>               Complex sample rate; samples per ms must be a power\n"
+        << "                                   of two (default: 2048000)\n"
+        << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
+        << "  --start-tow <s>                  GPS time of week of the first sample, if known\n"
+        << "                                   (default: set from the decoded transmit times)\n"
+        << "  --interval <s>                   Observation interval (default: 0.1)\n"
+        << "  --prns <a,b,...>                 Only search these GPS PRNs\n"
+        << "  --max-seconds <s>                Read at most this much of the capture\n"
+        << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
+        << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
+        << "  --summary-json <path>            Write per-channel results as JSON\n"
+        << "  --quiet                          Suppress stdout summary\n"
+        << "  -h, --help                       Show this help\n";
+}
+
+[[noreturn]] void argumentError(const std::string& message, const char* program_name) {
+    std::cerr << "Argument error: " << message << "\n\n";
+    printUsage(program_name);
+    std::exit(1);
+}
+
+Options parseArguments(int argc, char* argv[]) {
+    Options o;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            printUsage(argv[0]);
+            std::exit(0);
+        } else if (arg == "--iq" && i + 1 < argc) {
+            o.iq_path = argv[++i];
+        } else if (arg == "--obs-out" && i + 1 < argc) {
+            o.obs_path = argv[++i];
+        } else if (arg == "--summary-json" && i + 1 < argc) {
+            o.summary_json_path = argv[++i];
+        } else if (arg == "--gps-week" && i + 1 < argc) {
+            o.rx.gps_week = libgnss_apps::optionInt(arg, argv[++i]);
+            o.has_week = true;
+        } else if (arg == "--bits" && i + 1 < argc) {
+            o.bits = libgnss_apps::optionInt(arg, argv[++i]);
+        } else if (arg == "--sample-rate" && i + 1 < argc) {
+            o.rx.sample_rate_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--if" && i + 1 < argc) {
+            o.rx.if_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--start-tow" && i + 1 < argc) {
+            o.rx.capture_start_tow = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--interval" && i + 1 < argc) {
+            o.rx.observation_interval_s = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-seconds" && i + 1 < argc) {
+            o.max_seconds = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--doppler-search-hz" && i + 1 < argc) {
+            o.rx.doppler_search_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--acquisition-threshold" && i + 1 < argc) {
+            o.rx.acquisition_threshold = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--prns" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                if (!item.empty()) {
+                    const int prn = libgnss_apps::optionInt(arg, item);
+                    if (prn < 1 || prn > 32) {
+                        argumentError("--prns: PRN must be 1-32", argv[0]);
+                    }
+                    o.rx.prns.push_back(prn);
+                }
+            }
+        } else if (arg == "--quiet") {
+            o.quiet = true;
+        } else {
+            argumentError("unknown or incomplete argument: " + arg, argv[0]);
+        }
+    }
+    if (o.iq_path.empty()) {
+        argumentError("--iq is required", argv[0]);
+    }
+    if (o.obs_path.empty()) {
+        argumentError("--obs-out is required", argv[0]);
+    }
+    if (!o.has_week) {
+        argumentError("--gps-week is required (LNAV carries only the time of week)", argv[0]);
+    }
+    if (o.bits != 8 && o.bits != 16) {
+        argumentError("--bits must be 8 or 16", argv[0]);
+    }
+    if (!(o.rx.observation_interval_s > 0.0)) {
+        argumentError("--interval must be positive", argv[0]);
+    }
+    return o;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    try {
+        const Options o = parseArguments(argc, argv);
+        const std::size_t max_samples =
+            o.max_seconds > 0.0
+                ? static_cast<std::size_t>(std::llround(o.max_seconds * o.rx.sample_rate_hz))
+                : 0;
+        const auto samples = libgnss::signal::readIqFile(o.iq_path, o.bits, max_samples);
+        const double duration = static_cast<double>(samples.size()) / o.rx.sample_rate_hz;
+
+        libgnss::signal::SoftwareReceiver receiver(o.rx);
+        const auto channels = receiver.process(samples);
+        const auto epochs = receiver.observations(channels, duration);
+
+        libgnss::io::RINEXReader::RINEXHeader header;
+        header.version = 3.04;
+        header.file_type = libgnss::io::RINEXReader::FileType::OBSERVATION;
+        header.satellite_system = "G";
+        header.program = "gnss_signal_rx";
+        header.run_by = "libgnss++";
+        header.marker_name = "SIGNAL_RX";
+        header.receiver_type = "LIBGNSS++ SDR";
+        header.antenna_type = "UNKNOWN";
+        header.interval = o.rx.observation_interval_s;
+        libgnss::io::RINEXWriter writer;
+        if (!writer.createObservationFile(o.obs_path, header)) {
+            std::cerr << "Error: cannot write " << o.obs_path << "\n";
+            return 1;
+        }
+        for (const auto& epoch : epochs) {
+            writer.writeObservationEpoch(epoch);
+        }
+        writer.close();
+
+        if (!o.summary_json_path.empty()) {
+            std::ofstream js(o.summary_json_path);
+            js << std::setprecision(12) << "{\n  \"samples\": " << samples.size()
+               << ",\n  \"duration_s\": " << duration << ",\n  \"epochs\": " << epochs.size()
+               << ",\n  \"channels\": [";
+            bool first = true;
+            for (const auto& ch : channels) {
+                js << (first ? "\n" : ",\n") << "    {\"prn\": " << ch.prn
+                   << ", \"peak_ratio\": " << ch.acquisition.peak_ratio
+                   << ", \"acq_doppler_hz\": " << ch.acquisition.doppler_hz
+                   << ", \"acq_code_phase_samples\": " << ch.acquisition.code_phase_samples
+                   << ", \"tracked_ms\": " << ch.epochs.size()
+                   << ", \"cn0_dbhz\": " << ch.cn0_dbhz
+                   << ", \"bit_synced\": " << (ch.bit_synced ? "true" : "false")
+                   << ", \"frame_synced\": " << (ch.frame_synced ? "true" : "false")
+                   << ", \"subframe_start_tow\": " << ch.subframe_start_tow << "}";
+                first = false;
+            }
+            js << "\n  ]\n}\n";
+        }
+
+        if (!o.quiet) {
+            std::cout << "Read " << samples.size() << " samples (" << std::fixed
+                      << std::setprecision(3) << duration << " s)\n";
+            std::cout << " PRN  peak  doppler[Hz]  C/N0  bit  frame  subframe TOW\n";
+            for (const auto& ch : channels) {
+                std::cout << " G" << std::setw(2) << std::setfill('0') << ch.prn << std::setfill(' ')
+                          << std::setw(6) << std::setprecision(1) << ch.acquisition.peak_ratio
+                          << std::setw(13) << ch.acquisition.doppler_hz << std::setw(6)
+                          << ch.cn0_dbhz << std::setw(5) << (ch.bit_synced ? "yes" : "no")
+                          << std::setw(7) << (ch.frame_synced ? "yes" : "no");
+                if (ch.frame_synced) {
+                    std::cout << std::setw(14) << std::setprecision(0) << ch.subframe_start_tow;
+                }
+                std::cout << "\n";
+            }
+            std::cout << "Wrote " << epochs.size() << " epochs -> " << o.obs_path << "\n";
+        }
+        return epochs.empty() ? 2 : 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Error: " << e.what() << "\n";
+        return 1;
+    }
+}

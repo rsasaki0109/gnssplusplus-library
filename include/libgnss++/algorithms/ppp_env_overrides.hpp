@@ -353,6 +353,48 @@ struct PPPEnvOverrides {
     // while the position is still seed-quality. Default false (the
     // MRTKLIB v0.5.1 GPS+QZSS filter, bit-identical).
     bool clas_galileo = false;
+    // GNSS_PPP_CLAS_MAXDIFFP_POSITION_ONLY: when exactly "1", the kinematic
+    // CLAS maxdiffp watchdog (filter more than 10 m from SPP for more than
+    // five epochs) moves only the position states to the SPP seed, as
+    // MRTKLIB's ppp_rtk_pos() does. Velocity, acceleration, ambiguity and
+    // ionosphere states are kept. Default false: the parity path tears the
+    // whole filter down (bit-identical).
+    bool clas_maxdiffp_position_only = false;
+    // GNSS_PPP_CLAS_RESET_KEEP_VELOCITY: when exactly "1", a full kinematic
+    // CLAS filter reset (FLOATCNT, maxdiffp, too few satellites) keeps the
+    // velocity states and their covariance and restores them when the filter
+    // is re-initialized from the SPP seed, if that happens within 2 s.
+    // Ambiguity and ionosphere states are still cleared. Default false
+    // (velocity restarts at zero, bit-identical).
+    bool clas_reset_keep_velocity = false;
+    // GNSS_PPP_CLAS_MAXDIFFP_CODE_CONSISTENCY_M: when positive, the kinematic
+    // CLAS maxdiffp watchdog skips its reset on an epoch whose prefit L1 DD
+    // code residuals at the predicted filter position have a median absolute
+    // value below this many metres: the float agrees with the code rows, so
+    // the SPP seed is the outlier (NLOS in an urban canyon). The divergence
+    // count is kept, so the next epoch is tested again. Default 0 (off,
+    // bit-identical).
+    double clas_maxdiffp_code_consistency_m = 0.0;
+    // GNSS_PPP_CLAS_UNTRUSTED_SEED_AR_CODE_M: when positive, a kinematic
+    // CLAS epoch whose SPP seed is untrusted (failed, chi-square rejected or
+    // more than 10 m from the float) still attempts AR if this epoch's
+    // prefit L1 code residual median at the predicted float is below this
+    // many metres. Default 0 (AR suppressed on every such epoch,
+    // bit-identical).
+    double clas_untrusted_seed_ar_code_m = 0.0;
+    // GNSS_PPP_CLAS_FIX_START_CODE_M: when positive, a kinematic CLAS fix
+    // that would start a FIX segment (the previous epoch published no FIX)
+    // is published as FLOAT when this epoch's prefit L1 code residual median
+    // at the predicted float exceeds this many metres: the float has
+    // converged away from the code rows. The AR result stays internal, as
+    // for the post-reset quarantine. Default 0 (off, bit-identical).
+    double clas_fix_start_code_m = 0.0;
+    // GNSS_PPP_CLAS_RECOVERY_CODE_M: when positive, a kinematic CLAS fix
+    // inside the 30-epoch seed-AR recovery window (after a maxdiff sample or
+    // failed SPP seed) skips the recovery floor (nb >= 7 and the elevated
+    // ratio) if this epoch's prefit L1 code residual median at the predicted
+    // float is below this many metres. Default 0 (off, bit-identical).
+    double clas_recovery_code_m = 0.0;
     // GNSS_PPP_CLAS_FIRST_FIX_AR_ALPHA: MRTKLIB F-test significance level in
     // percent (0.1, 0.5, 1, 5, 10 or 20) for a kinematic CLAS fix that would
     // start a FIX segment, i.e. the previous epoch published no FIX. Fixes

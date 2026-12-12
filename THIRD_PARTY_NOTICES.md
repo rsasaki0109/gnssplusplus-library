@@ -16,7 +16,15 @@ this repository.
 ## tightly-coupled-gnss-imu-fgo
 
 Some FGO design work is informed by `inuex35/tightly-coupled-gnss-imu-fgo`,
-commit `5cbfec443216ccec1350cceb9ae95cdb11ce32b6`, under BSD-3-Clause:
+commit `5cbfec443216ccec1350cceb9ae95cdb11ce32b6`, under BSD-3-Clause.
+
+The sequential IMU/GNSS pipeline (`src/algorithms/fgo_tc*.cpp`,
+`include/libgnss++/algorithms/fgo_tc.hpp`, `apps/native/gnss_fgo_tc.cpp`) is a
+C++ port of `gnss_fgo` (runner, factors, slip, ar, and `batch` with
+`examples/run_batch_tc.py` in `fgo_tc_batch*.cpp`) and of its custom GTSAM
+factors (`SingleDifferenceDopplerFactorArm` and the GLONASS IFB
+double-difference factors in `src/algorithms/fgo_tc_factors.hpp`) at commit
+`310f448b1beff783566a7788b6b56654ef1af009`, under the same license:
 
 > Copyright (c) 2026, inuex35
 > All rights reserved.
@@ -51,7 +59,12 @@ commit `5cbfec443216ccec1350cceb9ae95cdb11ce32b6`, under BSD-3-Clause:
 
 Some GNSS signal-selection design work is informed by
 `inuex35/cssrlib-numba`, commit
-`dd90eb079e87a9446021d9d0d20a55f8d51ef26c`, under MIT:
+`dd90eb079e87a9446021d9d0d20a55f8d51ef26c`, under MIT. The `fgo_tc` front end
+(`src/algorithms/fgo_tc_frontend.cpp`: RINEX decoding, signal auto-detection,
+base/rover sync, satellite positions, QC) and its LAMBDA search
+(`src/algorithms/fgo_tc_ambiguity.cpp`, a port of `mlambda`) follow
+`inuex35/cssrlib`, commit `6f7a56caf3e4eb5e8cd6159e8456a785110d8d09`, the
+version `tightly-coupled-gnss-imu-fgo` pins, under the same license:
 
 > MIT License
 >
@@ -122,7 +135,10 @@ test data) are not redistributed.
 ## GTSAM
 
 The optional GTSAM backend links against GTSAM, distributed under the
-BSD-3-Clause license:
+BSD-3-Clause license. `NhcFactorCalib` in `src/algorithms/fgo_tc_factors.hpp`
+is adapted from GTSAM's develop-branch `gtsam/navigation/NhcFactor.h` (commit
+`ea29c3220fa152f50957340b203e6d9744ecc7ab`, not in the 4.3.0 release) under
+the same license:
 
 > Copyright (c) 2010, Georgia Tech Research Corporation
 > Atlanta, Georgia 30332-0415
