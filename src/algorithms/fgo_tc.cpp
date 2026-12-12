@@ -169,6 +169,10 @@ struct ImuGnssTc::Impl {
     double epoch_dt = 0.2;
     std::optional<GNSSTime> last_obs_t;
     gtsam::Values last_estimate;
+    /// Hold factors of the last fixed epoch (armode 2), entered with the next
+    /// epoch's update instead of a separate one (same factors, half the ISAM2
+    /// updates on fixed epochs).
+    gtsam::NonlinearFactorGraph pending_hold;
     std::vector<CpFactor> last_cp_factors;
 
     SatState& state(int s, int f) { return track[{s, f}]; }
@@ -679,7 +683,14 @@ struct ImuGnssTc::Impl {
             ts[M(key_idx - 1)] = tc_time;
         }
         for (const Key k : values.keys()) ts[k] = tc_time;
-        smoother->update(graph, values, ts);
+        if (pending_hold.empty()) {
+            smoother->update(graph, values, ts);
+        } else {
+            gtsam::NonlinearFactorGraph all(pending_hold);
+            all.push_back(graph);
+            pending_hold = gtsam::NonlinearFactorGraph();
+            smoother->update(all, values, ts);
+        }
     }
 
     // ── ar.py ──
@@ -773,9 +784,7 @@ struct ImuGnssTc::Impl {
                             huberNoise(kSigmaHoldCyc));
                     }
                 }
-                if (hold.size() > 0) {
-                    smoother->update(hold, gtsam::Values(), gtsam::FixedLagSmoother::KeyTimestampMap());
-                }
+                pending_hold = std::move(hold);
             }
             for (int r = 0; r < np; ++r) {
                 const double b = (*res.dd_fixed)(r);

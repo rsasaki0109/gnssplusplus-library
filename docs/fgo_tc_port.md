@@ -466,3 +466,25 @@ remove bias. The troposphere state trades against the antenna height and
 biases it upward. At this baseline the unmodelled atmosphere costs a few cm
 on fixed epochs, which is less than what estimating it costs in ambiguity
 resolution.
+
+## Run time
+
+Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Two changes leave the
+results the same and cut the run time:
+
+| Stage | Before | After | Change |
+|---|---:|---:|---|
+| Sequential pass | 2528 s | 1862 s | The armode-2 hold factors of a fixed epoch go in with the next epoch's ISAM2 update instead of a separate update |
+| `--batch` | 684 s | 433 s | The GNSS-only graph starts from per-epoch DD pseudorange least squares instead of putting every epoch at pos0 (LM iterations 85 → 20) |
+
+- **Sequential pass:** <50 cm stays at 98.1% and the 3D RMS goes from
+  0.3664 m to 0.3665 m. Fixed epochs go from 13954 to 13952. On the first
+  3000 epochs the positions differ by at most 2.6 cm and the FIX/FLT tags
+  are identical. This is a small departure from upstream, which runs a
+  separate update.
+- **`--batch`:** positions differ by at most 0.4 mm and the FIX flags are
+  identical.
+
+Peak memory is about 0.3 GB for the sequential pass and 4.2 GB for the
+batch. The batch time is now spread over the TC float (Huber and Cauchy,
+126 s), the TC fix (104 s), the GNSS-only stage (142 s) and AR (51 s).
