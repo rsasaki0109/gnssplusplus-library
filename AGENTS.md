@@ -38,10 +38,11 @@ the FGO GTSAM backend (`fgo_gtsam_backend.cpp`,
 Local setup used for verification:
 
 ```bash
-# built from source with system Eigen, no TBB:
+# built from source with system Eigen, no TBB, no Boost:
 cmake -S <gtsam-src> -B <gtsam-build> -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/.local -DGTSAM_USE_SYSTEM_EIGEN=ON \
-    -DGTSAM_WITH_TBB=OFF -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_UNSTABLE=OFF
+    -DGTSAM_WITH_TBB=OFF -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_UNSTABLE=OFF \
+    -DGTSAM_ENABLE_BOOST_SERIALIZATION=OFF -DGTSAM_USE_BOOST_FEATURES=OFF
 cmake --build <gtsam-build> -j$(nproc) && cmake --install <gtsam-build>
 
 # configure this repo against it:
@@ -54,6 +55,13 @@ ctest --test-dir build -j8
 
 Do not replace `LD_LIBRARY_PATH`; append to it or ROS 2 libraries stop
 resolving.
+
+The main CI lanes configure without GTSAM, so they skip this code and its
+tests (`gnss_fgo_tc`, `python_gnss_fgo_tc_cli_tests`, the GTSAM gtests).
+`.github/workflows/gtsam.yml` builds GTSAM `GTSAM_REF` with the options above
+(cached under `~/gtsam-install`) and runs the `core` label against it.
+Changing the GTSAM version or its options means updating that workflow and
+bumping its cache key.
 
 ## Behavior-preserving refactor gate
 

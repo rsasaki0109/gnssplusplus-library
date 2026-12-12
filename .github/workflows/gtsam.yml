@@ -1,0 +1,125 @@
+name: GTSAM
+
+# Builds against GTSAM so the GTSAM-gated code and tests actually run:
+# the FGO GTSAM backend, gnss_fgo_tc and their tests are skipped by the
+# main CI lanes, which configure without GTSAM.
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - "CMakeLists.txt"
+      - "apps/**"
+      - "include/**"
+      - "src/**"
+      - "tests/**"
+      - "scripts/ci/run_core_tests.sh"
+      - "scripts/ci/run_ctest_label.sh"
+      - ".github/actions/prepare-build/**"
+      - ".github/workflows/gtsam.yml"
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - "CMakeLists.txt"
+      - "apps/**"
+      - "include/**"
+      - "src/**"
+      - "tests/**"
+      - "scripts/ci/run_core_tests.sh"
+      - "scripts/ci/run_ctest_label.sh"
+      - ".github/actions/prepare-build/**"
+      - ".github/workflows/gtsam.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gtsam-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # GTSAM 4.3.x is required (gtsam/navigation/CarrierPhaseFactor.h); keep in
+  # step with the version documented in AGENTS.md.
+  GTSAM_REF: "4.3.0"
+
+jobs:
+  core-with-gtsam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install GTSAM build dependencies
+      run: |
+        set -euo pipefail
+        echo "GTSAM_PREFIX=${HOME}/gtsam-install" >> "$GITHUB_ENV"
+        sudo apt-get -o Acquire::Retries=3 update
+        sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+          libeigen3-dev cmake build-essential
+
+    - name: Restore GTSAM
+      id: gtsam-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/gtsam-install
+        # Bump the trailing number when the GTSAM CMake options below change.
+        key: gtsam-${{ env.GTSAM_REF }}-ubuntu-24.04-gcc-2
+
+    - name: Build GTSAM
+      if: steps.gtsam-cache.outputs.cache-hit != 'true'
+      run: |
+        set -euo pipefail
+        src="${RUNNER_TEMP}/gtsam-src"
+        git clone --depth 1 --branch "${GTSAM_REF}" https://github.com/borglab/gtsam.git "${src}"
+        cmake -S "${src}" -B "${RUNNER_TEMP}/gtsam-build" \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="${GTSAM_PREFIX}" \
+          -DGTSAM_USE_SYSTEM_EIGEN=ON \
+          -DGTSAM_WITH_TBB=OFF \
+          -DGTSAM_BUILD_TESTS=OFF \
+          -DGTSAM_BUILD_UNSTABLE=OFF \
+          -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF \
+          -DGTSAM_BUILD_TIMING_ALWAYS=OFF \
+          -DGTSAM_BUILD_PYTHON=OFF \
+          -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF \
+          -DGTSAM_BUILD_WITH_WERROR=OFF \
+          -DGTSAM_ENABLE_BOOST_SERIALIZATION=OFF \
+          -DGTSAM_USE_BOOST_FEATURES=OFF
+        cmake --build "${RUNNER_TEMP}/gtsam-build" --parallel 2
+        cmake --install "${RUNNER_TEMP}/gtsam-build"
+
+    - name: Point CMake and the loader at GTSAM
+      run: |
+        set -euo pipefail
+        echo "CMAKE_PREFIX_PATH=${GTSAM_PREFIX}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=${GTSAM_PREFIX}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" >> "$GITHUB_ENV"
+
+    - name: Prepare build
+      uses: ./.github/actions/prepare-build
+      with:
+        os-name: ubuntu-24.04
+        compiler: gcc
+        build-type: Release
+        install-docs-deps: "true"
+
+    - name: Check that GTSAM was found
+      run: |
+        set -euo pipefail
+        grep -q "^GTSAM_DIR:PATH=${GTSAM_PREFIX}" build/CMakeCache.txt
+        test -x build/apps/gnss_fgo_tc
+
+    - name: Run core tests
+      run: bash scripts/ci/run_core_tests.sh
+
+    - name: Upload CTest diagnostics
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ctest-diagnostics-gtsam
+        path: |
+          build/CMakeCache.txt
+          build/Testing/Temporary/LastTest.log
+          build/Testing/Temporary/LastTestsFailed.log
+        if-no-files-found: ignore
