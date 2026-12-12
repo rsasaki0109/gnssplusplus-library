@@ -16,10 +16,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -326,6 +328,13 @@ std::vector<double> stillEpochs(const std::vector<std::pair<double, double>>& sp
     return out;
 }
 
+/// --hybrid: the batch front end and GNSS-only stage, computed while the
+/// sequential pass runs (they do not depend on it).
+struct HybridPre {
+    tc::BatchMeasurements meas;
+    tc::GnssOnlyStage stage;
+};
+
 int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const libgnss::NavigationData& nav, const tc::SignalSelection& rov_sig,
                  const tc::SignalSelection& base_sig, const tc::ImuSeries& imu,
@@ -337,7 +346,7 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                  const std::map<long, Eigen::Vector3d>* pos_of = nullptr,
                  std::vector<double> zupt_tow = {},
                  std::vector<tc::BatchConfig::HeightPrior> height_priors = {},
-                 bool gnss_seed = false) {
+                 bool gnss_seed = false, HybridPre* pre = nullptr) {
     tc::BatchConfig cfg;
     cfg.lever = tcfg.lever_arm;
     cfg.screen_cyc = screen_cyc;
@@ -358,9 +367,10 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
                 cfg.lever.z());
     std::fflush(stdout);
     tc::BatchMeasurements meas =
-        tc::prepareBatch(rover, base, nav, rov_sig, base_sig, rover.header().glonass_channels,
-                         base_ecef, pos0, max_epochs, tcfg.elmin_deg, tcfg.thres_slip,
-                         base_maxage);
+        pre ? std::move(pre->meas)
+            : tc::prepareBatch(rover, base, nav, rov_sig, base_sig,
+                               rover.header().glonass_channels, base_ecef, pos0, max_epochs,
+                               tcfg.elmin_deg, tcfg.thres_slip, base_maxage);
     std::printf("front end: %zu epochs, %zu DD rows, %zu GLO CP rows, %zu PR-only rows, %zu "
                 "Doppler rows, %d arcs\n",
                 meas.tow.size(), meas.rows.size(), meas.glo_cp_rows.size(), meas.pr_rows.size(),
@@ -375,10 +385,13 @@ int runBatchMode(tc::RinexObsReader& rover, tc::RinexObsReader& base,
     }
     std::fflush(stdout);
     if (!dump_prefix.empty()) dumpFrontend(dump_prefix, meas);
-    const tc::BatchResult res = tc::runBatch(meas, imu, cfg, [](const std::string& s) {
-        std::printf("%s\n", s.c_str());
-        std::fflush(stdout);
-    });
+    const tc::BatchResult res = tc::runBatch(
+        meas, imu, cfg,
+        [](const std::string& s) {
+            std::printf("%s\n", s.c_str());
+            std::fflush(stdout);
+        },
+        pre ? &pre->stage : nullptr);
     if (!dump_prefix.empty()) {
         std::ofstream o(dump_prefix + "_accepted.csv");
         o << "arc_ref,arc_tgt,n\n";
@@ -627,6 +640,33 @@ int main(int argc, char** argv) {
         fixed_out.precision(12);
     }
 
+    // --hybrid: the batch front end and GNSS-only stage need nothing from the
+    // sequential pass, so they run alongside it (own readers and navigation
+    // copy: NavigationData caches satellite states without a lock). Not with
+    // --city-model, which reweights the rows with the sequential positions.
+    std::future<HybridPre> hybrid_pre;
+    if (hybrid && city.path.empty()) {
+        hybrid_pre = std::async(
+            std::launch::async,
+            [nav_copy = nav, glo = rover.header().glonass_channels, rov_sig, base_sig,
+             rover_path = pos[0], base_path = pos[1], base_ecef, pos0, max_epochs,
+             elmin = cfg.elmin_deg, thres_slip = cfg.thres_slip, base_maxage]() {
+                tc::RinexObsReader r, b;
+                if (!r.open(rover_path) || !b.open(base_path)) {
+                    throw std::runtime_error("cannot reopen the RINEX observation files");
+                }
+                r.setSignals(rov_sig);
+                b.setSignals(base_sig);
+                HybridPre p;
+                p.meas = tc::prepareBatch(r, b, nav_copy, rov_sig, base_sig, glo, base_ecef, pos0,
+                                          max_epochs, elmin, thres_slip, base_maxage);
+                // Only the GNSS settings matter here; runBatchMode keeps them
+                // at their defaults too.
+                p.stage = tc::runGnssOnly(p.meas, tc::BatchConfig{});
+                return p;
+            });
+    }
+
     tc::SyncObsHold sync(rover, base, base_maxage, 0.2);
     tc::ObsEpoch obs;
     const tc::ObsEpoch* obsb = nullptr;
@@ -710,13 +750,15 @@ int main(int argc, char** argv) {
     }
     rover2.setSignals(rov_sig);
     base2.setSignals(base_sig);
+    HybridPre pre;
+    if (hybrid_pre.valid()) pre = hybrid_pre.get();
     return runBatchMode(rover2, base2, nav, rov_sig, base_sig, imu, ref, base_ecef, pos0, cfg,
                         max_epochs, base_maxage, out_path, dump_prefix, batch_screen,
                         std::move(hybrid_seeds), city.path.empty() ? nullptr : &city,
                         &hybrid_pos, zupt ? stillEpochs(hybrid_speed) : std::vector<double>{},
                         road.path.empty() ? std::vector<tc::BatchConfig::HeightPrior>{}
                                           : roadHeightPriors(road, hybrid_pos, hybrid_fixed),
-                        batch_gnss_seed);
+                        batch_gnss_seed, hybrid_pre.valid() ? &pre : nullptr);
 }
 
 void printSummary(const std::vector<double>& err_all, const std::vector<double>& err_fix,

@@ -512,11 +512,28 @@ struct BatchResult {
     std::map<std::string, double> stats;
 };
 
+/// The GNSS-only stage of runBatch (GNSS-only graph, LAMBDA, fix). It reads
+/// only the measurements and the GNSS settings of the config (not seeds,
+/// zero-velocity epochs or height priors), so a caller can run it while it
+/// computes those, e.g. alongside the sequential pass of --hybrid.
+struct GnssOnlyStage {
+    std::vector<Eigen::Vector3d> gnss_fix;      ///< antenna ECEF per epoch
+    std::vector<std::array<long, 3>> accepted;  ///< (arc_ref, arc_tgt, n), candidate order
+    std::vector<int> source_epoch;              ///< epoch that resolved each relation
+    std::vector<std::string> log;               ///< runBatch's log lines for the stage
+};
+
+/// Throws std::runtime_error without GTSAM.
+GnssOnlyStage runGnssOnly(const BatchMeasurements& meas, const BatchConfig& config);
+
 /// gnss_fgo.batch.run_batch: GNSS-only batch -> TC float (Huber, Cauchy)
 /// -> LAMBDA on per-epoch arc covariances -> TC fix -> per-epoch validation.
+/// ``gnss_only``, when given, must come from runGnssOnly on the same
+/// measurements and GNSS settings; the stage is then not run again.
 /// Throws std::runtime_error without GTSAM.
 BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
                      const BatchConfig& config,
-                     const std::function<void(const std::string&)>& log = {});
+                     const std::function<void(const std::string&)>& log = {},
+                     const GnssOnlyStage* gnss_only = nullptr);
 
 }  // namespace libgnss::fgo_tc

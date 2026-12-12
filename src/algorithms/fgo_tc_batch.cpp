@@ -40,8 +40,12 @@ namespace libgnss::fgo_tc {
 
 #ifndef GNSSPP_HAS_GTSAM
 
+GnssOnlyStage runGnssOnly(const BatchMeasurements&, const BatchConfig&) {
+    throw std::runtime_error("the batch IMU/GNSS pipeline needs a build with GTSAM");
+}
+
 BatchResult runBatch(const BatchMeasurements&, const ImuSeries&, const BatchConfig&,
-                     const std::function<void(const std::string&)>&) {
+                     const std::function<void(const std::string&)>&, const GnssOnlyStage*) {
     throw std::runtime_error("the batch IMU/GNSS pipeline needs a build with GTSAM");
 }
 
@@ -610,25 +614,38 @@ ChainSetup tcChainSetup(const gtsam::NonlinearFactorGraph& graph, const gtsam::V
                         const std::map<int, EpochGroup>& groups, int n_ep,
                         const std::vector<BatchDdRow>& glo_rows) {
     ChainSetup cs;
-    const auto lin = graph.linearize(values);
-    const gtsam::KeySet keys = lin->keys();
-    const gtsam::Ordering ordering(keys.begin(), keys.end());
-    std::size_t nrows = 0, ncols = 0;
-    const auto trip = lin->sparseJacobian(ordering, nrows, ncols);
-    const auto dims = lin->getKeyDimMap();
+    // Each intermediate (linearised graph, GTSAM triplets, Eigen triplets,
+    // A) is released as soon as the next one is built: on a full PPC run
+    // they are several hundred MB each.
+    std::map<Key, std::size_t> dims;
     int c = 0;
-    for (Key key : ordering) {
-        cs.col[key] = c;
-        c += static_cast<int>(dims.at(key));
+    {
+        Eigen::SparseMatrix<double> A;
+        {
+            std::vector<Eigen::Triplet<double>> tr;
+            std::size_t nrows = 0;
+            {
+                auto lin = graph.linearize(values);
+                const gtsam::KeySet keys = lin->keys();
+                const gtsam::Ordering ordering(keys.begin(), keys.end());
+                std::size_t ncols = 0;
+                const auto trip = lin->sparseJacobian(ordering, nrows, ncols);
+                for (const auto& [key, d] : lin->getKeyDimMap()) dims[key] = d;
+                lin.reset();
+                for (Key key : ordering) {
+                    cs.col[key] = c;
+                    c += static_cast<int>(dims.at(key));
+                }
+                tr.reserve(trip.size());
+                for (const auto& [i, j, s] : trip) {
+                    if (j < c) tr.emplace_back(i, j, s);
+                }
+            }
+            A.resize(static_cast<int>(nrows), c);
+            A.setFromTriplets(tr.begin(), tr.end());
+        }
+        cs.H = (A.transpose() * A).pruned(0.0);
     }
-    std::vector<Eigen::Triplet<double>> tr;
-    tr.reserve(trip.size());
-    for (const auto& [i, j, s] : trip) {
-        if (j < c) tr.emplace_back(i, j, s);
-    }
-    Eigen::SparseMatrix<double> A(static_cast<int>(nrows), c);
-    A.setFromTriplets(tr.begin(), tr.end());
-    cs.H = (A.transpose() * A).pruned(0.0);
 
     std::map<int, int> first, last, gfirst, glast;
     for (const auto& [k, g] : groups) {
@@ -1185,9 +1202,40 @@ std::string fmt(const char* f, ...) {
 
 }  // namespace
 
+GnssOnlyStage runGnssOnly(const BatchMeasurements& meas, const BatchConfig& cfg) {
+    // GNSS-only batch (PR + CP + SD Doppler + WNOA): initial trajectory.
+    const int n_ep = static_cast<int>(meas.tow.size());
+    if (n_ep < 2) throw std::runtime_error("batch needs at least two epochs");
+    GnssOnlyStage st;
+    const auto t0 = Clock::now();
+    std::string info;
+    double dt = 0.0;
+    const auto groups = groupEpochs(meas.rows);
+    auto [g_graph, g_init] = buildGnssGraph(meas, cfg);
+    const gtsam::Values g_flt = solve(g_graph, g_init, cfg.max_iters, info, dt);
+    st.log.push_back(fmt("GNSS-only float: %.2fs %s", dt, info.c_str()));
+    auto t1 = Clock::now();
+    const auto cov = arcCovariances(g_graph, g_flt, groups, n_ep, meas.glo_cp_rows);
+    st.log.push_back(fmt("GNSS-only arc covariances: %.2fs", seconds(t1)));
+    t1 = Clock::now();
+    const ResolveOut ar = resolve(groups, g_flt, cov, cfg.ratio, nullptr, nullptr);
+    st.log.push_back(fmt("GNSS-only AR: %.2fs", seconds(t1)));
+    const gtsam::Values g_fix =
+        solve(addFix(g_graph, ar.accepted, cfg.sig_fix), g_flt, cfg.max_iters, info, dt);
+    st.log.push_back(fmt("GNSS-only fix: %.2fs %s", dt, info.c_str()));
+    st.gnss_fix.resize(n_ep);
+    for (int k = 0; k < n_ep; ++k) st.gnss_fix[k] = g_fix.at<gtsam::Point3>(X(k));
+    st.accepted = ar.accepted;
+    for (const auto& s : ar.sources) st.source_epoch.push_back(s.first);
+    st.log.push_back(
+        fmt("GNSS-only batch: %zu integer relations, %.1fs", ar.accepted.size(), seconds(t0)));
+    return st;
+}
+
 BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
                      const BatchConfig& cfg,
-                     const std::function<void(const std::string&)>& log_fn) {
+                     const std::function<void(const std::string&)>& log_fn,
+                     const GnssOnlyStage* gnss_only) {
     auto log = [&](const std::string& s) {
         if (log_fn) log_fn(s);
     };
@@ -1197,35 +1245,27 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
     const auto t_all = Clock::now();
     if (n_ep < 2) throw std::runtime_error("batch needs at least two epochs");
 
-    // --- GNSS-only batch (PR + CP + SD Doppler + WNOA): initial trajectory.
     auto t0 = Clock::now();
     std::string info;
     double dt = 0.0;
     const auto groups = groupEpochs(meas.rows);
     std::vector<SeedGroup> gnss_seeds;
     {
-        auto [g_graph, g_init] = buildGnssGraph(meas, cfg);
-        const gtsam::Values g_flt = solve(g_graph, g_init, cfg.max_iters, info, dt);
-        log(fmt("GNSS-only float: %.2fs %s", dt, info.c_str()));
-        auto t1 = Clock::now();
-        const auto cov = arcCovariances(g_graph, g_flt, groups, n_ep, meas.glo_cp_rows);
-        log(fmt("GNSS-only arc covariances: %.2fs", seconds(t1)));
-        t1 = Clock::now();
-        const ResolveOut ar = resolve(groups, g_flt, cov, cfg.ratio, nullptr, nullptr);
-        log(fmt("GNSS-only AR: %.2fs", seconds(t1)));
-        const gtsam::Values g_fix =
-            solve(addFix(g_graph, ar.accepted, cfg.sig_fix), g_flt, cfg.max_iters, info, dt);
-        log(fmt("GNSS-only fix: %.2fs %s", dt, info.c_str()));
-        out.gnss_fix.resize(n_ep);
-        for (int k = 0; k < n_ep; ++k) out.gnss_fix[k] = g_fix.at<gtsam::Point3>(X(k));
-        log(fmt("GNSS-only batch: %zu integer relations, %.1fs", ar.accepted.size(), seconds(t0)));
+        GnssOnlyStage own;
+        if (!gnss_only) own = runGnssOnly(meas, cfg);
+        const GnssOnlyStage& st = gnss_only ? *gnss_only : own;
+        if (static_cast<int>(st.gnss_fix.size()) != n_ep) {
+            throw std::runtime_error("GNSS-only stage does not match the measurements");
+        }
+        for (const auto& line : st.log) log(line);
+        out.gnss_fix = st.gnss_fix;
         if (cfg.gnss_seed) {
-            // ar.accepted is in candidate order; group consecutive entries by
+            // accepted is in candidate order; group consecutive entries by
             // the epoch that resolved them.
-            for (std::size_t i = 0; i < ar.accepted.size(); ++i) {
-                const int k = ar.sources[i].first;
+            for (std::size_t i = 0; i < st.accepted.size(); ++i) {
+                const int k = st.source_epoch[i];
                 if (gnss_seeds.empty() || gnss_seeds.back().k != k) gnss_seeds.push_back({k, {}});
-                gnss_seeds.back().rel.push_back(ar.accepted[i]);
+                gnss_seeds.back().rel.push_back(st.accepted[i]);
             }
         }
     }
