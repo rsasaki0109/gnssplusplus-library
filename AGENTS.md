@@ -55,6 +55,13 @@ ctest --test-dir build -j8
 Do not replace `LD_LIBRARY_PATH`; append to it or ROS 2 libraries stop
 resolving.
 
+The main CI lanes configure without GTSAM, so they skip this code and its
+tests (`gnss_fgo_tc`, `python_gnss_fgo_tc_cli_tests`, the GTSAM gtests).
+`.github/workflows/gtsam.yml` builds GTSAM `GTSAM_REF` with the options above
+(cached under `~/gtsam-install`) and runs the `core` label against it.
+Changing the GTSAM version or its options means updating that workflow and
+bumping its cache key.
+
 ## Behavior-preserving refactor gate
 
 Solver refactors must be pure code motion. Verify on real data:
