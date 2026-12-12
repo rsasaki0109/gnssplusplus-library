@@ -496,6 +496,20 @@ struct BatchConfig {
     double zupt_sigma_v = 0.01;
     double zupt_sigma_p = 0.005;
     double zupt_sigma_r = 0.01;
+    /// Not upstream: estimate the residual atmosphere of the double
+    /// differences, for medium baselines. A rover-minus-base zenith
+    /// troposphere delay (mapping 1/sin(el)) and one rover-minus-base slant
+    /// ionosphere delay per satellite (metres at 1575.42 MHz, scaled by
+    /// (lambda / lambda_L1)^2, opposite signs on code and carrier), each
+    /// piecewise constant over ``atmo_window`` seconds and joined by a random
+    /// walk. The ionosphere sigmas scale with the baseline as RTKLIB's
+    /// (std[1], prn[1]) do: sigma * baseline / 10 km. false = upstream.
+    bool atmo = false;
+    double atmo_window = 30.0;
+    double trop_sigma = 0.3;          ///< first-window prior [m]
+    double trop_rw = 1e-4;            ///< random walk [m/sqrt(s)]
+    double iono_sigma = 0.03;         ///< first-window prior per 10 km [m]
+    double iono_rw = 1e-3;            ///< random walk per 10 km [m/sqrt(s)]
 };
 
 struct BatchResult {
