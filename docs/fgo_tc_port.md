@@ -536,6 +536,33 @@ Tried and not kept:
   on a second thread:** the output is byte-identical, but the run took no
   less time (2364 s; the sequential pass slows down) and peaked at 6.8 GB.
 
-The rest of the sequential pass is ISAM2 itself: about 50% in the per-epoch
-update and 18% in the joint marginal covariance for LAMBDA, which GTSAM
-already computes from a single joint Bayes net.
+### Where the sequential pass spends its time
+
+The rest of the sequential pass is ISAM2 itself. A stack sample of the first
+3000 epochs of run3 (60 samples) splits it as follows:
+
+| Part | Share |
+|---|---:|
+| `ISAM2::update` | 72% |
+| — batch elimination (QR) | 35% |
+| — constrained COLAMD ordering | 22% |
+| `jointMarginalCovariance` for LAMBDA | 23% |
+
+ISAM2 re-eliminates the whole window on every epoch. It does this whenever an
+update touches 65% or more of the variables, a fixed threshold in GTSAM.
+
+Upstream gives every satellite and frequency a new ambiguity variable each
+epoch, tied to the previous one by a 0.001 random walk. The 1 s window
+therefore holds 300-480 variables, of which about 400 are ambiguities, and
+each epoch's factors reach nearly all of them.
+
+Keeping one ambiguity variable per carrier arc (its timestamp refreshed while
+it is observed) shrinks the window to about 110 variables and the run time on
+those 3000 epochs from 236 s to 130 s. The results get worse, though:
+
+- <50 cm falls from 99.9% to 99.3%.
+- The 3D RMS rises from 0.045 m to 0.083 m.
+
+So the per-epoch random walk is doing real work, and it was not kept. The
+remaining cost is inside GTSAM's ordering and elimination, which this tree
+does not change.
