@@ -1159,10 +1159,16 @@ BatchResult runBatch(const BatchMeasurements& meas, const ImuSeries& imu,
     {
         auto [g_graph, g_init] = buildGnssGraph(meas, cfg);
         const gtsam::Values g_flt = solve(g_graph, g_init, cfg.max_iters, info, dt);
+        log(fmt("GNSS-only float: %.2fs %s", dt, info.c_str()));
+        auto t1 = Clock::now();
         const auto cov = arcCovariances(g_graph, g_flt, groups, n_ep, meas.glo_cp_rows);
+        log(fmt("GNSS-only arc covariances: %.2fs", seconds(t1)));
+        t1 = Clock::now();
         const ResolveOut ar = resolve(groups, g_flt, cov, cfg.ratio, nullptr, nullptr);
+        log(fmt("GNSS-only AR: %.2fs", seconds(t1)));
         const gtsam::Values g_fix =
             solve(addFix(g_graph, ar.accepted, cfg.sig_fix), g_flt, cfg.max_iters, info, dt);
+        log(fmt("GNSS-only fix: %.2fs %s", dt, info.c_str()));
         out.gnss_fix.resize(n_ep);
         for (int k = 0; k < n_ep; ++k) out.gnss_fix[k] = g_fix.at<gtsam::Point3>(X(k));
         log(fmt("GNSS-only batch: %zu integer relations, %.1fs", ar.accepted.size(), seconds(t0)));
