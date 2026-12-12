@@ -429,3 +429,40 @@ Two changes were tried on the first 3500 epochs. Neither is adopted:
 
 Nagoya run2 is limited by the data in these two stretches, not by a
 front-end or tuning issue we found.
+
+### Residual atmosphere estimation (tried, reverted)
+
+On Nagoya (baseline about 9.4 km, July 2024 near solar maximum), the DD
+carrier residuals at the reference antenna position during a static open-sky
+stretch reach 0.3-0.46 cycles (6-11 cm). They are stable over two minutes.
+Split over L1/L2/L5, they hold both a dispersive part (L1 ionosphere about
+4-8 cm for some pairs) and a non-dispersive part (about 4-8 cm).
+
+To use them, the batch graphs were given:
+
+- a rover-minus-base zenith troposphere delay (mapping 1/sin(el));
+- one rover-minus-base slant ionosphere delay per satellite (opposite signs on
+  code and carrier, scaled by (lambda / lambda_L1)^2).
+
+Both were piecewise constant over 30 s and joined by a random walk, with
+RTKLIB-style sigmas (ionosphere 0.03 m and 1e-3 m/sqrt(s) per 10 km). They
+were added through one wrapper factor around every DD factor. It did not
+help, so the change was reverted (a04b631, reverted by 6fc0162):
+
+| Nagoya run2, first 3500 epochs, `--batch` | <50 cm | Fix, open-sky stretch | Fixed median (U), open sky |
+|---|---:|---:|---:|
+| no atmosphere | 41.9% | 76% | 0.083 m (-0.04 m) |
+| ionosphere + troposphere (0.3 m) | 34.8% | 88% | 0.175 m (+0.12 m) |
+| ionosphere + troposphere (0.03 m) | 34.9% | 87% | 0.163 m (+0.10 m) |
+| ionosphere only | 34.9% | 15% | 0.082 m (+0.04 m) |
+
+On full Nagoya run3 with `--hybrid --zupt`, adding the ionosphere and the
+troposphere (0.03 m) dropped <50 cm from 94.6% to 92.3% and raised the RMS
+from 0.232 m to 0.894 m. The relations resolved in the GNSS-only stage fell
+from 1151 to 51.
+
+The free ionosphere states weaken the float ambiguities far more than they
+remove bias. The troposphere state trades against the antenna height and
+biases it upward. At this baseline the unmodelled atmosphere costs a few cm
+on fixed epochs, which is less than what estimating it costs in ambiguity
+resolution.
