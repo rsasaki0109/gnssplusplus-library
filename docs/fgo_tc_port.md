@@ -63,6 +63,84 @@ input; with the stream ephemerides the summary is the same and positions
 differ by about 1e-9 m (RINEX navigation rounding). A `tcp://` replay with
 the IMU on standard input gives the same output as the file input.
 
+### Failure detection and recovery (not upstream, on by default)
+
+Upstream's sequential pass never recovers from some events. After an IMU
+gap or an update that throws, the next epoch finds no previous pose, and
+every later epoch fails the same way (`prev_pose_missing`). A diverged state
+is never noticed. `TcConfig::recover` (on; `--no-recover` gives upstream's
+behaviour) handles these cases as follows.
+
+- **Restarts.** The smoother restarts after any of these:
+  - an update that throws;
+  - an IMU gap over `--max-imu-gap` (0.5 s);
+  - a non-finite or implausible state (speed over 80 m/s, accelerometer
+    bias over 3 m/s², gyro bias over 0.35 rad/s);
+  - one of the two monitors below tripping.
+- **Monitors.** Both run on non-fixed epochs only, because a fixed epoch
+  is anchored by the carrier phase:
+  - *Velocity.* The solution velocity is compared with a robust Doppler
+    velocity. The test trips after 5 epochs in a row over max(5 m/s,
+    5 × max(rms, 0.3 m/s) × velocity DOP).
+  - *Position.* The solution is compared with a single-difference code
+    position with RAIM-style exclusion. The test trips after 25 epochs over
+    max(100 m, 5σ), or 3 epochs over 300 m.
+- **What a restart keeps.** A restart keeps the attitude and biases of the
+  last healthy epoch. It waits for a code position from at least 6
+  satellites and uses it as a position prior (σ 3 × max(10 m, σ)).
+- **Long outages.** When DD rows return after more than 5 s of IMU-only dead
+  reckoning, the pass restarts from the dead-reckoned position and velocity,
+  with a position σ of 1 m + 1 m/s × outage. The carrier arcs have been
+  reset anyway, but after a long outage the smoother is overconfident in its
+  position, and its robust kernels reject the returning ranges.
+- **Epochs without an update.** Epochs without IMU data are positioned from
+  the last solution and its velocity, for up to 2 s. Repeated or
+  out-of-order epochs are skipped.
+- **Moving start.** When the receiver starts while moving faster than 2 m/s
+  (Doppler velocity), the pass starts with that velocity (σ 0.3 m/s) and its
+  heading (σ 10°). Upstream uses zero velocity and a free heading.
+
+`--out` adds `status` (FIX, FLOAT, DR = IMU only, WAIT, SKIP, FAIL),
+`code_dist`, `vel_dist` and `reinit` (the reason for a restart).
+
+**Why the thresholds are this loose.** They come from PPC Tokyo and Nagoya.
+There, code positions are off by up to 100 m for several seconds even with
+25 satellites (NLOS while stopped in a canyon), and Doppler velocities are
+off by up to 15 m/s for 3 epochs. Tighter first attempts (30 m and 5 epochs,
+3 m/s and 3 epochs, a 2 s reacquisition anchored on the code position) made
+1-4 false restarts per run. A restart in a canyon is expensive: on Tokyo
+run1, 91.1% within 50 cm fell to 88.5%, and Nagoya run3's RMS went from 0.26
+m to 3.8 m.
+
+**Fault injection** on the 40 s Tokyo excerpt (`tests/test_gnss_fgo_tc_cli.py`):
+
+| Fault | Upstream (`--no-recover`) | Default |
+|---|---|---|
+| IMU samples missing for 1 s | never updates again: 6.5% within 50 cm, 39.6 m at the end | positioned at 0.05 m through the gap, restarts, 55.7% (clean run: 55.7%) |
+| IMU samples corrupted for 1 s (+30/-20/+50 m/s²) | diverges: 1216 m at the end | velocity test restarts 1.0 s after the fault; 20 m max; under 0.5 m at the end |
+| No rover epochs for 10 s | 15 m dead-reckoning error; 2.4 m on return, still 1.1 m 6 s later | restarts on return: 1.0 m, then under 0.4 m from the next epoch |
+| Start at TOW 187490 while moving at 4 m/s | 98.0% within 50 cm | 100% |
+
+**Moving starts on PPC.** There were 18 starts at random epochs where the
+reference speed is over 3 m/s, on Tokyo run2 and run3 and Nagoya run1, with
+60 s solved from each. "Converged" means the error stays under 0.5 m for 5 s.
+
+| Initialisation | Converged within 0.2 s | Median time to converge | Median max error after 5 s | Starts with max error over 1 m after 5 s |
+|---|---|---|---|---|
+| upstream (zero velocity, free heading) | 2 / 18 | 0.9 s | 1.35 m | 9 |
+| default (Doppler velocity and heading) | 13 / 18 | 0.2 s | 0.20 m | 4 |
+
+The one restart in these 18 windows was a true positive. The solution was
+42 m off with a 15 m/s velocity error; after the restart it was fixed at
+0.1 m within 0.4 s.
+
+**Full runs.** On all six PPC runs from their start (static), the defaults
+made no restart. The within-50 cm figures are 91.1 / 95.4 / 98.1% on Tokyo
+run1-3 and 91.6 / 66.0 / 97.1% on Nagoya run1-3. The solutions are identical
+to `--no-recover` (checked column by column on Tokyo run1 and Nagoya run3),
+so the `--hybrid` figures, which seed from the sequential pass, do not
+change.
+
 ## Parity with upstream (PPC Tokyo)
 
 Upstream was run unmodified at `310f448`. The same rover/base/nav/IMU files

@@ -422,10 +422,14 @@ struct TcConfig {
     int monitor_vel_epochs = 5;
     double max_imu_gap_s = 0.5;
     double max_speed_mps = 80.0;
-    /// When DD rows return after more than this many seconds of IMU-only
-    /// dead reckoning, restart with the current attitude and biases (every
-    /// carrier arc has been reset after kMaxOut epochs anyway); 0 disables.
-    double reacquire_after_s = 2.0;
+    /// When DD rows (and a code position from 6+ satellites) return after
+    /// more than this many seconds of IMU-only dead reckoning, restart from
+    /// the dead-reckoned state with a position sigma of 1 m + 1 m/s x outage
+    /// (every carrier arc has been reset anyway, but the smoother's position
+    /// is overconfident after a long outage); 0 disables. After short outages
+    /// the dead-reckoned position beats urban code ranges: not restarting
+    /// is better there.
+    double reacquire_after_s = 5.0;
     /// Start (and restart) with the Doppler velocity and its heading when the
     /// receiver moves faster than this [m/s]; 0 disables. A static start keeps
     /// upstream's zero-velocity, free-heading initialisation.

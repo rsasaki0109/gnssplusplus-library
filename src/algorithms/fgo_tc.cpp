@@ -193,6 +193,10 @@ struct ImuGnssTc::Impl {
     std::optional<gtsam::imuBias::ConstantBias> good_bias;
     double good_tow = -1e300;
     double last_gnss_tow = -1e300;  // last epoch solved with DD rows
+    // Reacquisition restart: start from the dead-reckoned position, not the
+    // code one (urban code positions can be tens of metres off).
+    std::optional<std::pair<Eigen::Vector3d, double>> reacq_anchor;  // ecef, sigma
+    std::optional<std::pair<Eigen::Vector3d, double>> restart_vel;   // enu, sigma
     // Last solution, for the position of epochs without one.
     std::optional<std::pair<double, Eigen::Vector3d>> last_sol;  // tow, ecef
     Eigen::Vector3d last_vel_ecef = Eigen::Vector3d::Zero();
@@ -449,6 +453,9 @@ struct ImuGnssTc::Impl {
         std::optional<gtsam::Rot3> rot;          ///< attitude of the last healthy epoch
         std::optional<gtsam::imuBias::ConstantBias> bias;
         std::optional<double> pos_sigma;  ///< position prior sigma [m] (upstream 1e4)
+        /// Velocity carried over a restart (dead reckoning), with its sigma;
+        /// used when there is no Doppler velocity of a moving receiver.
+        std::optional<std::pair<Eigen::Vector3d, double>> state_vel;
     };
 
     gtsam::NavState setupEpoch0(const GNSSTime& t, const Eigen::Vector3d& init_ecef,
@@ -539,8 +546,14 @@ struct ImuGnssTc::Impl {
 
         // The body velocity: the antenna's minus the lever-arm rotation term
         // is below the Doppler noise, so the antenna velocity is used as is.
-        const bool use_vel = course.has_value();
-        const gtsam::Vector3 vel0 = use_vel ? gtsam::Vector3(*hints.vel_enu) : gtsam::Vector3::Zero();
+        bool use_vel = course.has_value();
+        gtsam::Vector3 vel0 = use_vel ? gtsam::Vector3(*hints.vel_enu) : gtsam::Vector3::Zero();
+        double vel_sigma = use_vel ? 0.3 : 1.0;
+        if (!use_vel && hints.state_vel) {
+            use_vel = true;
+            vel0 = hints.state_vel->first;
+            vel_sigma = hints.state_vel->second;
+        }
         values.insert(P(0), pose0);
         values.insert(V(0), vel0);
         values.insert(B(0), bias0);
@@ -548,7 +561,7 @@ struct ImuGnssTc::Impl {
                        gtsam::noiseModel::Diagonal::Sigmas(
                            (gtsam::Vector6() << rot_sig, gtsam::Vector3::Constant(hints.pos_sigma.value_or(1e4)))
                                .finished()));
-        graph.addPrior(V(0), vel0, gtsam::noiseModel::Isotropic::Sigma(3, use_vel ? 0.3 : 1.0));
+        graph.addPrior(V(0), vel0, gtsam::noiseModel::Isotropic::Sigma(3, vel_sigma));
         const double rot_sigma = 2.0 * M_PI / 180.0;
         const double ba0 = std::hypot(0.02, 9.81 * std::sin(rot_sigma));
         graph.addPrior(B(0), bias0,
@@ -1121,6 +1134,10 @@ struct ImuGnssTc::Impl {
                 char why[64];
                 std::snprintf(why, sizeof(why), "IMU gap %.2f s", gap);
                 out.reinit = why;
+                if (last_sol) {
+                    restart_vel = std::make_pair(Eigen::Vector3d(R_enu2ecef.transpose() * last_vel_ecef),
+                                                 0.5 + 1.0 * gap);
+                }
                 resetSolver();
             } else if (cfg.reacquire_after_s > 0 && snap && snap->n >= kRestartMinSats &&
                        obs.time.tow - last_gnss_tow > cfg.reacquire_after_s &&
@@ -1132,6 +1149,9 @@ struct ImuGnssTc::Impl {
                 good_rot = last_estimate.at<gtsam::Pose3>(P(node_idx)).rotation();
                 good_bias = tc_bias;
                 good_tow = obs.time.tow;
+                const double outage = obs.time.tow - last_gnss_tow;
+                reacq_anchor = std::make_pair(coastPosition(obs.time.tow, snap), 1.0 + 1.0 * outage);
+                restart_vel = std::make_pair(Eigen::Vector3d(R_enu2ecef.transpose() * last_vel_ecef), 0.5);
                 out.reinit = why;
                 resetSolver();
             }
@@ -1153,6 +1173,15 @@ struct ImuGnssTc::Impl {
                 // A poor first guess (header or stale position) gives way to the code fix.
                 if (snap && (snap->pos - nav_x).norm() > cfg.monitor_dist_m) x0 = snap->pos;
                 if (restart) hints.pos_sigma = 3.0 * std::max(10.0, snap->sigma);
+                if (reacq_anchor) {
+                    x0 = reacq_anchor->first;
+                    hints.pos_sigma = reacq_anchor->second;
+                    reacq_anchor.reset();
+                }
+                if (restart_vel) {
+                    hints.state_vel = restart_vel;
+                    restart_vel.reset();
+                }
                 if (cfg.moving_init_speed_mps > 0) {
                     if (const auto v = dopplerVelocity(obs, *dd, x0)) {
                         hints.vel_enu = R_enu2ecef.transpose() * v->vel;
@@ -1358,6 +1387,8 @@ struct ImuGnssTc::Impl {
                     }
                 }
                 if (!bad.empty()) {
+                    reacq_anchor.reset();
+                    restart_vel.reset();
                     out.reinit = bad;
                     out.status = "FAIL";
                     if (snap) out.ecef = nav_x = snap->pos;
