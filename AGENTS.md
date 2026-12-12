@@ -38,10 +38,11 @@ the FGO GTSAM backend (`fgo_gtsam_backend.cpp`,
 Local setup used for verification:
 
 ```bash
-# built from source with system Eigen, no TBB:
+# built from source with system Eigen, no TBB, no Boost:
 cmake -S <gtsam-src> -B <gtsam-build> -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=$HOME/.local -DGTSAM_USE_SYSTEM_EIGEN=ON \
-    -DGTSAM_WITH_TBB=OFF -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_UNSTABLE=OFF
+    -DGTSAM_WITH_TBB=OFF -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_UNSTABLE=OFF \
+    -DGTSAM_ENABLE_BOOST_SERIALIZATION=OFF -DGTSAM_USE_BOOST_FEATURES=OFF
 cmake --build <gtsam-build> -j$(nproc) && cmake --install <gtsam-build>
 
 # configure this repo against it:

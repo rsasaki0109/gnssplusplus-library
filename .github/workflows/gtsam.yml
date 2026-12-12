@@ -65,7 +65,7 @@ jobs:
       with:
         path: ~/gtsam-install
         # Bump the trailing number when the GTSAM CMake options below change.
-        key: gtsam-${{ env.GTSAM_REF }}-ubuntu-24.04-gcc-1
+        key: gtsam-${{ env.GTSAM_REF }}-ubuntu-24.04-gcc-2
 
     - name: Build GTSAM
       if: steps.gtsam-cache.outputs.cache-hit != 'true'
@@ -84,7 +84,9 @@ jobs:
           -DGTSAM_BUILD_TIMING_ALWAYS=OFF \
           -DGTSAM_BUILD_PYTHON=OFF \
           -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF \
-          -DGTSAM_BUILD_WITH_WERROR=OFF
+          -DGTSAM_BUILD_WITH_WERROR=OFF \
+          -DGTSAM_ENABLE_BOOST_SERIALIZATION=OFF \
+          -DGTSAM_USE_BOOST_FEATURES=OFF
         cmake --build "${RUNNER_TEMP}/gtsam-build" --parallel 2
         cmake --install "${RUNNER_TEMP}/gtsam-build"
 
