@@ -467,6 +467,38 @@ biases it upward. At this baseline the unmodelled atmosphere costs a few cm
 on fixed epochs, which is less than what estimating it costs in ambiguity
 resolution.
 
+### Seed order by support (tried, not kept)
+
+The seeded batch enters the sequential integers one epoch at a time in time
+order and skips an epoch if any of its relations conflicts with those already
+held. Between 6% and 26% of the seed epochs are skipped this way
+(618 of 3821 on Nagoya run3, 3597 of 13952 on Tokyo run3).
+
+Early wrong fixes can win the union. For example, the sequential pass reports
+FIX at Nagoya run3 epoch 1 with a 4.6 m error. To avoid that, the seed epochs
+were entered in a different order: by the smallest number of seed epochs that
+repeat each of their relations, highest first. Skipped epochs then fall to
+1.6-6.5% of all seed epochs.
+
+The idea came from Nagoya run3; all six runs used `--batch --batch-seed` with
+the same seeds:
+
+| Run | <50 cm time order / support order | 3D RMS time order / support order |
+|---|---:|---:|
+| Tokyo run1 | 95.7% / 95.7% | 0.174 / 0.174 m |
+| Tokyo run2 | 95.9% / 95.9% | 0.226 / 0.226 m |
+| Tokyo run3 | 99.3% / 99.3% | 0.120 / 0.120 m |
+| Nagoya run1 | 98.5% / 96.9% | 0.392 / 0.400 m |
+| Nagoya run2 | 66.9% / 65.9% | 1.014 / 1.007 m |
+| Nagoya run3 | 94.6% / **96.8%** | 0.234 / **0.208 m** |
+
+Tokyo does not change, and Nagoya gains on one run and loses on two. The
+average is -0.1 pp, so the time order stays.
+
+The sequential pass's armode-2 hold keeps a wrong integer for many epochs, so
+a long-held wrong value collects as much support as a correct one. Support
+therefore does not tell the two apart.
+
 ## Run time
 
 Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Two changes leave the
