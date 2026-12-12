@@ -28,6 +28,7 @@
 #include <array>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -397,6 +398,38 @@ struct TcConfig {
     double gyro_bias_rw = 0.0;
     double elmaskar_deg = 20.0;  ///< cssrlib base_config elmaskar
     Eigen::Vector3d lever_arm = Eigen::Vector3d(0.31, 0.0, 0.55);
+
+    // ── Failure detection and recovery (not upstream) ──
+    /// Watch the solution and restart the smoother when it fails: an update
+    /// that throws, an IMU gap over `max_imu_gap_s`, a non-finite or
+    /// implausible state, a velocity away from the Doppler velocity, or a
+    /// position away from a robust code-only position (both on non-fixed
+    /// epochs only). Off reproduces upstream, which stops updating after an
+    /// IMU gap or a failed update. The defaults leave margin over PPC Tokyo
+    /// and Nagoya, where urban code positions are up to 100 m off for
+    /// seconds and urban Doppler velocities up to 15 m/s off for 3 epochs.
+    bool recover = true;
+    /// Code test: `monitor_epochs` epochs in a row farther than
+    /// max(`monitor_dist_m`, 5 sigma), or 3 beyond max(`monitor_jump_m`, 2x that).
+    double monitor_dist_m = 100.0;
+    int monitor_epochs = 25;
+    double monitor_jump_m = 300.0;
+    /// Velocity test: `monitor_vel_epochs` epochs in a row whose velocity
+    /// differs from the robust Doppler velocity by more than max(this [m/s],
+    /// 5 x max(rms, 0.3 m/s) x velocity DOP); 0 disables. An IMU or filter
+    /// fault shows in the velocity long before the code test trips.
+    double monitor_vel_mps = 5.0;
+    int monitor_vel_epochs = 5;
+    double max_imu_gap_s = 0.5;
+    double max_speed_mps = 80.0;
+    /// When DD rows return after more than this many seconds of IMU-only
+    /// dead reckoning, restart with the current attitude and biases (every
+    /// carrier arc has been reset after kMaxOut epochs anyway); 0 disables.
+    double reacquire_after_s = 2.0;
+    /// Start (and restart) with the Doppler velocity and its heading when the
+    /// receiver moves faster than this [m/s]; 0 disables. A static start keeps
+    /// upstream's zero-velocity, free-heading initialisation.
+    double moving_init_speed_mps = 2.0;
 };
 
 /// Upstream IMU noise defaults.
@@ -425,6 +458,19 @@ struct TcEpochResult {
     /// N_target - N_ref in cycles); rows left float by partial AR are omitted.
     std::vector<std::array<long, 4>> dd_int;
     std::string error;
+    /// FIX, FLOAT, DR (IMU only: no DD rows), WAIT (not initialised: fewer
+    /// than four DD satellites or no IMU), SKIP (epoch not after the last)
+    /// or FAIL (no solution this epoch).
+    std::string status = "WAIT";
+    /// Distance [m] from the robust DD code-only position (NaN without one).
+    double code_dist = std::numeric_limits<double>::quiet_NaN();
+    /// Speed difference [m/s] from the Doppler velocity (NaN without one).
+    double vel_dist = std::numeric_limits<double>::quiet_NaN();
+    /// Set when this epoch restarted the smoother (why); the next epoch with
+    /// four DD satellites initialises it again.
+    std::string reinit;
+    /// True on the epoch the smoother was (re)initialised.
+    bool init = false;
 };
 
 /// Sequential IMU/GNSS tightly-coupled processor (gnss_fgo.runner.ImuGnssTc).
@@ -456,6 +502,7 @@ public:
     static bool available();
 
 private:
+    TcEpochResult processEpoch(const ObsEpoch& rover, const ObsEpoch* base);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

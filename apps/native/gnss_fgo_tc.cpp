@@ -41,6 +41,8 @@ void usage() {
            "                   [--road-height-map csv [--road-height-offset-m H]\n"
            "                    [--road-height-sigma-m S]]\n"
            "                   [--rtcm [--gps-week W] [--warmup-epochs N]]\n"
+           "                   [--start-tow T] [--no-recover] [--monitor-dist M]\n"
+           "                   [--max-imu-gap S] [--moving-init-speed V]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -69,7 +71,18 @@ void usage() {
            "is needed (\"-\" reads standard input). --gps-week dates the MSM epochs (by\n"
            "default the week of the first GPS ephemeris in the streams); the observation\n"
            "types come from the first --warmup-epochs epochs of each stream (default 10).\n"
-           "On the same data the solution matches the RINEX input from gnss_convert.\n";
+           "On the same data the solution matches the RINEX input from gnss_convert.\n"
+           "The sequential pass restarts itself when it fails (not upstream): an update\n"
+           "that throws, an IMU gap over --max-imu-gap (default 0.5 s), an implausible\n"
+           "state, 5 non-fixed epochs over 5 m/s from the Doppler velocity, or 25 non-\n"
+           "fixed epochs farther than max(--monitor-dist (default 100 m), 5 sigma) from a\n"
+           "robust DD code position; when the DD rows return after over 2 s of IMU-only\n"
+           "dead reckoning it restarts keeping attitude and biases. Starting while moving faster than\n"
+           "--moving-init-speed (default 2 m/s; 0 = off) takes the Doppler velocity and\n"
+           "heading. --no-recover runs upstream's behaviour. --start-tow skips the\n"
+           "rover epochs before T. --out adds status (FIX, FLOAT, DR = IMU only, WAIT,\n"
+           "SKIP, FAIL), code_dist, vel_dist (from the Doppler velocity) and reinit (the\n"
+           "reason of a restart) columns.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -460,6 +473,7 @@ int main(int argc, char** argv) {
     bool rtcm = false;
     int gps_week = -1;
     int warmup_epochs = 10;
+    double start_tow = -1.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* name) -> std::string {
@@ -523,6 +537,16 @@ int main(int argc, char** argv) {
             fixed_path = need("--dump-fixed");
         } else if (a == "--dump-frontend") {
             dump_prefix = need("--dump-frontend");
+        } else if (a == "--start-tow") {
+            start_tow = std::atof(need("--start-tow").c_str());
+        } else if (a == "--no-recover") {
+            cfg.recover = false;
+        } else if (a == "--monitor-dist") {
+            cfg.monitor_dist_m = std::atof(need("--monitor-dist").c_str());
+        } else if (a == "--max-imu-gap") {
+            cfg.max_imu_gap_s = std::atof(need("--max-imu-gap").c_str());
+        } else if (a == "--moving-init-speed") {
+            cfg.moving_init_speed_mps = std::atof(need("--moving-init-speed").c_str());
         } else if (a == "--rtcm") {
             rtcm = true;
         } else if (a == "--gps-week") {
@@ -548,6 +572,10 @@ int main(int argc, char** argv) {
 
     if (rtcm && (batch || hybrid)) {
         std::cerr << "--rtcm runs the sequential pass only (no --batch or --hybrid)\n";
+        return 2;
+    }
+    if (start_tow >= 0 && (batch || hybrid)) {
+        std::cerr << "--start-tow applies to the sequential pass only\n";
         return 2;
     }
     if (!rtcm && (gps_week >= 0 || warmup_epochs != 10)) {
@@ -684,7 +712,7 @@ int main(int argc, char** argv) {
     if (!out_path.empty() && !hybrid) {
         out.open(out_path);
         out << "ep,tow,tag,nb,x,y,z,err3d,e,n,u,nsat,n_dd,n_slip,n_postfit_slip,doppler_sd_n,"
-               "lambda_correction\n";
+               "lambda_correction,status,code_dist,vel_dist,reinit\n";
         out.precision(12);
     }
 
@@ -701,7 +729,9 @@ int main(int argc, char** argv) {
     std::vector<double> err_all, err_fix;
     std::vector<Eigen::Vector3d> enu_all;
     long ne = 0;
+    long n_reinit = 0, n_fail = 0;
     while ((max_epochs <= 0 || ne < max_epochs) && sync.next(obs, obsb)) {
+        if (start_tow >= 0 && obs.time.tow < start_tow - 1e-6) continue;
         if (rtcm) {
             // IMU up to the first sample past the epoch, ephemerides received so far.
             while (imu_more && proc.lastImuTow() <= obs.time.tow) {
@@ -751,13 +781,16 @@ int main(int argc, char** argv) {
             if (r.nhc) std::printf(" NHC");
             if (r.fixed) std::printf(" λcorr=%.3f", r.lambda_correction);
             if (!r.error.empty()) std::printf(" ERR[%s]", r.error.substr(0, 200).c_str());
+            if (r.init) std::printf(" INIT");
+            if (!r.reinit.empty()) std::printf(" REINIT[%s]", r.reinit.c_str());
             std::printf("\n");
         }
         if (out) {
             out << ne << ',' << obs.time.tow << ',' << tag << ',' << r.nb << ',' << r.ecef.x() << ','
                 << r.ecef.y() << ',' << r.ecef.z() << ',' << err << ',' << enu.x() << ',' << enu.y()
                 << ',' << enu.z() << ',' << r.nsat << ',' << r.n_dd << ',' << r.n_slip << ','
-                << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
+                << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << ','
+                << r.status << ',' << r.code_dist << ',' << r.vel_dist << ',' << r.reinit << '\n';
         }
         if (hybrid) {
             if (r.solved || r.fixed) {
@@ -776,6 +809,8 @@ int main(int argc, char** argv) {
                           << '\n';
             }
         }
+        if (!r.reinit.empty()) ++n_reinit;
+        if (r.status == "FAIL") ++n_fail;
         if (rtcm) {
             if (out) out.flush();
             if (fixed_out) fixed_out.flush();
@@ -786,6 +821,7 @@ int main(int argc, char** argv) {
 
     std::printf("\n============================================================\n");
     std::printf("IMU/GNSS TC Results: %ld epochs\n", ne);
+    if (cfg.recover) std::printf("restarts: %ld, failed epochs: %ld\n", n_reinit, n_fail);
     std::printf("============================================================\n");
     if (!err_all.empty()) printSummary(err_all, err_fix, enu_all);
     if (!hybrid) return 0;

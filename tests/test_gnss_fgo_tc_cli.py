@@ -5,7 +5,9 @@ Tokyo run1 excerpt in tests/fixtures/realtime_stress (RTCM3 converted to RINEX
 with gnss_convert, 100 Hz IMU, 5 Hz reference) and checks the 3D error against
 the reference, the output CSV layout and the argument validation. The --rtcm
 mode reads the RTCM3 streams directly and must give the RINEX path's output
-byte for byte when it uses the same navigation file. The accuracy
+byte for byte when it uses the same navigation file. Fault injection (an IMU
+gap, corrupt IMU samples, a GNSS outage, a start while moving) checks that the
+sequential pass detects the fault, restarts and converges again. The accuracy
 bounds leave margin over the values at the time of writing (sequential 56% of
 epochs within 0.5 m; batch and hybrid 100%, 3D RMS 0.056 m).
 
@@ -16,6 +18,7 @@ tests skip.
 from __future__ import annotations
 
 import csv
+import datetime
 import math
 import os
 import subprocess
@@ -146,10 +149,99 @@ class GnssFgoTcCliTest(unittest.TestCase):
         within, _ = self.accuracy(rows)
         self.assertGreaterEqual(within, 0.45)
 
+    def run_faulty(self, rover: Path, imu: Path, *options: str) -> list[dict[str, str]]:
+        out = self.dir / "faulty.csv"
+        out.unlink(missing_ok=True)
+        args = [str(self.tc), str(rover), str(self.dir / "base.obs"), str(self.dir / "base.nav"),
+                str(imu), str(FIXTURE / "reference.csv"), "--quiet", "--out", str(out), *options]
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        with out.open(newline="", encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+
+    def write_imu(self, name: str, edit) -> Path:
+        lines = (FIXTURE / "imu.csv").read_text(encoding="utf-8").splitlines()
+        rows = [edit(line) for line in lines[1:]]
+        path = self.dir / name
+        path.write_text("\n".join([lines[0], *[r for r in rows if r is not None]]) + "\n",
+                        encoding="utf-8")
+        return path
+
+    def restarts(self, rows: list[dict[str, str]]) -> list[tuple[float, str]]:
+        return [(float(r["tow"]), r["reinit"]) for r in rows if r["reinit"]]
+
+    def test_clean_run_has_no_restart(self) -> None:
+        rows = self.solve()
+        self.assertEqual(self.restarts(rows), [])
+        self.assertTrue({r["status"] for r in rows} <= {"FIX", "FLOAT"})
+        vel = [float(r["vel_dist"]) for r in rows if r["vel_dist"] != "nan"]
+        self.assertLess(max(vel), 2.0)
+
+    def test_recovers_from_an_imu_gap(self) -> None:
+        imu = self.write_imu("imu_gap.csv", lambda l: None if 187490 <= float(l.split(",")[0]) < 187491 else l)
+        rows = self.run_faulty(self.dir / "rover.obs", imu)
+        self.assertEqual(len(rows), EPOCHS)
+        restarts = self.restarts(rows)
+        self.assertEqual(len(restarts), 1)
+        self.assertIn("IMU gap", restarts[0][1])
+        # Coasted through the gap, converged after it.
+        gap = [float(r["err3d"]) for r in rows if 187490 < float(r["tow"]) < 187491]
+        self.assertLess(max(gap), 0.5)
+        self.assertLess(max(float(r["err3d"]) for r in rows[-10:]), 0.6)
+
+    def test_upstream_mode_stops_after_an_imu_gap(self) -> None:
+        imu = self.write_imu("imu_gap.csv", lambda l: None if 187490 <= float(l.split(",")[0]) < 187491 else l)
+        rows = self.run_faulty(self.dir / "rover.obs", imu, "--no-recover")
+        self.assertGreater(float(rows[-1]["err3d"]), 10.0)
+
+    def test_recovers_from_corrupt_imu_samples(self) -> None:
+        def corrupt(line: str) -> str:
+            v = line.split(",")
+            if 187490 <= float(v[0]) < 187491:
+                v[2:5] = [f"{float(v[2]) + 30:.6f}", f"{float(v[3]) - 20:.6f}", f"{float(v[4]) + 50:.6f}"]
+            return ",".join(v)
+        rows = self.run_faulty(self.dir / "rover.obs", self.write_imu("imu_bad.csv", corrupt))
+        restarts = self.restarts(rows)
+        self.assertTrue(restarts)
+        self.assertLessEqual(restarts[0][0], 187491.2)  # about a second after the fault
+        self.assertLess(max(float(r["err3d"]) for r in rows), 40.0)
+        self.assertLess(max(float(r["err3d"]) for r in rows[-10:]), 0.6)
+
+    def test_reacquires_after_a_gnss_outage(self) -> None:
+        rover = self.dir / "rover_outage.obs"
+        out, keep, header = [], True, True
+        gps0 = datetime.datetime(1980, 1, 6)
+        for line in (self.dir / "rover.obs").read_text(encoding="utf-8").splitlines(keepends=True):
+            if header:
+                out.append(line)
+                header = "END OF HEADER" not in line
+                continue
+            if line.startswith(">"):
+                f = line[1:].split()
+                t = datetime.datetime(*map(int, f[:5])) + datetime.timedelta(seconds=float(f[5]))
+                tow = (t - gps0).total_seconds() % 604800
+                keep = not (187480 <= tow < 187490)
+            if keep:
+                out.append(line)
+        rover.write_text("".join(out), encoding="utf-8")
+        rows = self.run_faulty(rover, FIXTURE / "imu.csv")
+        restarts = self.restarts(rows)
+        self.assertEqual(len(restarts), 1)
+        self.assertIn("GNSS back", restarts[0][1])
+        self.assertTrue(any(r["status"] == "DR" for r in rows))
+        after = [float(r["err3d"]) for r in rows if float(r["tow"]) >= 187491]
+        self.assertLess(max(after), 0.6)
+
+    def test_start_while_moving(self) -> None:
+        rows = self.run_faulty(self.dir / "rover.obs", FIXTURE / "imu.csv", "--start-tow", "187490")
+        self.assertEqual(len(rows), 101)
+        within, _ = self.accuracy(rows)
+        self.assertGreaterEqual(within, 0.95)
+
     def test_rejects_inconsistent_options(self) -> None:
         for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",),
                         ("--rtcm", "--batch"), ("--rtcm", "--hybrid"),
-                        ("--gps-week", "2324")):
+                        ("--gps-week", "2324"), ("--start-tow", "1", "--batch")):
             with self.subTest(options=options):
                 result = self.run_tc(*options)
                 self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)
