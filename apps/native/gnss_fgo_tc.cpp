@@ -57,6 +57,7 @@ void usage() {
            "                   [--start-tow T] [--no-recover] [--monitor-dist M]\n"
            "                   [--max-imu-gap S] [--moving-init-speed V] [--timing]\n"
            "                   [--base-sync nearest|causal] [--base-wait S] [--reconnect]\n"
+           "                   [--max-lag S]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -105,7 +106,9 @@ void usage() {
            "most --base-wait seconds (default 0.3) for a base epoch that is due.\n"
            "Live streams are decoded on background threads; --reconnect re-opens a\n"
            "dropped or silent (5 s) tcp/ntrip connection and runs until interrupted\n"
-           "(Ctrl-C ends a live run and prints the summary).\n"
+           "(Ctrl-C ends a live run and prints the summary). A live rover that falls\n"
+           "more than --max-lag seconds behind (default 1; 0 = never) skips to the\n"
+           "newest epochs; the skipped ones are filled as IMU-only epochs.\n"
            "--timing adds proc_ms (wall time of the epoch's solver update) and\n"
            "base_wait_ms (wall time spent waiting for the base epoch) columns to --out\n"
            "and prints their percentiles against the epoch interval.\n";
@@ -504,6 +507,7 @@ int main(int argc, char** argv) {
     std::string base_sync;
     double base_wait = 0.3;
     bool reconnect = false;
+    double max_lag = 1.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* name) -> std::string {
@@ -577,6 +581,8 @@ int main(int argc, char** argv) {
             base_wait = std::atof(need("--base-wait").c_str());
         } else if (a == "--reconnect") {
             reconnect = true;
+        } else if (a == "--max-lag") {
+            max_lag = std::atof(need("--max-lag").c_str());
         } else if (a == "--no-recover") {
             cfg.recover = false;
         } else if (a == "--monitor-dist") {
@@ -632,6 +638,10 @@ int main(int argc, char** argv) {
         std::cerr << "--base-wait must not be negative\n";
         return 2;
     }
+    if (max_lag < 0) {
+        std::cerr << "--max-lag must not be negative\n";
+        return 2;
+    }
     if (reconnect && !rtcm) {
         std::cerr << "--reconnect needs --rtcm\n";
         return 2;
@@ -674,7 +684,9 @@ int main(int argc, char** argv) {
         int k = 0;
         for (auto* r : {&rover_rtcm, &base_rtcm}) {
             if (r->isLive()) {
-                r->startBackground(reconnect);
+                // Catch-up applies to the rover; causal pairing already
+                // takes the newest base epoch.
+                r->startBackground(reconnect, 5.0, r == &rover_rtcm ? max_lag : 0.0);
                 g_live_readers[k++] = r;
             }
         }
@@ -954,13 +966,16 @@ int main(int argc, char** argv) {
     }
     if (rtcm && (g_live_readers[0] || g_live_readers[1])) {
         int rc = 0, st = 0;
+        long dropped = 0;
         for (auto* r : g_live_readers) {
             if (r) {
                 rc += r->reconnects();
                 st += r->stalls();
+                dropped += r->dropped();
             }
         }
-        std::printf("live input: %d reconnects, %d stalls%s\n", rc, st,
+        std::printf("live input: %d reconnects, %d stalls, %ld rover epochs skipped to catch up%s\n",
+                    rc, st, dropped,
                     g_stop.load() ? ", stopped by signal" : "");
         std::signal(SIGINT, SIG_DFL);
         std::signal(SIGTERM, SIG_DFL);

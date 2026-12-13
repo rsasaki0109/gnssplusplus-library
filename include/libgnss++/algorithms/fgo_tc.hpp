@@ -113,6 +113,9 @@ public:
     /// Next epoch; false at end of input.
     virtual bool next(ObsEpoch& epoch) = 0;
 
+    /// Epochs the source skipped to catch up (live sources only).
+    virtual long dropped() const { return 0; }
+
     enum class Poll { Epoch, Timeout, End };
     /// Next epoch if one arrives within `timeout_s` seconds (wall clock).
     /// Sources that never wait (files) ignore the timeout and act as next().
@@ -223,13 +226,17 @@ public:
     /// so poll() returns epochs as they arrive. With `reconnect`, a dropped or
     /// silent (`stall_timeout_s`) connection is re-established and the stream
     /// ends only at requestStop(); without, it ends when the connection does.
-    void startBackground(bool reconnect, double stall_timeout_s = 5.0);
+    /// With `max_lag_s` > 0, poll() skips queued epochs older than the newest
+    /// by more than that, so a reader that falls behind catches up (dropped()).
+    void startBackground(bool reconnect, double stall_timeout_s = 5.0, double max_lag_s = 0.0);
     Poll poll(ObsEpoch& epoch, double timeout_s) override;
     /// End the stream from any thread (async-signal-safe).
     void requestStop();
     /// Connections re-established and stalls detected so far.
     int reconnects() const;
     int stalls() const;
+    /// Epochs skipped to catch up (startBackground's `max_lag_s`).
+    long dropped() const override;
 
 private:
     struct Impl;

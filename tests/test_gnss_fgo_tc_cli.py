@@ -8,8 +8,9 @@ mode reads the RTCM3 streams directly and must give the RINEX path's output
 byte for byte when it uses the same navigation file. Fault injection (an IMU
 gap, corrupt IMU samples, a GNSS outage, a start while moving) checks that the
 sequential pass detects the fault, restarts and converges again. Served over
-tcp:// the streams must give the file input's causal-pairing output, also when
-the base connection drops and --reconnect re-opens it. The accuracy
+tcp:// the streams must give the file input's causal-pairing output (and stay
+close to it when the base connection drops and --reconnect re-opens it); a
+rover that falls behind skips to the newest epochs (--max-lag). The accuracy
 bounds leave margin over the values at the time of writing (sequential 56% of
 epochs within 0.5 m; batch and hybrid 100%, 3D RMS 0.056 m).
 
@@ -285,8 +286,8 @@ class GnssFgoTcCliTest(unittest.TestCase):
         out = self.dir / "tcp_epochs.csv"
         result = subprocess.run(
             [str(self.tc), rover.url, base.url, "rtcm", str(FIXTURE / "imu.csv"),
-             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--out", str(out)],
-            capture_output=True, text=True, timeout=120)
+             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--max-lag", "0", "--out",
+             str(out)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertIn("Base pairing: causal (live base)", result.stdout)
         self.assertEqual(out.read_text(encoding="utf-8"), self.causal_file_run())
@@ -299,8 +300,8 @@ class GnssFgoTcCliTest(unittest.TestCase):
         out.unlink(missing_ok=True)
         proc = subprocess.Popen(
             [str(self.tc), rover.url, base.url, "rtcm", str(FIXTURE / "imu.csv"),
-             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--reconnect", "--out",
-             str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--reconnect", "--max-lag",
+             "0", "--out", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         # With --reconnect the run only ends when interrupted.
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline and proc.poll() is None:
@@ -329,12 +330,29 @@ class GnssFgoTcCliTest(unittest.TestCase):
         within, _ = self.accuracy(rows)
         self.assertGreaterEqual(within, 0.45)
 
+    def test_live_rover_catches_up(self) -> None:
+        # The whole 40 s arrives at once, as if the solver had fallen 40 s
+        # behind: it skips to the newest second and does not fill the gap.
+        rover, base = RtcmServer(FIXTURE / "rover.rtcm"), RtcmServer(FIXTURE / "base.rtcm")
+        out = self.dir / "catchup_epochs.csv"
+        result = subprocess.run(
+            [str(self.tc), rover.url, base.url, "rtcm", str(FIXTURE / "imu.csv"),
+             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--max-lag", "1", "--out",
+             str(out)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertNotIn(" 0 rover epochs skipped", result.stdout)
+        with out.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertLess(len(rows), EPOCHS // 2)
+        self.assertEqual(float(rows[-1]["tow"]), 187510.0)
+        self.assertNotIn("DR", {r["status"] for r in rows})
+
     def test_rejects_inconsistent_options(self) -> None:
         for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",),
                         ("--rtcm", "--batch"), ("--rtcm", "--hybrid"),
                         ("--gps-week", "2324"), ("--start-tow", "1", "--batch"),
                         ("--base-sync", "latest"), ("--base-sync", "causal", "--batch"),
-                        ("--reconnect",), ("--base-wait", "-1")):
+                        ("--reconnect",), ("--base-wait", "-1"), ("--max-lag", "-1")):
             with self.subTest(options=options):
                 result = self.run_tc(*options)
                 self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)

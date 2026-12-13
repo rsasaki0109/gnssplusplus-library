@@ -254,6 +254,8 @@ struct RtcmObsReader::Impl {
     std::atomic<bool> stop{false};
     std::atomic<int> reconnects{0};
     std::atomic<int> stalls{0};
+    double max_lag = 0.0;
+    long dropped = 0;  // guarded by mu
 
     void setReference(const GNSSTime& t) {
         have_reference = true;
@@ -441,8 +443,9 @@ bool RtcmObsReader::next(ObsEpoch& epoch) {
 
 bool RtcmObsReader::isLive() const { return impl_->reader.isLiveStream(); }
 
-void RtcmObsReader::startBackground(bool reconnect, double stall_timeout_s) {
+void RtcmObsReader::startBackground(bool reconnect, double stall_timeout_s, double max_lag_s) {
     if (impl_->background) return;
+    impl_->max_lag = max_lag_s;
     auto& reader = impl_->reader;
     reader.setAbortable(true);
     if (reconnect) {
@@ -476,6 +479,12 @@ ObsReader::Poll RtcmObsReader::poll(ObsEpoch& epoch, double timeout_s) {
         }
     }
     if (!impl_->live.empty() && !impl_->stop.load()) {
+        auto& q = impl_->live;
+        while (impl_->max_lag > 0.0 && q.size() > 1 &&
+               q.back().time - q.front().time > impl_->max_lag + 1e-6) {
+            q.pop_front();
+            ++impl_->dropped;
+        }
         epoch = std::move(impl_->live.front());
         impl_->live.pop_front();
         return Poll::Epoch;
@@ -490,6 +499,11 @@ void RtcmObsReader::requestStop() {
 
 int RtcmObsReader::reconnects() const { return impl_->reconnects.load(); }
 int RtcmObsReader::stalls() const { return impl_->stalls.load(); }
+
+long RtcmObsReader::dropped() const {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    return impl_->dropped;
+}
 
 std::size_t RtcmObsReader::takeNavigation(NavigationData& nav) {
     std::unique_lock<std::mutex> lock(impl_->mu, std::defer_lock);
