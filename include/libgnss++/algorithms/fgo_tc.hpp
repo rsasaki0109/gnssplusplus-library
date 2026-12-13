@@ -112,6 +112,14 @@ public:
     virtual void setSignals(const SignalSelection& selection) = 0;
     /// Next epoch; false at end of input.
     virtual bool next(ObsEpoch& epoch) = 0;
+
+    enum class Poll { Epoch, Timeout, End };
+    /// Next epoch if one arrives within `timeout_s` seconds (wall clock).
+    /// Sources that never wait (files) ignore the timeout and act as next().
+    virtual Poll poll(ObsEpoch& epoch, double timeout_s) {
+        (void)timeout_s;
+        return next(epoch) ? Poll::Epoch : Poll::End;
+    }
 };
 
 /// RINEX 3 observation reader decoding exactly as cssrlib's rnxdec does.
@@ -141,13 +149,30 @@ std::vector<double> slotWavelengths(const SignalSelection& signals, int sat,
                                     const std::map<int, int>& glonass_channels);
 
 /// cssrlib ``sync_obs_hold``: rover-driven, nearest base held while within maxage.
+///
+/// The nearest base epoch may lie after the rover epoch, so a live run would
+/// wait for the next base epoch before every rover epoch (up to one base
+/// interval). Causal pairing instead takes the latest base epoch at or before
+/// the rover epoch and waits, at most `base_wait_s`, only for a base epoch
+/// that is due by then (its interval learnt from the stream).
 class SyncObsHold {
 public:
-    SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill);
+    enum class Pairing { Nearest, Causal };
+    SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill,
+                Pairing pairing = Pairing::Nearest, double base_wait_s = 0.0);
     /// Next rover epoch and the base epoch to pair it with (null when none).
     bool next(ObsEpoch& rover, const ObsEpoch*& base);
+    /// Wall-clock time the last next() spent waiting for the base [s].
+    double lastBaseWait() const { return last_base_wait_; }
 
 private:
+    void absorbCausal(const GNSSTime& t);
+
+    Pairing pairing_;
+    double base_wait_s_;
+    double base_dt_ = 0.0;
+    double last_base_wait_ = 0.0;
+    bool base_ended_ = false;
     ObsReader& rover_;
     ObsReader& base_;
     double maxage_;
@@ -191,6 +216,20 @@ public:
     /// The time that dates TOW-only epochs: open()'s `reference`, else the
     /// one taken from the first GPS ephemeris (none before either).
     std::optional<GNSSTime> weekReference() const;
+
+    /// True for a tcp://, ntrip:// or serial source.
+    bool isLive() const;
+    /// Decode a live source on a background thread (call after setSignals()),
+    /// so poll() returns epochs as they arrive. With `reconnect`, a dropped or
+    /// silent (`stall_timeout_s`) connection is re-established and the stream
+    /// ends only at requestStop(); without, it ends when the connection does.
+    void startBackground(bool reconnect, double stall_timeout_s = 5.0);
+    Poll poll(ObsEpoch& epoch, double timeout_s) override;
+    /// End the stream from any thread (async-signal-safe).
+    void requestStop();
+    /// Connections re-established and stalls detected so far.
+    int reconnects() const;
+    int stalls() const;
 
 private:
     struct Impl;

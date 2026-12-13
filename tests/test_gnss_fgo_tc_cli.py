@@ -7,7 +7,9 @@ the reference, the output CSV layout and the argument validation. The --rtcm
 mode reads the RTCM3 streams directly and must give the RINEX path's output
 byte for byte when it uses the same navigation file. Fault injection (an IMU
 gap, corrupt IMU samples, a GNSS outage, a start while moving) checks that the
-sequential pass detects the fault, restarts and converges again. The accuracy
+sequential pass detects the fault, restarts and converges again. Served over
+tcp:// the streams must give the file input's causal-pairing output, also when
+the base connection drops and --reconnect re-opens it. The accuracy
 bounds leave margin over the values at the time of writing (sequential 56% of
 epochs within 0.5 m; batch and hybrid 100%, 3D RMS 0.056 m).
 
@@ -21,8 +23,12 @@ import csv
 import datetime
 import math
 import os
+import signal
+import socket
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -42,6 +48,36 @@ def find_executable(name: str) -> Path:
     if found is None:
         raise RuntimeError(f"{name} executable not found; checked: {', '.join(map(str, candidates))}")
     return found
+
+
+class RtcmServer:
+    """Serves a file on a localhost port; with `drop_after` the first
+    connection closes after that many bytes and the next one resumes."""
+
+    def __init__(self, path: Path, drop_after: int = 0) -> None:
+        self.data = path.read_bytes()
+        self.drop_after = drop_after
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.sock.settimeout(60)
+        self.url = f"tcp://127.0.0.1:{self.sock.getsockname()[1]}"
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self) -> None:
+        pos = 0
+        try:
+            while pos < len(self.data):
+                conn, _ = self.sock.accept()
+                with conn:
+                    end = self.drop_after if pos == 0 and self.drop_after else len(self.data)
+                    conn.sendall(self.data[pos:end])
+                    pos = end
+        except OSError:
+            pass
+        finally:
+            self.sock.close()
 
 
 class GnssFgoTcCliTest(unittest.TestCase):
@@ -238,10 +274,67 @@ class GnssFgoTcCliTest(unittest.TestCase):
         within, _ = self.accuracy(rows)
         self.assertGreaterEqual(within, 0.95)
 
+    def causal_file_run(self) -> str:
+        out = self.dir / "causal_epochs.csv"
+        result = self.run_rtcm("rtcm", "--base-sync", "causal", "--out", str(out))
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        return out.read_text(encoding="utf-8")
+
+    def test_tcp_stream_matches_causal_file_run(self) -> None:
+        rover, base = RtcmServer(FIXTURE / "rover.rtcm"), RtcmServer(FIXTURE / "base.rtcm")
+        out = self.dir / "tcp_epochs.csv"
+        result = subprocess.run(
+            [str(self.tc), rover.url, base.url, "rtcm", str(FIXTURE / "imu.csv"),
+             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--out", str(out)],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("Base pairing: causal (live base)", result.stdout)
+        self.assertEqual(out.read_text(encoding="utf-8"), self.causal_file_run())
+
+    @unittest.skipIf(os.name == "nt", "needs SIGINT")
+    def test_reconnects_after_a_base_drop(self) -> None:
+        rover = RtcmServer(FIXTURE / "rover.rtcm")
+        base = RtcmServer(FIXTURE / "base.rtcm", drop_after=7000)
+        out = self.dir / "reconnect_epochs.csv"
+        out.unlink(missing_ok=True)
+        proc = subprocess.Popen(
+            [str(self.tc), rover.url, base.url, "rtcm", str(FIXTURE / "imu.csv"),
+             str(FIXTURE / "reference.csv"), "--rtcm", "--quiet", "--reconnect", "--out",
+             str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # With --reconnect the run only ends when interrupted.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and proc.poll() is None:
+            if out.exists() and len(out.read_text(encoding="utf-8").splitlines()) > EPOCHS:
+                break
+            time.sleep(0.2)
+        time.sleep(0.5)
+        proc.send_signal(signal.SIGINT)
+        stdout, stderr = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 0, msg=stderr)
+        self.assertIn("stopped by signal", stdout)
+        self.assertNotIn(" 0 reconnects", stdout)
+        # The message cut by the drop is lost and rover epochs during the
+        # reconnect pair with an older base epoch, so the run is close to, not
+        # equal to, the file run.
+        with out.open(newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows), EPOCHS)
+        ref_path = self.dir / "causal_ref.csv"
+        ref_path.write_text(self.causal_file_run(), encoding="utf-8")
+        with ref_path.open(newline="", encoding="utf-8") as f:
+            ref = list(csv.DictReader(f))
+        diff = [math.dist([float(r[k]) for k in "xyz"], [float(q[k]) for k in "xyz"])
+                for r, q in zip(rows, ref)]
+        self.assertLess(max(diff), 0.1)  # 3 mm at the time of writing
+        within, _ = self.accuracy(rows)
+        self.assertGreaterEqual(within, 0.45)
+
     def test_rejects_inconsistent_options(self) -> None:
         for options in (("--zupt",), ("--batch", "--hybrid"), ("--batch-gnss-seed",),
                         ("--rtcm", "--batch"), ("--rtcm", "--hybrid"),
-                        ("--gps-week", "2324"), ("--start-tow", "1", "--batch")):
+                        ("--gps-week", "2324"), ("--start-tow", "1", "--batch"),
+                        ("--base-sync", "latest"), ("--base-sync", "causal", "--batch"),
+                        ("--reconnect",), ("--base-wait", "-1")):
             with self.subTest(options=options):
                 result = self.run_tc(*options)
                 self.assertEqual(result.returncode, 2, msg=result.stdout + result.stderr)

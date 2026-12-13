@@ -12,7 +12,10 @@
 #include <libgnss++/core/coordinates.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -28,6 +31,16 @@ namespace tc = libgnss::fgo_tc;
 
 namespace {
 
+std::atomic<bool> g_stop{false};
+tc::RtcmObsReader* g_live_readers[2] = {nullptr, nullptr};
+
+extern "C" void onInterrupt(int) {
+    g_stop.store(true);
+    for (auto* r : g_live_readers) {
+        if (r) r->requestStop();
+    }
+}
+
 void usage() {
     std::cerr
         << "usage: gnss_fgo_tc <rover.obs> <base.obs> <nav> <imu.csv> [reference.csv]\n"
@@ -42,7 +55,8 @@ void usage() {
            "                    [--road-height-sigma-m S]]\n"
            "                   [--rtcm [--gps-week W] [--warmup-epochs N]]\n"
            "                   [--start-tow T] [--no-recover] [--monitor-dist M]\n"
-           "                   [--max-imu-gap S] [--moving-init-speed V]\n"
+           "                   [--max-imu-gap S] [--moving-init-speed V] [--timing]\n"
+           "                   [--base-sync nearest|causal] [--base-wait S] [--reconnect]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -83,7 +97,18 @@ void usage() {
            "(no monitor, no restart, upstream initialisation). --start-tow skips the\n"
            "rover epochs before T. --out adds status (FIX, FLOAT, DR = IMU only, WAIT,\n"
            "SKIP, FAIL), code_dist, vel_dist (from the Doppler velocity) and reinit (the\n"
-           "reason of a restart) columns.\n";
+           "reason of a restart) columns.\n"
+           "--base-sync picks the base epoch for each rover epoch: nearest (cssrlib, the\n"
+           "default for files; may be a later base epoch, which a live run has to wait\n"
+           "for) or causal (the latest base epoch at or before the rover epoch, the\n"
+           "default when the base is a tcp/ntrip/serial stream). Causal pairing waits at\n"
+           "most --base-wait seconds (default 0.3) for a base epoch that is due.\n"
+           "Live streams are decoded on background threads; --reconnect re-opens a\n"
+           "dropped or silent (5 s) tcp/ntrip connection and runs until interrupted\n"
+           "(Ctrl-C ends a live run and prints the summary).\n"
+           "--timing adds proc_ms (wall time of the epoch's solver update) and\n"
+           "base_wait_ms (wall time spent waiting for the base epoch) columns to --out\n"
+           "and prints their percentiles against the epoch interval.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -475,6 +500,10 @@ int main(int argc, char** argv) {
     int gps_week = -1;
     int warmup_epochs = 10;
     double start_tow = -1.0;
+    bool timing = false;
+    std::string base_sync;
+    double base_wait = 0.3;
+    bool reconnect = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* name) -> std::string {
@@ -540,6 +569,14 @@ int main(int argc, char** argv) {
             dump_prefix = need("--dump-frontend");
         } else if (a == "--start-tow") {
             start_tow = std::atof(need("--start-tow").c_str());
+        } else if (a == "--timing") {
+            timing = true;
+        } else if (a == "--base-sync") {
+            base_sync = need("--base-sync");
+        } else if (a == "--base-wait") {
+            base_wait = std::atof(need("--base-wait").c_str());
+        } else if (a == "--reconnect") {
+            reconnect = true;
         } else if (a == "--no-recover") {
             cfg.recover = false;
         } else if (a == "--monitor-dist") {
@@ -583,6 +620,22 @@ int main(int argc, char** argv) {
         std::cerr << "--gps-week and --warmup-epochs need --rtcm\n";
         return 2;
     }
+    if (!base_sync.empty() && base_sync != "nearest" && base_sync != "causal") {
+        std::cerr << "--base-sync takes nearest or causal\n";
+        return 2;
+    }
+    if (!base_sync.empty() && (batch || hybrid)) {
+        std::cerr << "--base-sync applies to the sequential pass only\n";
+        return 2;
+    }
+    if (base_wait < 0) {
+        std::cerr << "--base-wait must not be negative\n";
+        return 2;
+    }
+    if (reconnect && !rtcm) {
+        std::cerr << "--reconnect needs --rtcm\n";
+        return 2;
+    }
     if (rtcm && warmup_epochs < 1) {
         std::cerr << "--warmup-epochs must be at least 1\n";
         return 2;
@@ -614,6 +667,29 @@ int main(int argc, char** argv) {
         tc::autoDetectSignals(rover_in.header(), base_in.header(), tc::kNumFreq, systems);
     rover_in.setSignals(rov_sig);
     base_in.setSignals(base_sig);
+    const bool live_base = rtcm && base_rtcm.isLive();
+    if (rtcm) {
+        // Live sources decode on their own threads, so a quiet base never
+        // holds up the rover and a slow update never stalls the sockets.
+        int k = 0;
+        for (auto* r : {&rover_rtcm, &base_rtcm}) {
+            if (r->isLive()) {
+                r->startBackground(reconnect);
+                g_live_readers[k++] = r;
+            }
+        }
+        if (k > 0) {
+            struct sigaction sa {};
+            sa.sa_handler = onInterrupt;
+            sigemptyset(&sa.sa_mask);
+            sa.sa_flags = 0;  // no SA_RESTART: a blocked IMU read on stdin ends too
+            sigaction(SIGINT, &sa, nullptr);
+            sigaction(SIGTERM, &sa, nullptr);
+        } else if (reconnect) {
+            std::cerr << "--reconnect: no tcp/ntrip/serial source, ignored\n";
+        }
+    }
+    const bool causal = base_sync.empty() ? live_base : base_sync == "causal";
 
     libgnss::NavigationData nav;
     const bool stream_nav = rtcm && pos[2] == "rtcm";
@@ -713,7 +789,8 @@ int main(int argc, char** argv) {
     if (!out_path.empty() && !hybrid) {
         out.open(out_path);
         out << "ep,tow,tag,nb,x,y,z,err3d,e,n,u,nsat,n_dd,n_slip,n_postfit_slip,doppler_sd_n,"
-               "lambda_correction,status,code_dist,vel_dist,reinit\n";
+               "lambda_correction,status,code_dist,vel_dist,reinit"
+            << (timing ? ",proc_ms,base_wait_ms" : "") << "\n";
         out.precision(12);
     }
 
@@ -724,15 +801,31 @@ int main(int argc, char** argv) {
         fixed_out.precision(12);
     }
 
-    tc::SyncObsHold sync(rover_in, base_in, base_maxage, 0.2);
+    tc::SyncObsHold sync(rover_in, base_in, base_maxage, 0.2,
+                         causal ? tc::SyncObsHold::Pairing::Causal
+                                : tc::SyncObsHold::Pairing::Nearest,
+                         base_wait);
+    if (rtcm) {
+        std::printf("Base pairing: %s%s\n", causal ? "causal" : "nearest",
+                    live_base ? " (live base)" : "");
+    }
     tc::ObsEpoch obs;
     const tc::ObsEpoch* obsb = nullptr;
     std::vector<double> err_all, err_fix;
     std::vector<Eigen::Vector3d> enu_all;
     long ne = 0;
     long n_reinit = 0, n_fail = 0;
-    while ((max_epochs <= 0 || ne < max_epochs) && sync.next(obs, obsb)) {
+    std::vector<double> proc_times, wait_times;
+    double epoch_interval = 0.0;
+    std::optional<double> prev_tow;
+    while ((max_epochs <= 0 || ne < max_epochs) && !g_stop.load() && sync.next(obs, obsb)) {
+        if (g_stop.load()) break;
         if (start_tow >= 0 && obs.time.tow < start_tow - 1e-6) continue;
+        if (prev_tow && obs.time.tow > *prev_tow) {
+            const double dt = obs.time.tow - *prev_tow;
+            epoch_interval = epoch_interval > 0 ? std::min(epoch_interval, dt) : dt;
+        }
+        prev_tow = obs.time.tow;
         if (rtcm) {
             // IMU up to the first sample past the epoch, ephemerides received so far.
             while (imu_more && proc.lastImuTow() <= obs.time.tow) {
@@ -749,7 +842,16 @@ int main(int argc, char** argv) {
                 rover_rtcm.takeNavigation(proc.navigation());
             }
         }
+        const auto t_start = std::chrono::steady_clock::now();
         const tc::TcEpochResult r = proc.process(obs, obsb);
+        const double proc_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start)
+                .count();
+        const double wait_ms = 1000.0 * sync.lastBaseWait();
+        if (timing) {
+            proc_times.push_back(proc_ms);
+            wait_times.push_back(wait_ms);
+        }
         const char* tag = r.fixed ? "FIX" : "FLT";
         double err = NAN;
         Eigen::Vector3d enu = Eigen::Vector3d::Constant(NAN);
@@ -791,7 +893,9 @@ int main(int argc, char** argv) {
                 << r.ecef.y() << ',' << r.ecef.z() << ',' << err << ',' << enu.x() << ',' << enu.y()
                 << ',' << enu.z() << ',' << r.nsat << ',' << r.n_dd << ',' << r.n_slip << ','
                 << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << ','
-                << r.status << ',' << r.code_dist << ',' << r.vel_dist << ',' << r.reinit << '\n';
+                << r.status << ',' << r.code_dist << ',' << r.vel_dist << ',' << r.reinit;
+            if (timing) out << ',' << proc_ms << ',' << wait_ms;
+            out << '\n';
         }
         if (hybrid) {
             if (r.solved || r.fixed) {
@@ -823,6 +927,40 @@ int main(int argc, char** argv) {
     std::printf("\n============================================================\n");
     std::printf("IMU/GNSS TC Results: %ld epochs\n", ne);
     if (cfg.recover) std::printf("restarts: %ld, failed epochs: %ld\n", n_reinit, n_fail);
+    if (timing && !proc_times.empty()) {
+        const double budget = epoch_interval * 1000.0;
+        auto stats = [budget](const char* what, std::vector<double> t) {
+            std::sort(t.begin(), t.end());
+            auto pct = [&t](double q) {
+                return t[std::min(t.size() - 1, static_cast<std::size_t>(q * t.size()))];
+            };
+            double sum = 0.0;
+            for (double v : t) sum += v;
+            const long over =
+                budget > 0 ? std::count_if(t.begin(), t.end(), [budget](double v) { return v > budget; })
+                           : 0;
+            std::printf("%s [ms]: mean %.1f p50 %.1f p90 %.1f p99 %.1f p99.9 %.1f max %.1f; "
+                        "%ld of %zu over the %.0f ms epoch interval\n",
+                        what, sum / t.size(), pct(0.5), pct(0.9), pct(0.99), pct(0.999), t.back(),
+                        over, t.size(), budget);
+        };
+        stats("solver update", proc_times);
+        if (rtcm) stats("base wait", wait_times);
+    }
+    if (rtcm && (g_live_readers[0] || g_live_readers[1])) {
+        int rc = 0, st = 0;
+        for (auto* r : g_live_readers) {
+            if (r) {
+                rc += r->reconnects();
+                st += r->stalls();
+            }
+        }
+        std::printf("live input: %d reconnects, %d stalls%s\n", rc, st,
+                    g_stop.load() ? ", stopped by signal" : "");
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        g_live_readers[0] = g_live_readers[1] = nullptr;
+    }
     std::printf("============================================================\n");
     if (!err_all.empty()) printSummary(err_all, err_fix, enu_all);
     if (!hybrid) return 0;

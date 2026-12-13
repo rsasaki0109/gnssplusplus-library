@@ -11,14 +11,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace libgnss::fgo_tc {
 
@@ -237,6 +242,19 @@ struct RtcmObsReader::Impl {
 
     std::optional<GNSSTime> reference;
 
+    // Background decoding of a live source: the worker owns `reader` and the
+    // decoder state; `mu` guards it against takeNavigation()/decodedEpochs()
+    // and guards the converted epochs in `live`.
+    std::thread worker;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<ObsEpoch> live;
+    bool background = false;
+    bool live_end = false;
+    std::atomic<bool> stop{false};
+    std::atomic<int> reconnects{0};
+    std::atomic<int> stalls{0};
+
     void setReference(const GNSSTime& t) {
         have_reference = true;
         reference = t;
@@ -298,28 +316,99 @@ struct RtcmObsReader::Impl {
                 }
                 break;
             }
-            if (!have_station && io::rtcm_utils::isStationMessage(message.type)) {
-                Eigen::Vector3d p;
-                if (processor.decodeStationPosition(message, p) && p.allFinite() && p.norm() > 0) {
-                    station = p;
-                    have_station = true;
-                }
-            }
-            if (io::rtcm_utils::isObservationMessage(message.type)) {
-                ObservationData obs;
-                if (processor.decodeObservationData(message, obs)) onObservation(std::move(obs));
-            }
-            if (io::rtcm_utils::isEphemerisMessage(message.type)) {
-                NavigationData nav;
-                if (processor.decodeNavigationData(message, nav)) onNavigation(std::move(nav));
-            }
+            handle(message);
         }
         return !ready.empty();
+    }
+
+    void handle(const io::RTCMMessage& message) {
+        if (!have_station && io::rtcm_utils::isStationMessage(message.type)) {
+            Eigen::Vector3d p;
+            if (processor.decodeStationPosition(message, p) && p.allFinite() && p.norm() > 0) {
+                station = p;
+                have_station = true;
+            }
+        }
+        if (io::rtcm_utils::isObservationMessage(message.type)) {
+            ObservationData obs;
+            if (processor.decodeObservationData(message, obs)) onObservation(std::move(obs));
+        }
+        if (io::rtcm_utils::isEphemerisMessage(message.type)) {
+            NavigationData nav;
+            if (processor.decodeNavigationData(message, nav)) onNavigation(std::move(nav));
+        }
+    }
+
+    /// Convert the next decoded epoch that RINEXWriter would write a record
+    /// for (none for an epoch without a value in a system it has columns for,
+    /// so RinexObsReader never sees one).
+    bool popConverted(ObsEpoch& epoch) {
+        while (!ready.empty()) {
+            const ObservationData obs = std::move(ready.front());
+            ready.pop_front();
+            bool written = false;
+            for (const auto& [sat, values] : io::rinexObservationValues(obs)) {
+                char c = 'G';
+                int number = 0;
+                if (!values.empty() && rinexSatellite(sat, c, number) &&
+                    header.obs_types.count(sysFromRinexChar(c)) != 0) {
+                    written = true;
+                    break;
+                }
+            }
+            if (!written) continue;
+            epoch = ObservationEpochConverter::convert(obs, header, selection);
+            return true;
+        }
+        return false;
+    }
+
+    void run(bool reconnect) {
+        while (true) {
+            io::RTCMMessage message;
+            const bool ok = !stop.load() && reader.readMessage(message);
+            if (!ok && reader.lastReadStalled()) stalls.fetch_add(1);
+            reconnects.store(reader.reconnectCount());
+            std::unique_lock<std::mutex> lock(mu);
+            if (!ok) {
+                if (reconnect && !stop.load()) {
+                    // Unreachable or silent peer: the reader reconnects on the
+                    // next call; do not spin on an immediate failure.
+                    lock.unlock();
+                    for (int i = 0; i < 10 && !stop.load(); ++i) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    }
+                    continue;
+                }
+                for (auto& e : assembler.flush()) {
+                    ready.push_back(std::move(e));
+                    ++decoded;
+                }
+                ObsEpoch e;
+                while (popConverted(e)) live.push_back(std::move(e));
+                live_end = true;
+                cv.notify_all();
+                return;
+            }
+            handle(message);
+            ObsEpoch e;
+            bool any = false;
+            while (popConverted(e)) {
+                live.push_back(std::move(e));
+                any = true;
+            }
+            if (any) cv.notify_all();
+        }
     }
 };
 
 RtcmObsReader::RtcmObsReader() : impl_(std::make_unique<Impl>()) {}
-RtcmObsReader::~RtcmObsReader() = default;
+RtcmObsReader::~RtcmObsReader() {
+    if (impl_->worker.joinable()) {
+        requestStop();
+        impl_->worker.join();
+    }
+}
 
 bool RtcmObsReader::open(const std::string& source, std::optional<GNSSTime> reference,
                          int warmup_epochs) {
@@ -343,29 +432,68 @@ const ObsHeader& RtcmObsReader::header() const { return impl_->header; }
 void RtcmObsReader::setSignals(const SignalSelection& selection) { impl_->selection = selection; }
 
 bool RtcmObsReader::next(ObsEpoch& epoch) {
-    while (impl_->pump()) {
-        const ObservationData obs = std::move(impl_->ready.front());
-        impl_->ready.pop_front();
-        // RINEXWriter writes no record for an epoch without a value in a
-        // system it has columns for, so RinexObsReader never sees one.
-        bool written = false;
-        for (const auto& [sat, values] : io::rinexObservationValues(obs)) {
-            char c = 'G';
-            int number = 0;
-            if (!values.empty() && rinexSatellite(sat, c, number) &&
-                impl_->header.obs_types.count(sysFromRinexChar(c)) != 0) {
-                written = true;
-                break;
-            }
-        }
-        if (!written) continue;
-        epoch = ObservationEpochConverter::convert(obs, impl_->header, impl_->selection);
-        return true;
+    if (impl_->background) return poll(epoch, -1.0) == Poll::Epoch;
+    while (true) {
+        if (impl_->popConverted(epoch)) return true;
+        if (!impl_->pump()) return false;
     }
-    return false;
 }
 
+bool RtcmObsReader::isLive() const { return impl_->reader.isLiveStream(); }
+
+void RtcmObsReader::startBackground(bool reconnect, double stall_timeout_s) {
+    if (impl_->background) return;
+    auto& reader = impl_->reader;
+    reader.setAbortable(true);
+    if (reconnect) {
+        reader.setAutoReconnect(true, 1000);
+        reader.setStallTimeoutMs(static_cast<int>(std::lround(stall_timeout_s * 1000.0)));
+    }
+    // Epochs read ahead by open() go first.
+    ObsEpoch e;
+    while (impl_->popConverted(e)) impl_->live.push_back(std::move(e));
+    if (impl_->eof) {
+        impl_->live_end = true;
+        impl_->background = true;
+        return;
+    }
+    impl_->background = true;
+    impl_->worker = std::thread([this, reconnect] { impl_->run(reconnect); });
+}
+
+ObsReader::Poll RtcmObsReader::poll(ObsEpoch& epoch, double timeout_s) {
+    if (!impl_->background) return ObsReader::poll(epoch, timeout_s);
+    std::unique_lock<std::mutex> lock(impl_->mu);
+    auto ready = [this] { return !impl_->live.empty() || impl_->live_end || impl_->stop.load(); };
+    if (timeout_s < 0) {
+        // Wake now and then so requestStop() from a signal handler is seen.
+        while (!ready()) impl_->cv.wait_for(lock, std::chrono::milliseconds(100));
+    } else if (!ready()) {
+        const auto until = std::chrono::steady_clock::now() +
+                           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                               std::chrono::duration<double>(timeout_s));
+        while (!ready() && impl_->cv.wait_until(lock, until) != std::cv_status::timeout) {
+        }
+    }
+    if (!impl_->live.empty() && !impl_->stop.load()) {
+        epoch = std::move(impl_->live.front());
+        impl_->live.pop_front();
+        return Poll::Epoch;
+    }
+    return impl_->live_end || impl_->stop.load() ? Poll::End : Poll::Timeout;
+}
+
+void RtcmObsReader::requestStop() {
+    impl_->stop.store(true);
+    impl_->reader.requestAbort();
+}
+
+int RtcmObsReader::reconnects() const { return impl_->reconnects.load(); }
+int RtcmObsReader::stalls() const { return impl_->stalls.load(); }
+
 std::size_t RtcmObsReader::takeNavigation(NavigationData& nav) {
+    std::unique_lock<std::mutex> lock(impl_->mu, std::defer_lock);
+    if (impl_->background) lock.lock();
     std::size_t n = 0;
     for (const auto& [sat, ephs] : impl_->pending.ephemeris_data) {
         (void)sat;
@@ -378,9 +506,17 @@ std::size_t RtcmObsReader::takeNavigation(NavigationData& nav) {
     return n;
 }
 
-std::size_t RtcmObsReader::decodedEpochs() const { return impl_->decoded; }
+std::size_t RtcmObsReader::decodedEpochs() const {
+    std::unique_lock<std::mutex> lock(impl_->mu, std::defer_lock);
+    if (impl_->background) lock.lock();
+    return impl_->decoded;
+}
 
-std::optional<GNSSTime> RtcmObsReader::weekReference() const { return impl_->reference; }
+std::optional<GNSSTime> RtcmObsReader::weekReference() const {
+    std::unique_lock<std::mutex> lock(impl_->mu, std::defer_lock);
+    if (impl_->background) lock.lock();
+    return impl_->reference;
+}
 
 // ── ImuCsvStream ──────────────────────────────────────────────────────
 
