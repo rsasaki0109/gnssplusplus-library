@@ -675,12 +675,13 @@ therefore does not tell the two apart.
 
 ## Run time
 
-Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Two changes leave the
+Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Three changes leave the
 results the same and cut the run time:
 
 | Stage | Before | After | Change |
 |---|---:|---:|---|
 | Sequential pass | 2528 s | 1862 s | The armode-2 hold factors of a fixed epoch go in with the next epoch's ISAM2 update instead of a separate update |
+| Sequential pass | 1862 s | 504 s | `ISAM2Params::findUnusedFactorSlots`: removed factor slots are reused, so the update cost no longer grows with the run time (positions within 1e-5 m) |
 | `--batch` | 684 s | 433 s | The GNSS-only graph starts from per-epoch DD pseudorange least squares instead of putting every epoch at pos0 (LM iterations 85 → 20) |
 
 - **Sequential pass:** <50 cm stays at 98.1% and the 3D RMS goes from
@@ -696,7 +697,8 @@ triplets, Jacobian) as soon as the next one is built. The output is
 byte-identical, and on 5000 epochs the batch peak drops from 1491 MB to
 1312 MB.
 
-The recommended `--hybrid --zupt` now takes 2276 s on the full run3 (peak
+The recommended `--hybrid --zupt` took 2276 s on the full run3 before the
+slot reuse, which saves another ~1360 s of its sequential pass (peak
 3.7 GB, before about 4.2 GB), with <50 cm 99.3% and RMS 0.120 m. The batch
 time is spread over the TC float (Huber and Cauchy, 126 s), the TC fix
 (104 s), the GNSS-only stage (142 s) and AR (51 s).
