@@ -6,6 +6,7 @@
 #include <libgnss++/algorithms/fgo_tc.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -458,8 +459,15 @@ std::vector<double> slotWavelengths(const SignalSelection& signals, int sat,
 
 // ── sync_obs_hold ─────────────────────────────────────────────────────
 
-SyncObsHold::SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill)
-    : rover_(rover), base_(base), maxage_(maxage), dt_fill_(dt_fill) {
+SyncObsHold::SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill,
+                         Pairing pairing, double base_wait_s)
+    : pairing_(pairing),
+      base_wait_s_(base_wait_s),
+      rover_(rover),
+      base_(base),
+      maxage_(maxage),
+      dt_fill_(dt_fill) {
+    if (pairing_ == Pairing::Causal) return;
     ObsEpoch e;
     if (base_.next(e)) {
         base_curr_ = e;
@@ -487,8 +495,12 @@ bool SyncObsHold::next(ObsEpoch& rover, const ObsEpoch*& base) {
     have_pending_ = false;
     prev_t_ = pending_.time;
     rover = pending_;
+    last_base_wait_ = 0.0;
 
-    while (base_next_) {
+    if (pairing_ == Pairing::Causal) {
+        absorbCausal(rover.time);
+    }
+    while (pairing_ == Pairing::Nearest && base_next_) {
         if (!base_curr_) {
             base_curr_ = base_next_;
             ObsEpoch e;
@@ -512,6 +524,49 @@ bool SyncObsHold::next(ObsEpoch& rover, const ObsEpoch*& base) {
     const double dt = rover.time - base_curr_->time;
     base = std::abs(dt) <= maxage_ ? &*base_curr_ : nullptr;
     return true;
+}
+
+void SyncObsHold::absorbCausal(const GNSSTime& t) {
+    constexpr double kEps = 1e-3;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::optional<std::chrono::steady_clock::time_point> deadline;
+    while (true) {
+        // base_next_ holds the one base epoch read past the rover epoch.
+        if (base_next_) {
+            if (base_next_->time - t > kEps) break;
+            if (base_curr_) {
+                const double dt = base_next_->time - base_curr_->time;
+                if (dt > kEps) base_dt_ = base_dt_ > 0.0 ? std::min(base_dt_, dt) : dt;
+            }
+            base_curr_ = std::move(base_next_);
+            base_next_.reset();
+            continue;
+        }
+        if (base_ended_) break;
+        // Wait only for a base epoch due by `t` (or while its interval is unknown).
+        const bool due = !base_curr_ || base_dt_ <= 0.0 ||
+                         (t - base_curr_->time) >= base_dt_ - kEps;
+        double timeout = 0.0;
+        if (due) {
+            if (!deadline) {
+                deadline = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                    std::chrono::duration<double>(base_wait_s_));
+            }
+            timeout = std::max(0.0, std::chrono::duration<double>(
+                                        *deadline - std::chrono::steady_clock::now())
+                                        .count());
+        }
+        ObsEpoch e;
+        const ObsReader::Poll r = base_.poll(e, timeout);
+        if (r == ObsReader::Poll::Epoch) {
+            base_next_ = std::move(e);
+        } else if (r == ObsReader::Poll::End) {
+            base_ended_ = true;
+        } else {
+            break;
+        }
+    }
+    last_base_wait_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
 // ── IMU ───────────────────────────────────────────────────────────────

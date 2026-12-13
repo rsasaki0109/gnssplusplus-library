@@ -60,8 +60,72 @@ value rounding, LLI bits, epoch-time arithmetic and F14.4 station position.
 On the 40 s Tokyo excerpt in `tests/fixtures/realtime_stress`, `--rtcm` with
 the same navigation file writes a byte-identical `--out` CSV to the RINEX
 input; with the stream ephemerides the summary is the same and positions
-differ by about 1e-9 m (RINEX navigation rounding). A `tcp://` replay with
-the IMU on standard input gives the same output as the file input.
+differ by about 1e-9 m (RINEX navigation rounding).
+
+#### Live operation and latency
+
+- **Base pairing.** cssrlib's `sync_obs_hold` pairs each rover epoch with
+  the *nearest* base epoch, which can be the next one. A live run would
+  then wait for that base epoch before every rover epoch: with a 1 Hz base
+  and a 5 Hz rover, 0.2-0.8 s on top of the update for four epochs in
+  five. `--base-sync causal` takes the latest base epoch at or before the
+  rover epoch instead. It waits only for a base epoch that is due by then
+  (the base interval is learnt from the stream), and at most `--base-wait`
+  seconds (default 0.3); after that the older base epoch is used, within
+  `--base-maxage`. Causal pairing is the default when the base is a
+  `tcp://`, `ntrip://` or serial stream. Files keep nearest pairing, so
+  `--rtcm` files still match the RINEX input.
+
+  Causal pairing uses base epochs up to 0.8 s older than the rover epoch,
+  with no extrapolation. On PPC with the same RINEX files, <50 cm and the
+  fix rate change as follows (restarts stay at 0):
+
+  | Run | Nearest <50 cm / RMS / fix | Causal <50 cm / RMS / fix |
+  |---|---|---|
+  | Tokyo run1 | 91.1% / 0.409 m / 79.9% | 90.8% / 0.429 m / 80.5% |
+  | Tokyo run2 | 95.4% / 0.658 m / 87.1% | 94.7% / 0.651 m / 87.1% |
+  | Tokyo run3 | 98.1% / 0.367 m / 91.2% | 98.0% / 0.382 m / 91.2% |
+  | Nagoya run1 | 91.6% / 0.574 m / 82.6% | 91.7% / 0.549 m / 82.7% |
+  | Nagoya run2 | 66.0% / 1.028 m / 72.1% | 65.9% / 1.035 m / 72.1% |
+  | Nagoya run3 | 97.1% / 0.258 m / 73.5% | 97.0% / 0.257 m / 73.3% |
+
+  The <50 cm rate changes by -0.7 to +0.1 points. In exchange, no rover epoch
+  waits for the next base epoch.
+- **Background decoding.** Live sources are decoded on their own threads,
+  so a quiet base does not hold up the rover and a slow update does not
+  leave the sockets unread. A `tcp://` replay gives the same output as the
+  file input with `--base-sync causal` (tested).
+- **Reconnect.** With `--reconnect`, a dropped `tcp://` or `ntrip://`
+  connection, or one silent for 5 s, is opened again and the run continues
+  until interrupted. Without it the run ends with the stream. Ctrl-C
+  (SIGINT) or SIGTERM ends a live run cleanly and prints the summary with
+  the reconnect and stall counts. In the test, the base connection is
+  dropped mid-run; the message cut off is lost, and the run stays within
+  3 mm of the file run.
+- **`--timing`.** Adds `proc_ms` (the solver update) and `base_wait_ms`
+  (time spent waiting for the base epoch) to `--out`. It also prints their
+  percentiles against the epoch interval.
+
+Solver update time per epoch on PPC (5 Hz, a 200 ms budget). Measured on a
+4-core machine with four runs at a time, so the numbers are pessimistic.
+
+| Run | Epochs | Mean | p99 | Max | Over 200 ms |
+|---|---:|---:|---:|---:|---:|
+| Tokyo run1 | 11951 | 17.7 ms | 42.9 ms | 65 ms | 0 |
+| Tokyo run2 | 9151 | 26.4 ms | 62.5 ms | 95 ms | 0 |
+| Tokyo run3 | 15301 | 33.3 ms | 76.3 ms | 109 ms | 0 |
+| Nagoya run1 | 7651 | 20.7 ms | 43.0 ms | 63 ms | 0 |
+| Nagoya run2 | 9451 | 20.2 ms | 50.2 ms | 77 ms | 0 |
+| Nagoya run3 | 5201 | 15.7 ms | 36.8 ms | 59 ms | 0 |
+
+The cost follows the number of DD rows (about 0.35 ms per row, up to 100
+rows in open sky) and stays flat over a run. Before
+`ISAM2Params::findUnusedFactorSlots` was set, ISAM2 kept every marginalised
+factor as an empty slot and walked all of them on each update. After 2500
+epochs that was 312k slots for 570 live factors, and the cost grew with the
+run time: Tokyo run3 averaged 93 ms (max 250 ms, 152 epochs over budget)
+and Nagoya run1 peaked at 605 ms. The solutions are the same to 1e-5 m.
+
 
 ### Failure detection and recovery (not upstream, on by default)
 
@@ -611,12 +675,13 @@ therefore does not tell the two apart.
 
 ## Run time
 
-Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Two changes leave the
+Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Three changes leave the
 results the same and cut the run time:
 
 | Stage | Before | After | Change |
 |---|---:|---:|---|
 | Sequential pass | 2528 s | 1862 s | The armode-2 hold factors of a fixed epoch go in with the next epoch's ISAM2 update instead of a separate update |
+| Sequential pass | 1862 s | 504 s | `ISAM2Params::findUnusedFactorSlots`: removed factor slots are reused, so the update cost no longer grows with the run time (positions within 1e-5 m) |
 | `--batch` | 684 s | 433 s | The GNSS-only graph starts from per-epoch DD pseudorange least squares instead of putting every epoch at pos0 (LM iterations 85 → 20) |
 
 - **Sequential pass:** <50 cm stays at 98.1% and the 3D RMS goes from
@@ -632,7 +697,8 @@ triplets, Jacobian) as soon as the next one is built. The output is
 byte-identical, and on 5000 epochs the batch peak drops from 1491 MB to
 1312 MB.
 
-The recommended `--hybrid --zupt` now takes 2276 s on the full run3 (peak
+The recommended `--hybrid --zupt` took 2276 s on the full run3 before the
+slot reuse, which saves another ~1360 s of its sequential pass (peak
 3.7 GB, before about 4.2 GB), with <50 cm 99.3% and RMS 0.120 m. The batch
 time is spread over the TC float (Huber and Cauchy, 126 s), the TC fix
 (104 s), the GNSS-only stage (142 s) and AR (51 s).
