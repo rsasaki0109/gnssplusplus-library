@@ -60,8 +60,36 @@ value rounding, LLI bits, epoch-time arithmetic and F14.4 station position.
 On the 40 s Tokyo excerpt in `tests/fixtures/realtime_stress`, `--rtcm` with
 the same navigation file writes a byte-identical `--out` CSV to the RINEX
 input; with the stream ephemerides the summary is the same and positions
-differ by about 1e-9 m (RINEX navigation rounding). A `tcp://` replay with
-the IMU on standard input gives the same output as the file input.
+differ by about 1e-9 m (RINEX navigation rounding).
+
+#### Live operation and latency
+
+- **Base pairing.** cssrlib's `sync_obs_hold` pairs each rover epoch with
+  the *nearest* base epoch, which can be the next one. A live run would
+  then wait for that base epoch before every rover epoch: with a 1 Hz base
+  and a 5 Hz rover, 0.2-0.8 s on top of the update for four epochs in
+  five. `--base-sync causal` takes the latest base epoch at or before the
+  rover epoch instead. It waits only for a base epoch that is due by then
+  (the base interval is learnt from the stream), and at most `--base-wait`
+  seconds (default 0.3); after that the older base epoch is used, within
+  `--base-maxage`. Causal pairing is the default when the base is a
+  `tcp://`, `ntrip://` or serial stream. Files keep nearest pairing, so
+  `--rtcm` files still match the RINEX input.
+- **Background decoding.** Live sources are decoded on their own threads,
+  so a quiet base does not hold up the rover and a slow update does not
+  leave the sockets unread. A `tcp://` replay gives the same output as the
+  file input with `--base-sync causal` (tested).
+- **Reconnect.** With `--reconnect`, a dropped `tcp://` or `ntrip://`
+  connection, or one silent for 5 s, is opened again and the run continues
+  until interrupted. Without it the run ends with the stream. Ctrl-C
+  (SIGINT) or SIGTERM ends a live run cleanly and prints the summary with
+  the reconnect and stall counts. In the test, the base connection is
+  dropped mid-run; the message cut off is lost, and the run stays within
+  3 mm of the file run.
+- **`--timing`.** Adds `proc_ms` (the solver update) and `base_wait_ms`
+  (time spent waiting for the base epoch) to `--out`. It also prints their
+  percentiles against the epoch interval.
+
 
 ### Failure detection and recovery (not upstream, on by default)
 
