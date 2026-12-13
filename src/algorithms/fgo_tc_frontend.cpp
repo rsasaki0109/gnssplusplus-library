@@ -477,8 +477,12 @@ SyncObsHold::SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, doubl
 
 bool SyncObsHold::next(ObsEpoch& rover, const ObsEpoch*& base) {
     if (!have_pending_) {
+        const long dropped_before = rover_.dropped();
         if (!rover_.next(pending_)) return false;
         have_pending_ = true;
+        // Epochs a live source skipped to catch up are not filled: filling
+        // would spend the updates the skip saved.
+        if (rover_.dropped() != dropped_before) prev_t_.reset();
         if (dt_fill_ > 0.0 && prev_t_) {
             fill_t_ = addSeconds(*prev_t_, dt_fill_);
         } else {

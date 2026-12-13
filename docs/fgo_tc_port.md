@@ -90,7 +90,13 @@ differ by about 1e-9 m (RINEX navigation rounding).
   | Nagoya run3 | 97.1% / 0.258 m / 73.5% | 97.0% / 0.257 m / 73.3% |
 
   The <50 cm rate changes by -0.7 to +0.1 points. In exchange, no rover epoch
-  waits for the next base epoch.
+  waits for the next base epoch. The difference does not depend on the base
+  age: it is the same at rover epochs on the second, where both pairings
+  take the same base epoch. It comes from the two runs following slightly
+  different paths, not from the stale base. The base satellite states are
+  computed at the base epoch's own time, so the offset is already modelled
+  geometrically. Extrapolating the base observations would add error (range
+  acceleration) rather than remove it, so it is not done.
 - **Background decoding.** Live sources are decoded on their own threads,
   so a quiet base does not hold up the rover and a slow update does not
   leave the sockets unread. A `tcp://` replay gives the same output as the
@@ -102,6 +108,13 @@ differ by about 1e-9 m (RINEX navigation rounding).
   the reconnect and stall counts. In the test, the base connection is
   dropped mid-run; the message cut off is lost, and the run stays within
   3 mm of the file run.
+- **Catch-up.** If the solver falls more than `--max-lag` seconds (default
+  1; 0 = never) behind a live rover stream, it skips the queued rover epochs
+  older than that and goes on from the newest. The skipped stretch is not
+  filled with IMU-only epochs: that would spend the updates the skip saved.
+  The run counts the skipped epochs in the summary. A recorded stream
+  replayed over `tcp://` faster than real time therefore needs
+  `--max-lag 0`.
 - **`--timing`.** Adds `proc_ms` (the solver update) and `base_wait_ms`
   (time spent waiting for the base epoch) to `--out`. It also prints their
   percentiles against the epoch interval.
