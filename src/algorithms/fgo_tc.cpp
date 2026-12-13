@@ -540,6 +540,11 @@ struct ImuGnssTc::Impl {
         params.setFactorization("QR");
         params.setRelinearizeThreshold(0.01);
         params.relinearizeSkip = 1;
+        // Reuse the slots of removed (marginalised) factors. ISAM2 keeps them
+        // as null entries otherwise and walks every one on each update, so
+        // the update cost grew with the run time (312k slots for 570 live
+        // factors after 2500 epochs; 4x slower after 50 min).
+        params.findUnusedFactorSlots = true;
         smoother = std::make_unique<gtsam::IncrementalFixedLagSmoother>(cfg.fls_lag, params);
         tc_time = 0.0;
         node_idx = 0;
