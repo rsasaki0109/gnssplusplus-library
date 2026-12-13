@@ -90,6 +90,26 @@ differ by about 1e-9 m (RINEX navigation rounding).
   (time spent waiting for the base epoch) to `--out`. It also prints their
   percentiles against the epoch interval.
 
+Solver update time per epoch on PPC (5 Hz, a 200 ms budget). Measured on a
+4-core machine with four runs at a time, so the numbers are pessimistic.
+
+| Run | Epochs | Mean | p99 | Max | Over 200 ms |
+|---|---:|---:|---:|---:|---:|
+| Tokyo run1 | 11951 | 17.7 ms | 42.9 ms | 65 ms | 0 |
+| Tokyo run2 | 9151 | 26.4 ms | 62.5 ms | 95 ms | 0 |
+| Tokyo run3 | 15301 | 33.3 ms | 76.3 ms | 109 ms | 0 |
+| Nagoya run1 | 7651 | 20.7 ms | 43.0 ms | 63 ms | 0 |
+| Nagoya run2 | 9451 | 20.2 ms | 50.2 ms | 77 ms | 0 |
+| Nagoya run3 | 5201 | 15.7 ms | 36.8 ms | 59 ms | 0 |
+
+The cost follows the number of DD rows (about 0.35 ms per row, up to 100
+rows in open sky) and stays flat over a run. Before
+`ISAM2Params::findUnusedFactorSlots` was set, ISAM2 kept every marginalised
+factor as an empty slot and walked all of them on each update. After 2500
+epochs that was 312k slots for 570 live factors, and the cost grew with the
+run time: Tokyo run3 averaged 93 ms (max 250 ms, 152 epochs over budget)
+and Nagoya run1 peaked at 605 ms. The solutions are the same to 1e-5 m.
+
 
 ### Failure detection and recovery (not upstream, on by default)
 
