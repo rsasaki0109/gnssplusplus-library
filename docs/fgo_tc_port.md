@@ -75,6 +75,22 @@ differ by about 1e-9 m (RINEX navigation rounding).
   `--base-maxage`. Causal pairing is the default when the base is a
   `tcp://`, `ntrip://` or serial stream. Files keep nearest pairing, so
   `--rtcm` files still match the RINEX input.
+
+  Causal pairing uses base epochs up to 0.8 s older than the rover epoch,
+  with no extrapolation. On PPC with the same RINEX files, <50 cm and the
+  fix rate change as follows (restarts stay at 0):
+
+  | Run | Nearest <50 cm / RMS / fix | Causal <50 cm / RMS / fix |
+  |---|---|---|
+  | Tokyo run1 | 91.1% / 0.409 m / 79.9% | 90.8% / 0.429 m / 80.5% |
+  | Tokyo run2 | 95.4% / 0.658 m / 87.1% | 94.7% / 0.651 m / 87.1% |
+  | Tokyo run3 | 98.1% / 0.367 m / 91.2% | 98.0% / 0.382 m / 91.2% |
+  | Nagoya run1 | 91.6% / 0.574 m / 82.6% | 91.7% / 0.549 m / 82.7% |
+  | Nagoya run2 | 66.0% / 1.028 m / 72.1% | 65.9% / 1.035 m / 72.1% |
+  | Nagoya run3 | 97.1% / 0.258 m / 73.5% | 97.0% / 0.257 m / 73.3% |
+
+  The <50 cm rate changes by -0.7 to +0.1 points. In exchange, no rover epoch
+  waits for the next base epoch.
 - **Background decoding.** Live sources are decoded on their own threads,
   so a quiet base does not hold up the rover and a slow update does not
   leave the sockets unread. A `tcp://` replay gives the same output as the
