@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(gnss_lib VERSION 0.6.2 LANGUAGES C CXX)
+project(gnss_lib VERSION 0.7.0 LANGUAGES C CXX)
 
 set(GNSSPP_CXX_STANDARD 20 CACHE STRING
     "C++ standard (use 17 with legacy Eigen 3.3 toolchains that reject C++20 rewritten comparisons)")
@@ -268,6 +268,7 @@ set(GNSS_SOLVER_SOURCES
     src/algorithms/fgo_tc_ambiguity.cpp
     src/algorithms/fgo_tc.cpp
     src/algorithms/fgo_tc_batch_frontend.cpp
+    src/algorithms/fgo_tc_rtcm.cpp
     src/algorithms/fgo_tc_batch.cpp
 )
 

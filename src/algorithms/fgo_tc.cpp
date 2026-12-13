@@ -7,6 +7,7 @@
 #include <libgnss++/algorithms/fgo_tc.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #ifdef GNSSPP_HAS_GTSAM
@@ -44,6 +45,13 @@ ImuGnssTc::~ImuGnssTc() = default;
 TcEpochResult ImuGnssTc::process(const ObsEpoch&, const ObsEpoch*) {
     throw std::runtime_error("ImuGnssTc needs a GTSAM build");
 }
+void ImuGnssTc::appendImu(double, const Eigen::Vector3d&, const Eigen::Vector3d&) {
+    throw std::runtime_error("ImuGnssTc needs a GTSAM build");
+}
+double ImuGnssTc::lastImuTow() const { return -std::numeric_limits<double>::infinity(); }
+NavigationData& ImuGnssTc::navigation() {
+    throw std::runtime_error("ImuGnssTc needs a GTSAM build");
+}
 bool ImuGnssTc::available() { return false; }
 
 #else
@@ -67,6 +75,7 @@ constexpr double kFfrtMin = 1.5;
 constexpr double kFfrtMax = 3.0;
 constexpr double kSigmaHoldCyc = 0.01;
 constexpr int kMaxOut = 5;
+constexpr int kRestartMinSats = 6;  // code-position satellites a restart needs
 
 Key P(int i) { return Symbol('P', i); }
 Key V(int i) { return Symbol('v', i); }
@@ -175,7 +184,252 @@ struct ImuGnssTc::Impl {
     gtsam::NonlinearFactorGraph pending_hold;
     std::vector<CpFactor> last_cp_factors;
 
+    // Failure detection and recovery (cfg.recover).
+    int diverge_count = 0;
+    int vel_count = 0;
+    int jump_count = 0;
+    int n_reinit = 0;
+    std::optional<gtsam::Rot3> good_rot;
+    std::optional<gtsam::imuBias::ConstantBias> good_bias;
+    double good_tow = -1e300;
+    double last_gnss_tow = -1e300;  // last epoch solved with DD rows
+    // Reacquisition restart: start from the dead-reckoned position, not the
+    // code one (urban code positions can be tens of metres off).
+    std::optional<std::pair<Eigen::Vector3d, double>> reacq_anchor;  // ecef, sigma
+    std::optional<std::pair<Eigen::Vector3d, double>> restart_vel;   // enu, sigma
+    // Last solution, for the position of epochs without one.
+    std::optional<std::pair<double, Eigen::Vector3d>> last_sol;  // tow, ecef
+    Eigen::Vector3d last_vel_ecef = Eigen::Vector3d::Zero();
+
+
     SatState& state(int s, int f) { return track[{s, f}]; }
+
+    /// Drop the smoother and every per-arc state; the next epoch with four
+    /// DD satellites initialises again.
+    void resetSolver() {
+        smoother.reset();
+        track.clear();
+        prev_gf.clear();
+        prev_dop.clear();
+        postfit_jump.clear();
+        ref_sats.clear();
+        glo_ifb.clear();
+        glo_code_ifb.clear();
+        pending_hold = gtsam::NonlinearFactorGraph();
+        last_cp_factors.clear();
+        last_estimate = gtsam::Values();
+        node_idx = 0;
+        diverge_count = 0;
+        vel_count = 0;
+        jump_count = 0;
+        ++n_reinit;
+    }
+
+    struct CodeFix {
+        Eigen::Vector3d pos;
+        double rms = 0.0;
+        double sigma = 0.0;  ///< rms x PDOP
+        int n = 0;
+    };
+
+    /// Single-difference code position (GPS+QZSS, Galileo, BeiDou; one
+    /// receiver clock difference per system) with RAIM-style fault exclusion,
+    /// the integrity reference of the monitor.
+    std::optional<CodeFix> codeSnapshot(const DdMeasurements& dd, const Eigen::Vector3d& x0) const {
+        struct Row {
+            Eigen::Vector3d sr;
+            double rb, sd, w;
+            int sys;
+        };
+        std::vector<Row> rows;
+        for (std::size_t si = 0; si < dd.sat.size(); ++si) {
+            int sys = satSys(dd.sat[si]);
+            if (sys == GLO) continue;
+            if (sys == QZS) sys = GPS;  // same time scale and signals: one clock
+            const int iu = dd.iu[si], ir = dd.ir[si];
+            if (!dd.rover.valid[iu] || !dd.base.valid[ir]) continue;
+            double sd = 0.0;
+            for (int f = 0; f < kNumFreq && sd == 0.0; ++f) sd = dd.sd_P[si][f];
+            if (sd == 0.0) continue;
+            const double sin_el = std::max(0.1, std::sin(dd.el[si]));
+            rows.push_back({dd.rover.pos[iu], (dd.base.pos[ir] - base_ecef).norm(), sd, sin_el, sys});
+        }
+        struct Sol {
+            Eigen::Vector3d x;
+            double rms = INFINITY;  ///< weighted, per degree of freedom
+            double pdop = INFINITY;
+            int n = 0, nu = 0;
+        };
+        // Weighted Gauss-Newton on the rows with use[i]; rms over n - nu.
+        auto solve = [&](const std::vector<bool>& use) {
+            Sol out;
+            std::map<int, int> col;
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (use[i] && !col.count(rows[i].sys)) {
+                    const int c = 3 + static_cast<int>(col.size());
+                    col[rows[i].sys] = c;
+                }
+            }
+            const int nu = 3 + static_cast<int>(col.size());
+            const int n = static_cast<int>(std::count(use.begin(), use.end(), true));
+            out.n = n;
+            out.nu = nu;
+            if (n < nu + 1) return out;
+            Eigen::Vector3d x = x0;
+            Eigen::VectorXd clk = Eigen::VectorXd::Zero(nu - 3);
+            Eigen::MatrixXd H(n, nu);
+            Eigen::VectorXd y(n);
+            for (int it = 0; it < 8; ++it) {
+                H.setZero();
+                int k = 0;
+                for (std::size_t i = 0; i < rows.size(); ++i) {
+                    if (!use[i]) continue;
+                    const Eigen::Vector3d d = x - rows[i].sr;
+                    const double r = d.norm();
+                    const int c = col[rows[i].sys];
+                    H.block<1, 3>(k, 0) = (d / r).transpose() * rows[i].w;
+                    H(k, c) = rows[i].w;
+                    y(k) = (rows[i].sd - (r - rows[i].rb) - clk(c - 3)) * rows[i].w;
+                    ++k;
+                }
+                const Eigen::VectorXd dx = (H.transpose() * H).ldlt().solve(H.transpose() * y);
+                if (!dx.allFinite()) return out;
+                x += dx.head<3>();
+                clk += dx.tail(nu - 3);
+                if (dx.head<3>().norm() < 1e-3) break;
+            }
+            double ss = 0.0;
+            int k = 0;
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (!use[i]) continue;
+                const Eigen::Vector3d d = x - rows[i].sr;
+                H.block<1, 3>(k, 0) = (d / d.norm()).transpose() * rows[i].w;
+                const double r = (rows[i].sd - (d.norm() - rows[i].rb) - clk(col[rows[i].sys] - 3)) *
+                                 rows[i].w;
+                ss += r * r;
+                ++k;
+            }
+            const Eigen::MatrixXd Q = (H.transpose() * H).inverse();
+            out.x = x;
+            out.rms = std::sqrt(ss / std::max(1, n - nu));
+            out.pdop = std::sqrt(Q.topLeftCorner<3, 3>().trace());
+            return out;
+        };
+        std::vector<bool> use(rows.size(), true);
+        Sol sol = solve(use);
+        // Exclude the row whose removal lowers the rms most while the fit is
+        // poor (rms over 3 m at zenith) and redundancy remains.
+        for (int round = 0; round < 6 && std::isfinite(sol.rms) && sol.rms > 3.0 &&
+                            sol.n > sol.nu + 2;
+             ++round) {
+            Sol best;
+            std::size_t i_best = rows.size();
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (!use[i]) continue;
+                use[i] = false;
+                const Sol trial = solve(use);
+                use[i] = true;
+                if (trial.n > trial.nu && trial.rms < best.rms) {
+                    best = trial;
+                    i_best = i;
+                }
+            }
+            if (i_best == rows.size() || !(best.rms < 0.7 * sol.rms)) break;
+            use[i_best] = false;
+            sol = best;
+        }
+        if (!std::isfinite(sol.rms) || !std::isfinite(sol.pdop) || !sol.x.allFinite()) {
+            return std::nullopt;
+        }
+        // Urban multipath is correlated across satellites and partly absorbed
+        // by the fit, so the rms understates the error: floor it at 5 m.
+        return CodeFix{sol.x, sol.rms, std::max(sol.rms, 5.0) * sol.pdop, sol.n};
+    }
+
+    /// Antenna ECEF velocity from the rover Doppler (receiver clock drift
+    /// estimated, satellite clock drift neglected), robust; nullopt when
+    /// fewer than five consistent satellites remain.
+    struct DopplerFix {
+        Eigen::Vector3d vel;
+        double sigma = 0.0;  ///< max(rms, 0.3 m/s) x velocity DOP
+    };
+
+    std::optional<DopplerFix> dopplerVelocity(const ObsEpoch& obs, const DdMeasurements& dd,
+                                              const Eigen::Vector3d& x) const {
+        struct Row {
+            Eigen::Vector3d e;
+            double y;
+        };
+        std::vector<Row> rows;
+        for (std::size_t si = 0; si < dd.sat.size(); ++si) {
+            const int s = dd.sat[si];
+            const int iu = dd.iu[si];
+            if (!dd.rover.valid[iu]) continue;
+            const SatObs& so = obs.sats[iu];
+            const auto lams = slotWavelengths(rov_sig, s, glo_ch);
+            for (int f = 0; f < kNumFreq && f < static_cast<int>(lams.size()); ++f) {
+                if (so.D[f] == 0.0 || !(lams[f] > 0)) continue;
+                const Eigen::Vector3d e = (dd.rover.pos[iu] - x).normalized();
+                // range rate = -lambda D = e . (v_sat - v) + c ddt
+                rows.push_back({e, -lams[f] * so.D[f] - e.dot(dd.rover.vel[iu])});
+                break;
+            }
+        }
+        std::vector<bool> use(rows.size(), true);
+        for (int round = 0; round < 6; ++round) {
+            const int n = static_cast<int>(std::count(use.begin(), use.end(), true));
+            if (n < 5) return std::nullopt;
+            Eigen::MatrixXd H(n, 4);
+            Eigen::VectorXd y(n);
+            int k = 0;
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (!use[i]) continue;
+                H.block<1, 3>(k, 0) = -rows[i].e.transpose();
+                H(k, 3) = 1.0;
+                y(k) = rows[i].y;
+                ++k;
+            }
+            const Eigen::Vector4d sol = (H.transpose() * H).ldlt().solve(H.transpose() * y);
+            if (!sol.allFinite()) return std::nullopt;
+            double worst = 0.0, ss = 0.0;
+            std::size_t i_worst = 0;
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (!use[i]) continue;
+                const double r = rows[i].y - (-rows[i].e.dot(sol.head<3>()) + sol(3));
+                ss += r * r;
+                if (std::abs(r) > worst) {
+                    worst = std::abs(r);
+                    i_worst = i;
+                }
+            }
+            if (worst > 0.5) {
+                use[i_worst] = false;
+                continue;
+            }
+            const double rms = std::sqrt(ss / std::max(1, n - 4));
+            if (rms > 0.2) return std::nullopt;
+            const Eigen::Matrix4d Q = (H.transpose() * H).inverse();
+            const double vdop = std::sqrt(Q.topLeftCorner<3, 3>().trace());
+            if (!std::isfinite(vdop)) return std::nullopt;
+            return DopplerFix{Eigen::Vector3d(sol.head<3>()), std::max(rms, 0.3) * vdop};
+        }
+        return std::nullopt;
+    }
+
+    /// Whether IMU samples cover the time up to `tow` with no gap over the limit.
+    bool imuCovers(double tow) const {
+        const int end = searchRight(imu.tow, 0, tow + 1e-6);
+        return end > 0 && tow - imu.tow[end - 1] <= cfg.max_imu_gap_s;
+    }
+
+    /// Position for an epoch the smoother cannot solve: the last solution
+    /// moved on at its velocity for up to 2 s, else the code position.
+    Eigen::Vector3d coastPosition(double tow, const std::optional<CodeFix>& snap) const {
+        if (last_sol && tow - last_sol->first >= 0.0 && tow - last_sol->first <= 2.0) {
+            return last_sol->second + last_vel_ecef * (tow - last_sol->first);
+        }
+        return snap ? snap->pos : nav_x;
+    }
 
     Eigen::Vector3d antennaEcef(const gtsam::Pose3& pose, const Eigen::Vector3d& ecef_body) const {
         if (Eigen::Vector3d(lever_tc).norm() == 0.0) return ecef_body;
@@ -193,35 +447,78 @@ struct ImuGnssTc::Impl {
     }
 
     // ── epoch 0 ──
+    /// What a (re)initialisation knows beyond upstream's static start.
+    struct InitHints {
+        std::optional<Eigen::Vector3d> vel_enu;  ///< Doppler velocity of the antenna
+        std::optional<gtsam::Rot3> rot;          ///< attitude of the last healthy epoch
+        std::optional<gtsam::imuBias::ConstantBias> bias;
+        std::optional<double> pos_sigma;  ///< position prior sigma [m] (upstream 1e4)
+        /// Velocity carried over a restart (dead reckoning), with its sigma;
+        /// used when there is no Doppler velocity of a moving receiver.
+        std::optional<std::pair<Eigen::Vector3d, double>> state_vel;
+    };
+
     gtsam::NavState setupEpoch0(const GNSSTime& t, const Eigen::Vector3d& init_ecef,
-                                gtsam::NonlinearFactorGraph& graph, gtsam::Values& values) {
+                                const InitHints& hints, gtsam::NonlinearFactorGraph& graph,
+                                gtsam::Values& values) {
         imu_idx = searchRight(imu.tow, imu_idx, t.tow + 1e-6);
+        // IMU windows end at the epoch (the run's first samples on a start at
+        // the beginning of the data, as upstream).
         Eigen::Vector3d bias_acc = Eigen::Vector3d::Zero(), bias_gyro = Eigen::Vector3d::Zero();
-        const int n_max = std::min(3000, imu_idx);
-        if (n_max > 100) {
-            Eigen::Vector3d am = Eigen::Vector3d::Zero(), gm = Eigen::Vector3d::Zero();
-            for (int i = 0; i < n_max; ++i) {
-                am += imu.acc[i];
-                gm += imu.gyro[i];
+        if (hints.bias) {
+            bias_acc = hints.bias->accelerometer();
+            bias_gyro = hints.bias->gyroscope();
+        } else {
+            const int n_max = std::min(3000, imu_idx);
+            if (n_max > 100) {
+                Eigen::Vector3d am = Eigen::Vector3d::Zero(), gm = Eigen::Vector3d::Zero();
+                for (int i = imu_idx - n_max; i < imu_idx; ++i) {
+                    am += imu.acc[i];
+                    gm += imu.gyro[i];
+                }
+                am /= n_max;
+                gm /= n_max;
+                const double g = am.norm();
+                if (g > 1.0) bias_acc = am - 9.81 * am / g;
+                bias_gyro = gm;
             }
-            am /= n_max;
-            gm /= n_max;
-            const double g = am.norm();
-            if (g > 1.0) bias_acc = am - 9.81 * am / g;
-            bias_gyro = gm;
         }
         const gtsam::imuBias::ConstantBias bias0(bias_acc, bias_gyro);
         tc_bias = bias0;
         have_bias = true;
 
-        const int n_static = std::max(1, std::min(500, imu_idx));
-        Eigen::Vector3d acc_avg = Eigen::Vector3d::Zero();
-        for (int i = 0; i < n_static; ++i) acc_avg += imu.acc[i];
-        acc_avg /= n_static;
-        const Eigen::Vector3d tilt = acc_avg - bias_acc;
-        const double pitch = std::atan2(tilt.x(), std::sqrt(tilt.y() * tilt.y() + tilt.z() * tilt.z()));
-        const double roll = std::atan2(tilt.y(), tilt.z());
-        const gtsam::Rot3 rot0(eulerToRBody2Enu(roll, pitch, 0.0));
+        // Heading of the Doppler velocity when moving (vehicle frame: NHC).
+        std::optional<double> course;
+        if (hints.vel_enu && cfg.moving_init_speed_mps > 0 &&
+            hints.vel_enu->head<2>().norm() > cfg.moving_init_speed_mps) {
+            course = std::atan2(hints.vel_enu->x(), hints.vel_enu->y());
+        }
+        const double deg = M_PI / 180.0;
+        gtsam::Rot3 rot0;
+        gtsam::Vector3 rot_sig(2.0 * M_PI / 180.0, 2.0 * M_PI / 180.0, M_PI);  // upstream
+        if (hints.rot) {
+            rot0 = *hints.rot;
+            rot_sig = gtsam::Vector3(3.0 * deg, 3.0 * deg, 15.0 * deg);
+            if (course) {
+                const Eigen::Vector3d fwd = rot0.matrix().col(0);
+                const double heading = std::atan2(fwd.x(), fwd.y());
+                rot0 = gtsam::Rot3::Rz(heading - *course) * rot0;
+                rot_sig.z() = 10.0 * deg;
+            }
+        } else {
+            const int n_static = std::max(1, std::min(500, imu_idx));
+            Eigen::Vector3d acc_avg = Eigen::Vector3d::Zero();
+            for (int i = std::max(0, imu_idx - n_static); i < std::max(n_static, imu_idx); ++i) {
+                acc_avg += imu.acc[i];
+            }
+            acc_avg /= n_static;
+            const Eigen::Vector3d tilt = acc_avg - bias_acc;
+            const double pitch =
+                std::atan2(tilt.x(), std::sqrt(tilt.y() * tilt.y() + tilt.z() * tilt.z()));
+            const double roll = std::atan2(tilt.y(), tilt.z());
+            rot0 = gtsam::Rot3(eulerToRBody2Enu(roll, pitch, course ? *course : 0.0));
+            if (course) rot_sig = gtsam::Vector3(5.0 * deg, 5.0 * deg, 10.0 * deg);
+        }
         const Eigen::Vector3d enu0 = R_enu2ecef.transpose() * (init_ecef - base_ecef);
         const Eigen::Vector3d body0 = enu0 - rot0.matrix() * cfg.lever_arm;
         const gtsam::Pose3 pose0(rot0, gtsam::Point3(body0));
@@ -247,15 +544,25 @@ struct ImuGnssTc::Impl {
         tc_time = 0.0;
         node_idx = 0;
 
+        // The body velocity: the antenna's minus the lever-arm rotation term
+        // is below the Doppler noise, so the antenna velocity is used as is.
+        bool use_vel = course.has_value();
+        gtsam::Vector3 vel0 = use_vel ? gtsam::Vector3(*hints.vel_enu) : gtsam::Vector3::Zero();
+        double vel_sigma = use_vel ? 0.3 : 1.0;
+        if (!use_vel && hints.state_vel) {
+            use_vel = true;
+            vel0 = hints.state_vel->first;
+            vel_sigma = hints.state_vel->second;
+        }
         values.insert(P(0), pose0);
-        values.insert(V(0), gtsam::Vector3(gtsam::Vector3::Zero()));
+        values.insert(V(0), vel0);
         values.insert(B(0), bias0);
-        const double rot_sigma = 2.0 * M_PI / 180.0;
         graph.addPrior(P(0), pose0,
                        gtsam::noiseModel::Diagonal::Sigmas(
-                           (gtsam::Vector6() << rot_sigma, rot_sigma, M_PI, 1e4, 1e4, 1e4).finished()));
-        graph.addPrior(V(0), gtsam::Vector3(gtsam::Vector3::Zero()),
-                       gtsam::noiseModel::Isotropic::Sigma(3, 1.0));
+                           (gtsam::Vector6() << rot_sig, gtsam::Vector3::Constant(hints.pos_sigma.value_or(1e4)))
+                               .finished()));
+        graph.addPrior(V(0), vel0, gtsam::noiseModel::Isotropic::Sigma(3, vel_sigma));
+        const double rot_sigma = 2.0 * M_PI / 180.0;
         const double ba0 = std::hypot(0.02, 9.81 * std::sin(rot_sigma));
         graph.addPrior(B(0), bias0,
                        gtsam::noiseModel::Diagonal::Sigmas(
@@ -263,7 +570,7 @@ struct ImuGnssTc::Impl {
         values.insert(M(0), gtsam::Rot3());
         graph.addPrior(M(0), gtsam::Rot3(),
                        gtsam::noiseModel::Diagonal::Sigmas(gtsam::Vector3(0.005, 0.03, 0.03)));
-        return gtsam::NavState(pose0, gtsam::Vector3::Zero());
+        return gtsam::NavState(pose0, vel0);
     }
 
     // ── slip.py ──
@@ -813,11 +1120,79 @@ struct ImuGnssTc::Impl {
         std::optional<Eigen::Vector3d> gyro_mean;
         std::optional<gtsam::Values> estimate;
         int key_idx;
+        std::optional<CodeFix> snap;
+        if (cfg.recover && dd && ns >= 5) snap = codeSnapshot(*dd, nav_x);
+        if (smoother && cfg.recover) {
+            // An IMU gap over the limit breaks the preintegration: start again.
+            const int end_idx = searchRight(imu.tow, imu_idx, obs.time.tow + 1e-6);
+            double gap = 0.0;
+            for (int i = std::max(imu_idx, 1); i < end_idx; ++i) {
+                gap = std::max(gap, imu.tow[i] - imu.tow[i - 1]);
+            }
+            if (end_idx > 0) gap = std::max(gap, obs.time.tow - imu.tow[end_idx - 1]);
+            if (end_idx == 0 || gap > cfg.max_imu_gap_s) {
+                char why[64];
+                std::snprintf(why, sizeof(why), "IMU gap %.2f s", gap);
+                out.reinit = why;
+                if (last_sol) {
+                    restart_vel = std::make_pair(Eigen::Vector3d(R_enu2ecef.transpose() * last_vel_ecef),
+                                                 0.5 + 1.0 * gap);
+                }
+                resetSolver();
+            } else if (cfg.reacquire_after_s > 0 && snap && snap->n >= kRestartMinSats &&
+                       obs.time.tow - last_gnss_tow > cfg.reacquire_after_s &&
+                       last_estimate.exists(P(node_idx))) {
+                // GNSS back after dead reckoning: keep attitude and biases.
+                char why[64];
+                std::snprintf(why, sizeof(why), "GNSS back after %.1f s",
+                              obs.time.tow - last_gnss_tow);
+                good_rot = last_estimate.at<gtsam::Pose3>(P(node_idx)).rotation();
+                good_bias = tc_bias;
+                good_tow = obs.time.tow;
+                const double outage = obs.time.tow - last_gnss_tow;
+                reacq_anchor = std::make_pair(coastPosition(obs.time.tow, snap), 1.0 + 1.0 * outage);
+                restart_vel = std::make_pair(Eigen::Vector3d(R_enu2ecef.transpose() * last_vel_ecef), 0.5);
+                out.reinit = why;
+                resetSolver();
+            }
+        }
         if (!smoother) {
-            if (ns < 4) return out;
+            const bool imu_ok = !cfg.recover || imuCovers(obs.time.tow);
+            // A restart waits for a robust code position to anchor it.
+            const bool restart = cfg.recover && n_reinit > 0;
+            const bool anchored = !restart || (snap && snap->n >= kRestartMinSats);
+            if (ns < 4 || !imu_ok || !anchored) {
+                if (cfg.recover) out.ecef = coastPosition(obs.time.tow, snap);
+                return out;
+            }
             key_idx = 0;
             out.tc_epoch = 0;
-            pred = setupEpoch0(obs.time, nav_x, graph, values);
+            InitHints hints;
+            Eigen::Vector3d x0 = nav_x;
+            if (cfg.recover) {
+                // A poor first guess (header or stale position) gives way to the code fix.
+                if (snap && (snap->pos - nav_x).norm() > cfg.monitor_dist_m) x0 = snap->pos;
+                if (restart) hints.pos_sigma = 3.0 * std::max(10.0, snap->sigma);
+                if (reacq_anchor) {
+                    x0 = reacq_anchor->first;
+                    hints.pos_sigma = reacq_anchor->second;
+                    reacq_anchor.reset();
+                }
+                if (restart_vel) {
+                    hints.state_vel = restart_vel;
+                    restart_vel.reset();
+                }
+                if (cfg.moving_init_speed_mps > 0) {
+                    if (const auto v = dopplerVelocity(obs, *dd, x0)) {
+                        hints.vel_enu = R_enu2ecef.transpose() * v->vel;
+                    }
+                }
+                if (good_rot && obs.time.tow - good_tow < 30.0) hints.rot = good_rot;
+                if (good_bias) hints.bias = good_bias;
+            }
+            pred = setupEpoch0(obs.time, x0, hints, graph, values);
+            out.init = true;
+            last_gnss_tow = obs.time.tow;
         } else {
             key_idx = ++node_idx;
             out.tc_epoch = key_idx;
@@ -834,11 +1209,24 @@ struct ImuGnssTc::Impl {
             const int n_imu = std::max(0, end_idx - imu_idx);
             imu_idx = end_idx;
             out.n_imu = n_imu;
-            if (n_imu == 0) return out;
+            if (n_imu == 0) {
+                if (cfg.recover) {
+                    --node_idx;  // nothing to integrate: keep the chain
+                    out.ecef = coastPosition(obs.time.tow, snap);
+                }
+                out.status = "WAIT";
+                return out;
+            }
             gyro_mean = gsum / n_imu;
             estimate = smoother->calculateEstimate();
             if (!estimate->exists(P(key_idx - 1))) {
                 out.error = "prev_pose_missing";
+                out.status = "FAIL";
+                if (cfg.recover) {
+                    out.reinit = "previous pose missing";
+                    if (snap) out.ecef = snap->pos;
+                    resetSolver();
+                }
                 return out;
             }
             const auto pose_prev = estimate->at<gtsam::Pose3>(P(key_idx - 1));
@@ -883,6 +1271,12 @@ struct ImuGnssTc::Impl {
         } catch (const std::exception& ex) {
             out.error = ex.what();
             out.ecef = nav_x;
+            out.status = "FAIL";
+            if (cfg.recover) {
+                out.reinit = "smoother update failed";
+                if (snap) out.ecef = nav_x = snap->pos;
+                resetSolver();
+            }
             return out;
         }
         out.solved = true;
@@ -891,6 +1285,28 @@ struct ImuGnssTc::Impl {
         out.n_postfit_slip = static_cast<int>(reset.size());
         const Eigen::Vector3d float_antenna = antennaEcef(pose_tc, ecef_tc);
         nav_x = float_antenna;
+        out.status = out.n_dd > 0 ? "FLOAT" : "DR";
+
+        if (cfg.recover) {
+            std::string bad;
+            if (!float_antenna.allFinite() || !out.vel_enu.allFinite()) {
+                bad = "non-finite state";
+            } else if (out.vel_enu.norm() > cfg.max_speed_mps) {
+                bad = "implausible speed";
+            } else if (tc_bias.accelerometer().norm() > 3.0 || tc_bias.gyroscope().norm() > 0.35) {
+                bad = "implausible IMU bias";
+            }
+            if (snap) out.code_dist = (float_antenna - snap->pos).norm();
+            if (!bad.empty()) {
+                out.reinit = bad;
+                out.status = "FAIL";
+                out.ecef = snap ? snap->pos : float_antenna;
+                nav_x = out.ecef.allFinite() ? out.ecef : nav_x;
+                resetSolver();
+                return out;
+            }
+            if (out.n_dd > 0) last_gnss_tow = obs.time.tow;
+        }
 
         std::map<int, double> sat_res;
         for (const auto& cp : last_cp_factors) {
@@ -931,12 +1347,67 @@ struct ImuGnssTc::Impl {
             runAr(dd, amb_dict, P(key_idx), snr, vis, seeded, sat_res, nb, out.dd_int);
         if (nb > 0 && fixed_pos) {
             out.fixed = true;
+            out.status = "FIX";
             out.nb = nb;
             out.lambda_correction = (*fixed_pos - float_antenna).norm();
             out.ecef = *fixed_pos;
         } else {
             out.ecef = float_antenna;
             out.dd_int.clear();
+        }
+        if (cfg.recover) {
+            // Integrity against the code position. A fixed epoch is anchored by
+            // the carrier phase and resets the count; urban code positions can
+            // be tens of metres off for seconds while the fixed one is right.
+            double vel_thr = INFINITY;
+            if (cfg.monitor_vel_mps > 0 && dd && ns >= 5) {
+                if (const auto v = dopplerVelocity(obs, *dd, float_antenna)) {
+                    out.vel_dist = (out.vel_enu - R_enu2ecef.transpose() * v->vel).norm();
+                    vel_thr = std::max(cfg.monitor_vel_mps, 5.0 * v->sigma);
+                }
+            }
+            if (!out.fixed && (snap || std::isfinite(out.vel_dist))) {
+                std::string bad;
+                if (std::isfinite(out.vel_dist)) {
+                    vel_count = out.vel_dist > vel_thr ? vel_count + 1 : 0;
+                    if (vel_count >= cfg.monitor_vel_epochs) {
+                        bad = "velocity away from the Doppler velocity";
+                    }
+                }
+                if (snap) {
+                    const double thr = std::max(cfg.monitor_dist_m, 5.0 * snap->sigma);
+                    diverge_count = out.code_dist > thr ? diverge_count + 1 : 0;
+                    jump_count = out.code_dist > std::max(cfg.monitor_jump_m, 2.0 * thr)
+                                     ? jump_count + 1
+                                     : 0;
+                    if (jump_count >= 3) {
+                        bad = "far from the code position";
+                    } else if (bad.empty() && diverge_count >= cfg.monitor_epochs) {
+                        bad = "away from the code position";
+                    }
+                }
+                if (!bad.empty()) {
+                    reacq_anchor.reset();
+                    restart_vel.reset();
+                    out.reinit = bad;
+                    out.status = "FAIL";
+                    if (snap) out.ecef = nav_x = snap->pos;
+                    out.dd_int.clear();
+                    resetSolver();
+                    return out;
+                }
+            } else if (out.fixed) {
+                diverge_count = 0;
+                vel_count = 0;
+                jump_count = 0;
+            }
+            if (diverge_count == 0 && vel_count == 0) {
+                good_rot = pose_tc.rotation();
+                good_bias = tc_bias;
+                good_tow = obs.time.tow;
+            }
+            last_sol = std::make_pair(obs.time.tow, out.ecef);
+            last_vel_ecef = R_enu2ecef * out.vel_enu;
         }
         return out;
     }
@@ -970,7 +1441,46 @@ ImuGnssTc::~ImuGnssTc() = default;
 
 bool ImuGnssTc::available() { return true; }
 
+void ImuGnssTc::appendImu(double tow, const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro) {
+    ImuSeries& imu = impl_->imu;
+    if (!imu.tow.empty() && tow < imu.tow.back()) {
+        throw std::invalid_argument("appendImu: IMU samples must come in time order");
+    }
+    imu.tow.push_back(tow);
+    imu.acc.push_back(acc);
+    imu.gyro.push_back(gyro);
+}
+
+double ImuGnssTc::lastImuTow() const {
+    const ImuSeries& imu = impl_->imu;
+    return imu.tow.empty() ? -std::numeric_limits<double>::infinity() : imu.tow.back();
+}
+
+NavigationData& ImuGnssTc::navigation() { return impl_->nav; }
+
 TcEpochResult ImuGnssTc::process(const ObsEpoch& rover, const ObsEpoch* base) {
+    Impl& s = *impl_;
+    if (s.cfg.recover && s.last_obs_t && !(rover.time > *s.last_obs_t)) {
+        TcEpochResult out;  // repeated or out-of-order epoch
+        out.ecef = s.nav_x;
+        out.status = "SKIP";
+        return out;
+    }
+    if (!s.cfg.recover) return processEpoch(rover, base);
+    try {
+        return processEpoch(rover, base);
+    } catch (const std::exception& ex) {
+        TcEpochResult out;
+        out.ecef = s.nav_x;
+        out.status = "FAIL";
+        out.error = ex.what();
+        out.reinit = "exception";
+        s.resetSolver();
+        return out;
+    }
+}
+
+TcEpochResult ImuGnssTc::processEpoch(const ObsEpoch& rover, const ObsEpoch* base) {
     Impl& s = *impl_;
     if (s.last_obs_t) {
         const double dt = rover.time - *s.last_obs_t;

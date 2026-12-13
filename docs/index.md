@@ -32,10 +32,10 @@ browser with the same tools compiled to WebAssembly; files stay on your machine.
 No build, no dependencies — mount only the output directory:
 
 ```bash
-docker pull ghcr.io/rsasaki0109/gnssplusplus-library:v0.6.2
+docker pull ghcr.io/rsasaki0109/gnssplusplus-library:v0.7.0
 mkdir -p output
 docker run --rm -v "$PWD/output:/workspace/output" \
-  ghcr.io/rsasaki0109/gnssplusplus-library:v0.6.2 \
+  ghcr.io/rsasaki0109/gnssplusplus-library:v0.7.0 \
   demo --output-dir /workspace/output/self-contained-demo
 ```
 
@@ -62,7 +62,7 @@ This is an offline plumbing check, not a field-accuracy claim.
 
 ## Release & community
 
-- [v0.6.2 release highlights](releases/v0.6.2.md)
+- [v0.7.0 release highlights](releases/v0.7.0.md)
 - [Maintainer release runbook](release_runbook.md)
 - [Community onboarding](community.md) · [Contributing](contributing.md)
 - [Dataset gallery](dataset_gallery.md)

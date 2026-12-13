@@ -2789,12 +2789,7 @@ struct WriterChannel {
 };
 
 // One value contributed by an Observation, before it is merged into a channel.
-struct WriterContribution {
-    std::string code;
-    int kind = kKindCode;
-    double value = 0.0;
-    int lli = 0;
-};
+using WriterContribution = RinexObservationValue;
 
 using WriterSatChannels = std::map<SatelliteId, std::vector<WriterChannel>>;
 
@@ -2974,6 +2969,74 @@ void collectContributions(const Observation& obs,
     }
 }
 
+// Everything one epoch contributes to the file, by satellite: the
+// policy-selected observations, then the further tracking codes of the
+// satellites already present.  GLONASS FDMA channels go to
+// `glonass_channels`.
+std::map<SatelliteId, std::vector<WriterContribution>> collectEpochContributions(
+    const ObservationData& obs_data, std::map<SatelliteId, int>& glonass_channels) {
+    std::map<SatelliteId, std::vector<WriterContribution>> contributions;
+    std::set<std::tuple<SatelliteId, std::string, int>> present;
+    char sys_char = 'G';
+    for (const auto& obs : obs_data.observations) {
+        if (!writerSystemChar(obs.satellite.system, sys_char)) {
+            continue;
+        }
+        auto& list = contributions[obs.satellite];
+        const std::size_t before = list.size();
+        // A Doppler / C/N0-only observation has no C or L provenance, so
+        // without help it would land in the default code of its SignalType
+        // (GPS L2C -> "2X") although its tracking code is known.  Use the
+        // key of the identical entry in rinex_tracking_observations.
+        const std::string* tracked_code = nullptr;
+        if (obs.pseudorange_observation_type.empty() &&
+            obs.carrier_phase_observation_type.empty()) {
+            for (auto it = obs_data.rinex_tracking_observations.lower_bound(
+                     {obs.satellite, std::string()});
+                 it != obs_data.rinex_tracking_observations.end() &&
+                 it->first.first == obs.satellite;
+                 ++it) {
+                const Observation& tracked = it->second;
+                if (tracked.signal == obs.signal &&
+                    tracked.has_pseudorange == obs.has_pseudorange &&
+                    tracked.has_carrier_phase == obs.has_carrier_phase &&
+                    tracked.has_doppler == obs.has_doppler &&
+                    tracked.doppler == obs.doppler && tracked.snr == obs.snr) {
+                    tracked_code = &it->first.second;
+                    break;
+                }
+            }
+        }
+        collectContributions(obs, tracked_code, list);
+        for (std::size_t i = before; i < list.size(); ++i) {
+            present.emplace(obs.satellite, list[i].code, list[i].kind);
+        }
+        if (obs.satellite.system == GNSSSystem::GLONASS &&
+            obs.has_glonass_frequency_channel &&
+            obs.glonass_frequency_channel >= -7 && obs.glonass_frequency_channel <= 6) {
+            glonass_channels[obs.satellite] = obs.glonass_frequency_channel;
+        }
+    }
+    // Further tracking codes of satellites that are in the epoch (the reader
+    // and the RTCM decoder keep every tracking code of a band there).  The
+    // policy-selected observations above win on conflicts.
+    for (const auto& [key, obs] : obs_data.rinex_tracking_observations) {
+        const auto sat_it = contributions.find(key.first);
+        if (sat_it == contributions.end() ||
+            trackingCodeFromObservationType("C" + key.second).empty()) {
+            continue;
+        }
+        std::vector<WriterContribution> extra;
+        collectContributions(obs, &key.second, extra);
+        for (auto& c : extra) {
+            if (present.emplace(key.first, c.code, c.kind).second) {
+                sat_it->second.push_back(std::move(c));
+            }
+        }
+    }
+    return contributions;
+}
+
 // Observation column order within a system: band, then the library's
 // tracking-attribute priority, then the attribute letter.
 bool trackingCodeLess(GNSSSystem system, const std::string& a, const std::string& b) {
@@ -3081,6 +3144,20 @@ std::string defaultRinexTrackingCode(GNSSSystem system, SignalType signal) {
         default:
             return "";
     }
+}
+
+std::map<SatelliteId, std::vector<RinexObservationValue>> rinexObservationValues(
+    const ObservationData& obs_data, std::map<SatelliteId, int>* glonass_channels) {
+    std::map<SatelliteId, int> channels;
+    auto values = collectEpochContributions(obs_data, channels);
+    if (glonass_channels != nullptr) {
+        for (const auto& [sat, channel] : channels) (*glonass_channels)[sat] = channel;
+    }
+    return values;
+}
+
+bool rinexTrackingCodeLess(GNSSSystem system, const std::string& a, const std::string& b) {
+    return trackingCodeLess(system, a, b);
 }
 
 // Compact copy of everything the observation file needs, so the header can be
@@ -3403,65 +3480,8 @@ bool RINEXWriter::writeObservationEpoch(const ObservationData& obs_data) {
     }
     ObservationBuffer& buffer = *observation_buffer_;
 
-    std::map<SatelliteId, std::vector<WriterContribution>> contributions;
-    std::set<std::tuple<SatelliteId, std::string, int>> present;
-    char sys_char = 'G';
-    for (const auto& obs : obs_data.observations) {
-        if (!writerSystemChar(obs.satellite.system, sys_char)) {
-            continue;
-        }
-        auto& list = contributions[obs.satellite];
-        const std::size_t before = list.size();
-        // A Doppler / C/N0-only observation has no C or L provenance, so
-        // without help it would land in the default code of its SignalType
-        // (GPS L2C -> "2X") although its tracking code is known.  Use the
-        // key of the identical entry in rinex_tracking_observations.
-        const std::string* tracked_code = nullptr;
-        if (obs.pseudorange_observation_type.empty() &&
-            obs.carrier_phase_observation_type.empty()) {
-            for (auto it = obs_data.rinex_tracking_observations.lower_bound(
-                     {obs.satellite, std::string()});
-                 it != obs_data.rinex_tracking_observations.end() &&
-                 it->first.first == obs.satellite;
-                 ++it) {
-                const Observation& tracked = it->second;
-                if (tracked.signal == obs.signal &&
-                    tracked.has_pseudorange == obs.has_pseudorange &&
-                    tracked.has_carrier_phase == obs.has_carrier_phase &&
-                    tracked.has_doppler == obs.has_doppler &&
-                    tracked.doppler == obs.doppler && tracked.snr == obs.snr) {
-                    tracked_code = &it->first.second;
-                    break;
-                }
-            }
-        }
-        collectContributions(obs, tracked_code, list);
-        for (std::size_t i = before; i < list.size(); ++i) {
-            present.emplace(obs.satellite, list[i].code, list[i].kind);
-        }
-        if (obs.satellite.system == GNSSSystem::GLONASS &&
-            obs.has_glonass_frequency_channel &&
-            obs.glonass_frequency_channel >= -7 && obs.glonass_frequency_channel <= 6) {
-            buffer.glonass_channels[obs.satellite] = obs.glonass_frequency_channel;
-        }
-    }
-    // Further tracking codes of satellites that are in the epoch (the reader
-    // and the RTCM decoder keep every tracking code of a band there).  The
-    // policy-selected observations above win on conflicts.
-    for (const auto& [key, obs] : obs_data.rinex_tracking_observations) {
-        const auto sat_it = contributions.find(key.first);
-        if (sat_it == contributions.end() ||
-            trackingCodeFromObservationType("C" + key.second).empty()) {
-            continue;
-        }
-        std::vector<WriterContribution> extra;
-        collectContributions(obs, &key.second, extra);
-        for (auto& c : extra) {
-            if (present.emplace(key.first, c.code, c.kind).second) {
-                sat_it->second.push_back(std::move(c));
-            }
-        }
-    }
+    std::map<SatelliteId, std::vector<WriterContribution>> contributions =
+        collectEpochContributions(obs_data, buffer.glonass_channels);
 
     const bool any = std::any_of(contributions.begin(), contributions.end(),
                                  [](const auto& entry) { return !entry.second.empty(); });

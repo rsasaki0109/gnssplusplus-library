@@ -458,8 +458,7 @@ std::vector<double> slotWavelengths(const SignalSelection& signals, int sat,
 
 // ── sync_obs_hold ─────────────────────────────────────────────────────
 
-SyncObsHold::SyncObsHold(RinexObsReader& rover, RinexObsReader& base, double maxage,
-                         double dt_fill)
+SyncObsHold::SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill)
     : rover_(rover), base_(base), maxage_(maxage), dt_fill_(dt_fill) {
     ObsEpoch e;
     if (base_.next(e)) {

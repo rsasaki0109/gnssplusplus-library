@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -39,6 +40,9 @@ void usage() {
            "                   [--city-nlos-scale S] [--geoid-height M] [--zupt]\n"
            "                   [--road-height-map csv [--road-height-offset-m H]\n"
            "                    [--road-height-sigma-m S]]\n"
+           "                   [--rtcm [--gps-week W] [--warmup-epochs N]]\n"
+           "                   [--start-tow T] [--no-recover] [--monitor-dist M]\n"
+           "                   [--max-imu-gap S] [--moving-init-speed V]\n"
            "Sequential IMU/GNSS tightly-coupled FGO (CombinedImuFactor + DD pseudorange/\n"
            "carrier phase with lever arm + SD Doppler + NHC, fixed-lag smoother, LAMBDA).\n"
            "The IMU CSV is tow, -, acc xyz [m/s^2], gyro xyz [deg/s] in body FLU.\n"
@@ -59,7 +63,27 @@ void usage() {
            "--road-height-map (with --hybrid) adds an antenna height prior at the road\n"
            "height (lat_deg,lon_deg,height_m CSV, ellipsoidal) under each sequential\n"
            "position; offset and sigma default to the median and max(1.4826 MAD, 0.1 m)\n"
-           "of (height - road) over the sequential FIX epochs.\n";
+           "of (height - road) over the sequential FIX epochs.\n"
+           "--rtcm takes the rover and base as RTCM 3 sources (file, tcp://host:port,\n"
+           "serial://dev:baud or ntrip://user:pass@host:port/mount) and solves epoch by\n"
+           "epoch as they arrive (sequential pass only). <nav> is a RINEX navigation file\n"
+           "or the word rtcm for the ephemerides in the streams; the IMU CSV is read as it\n"
+           "is needed (\"-\" reads standard input). --gps-week dates the MSM epochs (by\n"
+           "default the week of the first GPS ephemeris in the streams); the observation\n"
+           "types come from the first --warmup-epochs epochs of each stream (default 10).\n"
+           "On the same data the solution matches the RINEX input from gnss_convert.\n"
+           "The sequential pass restarts itself when it fails (not upstream): an update\n"
+           "that throws, an IMU gap over --max-imu-gap (default 0.5 s), an implausible\n"
+           "state, 5 non-fixed epochs over 5 m/s from the Doppler velocity, or 25 non-\n"
+           "fixed epochs farther than max(--monitor-dist (default 100 m), 5 sigma) from a\n"
+           "robust DD code position; when the DD rows return after over 5 s of IMU-only\n"
+           "dead reckoning it restarts from the dead-reckoned state. A start while\n"
+           "moving faster than --moving-init-speed (default 2 m/s; 0 = off) takes the\n"
+           "Doppler velocity and heading. --no-recover runs upstream's behaviour\n"
+           "(no monitor, no restart, upstream initialisation). --start-tow skips the\n"
+           "rover epochs before T. --out adds status (FIX, FLOAT, DR = IMU only, WAIT,\n"
+           "SKIP, FAIL), code_dist, vel_dist (from the Doppler velocity) and reinit (the\n"
+           "reason of a restart) columns.\n";
 }
 
 bool parseVec3(const std::string& s, Eigen::Vector3d& v) {
@@ -447,6 +471,10 @@ int main(int argc, char** argv) {
     bool zupt = false;
     RoadOptions road;
     std::string dump_prefix;
+    bool rtcm = false;
+    int gps_week = -1;
+    int warmup_epochs = 10;
+    double start_tow = -1.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto need = [&](const char* name) -> std::string {
@@ -510,7 +538,23 @@ int main(int argc, char** argv) {
             fixed_path = need("--dump-fixed");
         } else if (a == "--dump-frontend") {
             dump_prefix = need("--dump-frontend");
-        } else if (!a.empty() && a[0] == '-') {
+        } else if (a == "--start-tow") {
+            start_tow = std::atof(need("--start-tow").c_str());
+        } else if (a == "--no-recover") {
+            cfg.recover = false;
+        } else if (a == "--monitor-dist") {
+            cfg.monitor_dist_m = std::atof(need("--monitor-dist").c_str());
+        } else if (a == "--max-imu-gap") {
+            cfg.max_imu_gap_s = std::atof(need("--max-imu-gap").c_str());
+        } else if (a == "--moving-init-speed") {
+            cfg.moving_init_speed_mps = std::atof(need("--moving-init-speed").c_str());
+        } else if (a == "--rtcm") {
+            rtcm = true;
+        } else if (a == "--gps-week") {
+            gps_week = std::atoi(need("--gps-week").c_str());
+        } else if (a == "--warmup-epochs") {
+            warmup_epochs = std::atoi(need("--warmup-epochs").c_str());
+        } else if (a.size() > 1 && a[0] == '-') {
             std::cerr << "unknown option " << a << "\n";
             usage();
             return 2;
@@ -527,40 +571,92 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (rtcm && (batch || hybrid)) {
+        std::cerr << "--rtcm runs the sequential pass only (no --batch or --hybrid)\n";
+        return 2;
+    }
+    if (start_tow >= 0 && (batch || hybrid)) {
+        std::cerr << "--start-tow applies to the sequential pass only\n";
+        return 2;
+    }
+    if (!rtcm && (gps_week >= 0 || warmup_epochs != 10)) {
+        std::cerr << "--gps-week and --warmup-epochs need --rtcm\n";
+        return 2;
+    }
+    if (rtcm && warmup_epochs < 1) {
+        std::cerr << "--warmup-epochs must be at least 1\n";
+        return 2;
+    }
+
     tc::RinexObsReader rover, base;
-    if (!rover.open(pos[0]) || !base.open(pos[1])) {
+    tc::RtcmObsReader rover_rtcm, base_rtcm;
+    tc::ObsReader& rover_in = rtcm ? static_cast<tc::ObsReader&>(rover_rtcm) : rover;
+    tc::ObsReader& base_in = rtcm ? static_cast<tc::ObsReader&>(base_rtcm) : base;
+    if (rtcm) {
+        std::optional<libgnss::GNSSTime> week_ref;
+        if (gps_week >= 0) week_ref = libgnss::GNSSTime(gps_week, 302400.0);
+        if (!base_rtcm.open(pos[1], week_ref, warmup_epochs)) {
+            std::cerr << "cannot read RTCM observations from " << pos[1] << "\n";
+            return 1;
+        }
+        // A rover stream without ephemerides is dated with the base's week.
+        if (!week_ref) week_ref = base_rtcm.weekReference();
+        if (!rover_rtcm.open(pos[0], week_ref, warmup_epochs)) {
+            std::cerr << "cannot read RTCM observations from " << pos[0] << "\n";
+            return 1;
+        }
+    } else if (!rover.open(pos[0]) || !base.open(pos[1])) {
         std::cerr << "cannot open the RINEX 3.02+ observation files\n";
         return 1;
     }
     const std::vector<int> systems{tc::GPS, tc::GAL, tc::QZS, tc::BDS, tc::GLO};
     auto [rov_sig, base_sig] =
-        tc::autoDetectSignals(rover.header(), base.header(), tc::kNumFreq, systems);
-    rover.setSignals(rov_sig);
-    base.setSignals(base_sig);
+        tc::autoDetectSignals(rover_in.header(), base_in.header(), tc::kNumFreq, systems);
+    rover_in.setSignals(rov_sig);
+    base_in.setSignals(base_sig);
 
     libgnss::NavigationData nav;
-    libgnss::io::RINEXReader nav_reader;
-    if (!nav_reader.open(pos[2]) || !nav_reader.readNavigationData(nav)) {
-        std::cerr << "cannot read navigation file " << pos[2] << "\n";
-        return 1;
+    const bool stream_nav = rtcm && pos[2] == "rtcm";
+    if (stream_nav) {
+        base_rtcm.takeNavigation(nav);
+        rover_rtcm.takeNavigation(nav);
+    } else {
+        libgnss::io::RINEXReader nav_reader;
+        if (!nav_reader.open(pos[2]) || !nav_reader.readNavigationData(nav)) {
+            std::cerr << "cannot read navigation file " << pos[2] << "\n";
+            return 1;
+        }
     }
     tc::ImuSeries imu;
-    if (!tc::loadImuCsv(pos[3], imu)) {
+    tc::ImuCsvStream imu_stream;
+    if (rtcm) {
+        if (!imu_stream.open(pos[3])) {
+            std::cerr << "cannot read IMU CSV " << pos[3] << "\n";
+            return 1;
+        }
+    } else if (!tc::loadImuCsv(pos[3], imu)) {
         std::cerr << "cannot read IMU CSV " << pos[3] << "\n";
         return 1;
     }
     std::vector<RefRow> ref;
     if (pos.size() >= 5) ref = loadReference(pos[4]);
-    std::cout << "Loaded " << imu.tow.size() << " IMU samples, " << ref.size()
-              << " reference points\n";
+    if (rtcm) {
+        std::cout << "Streaming RTCM observations and IMU samples, " << ref.size()
+                  << " reference points\n";
+    } else {
+        std::cout << "Loaded " << imu.tow.size() << " IMU samples, " << ref.size()
+                  << " reference points\n";
+    }
 
-    const Eigen::Vector3d base_ecef = base.header().approx_position;
+    const Eigen::Vector3d base_ecef = base_in.header().approx_position;
     if (base_ecef.norm() == 0.0) {
-        std::cerr << "Error: base position not found in RINEX header\n";
+        std::cerr << (rtcm ? "Error: no base position (RTCM 1005/1006) in the base stream\n"
+                           : "Error: base position not found in RINEX header\n");
         return 1;
     }
-    const Eigen::Vector3d pos0 =
-        rover.header().approx_position.norm() > 0 ? rover.header().approx_position : base_ecef;
+    const Eigen::Vector3d pos0 = rover_in.header().approx_position.norm() > 0
+                                     ? rover_in.header().approx_position
+                                     : base_ecef;
 
     if (!road.path.empty() && !hybrid) {
         std::cerr << "--road-height-map needs --hybrid (it uses the sequential positions)\n";
@@ -610,13 +706,14 @@ int main(int argc, char** argv) {
     std::set<long> hybrid_fixed;
 
     tc::ImuGnssTc proc(nav, pos0, base_ecef, imu, rov_sig, base_sig,
-                       rover.header().glonass_channels, cfg);
+                       rover_in.header().glonass_channels, cfg);
+    bool imu_more = rtcm;
 
     std::ofstream out;
     if (!out_path.empty() && !hybrid) {
         out.open(out_path);
         out << "ep,tow,tag,nb,x,y,z,err3d,e,n,u,nsat,n_dd,n_slip,n_postfit_slip,doppler_sd_n,"
-               "lambda_correction\n";
+               "lambda_correction,status,code_dist,vel_dist,reinit\n";
         out.precision(12);
     }
 
@@ -627,13 +724,31 @@ int main(int argc, char** argv) {
         fixed_out.precision(12);
     }
 
-    tc::SyncObsHold sync(rover, base, base_maxage, 0.2);
+    tc::SyncObsHold sync(rover_in, base_in, base_maxage, 0.2);
     tc::ObsEpoch obs;
     const tc::ObsEpoch* obsb = nullptr;
     std::vector<double> err_all, err_fix;
     std::vector<Eigen::Vector3d> enu_all;
     long ne = 0;
+    long n_reinit = 0, n_fail = 0;
     while ((max_epochs <= 0 || ne < max_epochs) && sync.next(obs, obsb)) {
+        if (start_tow >= 0 && obs.time.tow < start_tow - 1e-6) continue;
+        if (rtcm) {
+            // IMU up to the first sample past the epoch, ephemerides received so far.
+            while (imu_more && proc.lastImuTow() <= obs.time.tow) {
+                double tow;
+                Eigen::Vector3d acc, gyro;
+                if (imu_stream.next(tow, acc, gyro)) {
+                    proc.appendImu(tow, acc, gyro);
+                } else {
+                    imu_more = false;
+                }
+            }
+            if (stream_nav) {
+                base_rtcm.takeNavigation(proc.navigation());
+                rover_rtcm.takeNavigation(proc.navigation());
+            }
+        }
         const tc::TcEpochResult r = proc.process(obs, obsb);
         const char* tag = r.fixed ? "FIX" : "FLT";
         double err = NAN;
@@ -667,13 +782,16 @@ int main(int argc, char** argv) {
             if (r.nhc) std::printf(" NHC");
             if (r.fixed) std::printf(" λcorr=%.3f", r.lambda_correction);
             if (!r.error.empty()) std::printf(" ERR[%s]", r.error.substr(0, 200).c_str());
+            if (r.init) std::printf(" INIT");
+            if (!r.reinit.empty()) std::printf(" REINIT[%s]", r.reinit.c_str());
             std::printf("\n");
         }
         if (out) {
             out << ne << ',' << obs.time.tow << ',' << tag << ',' << r.nb << ',' << r.ecef.x() << ','
                 << r.ecef.y() << ',' << r.ecef.z() << ',' << err << ',' << enu.x() << ',' << enu.y()
                 << ',' << enu.z() << ',' << r.nsat << ',' << r.n_dd << ',' << r.n_slip << ','
-                << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << '\n';
+                << r.n_postfit_slip << ',' << r.doppler_sd_n << ',' << r.lambda_correction << ','
+                << r.status << ',' << r.code_dist << ',' << r.vel_dist << ',' << r.reinit << '\n';
         }
         if (hybrid) {
             if (r.solved || r.fixed) {
@@ -692,11 +810,19 @@ int main(int argc, char** argv) {
                           << '\n';
             }
         }
+        if (!r.reinit.empty()) ++n_reinit;
+        if (r.status == "FAIL") ++n_fail;
+        if (rtcm) {
+            if (out) out.flush();
+            if (fixed_out) fixed_out.flush();
+            std::fflush(stdout);
+        }
         ++ne;
     }
 
     std::printf("\n============================================================\n");
     std::printf("IMU/GNSS TC Results: %ld epochs\n", ne);
+    if (cfg.recover) std::printf("restarts: %ld, failed epochs: %ld\n", n_reinit, n_fail);
     std::printf("============================================================\n");
     if (!err_all.empty()) printSummary(err_all, err_fix, enu_all);
     if (!hybrid) return 0;

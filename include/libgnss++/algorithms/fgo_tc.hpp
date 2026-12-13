@@ -20,6 +20,7 @@
  */
 
 #include <libgnss++/core/navigation.hpp>
+#include <libgnss++/core/observation.hpp>
 #include <libgnss++/core/types.hpp>
 
 #include <Eigen/Dense>
@@ -27,6 +28,7 @@
 #include <array>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -102,15 +104,25 @@ struct SystemSignals {
 
 using SignalSelection = std::map<int, SystemSignals>;
 
+/// A source of observation epochs: a header to pick signals from, then epochs.
+class ObsReader {
+public:
+    virtual ~ObsReader() = default;
+    virtual const ObsHeader& header() const = 0;
+    virtual void setSignals(const SignalSelection& selection) = 0;
+    /// Next epoch; false at end of input.
+    virtual bool next(ObsEpoch& epoch) = 0;
+};
+
 /// RINEX 3 observation reader decoding exactly as cssrlib's rnxdec does.
-class RinexObsReader {
+class RinexObsReader : public ObsReader {
 public:
     bool open(const std::string& path);
-    const ObsHeader& header() const { return header_; }
-    void setSignals(const SignalSelection& selection) { selection_ = selection; }
+    const ObsHeader& header() const override { return header_; }
+    void setSignals(const SignalSelection& selection) override { selection_ = selection; }
     const SignalSelection& signals() const { return selection_; }
     /// Next epoch; false at end of file.
-    bool next(ObsEpoch& epoch);
+    bool next(ObsEpoch& epoch) override;
 
 private:
     std::ifstream in_;
@@ -131,14 +143,13 @@ std::vector<double> slotWavelengths(const SignalSelection& signals, int sat,
 /// cssrlib ``sync_obs_hold``: rover-driven, nearest base held while within maxage.
 class SyncObsHold {
 public:
-    SyncObsHold(RinexObsReader& rover, RinexObsReader& base, double maxage,
-                double dt_fill);
+    SyncObsHold(ObsReader& rover, ObsReader& base, double maxage, double dt_fill);
     /// Next rover epoch and the base epoch to pair it with (null when none).
     bool next(ObsEpoch& rover, const ObsEpoch*& base);
 
 private:
-    RinexObsReader& rover_;
-    RinexObsReader& base_;
+    ObsReader& rover_;
+    ObsReader& base_;
     double maxage_;
     double dt_fill_;
     std::optional<ObsEpoch> base_curr_;
@@ -147,6 +158,53 @@ private:
     std::optional<GNSSTime> fill_t_;
     ObsEpoch pending_;
     bool have_pending_ = false;
+};
+
+/// RTCM 3 observation source (file, tcp://, serial:// or ntrip://, as
+/// libgnss::io::RTCMReader opens them) presenting the stream as RinexObsReader
+/// would present its RTCM-to-RINEX conversion: the same tracking codes, column
+/// order and value rounding, so both inputs give the same solution. The header
+/// is built from the first epochs (open()'s `warmup_epochs`); signals that
+/// appear only later are ignored. Ephemerides and the 1005/1006 station
+/// position in the stream are collected as they arrive.
+class RtcmObsReader : public ObsReader {
+public:
+    RtcmObsReader();
+    ~RtcmObsReader() override;
+    RtcmObsReader(const RtcmObsReader&) = delete;
+    RtcmObsReader& operator=(const RtcmObsReader&) = delete;
+
+    /// Open the source and read ahead `warmup_epochs` epochs for the header.
+    /// `reference` dates TOW-only epochs (MSM); without one the week comes
+    /// from the stream's GPS ephemerides once seen. False when the source
+    /// cannot be opened or holds no observation epoch.
+    bool open(const std::string& source, std::optional<GNSSTime> reference,
+              int warmup_epochs = 10);
+    const ObsHeader& header() const override;
+    void setSignals(const SignalSelection& selection) override;
+    bool next(ObsEpoch& epoch) override;
+    /// Add the ephemerides decoded since the last call to `nav`, dated with
+    /// their reception time (stampEphemerisReceptionTimes); returns the count.
+    std::size_t takeNavigation(NavigationData& nav);
+    /// Epochs decoded so far (including those still buffered).
+    std::size_t decodedEpochs() const;
+    /// The time that dates TOW-only epochs: open()'s `reference`, else the
+    /// one taken from the first GPS ephemeris (none before either).
+    std::optional<GNSSTime> weekReference() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/// Converts libgnss++ observation epochs to ObsEpoch the way RinexObsReader
+/// reads RINEXWriter's output of them (shared by RtcmObsReader).
+class ObservationEpochConverter {
+public:
+    /// Observation types per system from `epochs`, in RINEXWriter column order.
+    static ObsHeader header(const std::vector<ObservationData>& epochs);
+    static ObsEpoch convert(const ObservationData& epoch, const ObsHeader& header,
+                            const SignalSelection& selection);
 };
 
 /// GPS time of a calendar epoch (no leap seconds: RINEX GPS time).
@@ -164,6 +222,19 @@ struct ImuSeries {
 
 /// The upstream IMU CSV: header row, tow, -, acc xyz, gyro xyz [deg/s].
 bool loadImuCsv(const std::string& path, ImuSeries& imu);
+
+/// The same CSV read incrementally (a growing file or a pipe works too).
+class ImuCsvStream {
+public:
+    /// Open and skip the header row; "-" reads standard input.
+    bool open(const std::string& path);
+    /// Next sample (gyro converted to rad/s); false at end of input.
+    bool next(double& tow, Eigen::Vector3d& acc, Eigen::Vector3d& gyro);
+
+private:
+    std::ifstream file_;
+    std::istream* in_ = nullptr;
+};
 
 // ── Front end (satposs, qcedit, single differences) ───────────────────
 
@@ -327,6 +398,42 @@ struct TcConfig {
     double gyro_bias_rw = 0.0;
     double elmaskar_deg = 20.0;  ///< cssrlib base_config elmaskar
     Eigen::Vector3d lever_arm = Eigen::Vector3d(0.31, 0.0, 0.55);
+
+    // ── Failure detection and recovery (not upstream) ──
+    /// Watch the solution and restart the smoother when it fails: an update
+    /// that throws, an IMU gap over `max_imu_gap_s`, a non-finite or
+    /// implausible state, a velocity away from the Doppler velocity, or a
+    /// position away from a robust code-only position (both on non-fixed
+    /// epochs only). Off reproduces upstream, which stops updating after an
+    /// IMU gap or a failed update. The defaults leave margin over PPC Tokyo
+    /// and Nagoya, where urban code positions are up to 100 m off for
+    /// seconds and urban Doppler velocities up to 15 m/s off for 3 epochs.
+    bool recover = true;
+    /// Code test: `monitor_epochs` epochs in a row farther than
+    /// max(`monitor_dist_m`, 5 sigma), or 3 beyond max(`monitor_jump_m`, 2x that).
+    double monitor_dist_m = 100.0;
+    int monitor_epochs = 25;
+    double monitor_jump_m = 300.0;
+    /// Velocity test: `monitor_vel_epochs` epochs in a row whose velocity
+    /// differs from the robust Doppler velocity by more than max(this [m/s],
+    /// 5 x max(rms, 0.3 m/s) x velocity DOP); 0 disables. An IMU or filter
+    /// fault shows in the velocity long before the code test trips.
+    double monitor_vel_mps = 5.0;
+    int monitor_vel_epochs = 5;
+    double max_imu_gap_s = 0.5;
+    double max_speed_mps = 80.0;
+    /// When DD rows (and a code position from 6+ satellites) return after
+    /// more than this many seconds of IMU-only dead reckoning, restart from
+    /// the dead-reckoned state with a position sigma of 1 m + 1 m/s x outage
+    /// (every carrier arc has been reset anyway, but the smoother's position
+    /// is overconfident after a long outage); 0 disables. After short outages
+    /// the dead-reckoned position beats urban code ranges: not restarting
+    /// is better there.
+    double reacquire_after_s = 5.0;
+    /// Start (and restart) with the Doppler velocity and its heading when the
+    /// receiver moves faster than this [m/s]; 0 disables. A static start keeps
+    /// upstream's zero-velocity, free-heading initialisation.
+    double moving_init_speed_mps = 2.0;
 };
 
 /// Upstream IMU noise defaults.
@@ -355,6 +462,19 @@ struct TcEpochResult {
     /// N_target - N_ref in cycles); rows left float by partial AR are omitted.
     std::vector<std::array<long, 4>> dd_int;
     std::string error;
+    /// FIX, FLOAT, DR (IMU only: no DD rows), WAIT (not initialised: fewer
+    /// than four DD satellites or no IMU), SKIP (epoch not after the last)
+    /// or FAIL (no solution this epoch).
+    std::string status = "WAIT";
+    /// Distance [m] from the robust DD code-only position (NaN without one).
+    double code_dist = std::numeric_limits<double>::quiet_NaN();
+    /// Speed difference [m/s] from the Doppler velocity (NaN without one).
+    double vel_dist = std::numeric_limits<double>::quiet_NaN();
+    /// Set when this epoch restarted the smoother (why); the next epoch with
+    /// four DD satellites initialises it again.
+    std::string reinit;
+    /// True on the epoch the smoother was (re)initialised.
+    bool init = false;
 };
 
 /// Sequential IMU/GNSS tightly-coupled processor (gnss_fgo.runner.ImuGnssTc).
@@ -368,13 +488,25 @@ public:
     ImuGnssTc(const ImuGnssTc&) = delete;
     ImuGnssTc& operator=(const ImuGnssTc&) = delete;
 
-    /// Process one rover epoch with its held base epoch (may be null).
+    /// Process one rover epoch with its held base epoch (may be null). The IMU
+    /// samples up to the epoch time must have been given (constructor or
+    /// appendImu()).
     TcEpochResult process(const ObsEpoch& rover, const ObsEpoch* base);
+
+    /// Append one IMU sample (body FLU, m/s^2 and rad/s) after those held, for
+    /// streamed input; samples must come in time order.
+    void appendImu(double tow, const Eigen::Vector3d& acc, const Eigen::Vector3d& gyro);
+    /// Time of the last IMU sample held (-inf when none).
+    double lastImuTow() const;
+    /// The navigation data the solver uses (copied at construction); add
+    /// ephemerides decoded from a stream here as they arrive.
+    NavigationData& navigation();
 
     /// True when the library was built with GTSAM (otherwise process() throws).
     static bool available();
 
 private:
+    TcEpochResult processEpoch(const ObsEpoch& rover, const ObsEpoch* base);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
