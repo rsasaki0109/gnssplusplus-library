@@ -679,12 +679,17 @@ int main(int argc, char** argv) {
             }
         }
         if (k > 0) {
+#ifndef _WIN32
             struct sigaction sa {};
             sa.sa_handler = onInterrupt;
             sigemptyset(&sa.sa_mask);
             sa.sa_flags = 0;  // no SA_RESTART: a blocked IMU read on stdin ends too
             sigaction(SIGINT, &sa, nullptr);
             sigaction(SIGTERM, &sa, nullptr);
+#else
+            std::signal(SIGINT, onInterrupt);
+            std::signal(SIGTERM, onInterrupt);
+#endif
         } else if (reconnect) {
             std::cerr << "--reconnect: no tcp/ntrip/serial source, ignored\n";
         }
