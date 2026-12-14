@@ -224,6 +224,11 @@ TEST(PPPTest, CarrierArcEndsAtADataGap) {
     EXPECT_TRUE(carrierArcBrokenByGap(true, 150.0));
     EXPECT_TRUE(carrierArcBrokenByGap(true, 43200.0));    // the next pass
     EXPECT_TRUE(carrierArcBrokenByGap(true, -150.0));     // backward pass
+    // The coherent MADOCA profile keeps MADOCALIB's two minutes.
+    constexpr double kMadoca = libgnss::ppp_internal::kMaxCarrierGapSecondsMadocalib;
+    EXPECT_FALSE(carrierArcBrokenByGap(true, 60.0, kMadoca));
+    EXPECT_FALSE(carrierArcBrokenByGap(true, 120.0, kMadoca));
+    EXPECT_TRUE(carrierArcBrokenByGap(true, 150.0, kMadoca));
 }
 
 TEST(PPPTest, PreciseBeiDouClocksUseTheB1IB3IPair) {

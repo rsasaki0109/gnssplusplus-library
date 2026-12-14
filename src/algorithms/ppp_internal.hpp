@@ -248,9 +248,13 @@ inline int worstStandardizedResidualRow(const Eigen::VectorXd& innovations,
 // missed epoch (G09 at 8 degrees, OBE4 2023-08-17 17:36: back after one
 // epoch 7.3 m off in phase, on both frequencies alike and within the
 // Melbourne-Wubbena limit, which moved a 17 h static solution 0.08 m).
-inline bool carrierArcBrokenByGap(bool has_last_carrier_time, double seconds_since_last) {
-    constexpr double kMaxCarrierGapSeconds = 45.0;
-    return has_last_carrier_time && std::abs(seconds_since_last) > kMaxCarrierGapSeconds;
+// The coherent MADOCA profile keeps the two-minute limit it was matched to
+// MADOCALIB with (RTKLIB resets an ambiguity after maxout missed epochs).
+inline constexpr double kMaxCarrierGapSeconds = 45.0;
+inline constexpr double kMaxCarrierGapSecondsMadocalib = 120.0;
+inline bool carrierArcBrokenByGap(bool has_last_carrier_time, double seconds_since_last,
+                                  double max_gap_seconds = kMaxCarrierGapSeconds) {
+    return has_last_carrier_time && std::abs(seconds_since_last) > max_gap_seconds;
 }
 
 inline double geometryFreeSlipThresholdMeters(
