@@ -1182,7 +1182,9 @@ void PPPProcessor::detectCycleSlips(const ObservationData& obs, const Navigation
         // 24 h static solution moved 0.25 m).
         const bool gap_slip = ppp_internal::carrierArcBrokenByGap(
             ambiguity.has_last_carrier_time,
-            ambiguity.has_last_carrier_time ? obs.time - ambiguity.last_carrier_time : 0.0);
+            ambiguity.has_last_carrier_time ? obs.time - ambiguity.last_carrier_time : 0.0,
+            require_coherent_ssr_ ? ppp_internal::kMaxCarrierGapSecondsMadocalib
+                                  : ppp_internal::kMaxCarrierGapSeconds);
         bool lli_slip = false;
         for (const auto& measurement : obs.observations) {
             if (!(measurement.satellite == satellite) ||
