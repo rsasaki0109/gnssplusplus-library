@@ -229,7 +229,7 @@ failures.
 | upstream batch (published, `gtsam.cuda`) | 97.4% | 97.8% | **99.5%** | - |
 | libgnss++ `gnss_fgo_parity` preset | 46.1% | 83.0% | 72.7% | **106 s** |
 | libgnss++ `gnss_fgo_tc` (C++ port of the sequential pipeline) | 91.2% | 95.4% | 98.1% | ~16 min |
-| libgnss++ `gnss_fgo_tc --hybrid --zupt` | 95.4% | **97.8%** | 99.3% | sequential + batch |
+| libgnss++ `gnss_fgo_tc --hybrid --zupt` | 95.6% | 97.2% | 99.3% | sequential + batch |
 
 `gnss_fgo_tc` ports upstream's sequential fixed-lag smoother and its batch
 smoother (`--batch`). Each matches upstream run locally on the same data,
@@ -237,8 +237,8 @@ and runs faster: the sequential port about 6x, the batch port 7-16x on CPU.
 `--hybrid` (not upstream) seeds the batch with the sequential run's fixed
 integers, and `--zupt` adds zero-velocity factors at stops detected from the
 sequential speed. That is the recommended setting. It is ahead of both
-upstream pipelines run on CPU and level with the published `gtsam.cuda`
-batch on run2, but still short of it on run1 and run3. The other options tried
+upstream pipelines run on CPU, but short of the published `gtsam.cuda`
+batch on all three runs. The other options tried
 (source-epoch screen, PLATEAU NLOS down-weighting, road-surface height
 prior) stay off. The remaining run1 error sits in one stop with corrupted
 carrier phase. On PPC Nagoya, which was not used for tuning, it gives
