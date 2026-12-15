@@ -258,9 +258,11 @@ on PPC Tokyo only.
 
 **Recommended:** `gnss_fgo_tc ... --hybrid --zupt` (sequential pass, then
 the seeded batch with zero-velocity factors). On PPC Tokyo it gives <50 cm
-95.4 / 97.8 / 99.3% (3D RMS 0.175 / 0.154 / 0.120 m) and was not worse than
-`--hybrid` alone on any run. The other opt-in options below were mixed and
-stay off.
+95.6 / 97.2 / 99.3% (3D RMS 0.173 / 0.157 / 0.120 m). These figures were
+re-measured on develop after v0.7.0 (see the zero-velocity section); the
+tables of the opt-in options below were measured on the earlier development
+build and compare against its 95.4 / 97.8 / 99.3%. The other opt-in options
+below were mixed and stay off.
 
 It solves the whole run in one Levenberg-Marquardt problem, so peak memory
 is 3-6 GB per Tokyo run; run one at a time on a 16 GB machine.
@@ -430,13 +432,22 @@ Detection against the reference speed:
 | Tokyo run2 | 95.9% / **97.8%** | 0.226 / **0.154 m** |
 | Tokyo run3 | 99.3% / 99.3% | 0.120 / 0.120 m |
 
+Re-measured on develop after v0.7.0 (same data and options), the seeded
+batch gives 95.7 / 95.9 / 99.3% (0.174 / 0.226 / 0.120 m) and `--zupt`
+95.6 / **97.2** / 99.3% (0.173 / 0.157 / 0.120 m). The run2 gain is smaller
+than first measured: the sequential pass now marks 2945 epochs instead of
+2956, and the seeds differ slightly (264,899 relations instead of 265,380).
+A local build from the day before #798 was merged, a run with
+`--no-recover`, and one without ISAM2 slot reuse all give the same 97.2%, so
+the 97.8% came from an earlier development build that was never merged. The ZUPT gain on run2
+therefore depends on small changes in the sequential speed near stops.
+
 No run gets worse. On run2 the stop-and-go stretch at epochs 4657-5107
 drops from 0.71 to 0.46 m median, and 171 epochs come under 50 cm against 2
 going over. On run1 the 68 s stop at epochs 9899-10239 stays at 0.6 m: the
 vehicle arrived there already 0.3-0.5 m off and left without a fix, so there
-was no good position to tie the stop to. run2 now matches the README's
-`gtsam.cuda` batch figure (97.8%); run1 (97.4%) and run3 (99.5%) remain
-short of theirs.
+was no good position to tie the stop to. All three runs remain short of
+the README's `gtsam.cuda` batch figures (97.4 / 97.8 / 99.5%).
 
 ### Road-surface height prior (not upstream, opt-in, mixed)
 
@@ -512,8 +523,8 @@ epochs counted as failures.
 
 | Run | FIX preset / `gnss_fgo_tc` / `--hybrid --zupt` | 3D <50 cm preset / `gnss_fgo_tc` / `--hybrid --zupt` | Preset runtime |
 |---|---:|---:|---:|
-| Tokyo run1 | 55.1% / 79.9% / - | 46.1% / 91.2% / 95.4% | 106 s |
-| Tokyo run2 | 79.0% / 87.1% / - | 83.0% / 95.4% / 97.8% | 100 s |
+| Tokyo run1 | 55.1% / 79.9% / - | 46.1% / 91.2% / 95.6% | 106 s |
+| Tokyo run2 | 79.0% / 87.1% / - | 83.0% / 95.4% / 97.2% | 100 s |
 | Tokyo run3 | 68.4% / 91.2% / - | 72.7% / 98.1% / 99.3% | 162 s |
 
 The preset is the fastest of the three (`gnss_fgo_tc` takes about 16 min
@@ -685,6 +696,41 @@ average is -0.1 pp, so the time order stays.
 The sequential pass's armode-2 hold keeps a wrong integer for many epochs, so
 a long-held wrong value collects as much support as a correct one. Support
 therefore does not tell the two apart.
+
+### Two more seed filters (tried after v0.7.0, not kept)
+
+On Nagoya run3 with `--hybrid --zupt`, most of the 2.5 pp lost against the
+sequential pass falls in two stretches of about 20 s (TOW 554316-554340 and
+554562-554586). There the batch holds DD relations whose fixed carrier
+residual sits at -1.00 and +1.02 cycles over 100-200 epochs, and the height
+is 0.7-1.3 m off. The fixed solve needs 80 Levenberg-Marquardt iterations
+on this run, against 8-11 elsewhere. Two filters were tried on top of the
+time-order seeds, both designed after looking at run3:
+
+- **Whole-span screen.** After the fixed solve, drop every held relation
+  whose median residual over all its rows exceeds 0.5 cycle, then re-solve.
+  Run3 stays at 94.6% (33 relations dropped). The wrong integer is still
+  implied through other held relations, so dropping the direct one does not
+  remove it.
+- **Drop pairs fixed to more than one value.** Leave out of the seeds every
+  arc pair to which the sequential pass assigned more than one integer.
+  Conflicting seed epochs fall to 0-4, and LAMBDA then decides those pairs.
+
+| Run | `--hybrid --zupt` | drop multi-valued pairs |
+|---|---:|---:|
+| Tokyo run1 | 95.6% (0.173 m) | 95.4% (0.180 m) |
+| Tokyo run2 | 97.2% (0.157 m) | 97.2% (0.157 m) |
+| Tokyo run3 | 99.3% (0.120 m) | 99.3% (0.120 m) |
+| Nagoya run1 | 98.6% (0.376 m) | 98.6% (0.376 m) |
+| Nagoya run2 | 66.9% (1.013 m) | 66.2% (0.996 m) |
+| Nagoya run3 (in-sample) | 94.6% (0.232 m) | **96.7% (0.208 m)** |
+
+Over the six runs this gains about 20 epochs under 50 cm. Most of that is
+in-sample run3, and two runs lose, so the seeds stay as they are. Like the
+support order, the filter cannot tell whether the sequential pass's first or
+later integer is right. Telling them apart needs evidence the seeds do not
+carry, such as the GNSS-only relations (`--batch-gnss-seed`, 98.1% on run3,
+but 0.0 pp on average over the other five).
 
 ## Run time
 
