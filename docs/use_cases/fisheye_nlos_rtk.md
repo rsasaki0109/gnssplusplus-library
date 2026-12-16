@@ -70,6 +70,40 @@ Satellites outside the image circle and epochs without a frame get no row,
 which the solver treats as line-of-sight. `exclude` keeps at least
 `--nlos-min-sats` satellites per epoch.
 
+## Evidence from a 3D-map sky mask (2026-12)
+
+The same `--nlos-weights` path was tried with an ideal-camera stand-in: the
+UrbanNav Hong Kong "Skymask" CSV (building elevation per azimuth on a 2 m grid,
+from a 3D city model), turned into NLOS weights by
+`scripts/urbannav_skymask_to_nlos_weights.py`. Satellites it labels NLOS have a
+4-6 dB lower median C/N0, so the labels are plausible. Runs: Deep-Urban-1 and
+Harsh-Urban-1 (already used by holdout contract v2; Medium-Urban-1 left
+untouched), converted by `scripts/convert_urbannav_hk_to_ppc_layout.py` with
+outputs matching the recorded hashes, `gnss solve --preset low-cost
+--no-arfilter --no-kinematic-post-filter --ratio 2.4
+--max-subset-ar-drop-steps 18`. The PPC 0.5 m score is not usable there (FIXED
+epochs already sit 0.6 m horizontally / -3 m vertically from the truth), so the
+table gives horizontal-error shares of all reference epochs and P50/P95:
+
+| Run | Mask positions | Mode | H<1 m % | H<2 m % | P50 H m | P95 H m | Positioning % |
+|---|---|---|---:|---:|---:|---:|---:|
+| Deep | - | off | 34.0 | 50.4 | 1.08 | 7.71 | 71.6 |
+| Deep | truth (oracle) | exclude | 30.8 | 50.1 | 1.27 | 7.71 | 73.5 |
+| Deep | RTK solution | exclude | 31.3 | 49.1 | 1.20 | 7.70 | 71.6 |
+| Deep | truth (oracle) | two-tier | 31.6 | 51.6 | 1.17 | 7.66 | 72.1 |
+| Harsh | - | off | 17.2 | 31.4 | 2.07 | 34.10 | 64.1 |
+| Harsh | truth (oracle) | exclude | 13.3 | 29.0 | 2.06 | 32.61 | 59.3 |
+| Harsh | RTK solution | exclude | 12.9 | 28.1 | 2.51 | 34.34 | 62.7 |
+| Harsh | truth (oracle) | two-tier | 15.6 | 31.6 | 1.93 | 34.61 | 61.7 |
+
+Even with oracle positions, excluding or down-weighting the mask's NLOS
+satellites does not improve this RTK in deep Hong Kong canyons: the remaining
+geometry is too weak (Harsh positioning drops 4.8 pp). A camera mask sees
+the same buildings (plus trees and vehicles the 3D model lacks), so do not
+expect a gain from `gnss fisheye-nlos` in comparable canyons without changes
+on the solver side (for example NLOS-aware code weighting only, keeping the
+carrier).
+
 ## Next step
 
 Tune the exclusion threshold and the guards in
