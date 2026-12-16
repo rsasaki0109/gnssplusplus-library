@@ -637,6 +637,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_packaging.py
     )
     add_test(
+        NAME python_fgo_tc_release_figures_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_fgo_tc_release_figures.py
+    )
+    add_test(
         NAME python_release_contract_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_release_contracts.py
     )
@@ -925,6 +929,7 @@ if(GTest_FOUND)
         python_structural_displacement_signoff_tests
         python_integrity_geofence_signoff_tests
         python_timing_holdover_signoff_tests
+        python_fgo_tc_release_figures_tests
         python_release_contract_tests
         python_growth_snapshot_tests
         python_community_health_tests
