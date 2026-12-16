@@ -457,6 +457,12 @@ def parse_args() -> argparse.Namespace:
         help="Apply the RTK SNR variance inflation to code rows only.",
     )
     parser.add_argument(
+        "--rtk-snr-elevation-mask",
+        type=float,
+        default=None,
+        help="Drop RTK satellites whose rover L1 C/N0 is this many dB-Hz below the elevation-dependent expectation.",
+    )
+    parser.add_argument(
         "--rtk-canyon-carrier-prior",
         action="store_true",
         help="Keep the RTK position/ambiguity posterior, advanced by validated "
@@ -1603,6 +1609,8 @@ def run_solver(
             command.append("--rtk-snr-elevation-aware")
         if getattr(args, "rtk_snr_code_only", False):
             command.append("--rtk-snr-code-only")
+        if getattr(args, "rtk_snr_elevation_mask", None) is not None:
+            command.extend(["--rtk-snr-elevation-mask", str(args.rtk_snr_elevation_mask)])
         if getattr(args, "rtk_canyon_carrier_prior", False):
             command.append("--rtk-canyon-carrier-prior")
         if getattr(args, "cmc_ref", False):
