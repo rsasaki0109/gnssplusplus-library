@@ -286,6 +286,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rtk-snr-elevation-aware", action="store_true")
     parser.add_argument("--rtk-snr-code-only", action="store_true")
     parser.add_argument("--rtk-snr-elevation-mask", type=float, default=None)
+    parser.add_argument("--rtk-snr-elevation-mask-adaptive", type=float, default=None)
     parser.add_argument("--rtk-canyon-carrier-prior", action="store_true")
     parser.add_argument("--cycle-slip-threshold", type=float, default=None)
     parser.add_argument("--doppler-slip-threshold", type=float, default=None)
@@ -671,6 +672,10 @@ def build_ppc_demo_command(
         command.append("--rtk-snr-code-only")
     if getattr(args, "rtk_snr_elevation_mask", None) is not None:
         command.extend(["--rtk-snr-elevation-mask", str(args.rtk_snr_elevation_mask)])
+    if getattr(args, "rtk_snr_elevation_mask_adaptive", None) is not None:
+        command.extend(
+            ["--rtk-snr-elevation-mask-adaptive", str(args.rtk_snr_elevation_mask_adaptive)]
+        )
     if getattr(args, "rtk_canyon_carrier_prior", False):
         command.append("--rtk-canyon-carrier-prior")
     if getattr(args, "cycle_slip_threshold", None) is not None:

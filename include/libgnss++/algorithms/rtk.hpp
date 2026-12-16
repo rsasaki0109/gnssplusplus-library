@@ -9,6 +9,7 @@
 #include "float_trust_policy.hpp"
 #include "rtk_adaptive_noise.hpp"
 #include "rtk_carrier_prior.hpp"
+#include "rtk_cn0_mask.hpp"
 #include "rtk_float_stabilizer.hpp"
 #include "rtk_cmc_reference.hpp"
 #include "causal_ambiguity_arc.hpp"
@@ -211,6 +212,12 @@ public:
         /// the SNR weighting above it removes the satellite. 0 (default) is
         /// off, bit-identical.
         double snr_elevation_mask_margin_dbhz = 0.0;
+        /// With the margin above: replace the fixed F9P curve by the
+        /// receiver's own expected C/N0, learnt causally per constellation
+        /// and 10-deg elevation band as this percentile of the rover C/N0
+        /// seen so far (AdaptiveCn0Reference). No satellite is dropped from a
+        /// band until it holds 200 samples. 0 (default) keeps the fixed curve.
+        double snr_elevation_mask_adaptive_percentile = 0.0;
 
         /// Carrier-propagated position prior for NLOS canyons (opt-in). In a
         /// kinematic run the position is re-seeded from SPP every epoch, which
@@ -1925,6 +1932,7 @@ private:
     // Only populated/consulted when enable_adaptive_measurement_noise is on;
     // keyed freq * MAXSAT + satelliteSlot(sat) per MeasurementKind.
     rtk_adaptive_noise::AdaptiveNoiseTracker adaptive_noise_tracker_;
+    rtk_cn0_mask::AdaptiveCn0Reference adaptive_cn0_reference_;
     // True when adaptation applies this epoch: knob on AND the float
     // baseline is within the optional adaptive_noise_max_baseline_m gate.
     bool adaptiveNoiseActiveThisEpoch() const {

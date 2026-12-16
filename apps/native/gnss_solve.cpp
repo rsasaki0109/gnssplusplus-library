@@ -174,6 +174,7 @@ struct SolveConfig {
     bool snr_elevation_aware = false;
     bool snr_inflate_code_only = false;
     double snr_elevation_mask_margin_dbhz = 0.0;
+    double snr_elevation_mask_adaptive_percentile = 0.0;
     bool enable_canyon_carrier_prior = false;
     double cycle_slip_threshold = 0.05;
     double doppler_slip_threshold = 0.20;
@@ -1444,6 +1445,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                             el_deg up to 45 deg, 50 above; BeiDou -3.5, GLONASS -5)\n"
         << "                             minus this margin; 8 follows Kubo's RTK core\n"
         << "                             (default: 0, off)\n"
+        << "  --rtk-snr-elevation-mask-adaptive <pct>\n"
+        << "                             With --rtk-snr-elevation-mask: learn the receiver's\n"
+        << "                             expected C/N0 per constellation and 10-deg elevation\n"
+        << "                             band as this percentile of past rover C/N0 instead of\n"
+        << "                             the fixed F9P curve (default: 0, fixed curve)\n"
         << "  --rtk-canyon-carrier-prior Kinematic RTK: while the code of a satellite above 45 deg\n"
         << "                             disagrees (>3 m) with the position advanced from the\n"
         << "                             previous posterior by a validated time-differenced\n"
@@ -2630,6 +2636,9 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.snr_inflate_code_only = true;
         } else if (arg == "--rtk-snr-elevation-mask" && i + 1 < argc) {
             config.snr_elevation_mask_margin_dbhz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--rtk-snr-elevation-mask-adaptive" && i + 1 < argc) {
+            config.snr_elevation_mask_adaptive_percentile =
+                libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--rtk-canyon-carrier-prior") {
             config.enable_canyon_carrier_prior = true;
         } else if (arg == "--cycle-slip-threshold" && i + 1 < argc) {
@@ -3041,6 +3050,10 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (!(config.snr_elevation_mask_margin_dbhz >= 0.0)) {
         argumentError("--rtk-snr-elevation-mask must be >= 0", argv[0]);
+    }
+    if (!(config.snr_elevation_mask_adaptive_percentile >= 0.0 &&
+          config.snr_elevation_mask_adaptive_percentile <= 100.0)) {
+        argumentError("--rtk-snr-elevation-mask-adaptive must be within [0, 100]", argv[0]);
     }
     if (config.cycle_slip_threshold <= 0.0) {
         argumentError("--cycle-slip-threshold must be > 0", argv[0]);
@@ -3657,6 +3670,8 @@ int main(int argc, char* argv[]) {
         rtk_config.snr_elevation_aware = config.snr_elevation_aware;
         rtk_config.snr_inflate_code_only = config.snr_inflate_code_only;
         rtk_config.snr_elevation_mask_margin_dbhz = config.snr_elevation_mask_margin_dbhz;
+        rtk_config.snr_elevation_mask_adaptive_percentile =
+            config.snr_elevation_mask_adaptive_percentile;
         rtk_config.enable_canyon_carrier_prior = config.enable_canyon_carrier_prior;
         rtk_config.cycle_slip_threshold = config.cycle_slip_threshold;
         rtk_config.doppler_slip_threshold = config.doppler_slip_threshold;

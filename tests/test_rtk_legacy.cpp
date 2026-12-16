@@ -1191,6 +1191,43 @@ TEST(RTKLegacyCompatibilityStandaloneTest, ElevationDependentCn0RejectionMask) {
         GNSSSystem::GPS, 70.0 * deg, std::numeric_limits<double>::quiet_NaN(), 8.0));
 }
 
+TEST(RTKLegacyCompatibilityStandaloneTest, AdaptiveCn0ReferenceLearnsCausally) {
+    using rtk_cn0_mask::AdaptiveCn0Reference;
+    const double el = 35.0 * M_PI / 180.0;
+    AdaptiveCn0Reference reference;
+    double expected = 0.0;
+
+    // 20 satellites per epoch, C/N0 30..49 dB-Hz; re-observing within an epoch
+    // overwrites the satellite's sample instead of adding one.
+    auto feed_epoch = [&](double tow) {
+        for (int prn = 1; prn <= 20; ++prn) {
+            reference.observe(tow, SatelliteId(GNSSSystem::GPS, prn), el, 29.0 + prn);
+            reference.observe(tow, SatelliteId(GNSSSystem::GPS, prn), el, 29.0 + prn);
+        }
+    };
+    for (int epoch = 0; epoch < 10; ++epoch) feed_epoch(100.0 + epoch);
+    // 9 committed epochs (180 samples) < 200: not usable yet; the 10th is pending.
+    EXPECT_FALSE(reference.expected(GNSSSystem::GPS, el, 80.0, expected));
+    feed_epoch(110.0);  // commits epoch 10 -> 200 samples
+    ASSERT_TRUE(reference.expected(GNSSSystem::GPS, el, 80.0, expected));
+    EXPECT_NEAR(expected, 45.25, 1e-9);  // 80th percentile of 30..49, 0.5 dB bins
+    ASSERT_TRUE(reference.expected(GNSSSystem::GPS, el, 50.0, expected));
+    EXPECT_NEAR(expected, 39.25, 1e-9);
+
+    // Other bands and constellations stay unlearnt.
+    EXPECT_FALSE(reference.expected(GNSSSystem::GPS, 75.0 * M_PI / 180.0, 80.0, expected));
+    EXPECT_FALSE(reference.expected(GNSSSystem::Galileo, el, 80.0, expected));
+
+    EXPECT_TRUE(rtk_cn0_mask::rejectsAgainst(45.25, 37.0, 8.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejectsAgainst(45.25, 37.5, 8.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejectsAgainst(
+        std::numeric_limits<double>::quiet_NaN(), 10.0, 8.0));
+
+    reference.clear();
+    EXPECT_FALSE(reference.expected(GNSSSystem::GPS, el, 80.0, expected));
+    EXPECT_DOUBLE_EQ(RTKProcessor().getRTKConfig().snr_elevation_mask_adaptive_percentile, 0.0);
+}
+
 TEST(RTKLegacyCompatibilityStandaloneTest, DynamicSlipThresholdFloorConfigurable) {
     RTKProcessor processor;
     EXPECT_TRUE(processor.getRTKConfig().use_dynamic_slip_threshold_floor);

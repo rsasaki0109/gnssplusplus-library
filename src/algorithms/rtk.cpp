@@ -94,6 +94,7 @@ void RTKProcessor::reset() {
     rover_seed_from_base_fallback_ = false;
     current_spp_solution_ = PositionSolution{};
     adaptive_noise_tracker_.clear();
+    adaptive_cn0_reference_.clear();
     debug_telemetry_ = EpochDebugTelemetry{};
     debug_telemetry_.prior_held_integer_count = static_cast<int>(last_dd_fixed_.size());
     debug_telemetry_.prior_held_pair_count = static_cast<int>(last_best_subset_.size());
