@@ -123,6 +123,14 @@ endif()
 add_executable(gnss_visibility ${GNSS_NATIVE_DIR}/gnss_visibility.cpp)
 target_link_libraries(gnss_visibility PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
+# Fisheye-camera NLOS weights for `gnss solve --nlos-weights`; needs OpenCV
+# (gnss_visibility_lib), so it is skipped without it.
+if(TARGET gnss_visibility_lib)
+    add_executable(gnss_fisheye_nlos ${GNSS_NATIVE_DIR}/gnss_fisheye_nlos.cpp)
+    target_link_libraries(gnss_fisheye_nlos PRIVATE gnss_visibility_lib)
+    list(APPEND GNSS_APP_TARGETS gnss_fisheye_nlos)
+endif()
+
 add_executable(gnss_signal_sim ${GNSS_NATIVE_DIR}/gnss_signal_sim.cpp)
 target_link_libraries(gnss_signal_sim PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
