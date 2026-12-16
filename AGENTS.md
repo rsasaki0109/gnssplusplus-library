@@ -83,7 +83,7 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
 `web/` is an RTKLIB-style GUI (published at `/app/` by
 `.github/workflows/docs.yml`) that runs `gnss_convert`, `gnss_rinex_info`,
 `gnss_visibility`, `gnss_spp`, `gnss_solve`, `gnss_fuse`, `gnss_ppp`,
-`gnss_fgo`, `gnss_signal_sim` and `gnss_signal_rx` compiled unchanged with Emscripten (`wasm/CMakeLists.txt`,
+`gnss_fgo`, `gnss_signal_sim`, `gnss_signal_rx` and `gnss_city_visibility` compiled unchanged with Emscripten (`wasm/CMakeLists.txt`,
 `bash wasm/build.sh`; see `wasm/README.md`).
 
 - `web/js/commands.js` maps GUI fields to CLI flags, and `web/js/options.js`
@@ -91,11 +91,11 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
   must update them and `web/test/web_app.test.mjs`
   (`node --test web/test/web_app.test.mjs`, ctest `web_app_js_tests`).
 - `wasm/test/smoke.mjs` runs the demo pipeline (RTCM3 -> RINEX -> visibility,
-  RTK, RTK + IMU, FGO, SPP, PPP, urban canyon) on the wasm build in CI; keep it passing when
+  RTK, RTK + IMU, FGO, SPP, PPP, urban canyon, sky forecast, spoofing) on the wasm build in CI; keep it passing when
   solver output changes. `wasm/test/browser.mjs` then drives the assembled
   site in headless Chromium (Playwright 1.63.0) with the same wasm: every
-  Post-process mode, Plot with map / error colouring / PNG, and *Keep files
-  after reload*; it fails on page or console errors and on requests to other
+  Post-process mode, Plot with map / error colouring / PNG, *Keep files
+  after reload*, and the `sky.html` / `spoof.html` showcase pages; it fails on page or console errors and on requests to other
   sites than the map tile hosts. Run it locally with
   `node wasm/test/browser.mjs <site dir>` after `wasm/assemble_site.py`.
   With `--samples <dir>` both also run Galileo HAS (IDD and E6-B pages),

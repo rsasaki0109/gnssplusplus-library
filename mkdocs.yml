@@ -48,6 +48,8 @@ nav:
       - Urban RTK and IMU continuity: use_cases/urban_rtk_fgo.md
       - Urban canyon RTK options: use_cases/urban_canyon_rtk_options.md
       - Signal simulation and map-aided ranging: signal_simulation.md
+      - Street-level GNSS sky forecast: city_visibility.md
+      - GPS spoofing attack and detection: spoofing.md
       - Real-time RTK with gnss live: use_cases/realtime_rtk_gnss_live.md
       - R1 urban RTK/IMU field checklist: use_cases/urban_rtk_imu_field_checklist.md
       - Japan static survey: use_cases/japan_static_survey.md

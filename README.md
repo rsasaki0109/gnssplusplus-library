@@ -22,7 +22,7 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Inputs/tools: RINEX, RTCM, UBX, SBF, NMEA, BINEX, QZSS L6
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
-- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md))
+- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)) and a street-level sky forecast `gnss city-visibility` ([guide](docs/city_visibility.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),
@@ -39,6 +39,13 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 `gnss ppp` compiled to WebAssembly, RTKLIB-style (post-process, convert, plot,
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
+
+Two demos in the browser:
+[street-level GNSS sky forecast](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
+(satellites in view past the PLATEAU buildings of Shibuya, Shinjuku,
+Marunouchi and Umeda, hour by hour; [guide](docs/city_visibility.md)) and
+[GPS spoofing attack and detection](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
+(fake signals move your fix to Tokyo Tower; [guide](docs/spoofing.md)).
 
 ![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 

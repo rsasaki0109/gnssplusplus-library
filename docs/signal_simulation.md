@@ -40,7 +40,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The receiver is static and its clock is ideal, so the first sample is at
     `--tow`.
   - Complex white noise has unit variance per component. Every satellite's
-    amplitude is set from `--cn0`.
+    amplitude is set from `--cn0`, less `--cn0-elevation-loss` dB × (1 − sin el)
+    when given.
   - Output is interleaved `int8` (sc8) or `int16` (sc16) I/Q, at any IF.
 - **Satellites.** Every GPS satellite with an ephemeris that is above
   `--elevation-mask-deg` at the start time is simulated.
@@ -48,6 +49,10 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - wall blocking and wall reflections (`--urban-canyon`);
   - extra echoes per PRN (`--echo`);
   - a removed direct path (`--block-los`).
+- **Spoofer** (optional, see [GPS spoofing](spoofing.md)): a second signal per
+  satellite made for a fake position (`--spoof-llh` / `--spoof-offset`,
+  `--spoof-cn0`, `--spoof-delay-m`, `--spoof-only`). `gnss signal-rx` reports
+  the second acquisition peak per channel and the spoofing checks.
 
 ## What the receiver does
 

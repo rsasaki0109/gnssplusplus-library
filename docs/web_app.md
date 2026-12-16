@@ -19,6 +19,17 @@ map tiles, and only after you choose a map background in Plot.
 | RINEX info | — | `gnss_rinex_info` | `gnss rinex-info --count-records rover.obs base.nav` |
 | Canyon demo | — | `gnss_signal_sim`, `gnss_signal_rx`, `gnss_spp` | `gnss signal-sim --nav signal_sim.nav --out canyon.bin ... --urban-canyon 135 10 25`, then `gnss signal-rx`, `gnss spp` and `gnss spp --urban-canyon-map ...` |
 
+Two standalone pages run on the same WebAssembly tools, made to be shared
+(ja / en, the view in the link, a share card PNG):
+
+- [`sky.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html),
+  the street-level GNSS sky forecast: `gnss_city_visibility` over PLATEAU
+  buildings of Shibuya, Nishi-Shinjuku, Marunouchi and Umeda
+  ([guide](city_visibility.md)).
+- [`spoof.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html),
+  a GPS spoofing attack and its detection: `gnss_signal_sim --spoof-llh`,
+  `gnss_signal_rx` and `gnss_spp` ([guide](spoofing.md)).
+
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
 
