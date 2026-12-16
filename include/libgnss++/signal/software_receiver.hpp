@@ -43,6 +43,8 @@ struct SoftwareReceiverConfig {
     std::optional<double> capture_start_tow;
     /// Only these PRNs (empty: search 1-32).
     std::vector<int> prns;
+    /// Keep AcquisitionResult::code_profile (for plots).
+    bool keep_code_profile = false;
 };
 
 struct AcquisitionResult {
@@ -51,6 +53,19 @@ struct AcquisitionResult {
     double doppler_hz = 0.0;
     double code_phase_samples = 0.0;  ///< samples from the block start to a code epoch
     double peak_ratio = 0.0;
+    /// Mean correlation power of the peak's Doppler bin away from the peak.
+    double noise_floor = 0.0;
+    /// Main peak over noise_floor.
+    double peak_to_noise = 0.0;
+    /// The strongest other peak, in any Doppler bin, more than one chip
+    /// from the main peak's code phase, over noise_floor: a second copy of
+    /// the signal (a spoofer next to the real one) stands out here.
+    double second_peak_to_noise = 0.0;
+    double second_code_phase_samples = 0.0;
+    double second_doppler_hz = 0.0;
+    /// Over noise_floor, the highest correlation power of each code phase
+    /// (sample) across the Doppler bins, when keep_code_profile is set.
+    std::vector<float> code_profile;
 };
 
 /// Per-millisecond tracking output of one channel.

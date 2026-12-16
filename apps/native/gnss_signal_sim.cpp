@@ -34,6 +34,8 @@ struct Options {
     bool quiet = false;
     std::string city_path;
     double geoid_height_m = 36.7;
+    bool has_spoof_offset = false;
+    libgnss::Vector3d spoof_offset_enu = libgnss::Vector3d::Zero();
 };
 
 void printUsage(const char* program_name) {
@@ -67,6 +69,13 @@ void printUsage(const char* program_name) {
         << "  --echo <prn>,<excess m>,<dB>[,<phase deg>]\n"
         << "                                   Extra path for one PRN (repeatable)\n"
         << "  --block-los <a,b,...>            Remove the direct path of these PRNs\n"
+        << "  --cn0-elevation-loss <dB>        C/N0 lost from the zenith to the horizon, scaled by\n"
+        << "                                   1 - sin(elevation) (default: 0)\n"
+        << "  --spoof-llh <lat> <lon> <h>      Add a spoofer that leads the receiver to this position\n"
+        << "  --spoof-offset <e> <n> <u>       ... or to this offset (m) from the receiver\n"
+        << "  --spoof-cn0 <dB-Hz>              C/N0 of every spoofed signal (default: 50)\n"
+        << "  --spoof-delay-m <m>              Common extra path of the spoofed signals (default: 3000)\n"
+        << "  --spoof-only                     Leave out the real signals (jammed)\n"
         << "  --summary-json <path>            Write the simulated satellites as JSON\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
@@ -184,6 +193,30 @@ Options parseArguments(int argc, char* argv[]) {
         } else if (arg == "--block-los" && i + 1 < argc) {
             const auto prns = parsePrns(arg, argv[++i]);
             o.sim.los_blocked.insert(o.sim.los_blocked.end(), prns.begin(), prns.end());
+        } else if (arg == "--cn0-elevation-loss" && i + 1 < argc) {
+            o.sim.cn0_elevation_loss_db = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--spoof-llh" && i + 3 < argc) {
+            const double lat = libgnss_apps::optionDouble(arg, argv[i + 1]);
+            const double lon = libgnss_apps::optionDouble(arg, argv[i + 2]);
+            const double h = libgnss_apps::optionDouble(arg, argv[i + 3]);
+            i += 3;
+            o.sim.spoofer.enabled = true;
+            o.sim.spoofer.fake_receiver_ecef =
+                libgnss::geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0, h);
+            o.has_spoof_offset = false;
+        } else if (arg == "--spoof-offset" && i + 3 < argc) {
+            o.spoof_offset_enu = libgnss::Vector3d(libgnss_apps::optionDouble(arg, argv[i + 1]),
+                                                   libgnss_apps::optionDouble(arg, argv[i + 2]),
+                                                   libgnss_apps::optionDouble(arg, argv[i + 3]));
+            i += 3;
+            o.sim.spoofer.enabled = true;
+            o.has_spoof_offset = true;
+        } else if (arg == "--spoof-cn0" && i + 1 < argc) {
+            o.sim.spoofer.cn0_dbhz = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--spoof-delay-m" && i + 1 < argc) {
+            o.sim.spoofer.delay_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--spoof-only") {
+            o.sim.spoofer.suppress_authentic = true;
         } else if (arg == "--no-noise") {
             o.sim.add_noise = false;
         } else if (arg == "--no-iono") {
@@ -219,6 +252,17 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (o.scale <= 0.0) {
         o.scale = o.bits == 8 ? 16.0 : 1000.0;
+    }
+    if (o.sim.spoofer.suppress_authentic && !o.sim.spoofer.enabled) {
+        argumentError("--spoof-only needs --spoof-llh or --spoof-offset", argv[0]);
+    }
+    if (o.has_spoof_offset) {
+        double lat = 0.0;
+        double lon = 0.0;
+        double h = 0.0;
+        libgnss::ecef2geodetic(o.sim.receiver_ecef, lat, lon, h);
+        o.sim.spoofer.fake_receiver_ecef =
+            o.sim.receiver_ecef + libgnss::enu2ecef(o.spoof_offset_enu, lat, lon);
     }
     return o;
 }
@@ -306,10 +350,35 @@ int main(int argc, char* argv[]) {
                    << s.code_phase_chips << ", \"pseudorange_m\": " << s.pseudorange_m
                    << ", \"propagation\": \"" << libgnss::signal::propagationKindName(s.kind)
                    << "\", \"echo_excess_m\": " << s.echo_excess_m
-                   << ", \"echo_relative_db\": " << s.echo_relative_db << "}";
+                   << ", \"echo_relative_db\": " << s.echo_relative_db
+                   << ", \"cn0_dbhz\": " << s.cn0_dbhz << "}";
                 first = false;
             }
-            js << "\n  ]\n}\n";
+            js << "\n  ]";
+            const auto& sp = o.sim.spoofer;
+            if (sp.enabled) {
+                double lat = 0.0;
+                double lon = 0.0;
+                double h = 0.0;
+                libgnss::ecef2geodetic(sp.fake_receiver_ecef, lat, lon, h);
+                js << ",\n  \"spoofer\": {\"fake_receiver_ecef\": [" << sp.fake_receiver_ecef.x() << ", "
+                   << sp.fake_receiver_ecef.y() << ", " << sp.fake_receiver_ecef.z()
+                   << "], \"fake_receiver_llh\": [" << lat * 180.0 / kPi << ", " << lon * 180.0 / kPi
+                   << ", " << h << "], \"cn0_dbhz\": " << sp.cn0_dbhz << ", \"delay_m\": " << sp.delay_m
+                   << ", \"suppress_authentic\": " << (sp.suppress_authentic ? "true" : "false")
+                   << ",\n    \"satellites\": [";
+                bool first_spoofed = true;
+                for (const auto& s : sim.spoofedSatellites()) {
+                    js << (first_spoofed ? "\n      " : ",\n      ") << "{\"prn\": " << s.prn
+                       << ", \"elevation_deg\": " << s.elevation_deg << ", \"azimuth_deg\": "
+                       << s.azimuth_deg << ", \"doppler_hz\": " << s.doppler_hz
+                       << ", \"code_phase_chips\": " << s.code_phase_chips
+                       << ", \"pseudorange_m\": " << s.pseudorange_m << ", \"cn0_dbhz\": " << s.cn0_dbhz << "}";
+                    first_spoofed = false;
+                }
+                js << "\n    ]}";
+            }
+            js << "\n}\n";
         }
 
         if (!o.quiet) {
@@ -330,6 +399,11 @@ int main(int argc, char* argv[]) {
                               << s.echo_relative_db << " dB)";
                 }
                 std::cout << "\n";
+            }
+            if (o.sim.spoofer.enabled) {
+                std::cout << "Spoofer: " << sim.spoofedSatellites().size() << " signals at "
+                          << std::setprecision(1) << o.sim.spoofer.cn0_dbhz << " dB-Hz"
+                          << (o.sim.spoofer.suppress_authentic ? ", real signals left out" : "") << "\n";
             }
         }
         return 0;

@@ -1,0 +1,90 @@
+# GPS spoofing: attack and detection demo
+
+A spoofer broadcasts fake GPS signals, stronger than the real ones from
+space, that make a receiver compute a position of the attacker's choosing.
+This demo builds the whole chain at the signal level with the GPS L1 C/A
+simulator and software receiver of [signal simulation](signal_simulation.md):
+
+1. `gnss signal-sim` writes I/Q samples for a receiver at Tokyo Station
+   (the open-sky scene of the canyon demo) and, with `--spoof-llh`, a second
+   set of signals for every visible satellite, made for a fake receiver
+   position.
+2. `gnss signal-rx` acquires and tracks them, writes RINEX and runs two
+   spoofing checks on the acquisition results.
+3. `gnss spp` computes the position from the tracked code phases.
+
+The browser page [`/app/spoof.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
+runs these three tools, compiled to WebAssembly, in about 10 s: choose a
+destination (Tokyo Tower, Haneda Airport, Tokyo Bay, the summit of Mt Fuji),
+and it shows where GPS puts you, which checks raised an alarm, the
+correlation of one satellite with its two peaks and the C/N0 of every
+channel.
+
+## The spoofer model
+
+- One spoofed signal per visible satellite, with the code phase, Doppler
+  and navigation data the satellite would produce at the fake position
+  (`SignalSimulator::Config::spoofer.fake_receiver_ecef`), plus a common
+  extra path `--spoof-delay-m` (3000 m by default) that a real spoofer has
+  between its antenna and the victim. A common delay goes into the receiver
+  clock, so the fix lands on the fake position.
+- Every spoofed signal has the same C/N0 (`--spoof-cn0`, 50 dB-Hz): it comes
+  from one transmitter, not from satellites at different elevations.
+- `--spoof-only` leaves out the real signals (a spoofer with jamming).
+- With `--cn0-elevation-loss <dB>` the real signals lose up to that much at
+  the horizon (C/N0 = cn0 − loss·(1 − sin el)), as with a real antenna; the
+  demo uses 10 dB.
+
+```bash
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out spoof.bin \
+  --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 3 \
+  --cn0 45 --cn0-elevation-loss 10 --spoof-llh 35.6586 139.7454 40 --spoof-cn0 50 \
+  --summary-json spoof_sim.json
+gnss signal-rx --iq spoof.bin --gps-week 2324 --obs-out spoof.obs --interval 0.5 \
+  --summary-json spoof_rx.json --acq-profile-json spoof_acq.json
+gnss spp --obs spoof.obs --nav tests/fixtures/signal_sim/base.nav --out spoof_spp.pos \
+  --elevation-mask-deg 5
+```
+
+## The checks (`libgnss::signal::assessSpoofing`)
+
+- **Two peaks per satellite.** With the real signal still present the
+  acquisition search finds the same PRN twice, at different code phases.
+  A channel counts when its second peak (outside ±1 chip of the first, any
+  Doppler) is at least 5 times the noise floor and at least 1/60 of the
+  main peak (above the C/A cross-correlation side lobes). The alarm needs
+  two or more PRNs.
+- **Flat, strong power.** Real satellites arrive at different strengths, the
+  low ones weaker; one transmitter gives every channel the same C/N0. The
+  alarm needs at least 5 channels with a C/N0 spread of at most 1.0 dB and a
+  mean of at least 45 dB-Hz.
+
+`gnss signal-rx` prints `Spoofing checks: ALARM` or `no alarm`, and writes
+per channel `peak_to_noise`, `second_peak_to_noise`, `second_code_phase_samples`
+and `second_doppler_hz` and a top-level `spoofing` object to `--summary-json`.
+`--acq-profile-json` writes each channel's correlation over code phase (the
+maximum over Doppler) for plotting.
+
+## Results
+
+| Run | Two-peak check | C/N0 spread | Alarm | Fix |
+| --- | --- | ---: | --- | --- |
+| Clean sky | 0 PRNs | 2.4 dB | no | 3.7 m from Tokyo Station |
+| Spoofer → Tokyo Tower | 6 of 10 PRNs | 0.4 dB | yes | 1.5 m from Tokyo Tower (3.2 km away) |
+
+(WebAssembly run of `wasm/test/smoke.mjs`; the gtest
+`SpoofingTest.SpooferMovesTheFixAndTheChecksSeeIt` checks the same, also
+with `--spoof-only`, where only the power check can fire.) The other
+destinations, Haneda (15 km), Tokyo Bay and Mt Fuji (3776 m up), raise the
+alarm the same way.
+
+## Limits
+
+- The spoofer here is crude on purpose: it does not align itself with the
+  real signals first and then drag the receiver away slowly, which is how a
+  careful attack hides the second peak. The checks are the classic ones;
+  real receivers add more (clock and position jumps, AGC level, angle of
+  arrival, cryptographic authentication such as Galileo OSNMA).
+- GPS L1 C/A only, a 3 s capture.
+- The simulator writes samples to a file; nothing is transmitted. Broadcasting
+  GNSS signals is illegal without a licence.

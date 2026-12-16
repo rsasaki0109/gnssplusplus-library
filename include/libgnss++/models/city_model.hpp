@@ -106,6 +106,21 @@ public:
                     int max_reflections = 2, double max_distance_m = 150.0,
                     bool reflections_when_los = true) const;
 
+    /// Skyline of the buildings seen from `p_enu`: element i is the highest
+    /// elevation (radians) of a building top in the azimuth `i * 360 / bins`
+    /// degrees (clockwise from north), over the building outlines within
+    /// `max_distance_m` horizontally; 0 where no building rises above the
+    /// antenna. A satellite above the skyline in its azimuth has line of
+    /// sight through the walls (to the azimuth resolution); overhead
+    /// structures (addOverhead()) are not part of it.
+    std::vector<double> skyline(const Vector3d& p_enu, int bins = 360,
+                                double max_distance_m = 300.0) const;
+
+    /// Building outlines (ENU, z ignored) and heights, for drawing.
+    const std::vector<Vector3d>& buildingRing(std::size_t i) const { return footprints_[i].ring; }
+    double buildingBottom(std::size_t i) const { return footprints_[i].bottom; }
+    double buildingTop(std::size_t i) const { return footprints_[i].top; }
+
 private:
     struct Triangle {
         Vector3d a, b, c;

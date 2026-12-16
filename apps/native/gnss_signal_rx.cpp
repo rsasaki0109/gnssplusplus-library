@@ -12,6 +12,7 @@
 
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
+#include <libgnss++/signal/spoofing_monitor.hpp>
 
 namespace {
 
@@ -19,6 +20,7 @@ struct Options {
     std::string iq_path;
     std::string obs_path;
     std::string summary_json_path;
+    std::string profile_json_path;
     libgnss::signal::SoftwareReceiverConfig rx;
     int bits = 8;
     double max_seconds = 0.0;
@@ -44,7 +46,9 @@ void printUsage(const char* program_name) {
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
         << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
-        << "  --summary-json <path>            Write per-channel results as JSON\n"
+        << "  --summary-json <path>            Write per-channel results and the spoofing checks as JSON\n"
+        << "  --acq-profile-json <path>        Write each channel's acquisition correlation over the\n"
+        << "                                   code phase (highest over Doppler, over the noise floor)\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
 }
@@ -68,6 +72,9 @@ Options parseArguments(int argc, char* argv[]) {
             o.obs_path = argv[++i];
         } else if (arg == "--summary-json" && i + 1 < argc) {
             o.summary_json_path = argv[++i];
+        } else if (arg == "--acq-profile-json" && i + 1 < argc) {
+            o.profile_json_path = argv[++i];
+            o.rx.keep_code_profile = true;
         } else if (arg == "--gps-week" && i + 1 < argc) {
             o.rx.gps_week = libgnss_apps::optionInt(arg, argv[++i]);
             o.has_week = true;
@@ -138,6 +145,7 @@ int main(int argc, char* argv[]) {
         libgnss::signal::SoftwareReceiver receiver(o.rx);
         const auto channels = receiver.process(samples);
         const auto epochs = receiver.observations(channels, duration);
+        const auto spoofing = libgnss::signal::assessSpoofing(channels);
 
         libgnss::io::RINEXReader::RINEXHeader header;
         header.version = 3.04;
@@ -174,7 +182,38 @@ int main(int argc, char* argv[]) {
                    << ", \"cn0_dbhz\": " << ch.cn0_dbhz
                    << ", \"bit_synced\": " << (ch.bit_synced ? "true" : "false")
                    << ", \"frame_synced\": " << (ch.frame_synced ? "true" : "false")
-                   << ", \"subframe_start_tow\": " << ch.subframe_start_tow << "}";
+                   << ", \"subframe_start_tow\": " << ch.subframe_start_tow
+                   << ", \"peak_to_noise\": " << ch.acquisition.peak_to_noise
+                   << ", \"second_peak_to_noise\": " << ch.acquisition.second_peak_to_noise
+                   << ", \"second_code_phase_samples\": " << ch.acquisition.second_code_phase_samples
+                   << ", \"second_doppler_hz\": " << ch.acquisition.second_doppler_hz
+                   << ", \"second_peak\": "
+                   << (libgnss::signal::hasSecondPeak(ch.acquisition) ? "true" : "false") << "}";
+                first = false;
+            }
+            js << "\n  ],\n  \"spoofing\": {\"alarm\": " << (spoofing.alarm() ? "true" : "false")
+               << ", \"duplicate_alarm\": " << (spoofing.duplicate_alarm ? "true" : "false")
+               << ", \"duplicate_prns\": [";
+            for (std::size_t i = 0; i < spoofing.duplicate_prns.size(); ++i) {
+                js << (i ? ", " : "") << spoofing.duplicate_prns[i];
+            }
+            js << "], \"power_alarm\": " << (spoofing.power_alarm ? "true" : "false")
+               << ", \"cn0_mean_dbhz\": " << spoofing.cn0_mean_dbhz
+               << ", \"cn0_std_db\": " << spoofing.cn0_std_db << "}\n}\n";
+        }
+
+        if (!o.profile_json_path.empty()) {
+            std::ofstream js(o.profile_json_path);
+            js << "{\n  \"samples_per_chip\": " << std::setprecision(6)
+               << o.rx.sample_rate_hz / 1.023e6 << ",\n  \"channels\": [";
+            bool first = true;
+            for (const auto& ch : channels) {
+                js << (first ? "\n    " : ",\n    ") << "{\"prn\": " << ch.prn << ", \"profile\": [";
+                const auto& p = ch.acquisition.code_profile;
+                for (std::size_t k = 0; k < p.size(); ++k) {
+                    js << (k ? "," : "") << std::round(p[k] * 10.0f) / 10.0f;
+                }
+                js << "]}";
                 first = false;
             }
             js << "\n  ]\n}\n";
@@ -196,6 +235,11 @@ int main(int argc, char* argv[]) {
                 std::cout << "\n";
             }
             std::cout << "Wrote " << epochs.size() << " epochs -> " << o.obs_path << "\n";
+            std::cout << "Spoofing checks: " << (spoofing.alarm() ? "ALARM" : "no alarm")
+                      << " (second peak on " << spoofing.duplicate_prns.size() << " of " << spoofing.channels
+                      << " channels; C/N0 " << std::setprecision(1) << spoofing.cn0_mean_dbhz << " +/- "
+                      << spoofing.cn0_std_db << " dB-Hz" << (spoofing.power_alarm ? ", flat and strong" : "")
+                      << ")\n";
         }
         return epochs.empty() ? 2 : 0;
     } catch (const std::exception& e) {

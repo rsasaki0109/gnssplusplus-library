@@ -28,7 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = ROOT / "web"
 TOOLS = ("gnss_convert", "gnss_rinex_info", "gnss_visibility", "gnss_spp", "gnss_solve", "gnss_fuse", "gnss_ppp", "gnss_fgo",
-         "gnss_signal_sim", "gnss_signal_rx")
+         "gnss_signal_sim", "gnss_signal_rx", "gnss_city_visibility")
 # Sample inputs offered by the GUI ("Load files" / "Run demo pipeline").
 SAMPLES = {
     "rover.rtcm": "tests/fixtures/realtime_stress/rover.rtcm",
@@ -39,6 +39,11 @@ SAMPLES = {
     "synthetic_ppp.sp3": "demo/fixtures/synthetic_ppp.sp3",
     "synthetic_ppp.clk": "demo/fixtures/synthetic_ppp.clk",
     "signal_sim.nav": "tests/fixtures/signal_sim/base.nav",
+    "sky_2024205.nav": "tests/fixtures/sky_forecast/brdc_2024205_thin.nav",
+    "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
+    "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
+    "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
+    "city_umeda.gml": "tests/fixtures/plateau/umeda_lod1.gml",
 }
 SAMPLE_NOTES = """Sample inputs for the libgnss++ browser GUI.
 
@@ -52,7 +57,17 @@ synthetic_ppp.*: the project-authored deterministic PPP fixture from
 demo/fixtures/ (synthetic; not an accuracy benchmark).
 
 signal_sim.nav: GPS broadcast ephemerides of 2024-07-23 (GPS week 2324) that
-the Canyon demo simulates signals from (tests/fixtures/signal_sim/base.nav).
+the Canyon and Spoofing demos simulate signals from
+(tests/fixtures/signal_sim/base.nav).
+
+sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
+(thinned; tests/fixtures/sky_forecast/README.md), the satellites of the sky
+forecast.
+
+city_*.gml: LOD1 buildings within 250 m of Tokyo Station (Marunouchi),
+Shibuya Crossing, Nishi-Shinjuku and Osaka Umeda, from Project PLATEAU
+(MLIT), CC BY 4.0, modified (tests/fixtures/plateau/README.md).
+出典：国土交通省 Project PLATEAU を加工して作成。
 """
 
 

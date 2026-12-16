@@ -49,6 +49,22 @@ struct SignalEcho {
     double phase_deg = 180.0;      ///< extra carrier phase at the reflector
 };
 
+/// A spoofer: one transmitter that sends every satellite's signal as a
+/// receiver at `fake_receiver_ecef` would see it (code, Doppler, LNAV), all
+/// at the same C/N0, on top of (or instead of) the real signals. A receiver
+/// that tracks them computes the fake position. `delay_m` is the common
+/// extra path (spoofer to victim, processing), absorbed by the receiver
+/// clock; it also keeps the fake code phases away from the real ones.
+struct Spoofer {
+    bool enabled = false;
+    Vector3d fake_receiver_ecef = Vector3d::Zero();
+    double cn0_dbhz = 50.0;
+    double delay_m = 3000.0;
+    /// Leave out the real signals (they are jammed, or the antenna only
+    /// sees the spoofer).
+    bool suppress_authentic = false;
+};
+
 struct SignalSimulatorConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
@@ -56,6 +72,9 @@ struct SignalSimulatorConfig {
     GNSSTime start;
     Vector3d receiver_ecef = Vector3d::Zero();
     double cn0_dbhz = 45.0;
+    /// C/N0 lost from the zenith to the horizon, scaled by 1 - sin(elevation)
+    /// (antenna gain pattern and path): 0 gives every satellite `cn0_dbhz`.
+    double cn0_elevation_loss_db = 0.0;
     double elevation_mask_deg = 10.0;
     bool apply_ionosphere = true;
     bool apply_troposphere = true;
@@ -72,6 +91,7 @@ struct SignalSimulatorConfig {
     std::vector<SignalEcho> echoes;
     /// PRNs whose direct path is blocked (the echoes still arrive).
     std::vector<int> los_blocked;
+    Spoofer spoofer;
 };
 
 /// How a satellite reaches the antenna.
@@ -90,13 +110,19 @@ struct SimulatedSatellite {
     /// Excess delay of the strongest echo, and its power relative to LOS.
     double echo_excess_m = 0.0;
     double echo_relative_db = 0.0;
+    /// C/N0 the signal is sent with (before the propagation).
+    double cn0_dbhz = 0.0;
 };
 
 class SignalSimulator {
 public:
     SignalSimulator(const SignalSimulatorConfig& config, const NavigationData& nav);
 
+    /// The real satellites (all `Blocked` with Spoofer::suppress_authentic).
     const std::vector<SimulatedSatellite>& satellites() const { return satellites_; }
+    /// The spoofer's signals, as seen at the fake position (elevation,
+    /// azimuth, Doppler) and at the victim (code phase, pseudorange).
+    const std::vector<SimulatedSatellite>& spoofedSatellites() const { return spoofed_; }
     std::size_t totalSamples() const;
 
     /// Generate the whole capture, delivering consecutive 1 ms blocks of
@@ -115,6 +141,11 @@ private:
         int prn = 0;
         double amplitude = 0.0;
         const Ephemeris* eph = nullptr;
+        bool spoofed = false;
+        Vector3d receiver_ecef = Vector3d::Zero();  // the position the signal is made for
+        double lat = 0.0;
+        double lon = 0.0;
+        double extra_delay_s = 0.0;
     };
     struct Delays {
         double code_s = 0.0;   ///< receiver time minus satellite code time
@@ -130,12 +161,14 @@ private:
     };
 
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
-    std::vector<Path> paths(int prn, double azimuth, double elevation) const;
+    std::vector<Path> paths(const Channel& ch, double azimuth, double elevation) const;
+    void addChannels(bool spoofed);
 
     SignalSimulatorConfig config_;
     const NavigationData& nav_;
     std::vector<Channel> channels_;
     std::vector<SimulatedSatellite> satellites_;
+    std::vector<SimulatedSatellite> spoofed_;
     double lat_ = 0.0;
     double lon_ = 0.0;
     double height_ = 0.0;

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GNSS sky forecast for the street | libgnss++</title>
+  <meta name="description" content="Where in Shibuya, Shinjuku, Marunouchi and Umeda does GPS see the most satellites, hour by hour? Line of sight past the PLATEAU 3D city model, computed in your browser with WebAssembly.">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/sky_page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../city_visibility/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">Street-level GNSS sky forecast</h1>
+    <p data-i18n="lead">How many satellites can a phone on the street see past the buildings, hour by hour?</p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <div class="controls">
+        <label><span data-i18n="place">Place</span> <select id="spot"></select></label>
+        <label><span data-i18n="metric">Show</span>
+          <select id="metric">
+            <option value="los" data-i18n="metricLos">Satellites in view</option>
+            <option value="pdop" data-i18n="metricPdop">PDOP</option>
+          </select></label>
+        <label><span data-i18n="background">Map</span>
+          <select id="bg">
+            <option value="none" data-i18n="bgNone">Buildings only (offline)</option>
+            <option value="gsi-photo" data-i18n="bgPhoto">GSI aerial photo</option>
+            <option value="gsi-std" data-i18n="bgStd">GSI map</option>
+            <option value="osm">OpenStreetMap</option>
+          </select></label>
+      </div>
+      <div class="timebar">
+        <button type="button" class="btn" id="play" data-i18n="play">▶ Play</button>
+        <input type="range" id="hour" min="0" max="23" step="1" value="12" aria-label="hour">
+        <span class="clock" id="clock">--:--</span>
+      </div>
+      <canvas class="map" id="map" aria-label="map"></canvas>
+      <div class="legend" id="legend"></div>
+      <div class="status" id="status" role="status"></div>
+      <p class="note" id="tile-credit"></p>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="pointTitle">Tap the map: the sky from that spot</h2>
+      <div class="big" id="point-headline" data-i18n="pointHint">Tap a street on the map</div>
+      <canvas class="sky" id="sky" aria-label="skyplot"></canvas>
+      <div class="legend">
+        <span><i style="background:#3b82f6"></i>GPS</span><span><i style="background:#ef4444"></i>GLONASS</span>
+        <span><i style="background:#22c55e"></i>Galileo</span><span><i style="background:#f59e0b"></i>BeiDou</span>
+        <span><i style="background:#a855f7"></i>QZSS</span>
+        <span data-i18n="skyKey">filled: in view · ×: hidden by buildings · grey: buildings</span>
+      </div>
+      <dl class="stat" id="point-stats"></dl>
+
+      <h2 data-i18n="dayTitle">The whole day here</h2>
+      <canvas class="bars" id="bars"></canvas>
+      <dl class="stat" id="day-stats"></dl>
+
+      <div class="share">
+        <button type="button" class="btn primary" id="save-png" data-i18n="savePng">Save image</button>
+        <button type="button" class="btn" id="copy-link" data-i18n="copyLink">Copy link</button>
+        <a class="btn" id="post" target="_blank" rel="noreferrer" data-i18n="post">Post on X</a>
+        <label class="btn"><span data-i18n="ownNav">Use my RINEX NAV</span><input type="file" id="nav-file" hidden></label>
+      </div>
+      <details>
+        <summary data-i18n="cmdTitle">Same run on the command line</summary>
+        <pre class="cmdline" id="cmdline"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="method">Computed in your browser: the C++ tool gnss city-visibility (WebAssembly) ...</p>
+    <p data-i18n="caveat">A forecast from building outlines ...</p>
+    <p data-i18n="credits">出典：国土交通省 Project PLATEAU ...</p>
+  </footer>
+</body>
+</html>

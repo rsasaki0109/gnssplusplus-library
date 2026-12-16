@@ -45,10 +45,28 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
     if (config_.duration_s <= 0.0) {
         throw std::invalid_argument("signal simulator: duration must be positive");
     }
+    if (config_.spoofer.enabled && config_.spoofer.fake_receiver_ecef.norm() < 1.0) {
+        throw std::invalid_argument("signal simulator: the spoofer needs a fake receiver position");
+    }
     ecef2geodetic(config_.receiver_ecef, lat_, lon_, height_);
+    addChannels(false);
+    if (config_.spoofer.enabled) {
+        addChannels(true);
+    }
+}
 
-    const double amplitude =
-        std::sqrt(std::pow(10.0, config_.cn0_dbhz / 10.0) * 2.0 / config_.sample_rate_hz);
+void SignalSimulator::addChannels(bool spoofed) {
+    const Spoofer& sp = config_.spoofer;
+    const Vector3d rx = spoofed ? sp.fake_receiver_ecef : config_.receiver_ecef;
+    double lat = lat_;
+    double lon = lon_;
+    double h = height_;
+    if (spoofed) {
+        ecef2geodetic(rx, lat, lon, h);
+    }
+    const auto amplitudeFor = [this](double cn0_dbhz) {
+        return std::sqrt(std::pow(10.0, cn0_dbhz / 10.0) * 2.0 / config_.sample_rate_hz);
+    };
     for (int prn = 1; prn <= 32; ++prn) {
         if (!config_.prns.empty() &&
             std::find(config_.prns.begin(), config_.prns.end(), prn) == config_.prns.end()) {
@@ -61,8 +79,12 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
         }
         Channel ch;
         ch.prn = prn;
-        ch.amplitude = amplitude;
         ch.eph = eph;
+        ch.spoofed = spoofed;
+        ch.receiver_ecef = rx;
+        ch.lat = lat;
+        ch.lon = lon;
+        ch.extra_delay_s = spoofed ? sp.delay_m / constants::SPEED_OF_LIGHT : 0.0;
 
         Vector3d pos;
         Vector3d vel;
@@ -71,15 +93,20 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
         if (!eph->calculateSatelliteState(config_.start, pos, vel, clk, drift)) {
             continue;
         }
-        const auto geom = nav_.calculateGeometry(config_.receiver_ecef, pos);
+        const auto geom = nav_.calculateGeometry(rx, pos);
         if (geom.elevation < config_.elevation_mask_deg * kDeg) {
             continue;
         }
+        const double cn0 = spoofed ? sp.cn0_dbhz
+                                   : config_.cn0_dbhz - config_.cn0_elevation_loss_db *
+                                                            (1.0 - std::sin(geom.elevation));
+        ch.amplitude = amplitudeFor(cn0);
         const Delays d0 = delays(ch, config_.start);
         const Delays d1 = delays(ch, config_.start + 1e-3);
 
         SimulatedSatellite info;
         info.prn = prn;
+        info.cn0_dbhz = cn0;
         info.elevation_deg = geom.elevation / kDeg;
         info.azimuth_deg = geom.azimuth / kDeg;
         info.doppler_hz = -constants::GPS_L1_FREQ * (d1.phase_s - d0.phase_s) / 1e-3;
@@ -89,7 +116,7 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
             info.code_phase_chips += kCaCodeLength;
         }
         info.pseudorange_m = d0.code_s * constants::SPEED_OF_LIGHT;
-        const auto ps = paths(prn, geom.azimuth, geom.elevation);
+        const auto ps = paths(ch, geom.azimuth, geom.elevation);
         bool los = false;
         const Path* strongest_echo = nullptr;
         for (const auto& path : ps) {
@@ -105,8 +132,18 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
         }
         info.kind = los ? (strongest_echo ? PropagationKind::LosMultipath : PropagationKind::Los)
                         : (strongest_echo ? PropagationKind::Nlos : PropagationKind::Blocked);
+        if (spoofed) {
+            spoofed_.push_back(info);
+        } else if (sp.enabled && sp.suppress_authentic) {
+            info.kind = PropagationKind::Blocked;
+            info.echo_excess_m = 0.0;
+            info.echo_relative_db = 0.0;
+            satellites_.push_back(info);
+            continue;
+        } else {
+            satellites_.push_back(info);
+        }
         channels_.push_back(ch);
-        satellites_.push_back(info);
     }
 }
 
@@ -127,33 +164,39 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
         const Vector3d rotated(std::cos(theta) * pos.x() + std::sin(theta) * pos.y(),
                                -std::sin(theta) * pos.x() + std::cos(theta) * pos.y(), pos.z());
         pos = rotated;
-        tau = (pos - config_.receiver_ecef).norm() / c;
+        tau = (pos - ch.receiver_ecef).norm() / c;
     }
     const double range = tau * c;
 
     double iono = 0.0;
     double tropo = 0.0;
-    const auto geom = nav_.calculateGeometry(config_.receiver_ecef, pos);
+    const auto geom = nav_.calculateGeometry(ch.receiver_ecef, pos);
     if (config_.apply_ionosphere && nav_.ionosphere_model.valid) {
-        iono = models::ionoDelayKlobuchar(lat_, lon_, geom.azimuth, geom.elevation, t_rx.tow,
+        iono = models::ionoDelayKlobuchar(ch.lat, ch.lon, geom.azimuth, geom.elevation, t_rx.tow,
                                           nav_.ionosphere_model.alpha, nav_.ionosphere_model.beta);
     }
     if (config_.apply_troposphere) {
-        tropo = models::tropDelaySaastamoinen(config_.receiver_ecef, geom.elevation);
+        tropo = models::tropDelaySaastamoinen(ch.receiver_ecef, geom.elevation);
     }
     // An L1-only receiver sees the broadcast clock minus TGD.
     const double sat_clock = clk - ch.eph->tgd;
     Delays d;
-    d.code_s = (range + iono + tropo) / c - sat_clock;
-    d.phase_s = (range - iono + tropo) / c - sat_clock;
+    d.code_s = (range + iono + tropo) / c - sat_clock + ch.extra_delay_s;
+    d.phase_s = (range - iono + tropo) / c - sat_clock + ch.extra_delay_s;
     d.azimuth = geom.azimuth;
     d.elevation = geom.elevation;
     return d;
 }
 
-std::vector<SignalSimulator::Path> SignalSimulator::paths(int prn, double azimuth,
+std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, double azimuth,
                                                           double elevation) const {
     std::vector<Path> out;
+    if (ch.spoofed) {
+        // One antenna in line of sight of the victim: no street, no echoes.
+        out.push_back(Path{});
+        return out;
+    }
+    const int prn = ch.prn;
     bool los = std::find(config_.los_blocked.begin(), config_.los_blocked.end(), prn) ==
                config_.los_blocked.end();
     const auto& cy = config_.canyon;
@@ -202,7 +245,7 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(int prn, double azimut
 
 double SignalSimulator::truePseudorange(int prn, const GNSSTime& t_rx) const {
     for (const auto& ch : channels_) {
-        if (ch.prn == prn) {
+        if (ch.prn == prn && !ch.spoofed) {
             return delays(ch, t_rx).code_s * constants::SPEED_OF_LIGHT;
         }
     }
@@ -272,7 +315,7 @@ void SignalSimulator::generate(
             const auto& code = caCode(ch.prn);
 
             if (first % (20 * block) == 0) {
-                st.paths = paths(ch.prn, d0.azimuth, d0.elevation);
+                st.paths = paths(ch, d0.azimuth, d0.elevation);
             }
             path_states.clear();
             for (const auto& path : st.paths) {

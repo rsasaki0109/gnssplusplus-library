@@ -152,6 +152,7 @@ set(GNSS_SOURCES
     src/signal/gps_l1ca.cpp
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp
+    src/signal/spoofing_monitor.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
     src/fusion/preintegration.cpp
