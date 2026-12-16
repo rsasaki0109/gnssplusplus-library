@@ -725,5 +725,77 @@ CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
     return out;
 }
 
+std::vector<double> CityModel::skyline(const Vector3d& p, int bins, double max_distance_m) const {
+    if (bins < 1) {
+        throw std::invalid_argument("CityModel::skyline: bins must be positive");
+    }
+    std::vector<double> out(static_cast<std::size_t>(bins), 0.0);
+    const double width = 2.0 * kPi / bins;
+    // Raise the skyline of bin `k` to the elevation of a wall `t` metres away.
+    const auto raise = [&](int k, double rise, double t) {
+        k = ((k % bins) + bins) % bins;
+        const double el = std::atan2(rise, std::max(t, 0.1));
+        double& v = out[static_cast<std::size_t>(k)];
+        v = std::max(v, el);
+    };
+    for (const Footprint& fp : footprints_) {
+        const double rise = fp.top - p.z();
+        if (rise <= 0.0 || fp.ring.size() < 2) {
+            continue;
+        }
+        const double dx = std::max({fp.min_x - p.x(), 0.0, p.x() - fp.max_x});
+        const double dy = std::max({fp.min_y - p.y(), 0.0, p.y() - fp.max_y});
+        if (std::hypot(dx, dy) > max_distance_m) {
+            continue;
+        }
+        for (std::size_t i = 0; i < fp.ring.size(); ++i) {
+            const Vector3d& a3 = fp.ring[i];
+            const Vector3d& b3 = fp.ring[(i + 1) % fp.ring.size()];
+            const double ax = a3.x() - p.x();
+            const double ay = a3.y() - p.y();
+            const double bx = b3.x() - p.x();
+            const double by = b3.y() - p.y();
+            const double ex = bx - ax;
+            const double ey = by - ay;
+            // Azimuths (clockwise from north) of the edge ends, the sweep
+            // from a to b along the shorter arc.
+            const double az_a = std::atan2(ax, ay);
+            double sweep = std::atan2(bx, by) - az_a;
+            sweep = std::remainder(sweep, 2.0 * kPi);
+            const double lo = sweep >= 0.0 ? az_a : az_a + sweep;
+            const double hi = sweep >= 0.0 ? az_a + sweep : az_a;
+            const int k0 = static_cast<int>(std::ceil(lo / width - kEps));
+            const int k1 = static_cast<int>(std::floor(hi / width + kEps));
+            bool hit = false;
+            for (int k = k0; k <= k1; ++k) {
+                // Ray along bin k's azimuth against the edge.
+                const double az = k * width;
+                const double dxr = std::sin(az);
+                const double dyr = std::cos(az);
+                const double den = dxr * ey - dyr * ex;
+                if (std::abs(den) < 1e-12) {
+                    continue;
+                }
+                const double t = (ax * ey - ay * ex) / den;
+                if (t > 0.0 && t <= max_distance_m) {
+                    raise(k, rise, t);
+                    hit = true;
+                }
+            }
+            if (!hit) {
+                // An edge narrower than a bin: its nearest point, in the bin
+                // of its middle.
+                const double len2 = ex * ex + ey * ey;
+                const double u = len2 > 0.0 ? std::clamp(-(ax * ex + ay * ey) / len2, 0.0, 1.0) : 0.0;
+                const double t = std::hypot(ax + u * ex, ay + u * ey);
+                if (t <= max_distance_m) {
+                    raise(static_cast<int>(std::lround((az_a + 0.5 * sweep) / width)), rise, t);
+                }
+            }
+        }
+    }
+    return out;
+}
+
 }  // namespace models
 }  // namespace libgnss

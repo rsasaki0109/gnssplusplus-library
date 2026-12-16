@@ -311,6 +311,11 @@ COMMANDS = {
         "target": "gnss_signal_rx",
         "summary": "Software GPS L1 C/A receiver: I/Q samples to RINEX observations.",
     },
+    "city-visibility": {
+        "kind": "binary",
+        "target": "gnss_city_visibility",
+        "summary": "Street-level sky forecast: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
+    },
     "visibility-plot": {
         "kind": "python",
         "target": python_target("gnss_visibility_plot.py"),

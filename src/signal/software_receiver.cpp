@@ -95,6 +95,9 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
     const int bins = static_cast<int>(std::floor(config_.doppler_search_hz / config_.doppler_step_hz));
     std::vector<std::vector<float>> power(prns.size(), std::vector<float>(un));
     std::vector<std::vector<float>> best_power(prns.size());
+    // Highest power of each code phase over the Doppler bins, and its bin.
+    std::vector<std::vector<float>> max_power(prns.size(), std::vector<float>(un, 0.0f));
+    std::vector<std::vector<int>> max_bin(prns.size(), std::vector<int>(un, 0));
     std::vector<float> best(prns.size(), -1.0f);
     std::vector<int> best_shift(prns.size(), 0);
     std::vector<std::complex<float>> spectrum(un);
@@ -129,6 +132,12 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
             }
         }
         for (std::size_t i = 0; i < prns.size(); ++i) {
+            for (std::size_t k = 0; k < un; ++k) {
+                if (power[i][k] > max_power[i][k]) {
+                    max_power[i][k] = power[i][k];
+                    max_bin[i][k] = b;
+                }
+            }
             const auto it = std::max_element(power[i].begin(), power[i].end());
             if (*it > best[i]) {
                 best[i] = *it;
@@ -145,14 +154,44 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
         const int shift = best_shift[i];
         // Second peak: same Doppler bin, more than one chip from the main peak.
         float second = 0.0f;
+        double noise_sum = 0.0;
+        int noise_count = 0;
+        float other = 0.0f;
+        int other_k = -1;
         for (int k = 0; k < n; ++k) {
             int d = std::abs(k - shift);
             d = std::min(d, n - d);
             if (d > exclude) {
                 second = std::max(second, bp[static_cast<std::size_t>(k)]);
+                noise_sum += bp[static_cast<std::size_t>(k)];
+                ++noise_count;
+                if (max_power[i][static_cast<std::size_t>(k)] > other) {
+                    other = max_power[i][static_cast<std::size_t>(k)];
+                    other_k = k;
+                }
             }
         }
         results[i].peak_ratio = second > 0.0f ? best[i] / second : 0.0;
+        // The noise floor: the mean away from the peak (a second signal in
+        // the same bin raises it by under 1 / n of its power).
+        const double noise = noise_count > 0 ? noise_sum / noise_count : 0.0;
+        results[i].noise_floor = noise;
+        if (noise > 0.0) {
+            results[i].peak_to_noise = best[i] / noise;
+            if (other_k >= 0) {
+                results[i].second_peak_to_noise = other / noise;
+                results[i].second_code_phase_samples = other_k;
+                results[i].second_doppler_hz =
+                    max_bin[i][static_cast<std::size_t>(other_k)] * config_.doppler_step_hz;
+            }
+            if (config_.keep_code_profile) {
+                auto& profile = results[i].code_profile;
+                profile.resize(un);
+                for (std::size_t k = 0; k < un; ++k) {
+                    profile[k] = static_cast<float>(max_power[i][k] / noise);
+                }
+            }
+        }
         results[i].detected = results[i].peak_ratio >= config_.acquisition_threshold;
         // Refine the code phase between samples with a parabola through the peak.
         const float ym = bp[static_cast<std::size_t>((shift + n - 1) % n)];

@@ -12,6 +12,7 @@
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
+#include <libgnss++/signal/spoofing_monitor.hpp>
 
 #include <cmath>
 #include <complex>
@@ -1270,4 +1271,180 @@ TEST(CityParticleFilterTest, SppCountsAsMuchAsTheSkyIsOpen) {
     EXPECT_GT(partial.spp_sigma_m, 2.0);
     EXPECT_EQ(pf.update(epochAt(2.0, n / 2), nav, &spp, nullptr).spp_sigma_m, 0.0);  // closed
     EXPECT_EQ(pf.update(epochAt(3.0, 0), nav, nullptr, nullptr).spp_sigma_m, 0.0);   // no fix
+}
+
+TEST(CityModelTest, SkylineMatchesTheStreetWalls) {
+    // Walls 10 m either side of a north-south street, 25 m above the antenna:
+    // across the street the skyline is atan(25 sin(az) / 10).
+    models::CityModel city;
+    city.setOrigin(35.68 * kPi / 180.0, 139.76 * kPi / 180.0, 40.0);
+    city.addBuilding({Vector3d(10, -400, 0), Vector3d(30, -400, 0), Vector3d(30, 400, 0),
+                      Vector3d(10, 400, 0)},
+                     -2.0, 25.0);
+    city.addBuilding({Vector3d(-30, -400, 0), Vector3d(-10, -400, 0), Vector3d(-10, 400, 0),
+                      Vector3d(-30, 400, 0)},
+                     -2.0, 25.0);
+    city.finalize();
+    const auto sky = city.skyline(Vector3d::Zero(), 360);
+    ASSERT_EQ(sky.size(), 360u);
+    for (int az = 30; az <= 330; ++az) {
+        if (az > 150 && az < 210) {
+            continue;
+        }
+        const double a = az * kPi / 180.0;
+        EXPECT_NEAR(sky[static_cast<std::size_t>(az)], std::atan(25.0 * std::abs(std::sin(a)) / 10.0), 1e-9)
+            << az;
+    }
+    // Straight along the street the sky is open; 1.5 degrees off it (bin 3
+    // of 720) the wall is 10 / sin(1.5 deg) = 382 m away, past the default
+    // 300 m.
+    EXPECT_EQ(sky[0], 0.0);
+    EXPECT_EQ(city.skyline(Vector3d::Zero(), 720)[3], 0.0);
+    EXPECT_NEAR(city.skyline(Vector3d::Zero(), 720, 1000.0)[3],
+                std::atan2(25.0, 10.0 / std::sin(1.5 * kPi / 180.0)), 1e-9);
+    // Above the roofs nothing rises over the antenna.
+    for (double v : city.skyline(Vector3d(0, 0, 30), 72)) {
+        EXPECT_EQ(v, 0.0);
+    }
+    EXPECT_THROW(city.skyline(Vector3d::Zero(), 0), std::invalid_argument);
+}
+
+TEST(CityModelTest, SkylineAgreesWithRayTracingOnPlateauFixture) {
+    const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
+                                                     36.7);
+    int agree = 0;
+    int total = 0;
+    int blocked = 0;
+    for (const Vector3d p : {Vector3d(90.0, -100.0, 0.0), Vector3d(70.0, 100.0, 0.0),
+                             Vector3d(-60.0, 20.0, 0.0)}) {
+        ASSERT_FALSE(city.indoor(p));
+        const auto sky = city.skyline(p, 360);
+        for (int az = 0; az < 360; az += 3) {
+            for (int el = 2; el <= 70; el += 4) {
+                const double a = az * kPi / 180.0;
+                const double e = el * kPi / 180.0;
+                const bool los = city.lineOfSight(
+                    p, Vector3d(std::sin(a) * std::cos(e), std::cos(a) * std::cos(e), std::sin(e)));
+                const bool above = e > sky[static_cast<std::size_t>(az)];
+                agree += los == above ? 1 : 0;
+                blocked += los ? 0 : 1;
+                ++total;
+            }
+        }
+    }
+    EXPECT_GT(blocked, total / 10);
+    // The skyline is the LOD1 roof outline, sampled every degree: it only
+    // differs from the ray tracer at building corners.
+    EXPECT_GT(agree, total * 97 / 100) << agree << " of " << total;
+}
+
+namespace {
+
+// A spoofer near Tokyo Station that leads the receiver to Tokyo Tower.
+Vector3d tokyoTowerEcef() {
+    return geodetic2ecef(35.6586 * kPi / 180.0, 139.7454 * kPi / 180.0, 40.0);
+}
+
+SignalSimulatorConfig spoofedCapture(bool suppress_authentic) {
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = kDuration;
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.cn0_elevation_loss_db = 10.0;
+    cfg.spoofer.enabled = true;
+    cfg.spoofer.fake_receiver_ecef = tokyoTowerEcef();
+    cfg.spoofer.cn0_dbhz = 50.0;
+    cfg.spoofer.suppress_authentic = suppress_authentic;
+    return cfg;
+}
+
+}  // namespace
+
+TEST(SpoofingTest, SimulatorAddsTheFakeSignals) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg = spoofedCapture(false);
+    cfg.duration_s = 0.02;
+    SignalSimulator sim(cfg, nav);
+    ASSERT_GE(sim.satellites().size(), 8u);
+    ASSERT_EQ(sim.spoofedSatellites().size(), sim.satellites().size());
+    for (std::size_t i = 0; i < sim.satellites().size(); ++i) {
+        const auto& real = sim.satellites()[i];
+        const auto& fake = sim.spoofedSatellites()[i];
+        EXPECT_EQ(real.prn, fake.prn);
+        EXPECT_DOUBLE_EQ(fake.cn0_dbhz, 50.0);
+        // Elevation-dependent C/N0 for the real signals.
+        EXPECT_NEAR(real.cn0_dbhz, 45.0 - 10.0 * (1.0 - std::sin(real.elevation_deg * kPi / 180.0)), 1e-9);
+        // 3.2 km away: almost the same sky, a different range (plus the
+        // spoofer's 3 km delay).
+        EXPECT_NEAR(fake.elevation_deg, real.elevation_deg, 0.1);
+        EXPECT_GT(std::abs(fake.pseudorange_m - real.pseudorange_m), 100.0);
+        EXPECT_LT(std::abs(fake.pseudorange_m - real.pseudorange_m), 6500.0);
+        EXPECT_EQ(real.kind, PropagationKind::Los);
+    }
+    // The true pseudoranges stay the real satellites'.
+    const auto& s0 = sim.satellites().front();
+    EXPECT_NEAR(sim.truePseudorange(s0.prn, cfg.start), s0.pseudorange_m, 1e-6);
+
+    cfg.spoofer.suppress_authentic = true;
+    SignalSimulator jammed(cfg, nav);
+    ASSERT_EQ(jammed.satellites().size(), sim.satellites().size());
+    for (const auto& s : jammed.satellites()) {
+        EXPECT_EQ(s.kind, PropagationKind::Blocked);
+    }
+    cfg.spoofer.fake_receiver_ecef = Vector3d::Zero();
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);
+}
+
+TEST(SpoofingTest, CleanCaptureRaisesNoAlarm) {
+    const auto& e = endToEnd();
+    const auto check = assessSpoofing(e.channels);
+    EXPECT_EQ(check.channels, static_cast<int>(e.channels.size()));
+    EXPECT_TRUE(check.duplicate_prns.empty());
+    EXPECT_FALSE(check.alarm());
+    for (const auto& ch : e.channels) {
+        EXPECT_GT(ch.acquisition.peak_to_noise, ch.acquisition.second_peak_to_noise);
+        EXPECT_LT(ch.acquisition.second_peak_to_noise, 4.0) << "PRN " << ch.prn;
+    }
+}
+
+TEST(SpoofingTest, SpooferMovesTheFixAndTheChecksSeeIt) {
+    const NavigationData nav = loadNav();
+    for (const bool suppress : {false, true}) {
+        SignalSimulator sim(spoofedCapture(suppress), nav);
+        const auto samples = sim.generateAll();
+        SoftwareReceiverConfig rcfg;
+        rcfg.gps_week = 2324;
+        rcfg.keep_code_profile = true;
+        const SoftwareReceiver rx(rcfg);
+        const auto channels = rx.process(samples);
+        ASSERT_GE(channels.size(), 6u);
+        for (const auto& ch : channels) {
+            ASSERT_EQ(ch.acquisition.code_profile.size(), 2048u);
+            // The receiver locks on the stronger, spoofed copy.
+            EXPECT_NEAR(ch.cn0_dbhz, 47.0, 2.0) << "PRN " << ch.prn;
+        }
+        const auto check = assessSpoofing(channels);
+        // One transmitter: every signal equally strong.
+        EXPECT_TRUE(check.power_alarm) << check.cn0_mean_dbhz << " +/- " << check.cn0_std_db;
+        if (suppress) {
+            EXPECT_TRUE(check.duplicate_prns.empty());
+        } else {
+            // The real signals are still there, a few chips away.
+            EXPECT_TRUE(check.duplicate_alarm);
+            EXPECT_GE(check.duplicate_prns.size(), 3u);
+        }
+
+        SPPProcessor spp;
+        std::size_t solved = 0;
+        for (const auto& ep : rx.observations(channels, kDuration)) {
+            const PositionSolution sol = spp.processEpoch(ep, nav);
+            if (!sol.isValid()) {
+                continue;
+            }
+            EXPECT_LT((sol.position_ecef - tokyoTowerEcef()).norm(), 30.0) << "tow " << ep.time.tow;
+            EXPECT_GT((sol.position_ecef - tokyoEcef()).norm(), 3000.0);
+            ++solved;
+        }
+        EXPECT_GE(solved, 4u);
+    }
 }
