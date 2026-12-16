@@ -23,8 +23,11 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityVisibilityCommand, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_TARGETS,
+  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_TARGETS,
 } from '../js/commands.js';
+import {
+  direction, errorSeries, localScene, makeCamera, nlosError, satellitesFor, stateCounts,
+} from '../js/propview.js';
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
@@ -1028,4 +1031,68 @@ test('spoofing demo: verdict, featured channel and the offset to the fake place'
   const off = offsetBetween([35.6812, 139.7671, 40], [35.6586, 139.7454, 40]);
   assert.ok(off.horizontal > 3000 && off.horizontal < 3300, String(off.horizontal));
   assert.ok(off.bearing > 200 && off.bearing < 230, String(off.bearing));
+});
+
+test('propagation page: ray-traced point and the signal-level check commands', () => {
+  const point = buildCityVisibilityCommand({ spot: 'marunouchi', point: [35.681649, 139.763839], paths: true });
+  assert.match(point.commandLine, /--point 35.681649 139.763839 --point-json marunouchi_point.json --paths --quiet$/);
+  assert.doesNotMatch(buildCityVisibilityCommand({ spot: 'marunouchi', paths: true }).commandLine, /--paths/);
+  for (const spot of Object.values(SKY_SPOTS)) {
+    assert.ok(Math.hypot(spot.demo[0] - spot.lat, spot.demo[1] - spot.lon) < 0.002, spot.en);
+  }
+
+  const cmds = buildPropagationCommands({
+    spot: 'shibuya', lat: 35.659949, lon: 139.701219, height: 39.4321, week: 2324, tow: 187217.5,
+  });
+  assert.equal(cmds.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out prop.bin --receiver-llh 35.659949 139.701219 39.432 '
+    + '--gps-week 2324 --tow 187217.5 --duration 3 --cn0 45 --seed 1 --city-model city_shibuya.gml --summary-json prop_sim.json --quiet');
+  assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'city_shibuya.gml']);
+  assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq prop.bin --gps-week 2324 --obs-out prop.obs --interval 0.5 --quiet');
+  assert.match(cmds.spp.commandLine, /^gnss spp --obs prop.obs --nav sky_2024205.nav --out prop_spp.pos --elevation-mask-deg 5$/);
+  assert.match(cmds.map.commandLine, /--city-model city_shibuya.gml 35.659949 139.701219 39.432$/);
+  assert.deepEqual(cmds.map.inputs, ['prop.obs', 'sky_2024205.nav', 'city_shibuya.gml']);
+  assert.throws(() => buildPropagationCommands({ spot: 'mars', lat: 1, lon: 1, height: 1, week: 1, tow: 1 }), /unknown place/);
+  assert.throws(() => buildPropagationCommands({ spot: 'umeda', week: 2324, tow: 1 }), /street point/);
+  assert.throws(() => buildPropagationCommands({ spot: 'umeda', lat: 1, lon: 1, height: 1, tow: 1 }), /time/);
+});
+
+test('propagation page: NLOS position error, scene and camera', () => {
+  // Eight satellites around the sky, GPS and Galileo.
+  const sats = [[0, 60], [90, 45], [180, 30], [270, 50], [45, 20], [135, 70], [225, 25], [315, 35]].map(([az, el], i) => ({
+    id: `${i % 2 ? 'E' : 'G'}${String(i + 1).padStart(2, '0')}`, az, el, state: 'los', reflections: [],
+  }));
+  const zero = nlosError(sats);
+  assert.ok(Math.hypot(zero.east, zero.north, zero.up) < 1e-9);
+  assert.equal(zero.used, 8);
+  // The same bias on every satellite of a system goes into its clock.
+  const common = nlosError(sats.map((s) => (s.id[0] === 'G' ? { ...s, state: 'nlos', reflections: [{ excess_m: 20, at: [0, 0, 0] }] } : s)));
+  assert.ok(common.horizontal < 1e-6 && Math.abs(common.up) < 1e-6);
+  // One late satellite pulls the fix away from it.
+  const one = nlosError(sats.map((s, i) => (i === 1 ? { ...s, state: 'nlos', reflections: [{ excess_m: 30, at: [0, 0, 0] }] } : s)));
+  assert.ok(one.east < -1 && one.horizontal > 1, JSON.stringify(one));
+  // Blocked satellites are left out; too few for a fix gives null.
+  assert.equal(nlosError(sats.slice(0, 4)), null);
+  assert.equal(nlosError(sats.map((s, i) => (i > 2 ? { ...s, state: 'blocked' } : s))), null);
+  assert.deepEqual(stateCounts([{ state: 'los' }, { state: 'nlos' }, { state: 'nlos' }, { state: 'blocked' }]), { los: 1, nlos: 2, blocked: 1 });
+
+  const pointJson = { sky: [{ satellites: [...sats, { id: 'C01', az: 0, el: 40, los: true }] }] };
+  assert.equal(satellitesFor(pointJson, 0).length, 8);
+  assert.equal(satellitesFor(pointJson, 0, 'G').length, 4);
+  assert.deepEqual(errorSeries(pointJson), [0]);
+  const d = direction(90, 0);
+  assert.ok(Math.abs(d[0] - 1) < 1e-12 && Math.abs(d[1]) < 1e-12);
+
+  const grid = { antenna_height_m: 1.5, buildings: [
+    { height_m: 30, top_m: 70, ring: [[10, 10], [20, 10], [20, 20]] },
+    { height_m: 30, top_m: 70, ring: [[900, 900], [910, 900], [910, 910]] },
+  ] };
+  const scene = localScene(grid, { east_m: 5, north_m: 5, antenna_up_m: 41.5 });
+  assert.equal(scene.buildings.length, 1);
+  assert.deepEqual(scene.buildings[0].ring[0], [5, 5]);
+  assert.ok(Math.abs(scene.buildings[0].bottom + 1.5) < 1e-9 && Math.abs(scene.buildings[0].top - 28.5) < 1e-9);
+  const cam = makeCamera({ yaw: 0, pitch: 30, zoom: 1 }, 800, 600);
+  const [x, y] = cam.project([0, 0, 12]);
+  assert.ok(Math.abs(x - 400) < 1e-6 && Math.abs(y - 300) < 1e-6);
+  assert.equal(cam.project([0, 1000, 600]), null); // behind the camera
+  assert.ok(cam.segment([0, 0, 0], [0, 1000, 600]) !== null);
 });

@@ -5,7 +5,7 @@
 // <site dir> is the output of wasm/assemble_site.py's parent (the GUI under
 // <site dir>/app/). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the urban canyon demo, the sky forecast and spoofing pages, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the sky forecast, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -383,6 +383,31 @@ try {
   assert.match(skyPng.suggestedFilename(), /\.png$/);
   assert.match(await page.getAttribute('#post', 'href'), /^https:\/\/x\.com\/intent\/post\?/);
   await shot('web_app_sky.png');
+
+  // Radio propagation page: the Marunouchi demo point ray-traced in 3D, a
+  // satellite highlighted from the table, then the signal-level check.
+  const tp = Date.now();
+  await page.goto(`${base}prop.html#spot=marunouchi&h=13&lang=en`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /direct/.test(document.querySelector('#headline').textContent), null, { timeout: 120000 });
+  const propHeadline = await text('#headline');
+  log(`propagation page: ${((Date.now() - tp) / 1000).toFixed(1)} s · ${propHeadline} · ${await text('#stats')}`);
+  const [, nlos] = propHeadline.match(/(\d+) reflection only/) || [];
+  assert.ok(Number(nlos) > 3, propHeadline);
+  assert.match(await text('#stats'), /\d+ m off horizontally/);
+  assert.match(decodeURIComponent(page.url()), /p=35\.68164\d,139\.76383\d/);
+  await page.click('#sats tr[data-id] >> nth=0');
+  assert.equal(await page.locator('#sats tr.on').count(), 1);
+  const tpc = Date.now();
+  await page.click('#check');
+  await page.waitForFunction(() => document.querySelector('#check-stats').textContent.length > 0, null, { timeout: 300000 });
+  const checkStats = await text('#check-stats');
+  log(`propagation check: ${((Date.now() - tpc) / 1000).toFixed(1)} s · ${checkStats}`);
+  const [, sppOff] = checkStats.match(/Normal fix \(GPS\)\s*([\d.]+) m off/) || [];
+  const [, mapOff] = checkStats.match(/3D-map-aided fix\s*([\d.]+) m off/) || [];
+  assert.ok(Number(mapOff) < 5 && Number(sppOff) > Number(mapOff), checkStats);
+  const [propPng] = await Promise.all([page.waitForEvent('download'), page.click('#save-png')]);
+  assert.match(propPng.suggestedFilename(), /^gnss-propagation-marunouchi-13\.png$/);
+  await shot('web_app_prop.png');
 
   // Spoofing page: the Tokyo Tower attack is detected and moves the fix ~3 km.
   const tsp = Date.now();

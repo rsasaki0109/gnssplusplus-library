@@ -225,7 +225,7 @@ export function drawSkyMap(canvas, grid, k, opts = {}) {
   return t;
 }
 
-const SYSTEM_COLORS = { G: '#3b82f6', R: '#ef4444', E: '#22c55e', C: '#f59e0b', J: '#a855f7' };
+export const SYSTEM_COLORS = { G: '#3b82f6', R: '#ef4444', E: '#22c55e', C: '#f59e0b', J: '#a855f7' };
 
 /**
  * Skyplot of one point at time step k: the buildings' skyline shaded and

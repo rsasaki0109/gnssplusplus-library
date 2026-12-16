@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GNSS radio propagation in the city | libgnss++</title>
+  <meta name="description" content="Follow every satellite signal through the PLATEAU 3D buildings of Shibuya, Shinjuku, Marunouchi and Umeda: direct, reflected or blocked, and how far the reflections throw your position. Ray tracing and a GPS signal simulator in your browser (WebAssembly).">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/prop_page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">Sky forecast</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../city_propagation/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">GNSS radio propagation in the city</h1>
+    <p data-i18n="lead">Every satellite signal through the buildings: direct, reflected or blocked.</p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <div class="controls">
+        <label><span data-i18n="place">Place</span> <select id="spot"></select></label>
+        <label><span data-i18n="systems">Satellites</span>
+          <select id="systems">
+            <option value="GRECJ" data-i18n="sysAll">All (GPS, GLONASS, Galileo, BeiDou, QZSS)</option>
+            <option value="G" data-i18n="sysGps">GPS only</option>
+          </select></label>
+        <label><input type="checkbox" id="echoes"> <span data-i18n="echoes">Echoes of direct signals</span></label>
+      </div>
+      <div class="timebar">
+        <button type="button" class="btn" id="play" data-i18n="play">▶ Play</button>
+        <input type="range" id="hour" min="0" max="23" step="1" value="13" aria-label="hour">
+        <span class="clock" id="clock">--:--</span>
+      </div>
+      <canvas class="scene" id="scene" aria-label="3D view"></canvas>
+      <div class="legend">
+        <span><i style="background:#22c55e"></i><span data-i18n="keyLos">direct</span></span>
+        <span><i style="background:#f59e0b"></i><span data-i18n="keyNlos">reflection only (NLOS)</span></span>
+        <span><i style="background:#ef4444"></i><span data-i18n="keyBlocked">blocked</span></span>
+        <span><i style="background:transparent;border:2px solid #facc15;border-radius:50%"></i><span data-i18n="keyError">where the fix lands</span></span>
+        <span data-i18n="dragHint">drag to turn · wheel to zoom</span>
+      </div>
+      <div class="big" id="headline"></div>
+      <dl class="stat" id="stats"></dl>
+      <div class="status" id="status" role="status"></div>
+      <h2 data-i18n="satTitle">Satellites</h2>
+      <div class="table-wrap"><table class="checks sats" id="sats"></table></div>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="mapTitle">Tap a street to move the antenna</h2>
+      <canvas class="map small" id="map" aria-label="map"></canvas>
+      <h2 data-i18n="dayTitle">Position error here, hour by hour</h2>
+      <canvas class="bars" id="bars"></canvas>
+
+      <h2 data-i18n="checkTitle">Check it at the signal level</h2>
+      <p class="note" data-i18n="checkLead">GPS L1 C/A samples ray-traced through these buildings, a software receiver, then a normal fix and a 3D-map-aided fix.</p>
+      <button type="button" class="btn primary" id="check" data-i18n="checkRun">Run (about 15 s)</button>
+      <ol class="steps" id="steps">
+        <li data-step="sim" data-i18n="stepSim">Simulate the signals</li>
+        <li data-step="rx" data-i18n="stepRx">Receive (acquire, track)</li>
+        <li data-step="spp" data-i18n="stepSpp">Position</li>
+        <li data-step="map" data-i18n="stepMap">3D-map-aided position</li>
+      </ol>
+      <dl class="stat" id="check-stats"></dl>
+
+
+      <div class="share">
+        <button type="button" class="btn primary" id="save-png" data-i18n="savePng">Save image</button>
+        <button type="button" class="btn" id="copy-link" data-i18n="copyLink">Copy link</button>
+        <a class="btn" id="post" target="_blank" rel="noreferrer" data-i18n="post">Post on X</a>
+      </div>
+      <details>
+        <summary data-i18n="cmdTitle">Same run on the command line</summary>
+        <pre class="cmdline" id="cmdline"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="method"></p>
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

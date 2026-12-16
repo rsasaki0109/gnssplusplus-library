@@ -13,6 +13,7 @@ import {
 const I18N = {
   ja: {
     pageTitle: 'ビル街のGNSS天気予報 | libgnss++',
+    navProp: '電波伝搬シミュレーター',
     navSpoof: 'GPSスプーフィング実験',
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
@@ -69,6 +70,7 @@ const I18N = {
   },
   en: {
     pageTitle: 'GNSS sky forecast for the street | libgnss++',
+    navProp: 'Radio propagation',
     navSpoof: 'GPS spoofing demo',
     navGui: 'Full GUI',
     navDocs: 'How it works',

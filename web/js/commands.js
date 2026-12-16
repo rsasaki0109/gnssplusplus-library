@@ -532,18 +532,20 @@ export function parseCanyonSummary(text) {
 // (tests/fixtures/plateau), the satellites the bundled multi-GNSS ephemerides
 // of 2024-07-23 (tests/fixtures/sky_forecast) unless the user brings a NAV file.
 export const SKY_NAV = 'sky_2024205.nav';
+// demo: the street point prop.html opens on (many NLOS reflections at 13:00 JST).
 export const SKY_SPOTS = Object.freeze({
-  shibuya: { lat: 35.6595, lon: 139.7005, file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing' },
-  nishishinjuku: { lat: 35.69, lon: 139.694, file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises' },
-  marunouchi: { lat: 35.6812, lon: 139.765, file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi' },
-  umeda: { lat: 34.7025, lon: 135.4959, file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda' },
+  shibuya: { lat: 35.6595, lon: 139.7005, demo: [35.659949, 139.701219], file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing' },
+  nishishinjuku: { lat: 35.69, lon: 139.694, demo: [35.689865, 139.695217], file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises' },
+  marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi' },
+  umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda' },
 });
 
 /**
  * gnss city-visibility over a bundled place.
- * opts: { spot, nav, radius, step, intervalMin, hours, start, mask, systems, antennaHeight, point: [lat, lon] }
+ * opts: { spot, nav, radius, step, intervalMin, hours, start, mask, systems, antennaHeight, point: [lat, lon], paths }
  * Without `point`: the grid (`<spot>_sky.json`); with it: only that point's
- * skyline and satellites (`<spot>_point.json`).
+ * skyline and satellites (`<spot>_point.json`), and with `paths` also every
+ * satellite ray-traced (direct, wall reflections, blocked).
  */
 export function buildCityVisibilityCommand(opts) {
   const spot = SKY_SPOTS[opts.spot];
@@ -578,11 +580,68 @@ export function buildCityVisibilityCommand(opts) {
     const [lat, lon] = opts.point.map(Number);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('point needs a latitude and a longitude');
     cmd.flag('--point', Number(lat.toFixed(7)), Number(lon.toFixed(7))).output('--point-json', `${opts.spot}_point.json`);
+    if (opts.paths) cmd.flag('--paths');
   } else {
     cmd.output('--out', `${opts.spot}_sky.json`);
   }
   cmd.flag('--quiet');
   return cmd.result();
+}
+
+// ---------------------------------------------------------------- propagation
+// Radio propagation page (prop.html, docs/city_propagation.md): the signal
+// level check at one street point of a SKY_SPOTS city model. GPS L1 C/A I/Q
+// ray-traced through the PLATEAU buildings (gnss signal-sim --city-model),
+// received, then SPP and 3D-map-aided SPP against the same model.
+
+/**
+ * opts: { spot, nav, lat, lon, height (antenna, ellipsoidal m), week, tow
+ * (GPS, a 6 s subframe boundary + 0.5 s is aligned by the caller), duration, cn0, seed }
+ * Returns { sim, rx, spp, map }.
+ */
+export function buildPropagationCommands(opts) {
+  const spot = SKY_SPOTS[opts.spot];
+  if (!spot) throw new Error(`unknown place: ${opts.spot}`);
+  const nav = opts.nav || SKY_NAV;
+  const num = (value, fallback, label, min, max) => {
+    const v = finite(value);
+    const n = v === null ? fallback : v;
+    if (n < min || n > max) throw new Error(`${label} must be in [${min}, ${max}]: ${value}`);
+    return n;
+  };
+  const lat = num(opts.lat, null, 'Latitude', -90, 90);
+  const lon = num(opts.lon, null, 'Longitude', -180, 180);
+  const height = num(opts.height, null, 'Antenna height', -500, 9000);
+  if (lat === null || lon === null || height === null) throw new Error('choose a street point');
+  const week = count(opts.week, 'GPS week');
+  const tow = num(opts.tow, null, 'TOW', 0, 604800);
+  if (!week || tow === null) throw new Error('choose a time');
+  const duration = num(opts.duration, 3, 'Duration', 1.5, 10);
+  const cn0 = num(opts.cn0, 45, 'C/N0', 30, 55);
+  const seed = count(opts.seed ?? 1, 'Seed') || 1;
+  const llh = [Number(lat.toFixed(7)), Number(lon.toFixed(7)), round(height, 3)];
+
+  const sim = new Command('gnss_signal_sim');
+  sim.input('--nav', nav).output('--out', 'prop.bin');
+  sim.flag('--receiver-llh', ...llh);
+  sim.flag('--gps-week', week, '--tow', tow, '--duration', duration, '--cn0', cn0, '--seed', seed);
+  sim.input('--city-model', spot.file);
+  sim.output('--summary-json', 'prop_sim.json');
+  sim.flag('--quiet');
+
+  const rx = new Command('gnss_signal_rx');
+  rx.input('--iq', 'prop.bin').flag('--gps-week', week);
+  rx.output('--obs-out', 'prop.obs').flag('--interval', 0.5, '--quiet');
+
+  const spp = new Command('gnss_spp');
+  spp.input('--obs', 'prop.obs').input('--nav', nav).output('--out', 'prop_spp.pos');
+  spp.flag('--elevation-mask-deg', 5);
+
+  const map = new Command('gnss_spp');
+  map.input('--obs', 'prop.obs').input('--nav', nav).output('--out', 'prop_map.pos');
+  map.flag('--elevation-mask-deg', 5);
+  map.input('--city-model', spot.file).flag(...llh);
+  return { sim: sim.result(), rx: rx.result(), spp: spp.result(), map: map.result() };
 }
 
 // ---------------------------------------------------------------- spoofing demo

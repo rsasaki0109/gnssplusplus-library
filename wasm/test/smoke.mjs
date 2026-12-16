@@ -8,7 +8,9 @@
 // kinematic RTK (gnss_solve), SPP and static PPP on the repository fixtures,
 // with accuracy checks against the fixture reference trajectory, and the
 // urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
-// street-level sky forecast (gnss_city_visibility over PLATEAU buildings) and
+// street-level sky forecast (gnss_city_visibility over PLATEAU buildings), the
+// radio propagation page (ray-traced paths, then GPS I/Q through the same
+// buildings -> receiver -> SPP / 3D-map-aided SPP) and
 // the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
 // CLAS corrections on public samples (PPP_SAMPLES below), checked against
@@ -22,8 +24,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SPOOF_TARGETS,
+  buildPropagationCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
 } from '../../web/js/commands.js';
+import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
 import { canyonErrors, rms2d } from '../../web/js/canyon.js';
 import { parseSolution, parseVisibilityCsv, Q } from '../../web/js/formats.js';
@@ -315,6 +318,42 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   const point = parseCityPoint(text('marunouchi_point.json'));
   assert.equal(point.skyline_deg.length, 360);
   assert.equal(point.sky.length, 24);
+
+  // Radio propagation at the Marunouchi demo point: the page's NLOS error
+  // (propview.js) matches the tool's, and at 13:00 JST the signal-level fix
+  // is pulled off by the reflections while the 3D-map-aided one is not
+  // (native: SPP 6-16 m, map-aided 0.7-2.7 m).
+  const demo = SKY_SPOTS.marunouchi.demo;
+  await run(buildCityVisibilityCommand({ spot: 'marunouchi', point: demo, paths: true }));
+  const rays = parseCityPoint(text('marunouchi_point.json'));
+  let compared = 0;
+  rays.sky.forEach((step, k) => {
+    const js = nlosError(satellitesFor(rays, k));
+    if (!step.error_enu) { assert.equal(js, null); return; }
+    const d = Math.hypot(js.east - step.error_enu[0], js.north - step.error_enu[1], js.up - step.error_enu[2]);
+    assert.ok(d < Math.max(0.5, 0.03 * Math.hypot(...step.error_enu)), `hour ${k}: JS ${JSON.stringify(js)} vs ${step.error_enu}`);
+    compared += 1;
+  });
+  assert.ok(compared > 20);
+  const k13 = sky.times.findIndex((tm) => tm.utc.startsWith('2024-07-23T04:00'));
+  const at13 = rays.sky[k13];
+  log(`Propagation: ${at13.los} LOS, ${at13.nlos} NLOS, ${at13.blocked} blocked at 13:00 JST, NLOS error ${at13.error_2d_m} m`);
+  assert.ok(at13.nlos > 3 && at13.error_2d_m > 5);
+  const prop = buildPropagationCommands({
+    spot: 'marunouchi', lat: rays.lat, lon: rays.lon, height: rays.antenna_up_m, week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5,
+  });
+  for (const cmd of [prop.sim, prop.rx, prop.spp, prop.map]) await run(cmd);
+  const toPoint = enuFrame(rays.lat, rays.lon, rays.antenna_up_m);
+  const offsets = (name) => {
+    const sol = parseSolution(name, text(name));
+    return Array.from({ length: sol.n }, (_, i) => { const [e, n] = toPoint(sol.x[i], sol.y[i], sol.z[i]); return Math.hypot(e, n); });
+  };
+  const sppOff = offsets('prop_spp.pos');
+  const mapOff = offsets('prop_map.pos');
+  const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+  log(`Propagation signal check: SPP ${mean(sppOff).toFixed(1)} m, 3D-map-aided ${mean(mapOff).toFixed(1)} m (mean 2D)`);
+  assert.ok(mean(mapOff) < 5, `map-aided ${mapOff}`);
+  assert.ok(mean(sppOff) > 2 * mean(mapOff), `SPP ${sppOff} vs map-aided ${mapOff}`);
 
   // Spoofing demo: clean sky first (no alarm, fix at the receiver), then a
   // spoofer pulling the fix to Tokyo Tower (alarm, fix at the tower).
