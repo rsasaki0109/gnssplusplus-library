@@ -54,6 +54,17 @@ roof edge; use it with `--nlos-weight-mode continuous` or `two-tier`.
 
 ## Boundary
 
+Not yet validated on real camera data: the tool is covered by synthetic-mask
+CLI tests and a synthetic end-to-end run through `gnss solve`, but its effect
+on accuracy has not been measured. No public dataset with a sky-pointing
+fisheye camera, raw GNSS, a base station and a reference trajectory was
+downloadable when this page was written (2026-12): SensNav (185° fisheye,
+ZED-F9P, base RINEX, CGI-830 reference; CC BY-NC 4.0) had its downloads
+suspended for anonymisation; UrbanLoco Hong Kong has a fisheye camera but
+raw GNSS only inside ROS bags and no base station; the Calgary sky-pointing
+camera dataset (Gakne & O'Keefe 2018) uses a 90° non-fisheye lens with
+GPS L1 only. SensNav is the planned evaluation set.
+
 The tool does not estimate heading, calibrate the camera or segment the sky.
 Satellites outside the image circle and epochs without a frame get no row,
 which the solver treats as line-of-sight. `exclude` keeps at least
