@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPS spoofing: attack and detection in your browser | libgnss++</title>
+  <meta name="description" content="Fake GPS signals move a receiver at Tokyo Station to Tokyo Tower, Haneda or Mt Fuji. Signal simulator, software receiver and its spoofing checks, all running in your browser with WebAssembly.">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/spoof_page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS sky forecast</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../spoofing/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">GPS spoofing: attack and detection in your browser</h1>
+    <p data-i18n="lead">A receiver stands at Tokyo Station. A spoofer sends fake GPS signals...</p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <form id="form" class="controls" autocomplete="off">
+        <label><input type="checkbox" name="attack" checked> <span data-i18n="attack">Spoofer on</span></label>
+        <label><span data-i18n="target">Fake place</span> <select name="target"></select></label>
+        <label><span data-i18n="power">Spoofer C/N0</span>
+          <input type="range" name="spoofCn0" min="46" max="60" step="1" value="50"> <output name="powerOut">50</output> dB-Hz</label>
+        <label><input type="checkbox" name="spoofOnly"> <span data-i18n="spoofOnly">Jam the real signals too</span></label>
+        <button type="submit" class="btn primary" id="run" data-i18n="run">Run (about 10 s)</button>
+      </form>
+      <ol class="steps" id="steps">
+        <li data-step="sim" data-i18n="stepSim">1. Simulate 3 s of GPS L1 signal (I/Q samples)</li>
+        <li data-step="rx" data-i18n="stepRx">2. Software receiver: acquire, track, decode, spoofing checks</li>
+        <li data-step="spp" data-i18n="stepSpp">3. Position (SPP)</li>
+      </ol>
+      <div class="verdict" id="verdict" hidden></div>
+      <div class="controls">
+        <label><span data-i18n="background">Map</span>
+          <select id="bg">
+            <option value="none" data-i18n="bgNone">No map (offline)</option>
+            <option value="gsi-std" data-i18n="bgStd">GSI map</option>
+            <option value="gsi-photo" data-i18n="bgPhoto">GSI aerial photo</option>
+            <option value="osm">OpenStreetMap</option>
+          </select></label>
+        <span class="legend"><span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyTruth">where the receiver is</span></span>
+          <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where GPS says it is</span></span>
+          <span><i style="background:#f43f5e"></i><span data-i18n="keyFake">the spoofer's target</span></span></span>
+      </div>
+      <canvas class="wide" id="map" aria-label="map"></canvas>
+      <div class="status" id="status" role="status"></div>
+      <p class="note" id="tile-credit"></p>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="checksTitle">The receiver's spoofing checks</h2>
+      <table class="checks" id="checks"></table>
+
+      <h2 style="margin-top:14px" data-i18n="corrTitle">Acquisition correlation</h2>
+      <div class="controls"><label>PRN <select id="prn"></select></label><span class="note" data-i18n="corrHint"></span></div>
+      <canvas class="chart" id="corr"></canvas>
+
+      <h2 style="margin-top:14px" data-i18n="cn0Title">C/N0 of every channel</h2>
+      <canvas class="chart" id="cn0"></canvas>
+      <p class="note" data-i18n="cn0Hint"></p>
+
+      <div class="share">
+        <button type="button" class="btn primary" id="save-png" data-i18n="savePng">Save image</button>
+        <button type="button" class="btn" id="copy-link" data-i18n="copyLink">Copy link</button>
+        <a class="btn" id="post" target="_blank" rel="noreferrer" data-i18n="post">Post on X</a>
+      </div>
+      <details>
+        <summary data-i18n="cmdTitle">Same run on the command line</summary>
+        <pre class="cmdline" id="cmdline"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="method"></p>
+    <p data-i18n="caveat"></p>
+  </footer>
+</body>
+</html>

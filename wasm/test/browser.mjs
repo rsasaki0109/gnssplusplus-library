@@ -5,7 +5,7 @@
 // <site dir> is the output of wasm/assemble_site.py's parent (the GUI under
 // <site dir>/app/). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the urban canyon demo, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the sky forecast and spoofing pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -358,6 +358,44 @@ try {
   assert.ok(await page.isVisible('#tool-post [data-reason]'), 'the reason of a failed run is shown');
   assert.match(await text('#tool-post [data-reason]'), /failed to read navigation data/);
   log(`failed run: ${await text('#tool-post [data-reason]')}`);
+
+  // Sky forecast page: Shibuya at 14:00 JST with a street point from the hash,
+  // no tile request until a map background is chosen, then a PNG share card.
+  const ts = Date.now();
+  const tilesBefore = tiles;
+  await page.goto(`${base}sky.html#spot=shibuya&h=14&p=35.659550,139.700600&lang=en`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /in view/.test(document.querySelector('#point-headline').textContent), null, { timeout: 120000 });
+  const skyStatus = await text('#status');
+  const pointHeadline = await text('#point-headline');
+  log(`sky page: ${((Date.now() - ts) / 1000).toFixed(1)} s · ${skyStatus} · ${pointHeadline}`);
+  assert.match(skyStatus, /Shibuya/);
+  const [, seen, above] = pointHeadline.match(/(\d+) of (\d+) satellites/) || [];
+  assert.ok(Number(above) > 30 && Number(seen) > 0 && Number(seen) < Number(above), pointHeadline);
+  assert.equal(tiles, tilesBefore, 'no map tiles before a background is chosen');
+  await page.selectOption('#spot', 'umeda');
+  await page.waitForFunction(() => /Umeda/.test(document.querySelector('#status').textContent)
+    && !/Computing/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  assert.match(page.url(), /spot=umeda/);
+  await page.selectOption('#bg', 'gsi-photo');
+  for (let i = 0; i < 100 && tiles === tilesBefore; i += 1) await page.waitForTimeout(100);
+  assert.ok(tiles > tilesBefore, 'map tiles after choosing a background');
+  const [skyPng] = await Promise.all([page.waitForEvent('download'), page.click('#save-png')]);
+  assert.match(skyPng.suggestedFilename(), /\.png$/);
+  assert.match(await page.getAttribute('#post', 'href'), /^https:\/\/x\.com\/intent\/post\?/);
+  await shot('web_app_sky.png');
+
+  // Spoofing page: the Tokyo Tower attack is detected and moves the fix ~3 km.
+  const tsp = Date.now();
+  await page.goto(`${base}spoof.html#target=tower&lang=en`, { waitUntil: 'networkidle' });
+  await page.click('#run');
+  await page.waitForFunction(() => !document.querySelector('#verdict').hidden, null, { timeout: 300000 });
+  const verdict = await text('#verdict');
+  log(`spoof page: ${((Date.now() - tsp) / 1000).toFixed(1)} s · ${verdict}`);
+  assert.match(verdict, /spoof/i);
+  assert.match(verdict, /3\.\d km/);
+  const [, dup] = (await text('#checks')).match(/twice on (\d+) of \d+ satellites/) || [];
+  assert.ok(Number(dup) >= 2, await text('#checks'));
+  await shot('web_app_spoof.png');
 
   assert.deepEqual(external, [], `requests to other sites: ${external.join(', ')}`);
   assert.deepEqual(problems, []);

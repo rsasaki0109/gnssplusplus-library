@@ -7,7 +7,9 @@
 // RTCM3 -> RINEX (gnss_convert), RINEX info, visibility (gnss_visibility),
 // kinematic RTK (gnss_solve), SPP and static PPP on the repository fixtures,
 // with accuracy checks against the fixture reference trajectory, and the
-// urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided). With
+// urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
+// street-level sky forecast (gnss_city_visibility over PLATEAU buildings) and
+// the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
 // CLAS corrections on public samples (PPP_SAMPLES below), checked against
 // the native gnss ppp results of the same commands.
@@ -19,8 +21,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { runTool } from '../../web/js/engine.js';
 import {
-  buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE,
+  buildCanyonCommands, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
+  buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SPOOF_TARGETS,
 } from '../../web/js/commands.js';
+import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
 import { canyonErrors, rms2d } from '../../web/js/canyon.js';
 import { parseSolution, parseVisibilityCsv, Q } from '../../web/js/formats.js';
 import { errorSummary, isFixQuality, referenceErrors } from '../../web/js/analysis.js';
@@ -38,6 +42,8 @@ const FIXTURES = {
   'synthetic_ppp.sp3': 'demo/fixtures/synthetic_ppp.sp3',
   'synthetic_ppp.clk': 'demo/fixtures/synthetic_ppp.clk',
   'signal_sim.nav': 'tests/fixtures/signal_sim/base.nav',
+  'sky_2024205.nav': 'tests/fixtures/sky_forecast/brdc_2024205_thin.nav',
+  'city_marunouchi.gml': 'tests/fixtures/plateau/marunouchi_lod1.gml',
 };
 
 // Public PPP correction samples, relative to the --samples directory:
@@ -294,6 +300,45 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(canyonSats.some((s) => s.propagation === 'NLOS'));
   assert.ok(canyonMap < 4, `map-aided 2D RMS ${canyonMap} m`);
   assert.ok(canyonSpp > 10, `SPP 2D RMS ${canyonSpp} m (expected the NLOS bias)`);
+
+  // Sky forecast over Tokyo Station: the 24 h grid and one street point.
+  await run(buildCityVisibilityCommand({ spot: 'marunouchi' }));
+  const sky = parseCityGrid(text('marunouchi_sky.json'));
+  const meanLos = sky.mean_los_fraction.reduce((a, b) => a + b, 0) / sky.mean_los_fraction.length;
+  log(`Sky forecast: ${sky.times.length} hours, ${sky.open_cells} street cells, `
+    + `${sky.times[0].satellites} satellites, mean LOS fraction ${meanLos.toFixed(2)}`);
+  assert.equal(sky.times.length, 24);
+  assert.ok(sky.open_cells > 1000 && sky.buildings.length > 50);
+  assert.ok(sky.times.every((tm) => tm.satellites > 30));
+  assert.ok(meanLos > 0.2 && meanLos < 0.9, `mean LOS fraction ${meanLos}`);
+  await run(buildCityVisibilityCommand({ spot: 'marunouchi', point: [35.6812, 139.7650] }));
+  const point = parseCityPoint(text('marunouchi_point.json'));
+  assert.equal(point.skyline_deg.length, 360);
+  assert.equal(point.sky.length, 24);
+
+  // Spoofing demo: clean sky first (no alarm, fix at the receiver), then a
+  // spoofer pulling the fix to Tokyo Tower (alarm, fix at the tower).
+  const fixOf = (name) => {
+    const sol = parseSolution(name, text(name));
+    return [sol.lat[sol.n - 1], sol.lon[sol.n - 1]];
+  };
+  const horizontal = ([lat1, lon1], [lat2, lon2]) => {
+    const dn = (lat2 - lat1) * Math.PI / 180 * 6378137;
+    const de = (lon2 - lon1) * Math.PI / 180 * 6378137 * Math.cos(lat1 * Math.PI / 180);
+    return Math.hypot(dn, de);
+  };
+  for (const attack of [false, true]) {
+    const spoof = buildSpoofCommands({ nav: 'signal_sim.nav', attack, target: 'tower' });
+    for (const cmd of [spoof.sim, spoof.rx, spoof.spp]) await run(cmd);
+    const checks = JSON.parse(text('spoof_rx.json')).spoofing;
+    const fix = fixOf('spoof_spp.pos');
+    const target = attack ? SPOOF_TARGETS.tower : CANYON_SCENE;
+    const miss = horizontal(fix, [target.lat, target.lon]);
+    log(`Spoofing ${attack ? 'attack' : 'clean'}: alarm ${checks.alarm} (duplicate PRNs ${checks.duplicate_prns}, `
+      + `C/N0 std ${checks.cn0_std_db.toFixed(2)} dB), fix ${miss.toFixed(1)} m from ${attack ? 'the tower' : 'the receiver'}`);
+    assert.equal(checks.alarm, attack);
+    assert.ok(miss < 30, `spoofing ${attack ? 'attack' : 'clean'} fix ${miss} m off`);
+  }
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

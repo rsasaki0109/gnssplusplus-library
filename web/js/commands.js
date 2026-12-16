@@ -19,6 +19,7 @@ export const DISPATCH_NAMES = {
   gnss_fgo: 'fgo',
   gnss_signal_sim: 'signal-sim',
   gnss_signal_rx: 'signal-rx',
+  gnss_city_visibility: 'city-visibility',
 };
 
 export const POST_MODES = {
@@ -522,4 +523,121 @@ export function parseCanyonSummary(text) {
     kind: s.propagation,
     excess: s.echo_excess_m,
   }));
+}
+
+// ---------------------------------------------------------------- sky forecast
+// Street-level GNSS sky forecast (docs/city_visibility.md): line-of-sight
+// satellites and PDOP over a grid around a place, past its PLATEAU LOD1
+// buildings, hour by hour. The places are the bundled city models
+// (tests/fixtures/plateau), the satellites the bundled multi-GNSS ephemerides
+// of 2024-07-23 (tests/fixtures/sky_forecast) unless the user brings a NAV file.
+export const SKY_NAV = 'sky_2024205.nav';
+export const SKY_SPOTS = Object.freeze({
+  shibuya: { lat: 35.6595, lon: 139.7005, file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing' },
+  nishishinjuku: { lat: 35.69, lon: 139.694, file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises' },
+  marunouchi: { lat: 35.6812, lon: 139.765, file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi' },
+  umeda: { lat: 34.7025, lon: 135.4959, file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda' },
+});
+
+/**
+ * gnss city-visibility over a bundled place.
+ * opts: { spot, nav, radius, step, intervalMin, hours, start, mask, systems, antennaHeight, point: [lat, lon] }
+ * Without `point`: the grid (`<spot>_sky.json`); with it: only that point's
+ * skyline and satellites (`<spot>_point.json`).
+ */
+export function buildCityVisibilityCommand(opts) {
+  const spot = SKY_SPOTS[opts.spot];
+  if (!spot) throw new Error(`unknown place: ${opts.spot}`);
+  const nav = opts.nav || SKY_NAV;
+  const num = (value, fallback, label, min, max) => {
+    const v = finite(value);
+    const n = v === null ? fallback : v;
+    if (n < min || n > max) throw new Error(`${label} must be in [${min}, ${max}]: ${value}`);
+    return n;
+  };
+  const cmd = new Command('gnss_city_visibility');
+  cmd.input('--nav', nav).input('--city-model', spot.file).flag('--center', spot.lat, spot.lon);
+  cmd.flag('--radius', num(opts.radius, 250, 'Radius', 10, 250));
+  cmd.flag('--step', num(opts.step, 5, 'Grid step', 2, 50));
+  const mask = num(opts.mask, 10, 'Elevation mask', 0, 60);
+  if (mask !== 10) cmd.flag('--elevation-mask-deg', mask);
+  const height = num(opts.antennaHeight, 1.5, 'Antenna height', 0, 100);
+  if (height !== 1.5) cmd.flag('--antenna-height', height);
+  const systems = (opts.systems || 'GRECJ').toUpperCase();
+  if (!/^[GRECJ]+$/.test(systems)) throw new Error(`systems must be letters among G R E C J: ${opts.systems}`);
+  if (systems !== 'GRECJ') cmd.flag('--systems', systems);
+  if (opts.start) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(opts.start)) throw new Error(`start must be YYYY-MM-DDTHH:MM (UTC): ${opts.start}`);
+    cmd.flag('--start', opts.start);
+  }
+  const hours = num(opts.hours, 24, 'Hours', 1, 48);
+  if (hours !== 24) cmd.flag('--hours', hours);
+  const interval = num(opts.intervalMin, 60, 'Interval', 5, 240);
+  if (interval !== 60) cmd.flag('--interval-min', interval);
+  if (opts.point) {
+    const [lat, lon] = opts.point.map(Number);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('point needs a latitude and a longitude');
+    cmd.flag('--point', Number(lat.toFixed(7)), Number(lon.toFixed(7))).output('--point-json', `${opts.spot}_point.json`);
+  } else {
+    cmd.output('--out', `${opts.spot}_sky.json`);
+  }
+  cmd.flag('--quiet');
+  return cmd.result();
+}
+
+// ---------------------------------------------------------------- spoofing demo
+// GPS spoofing demo (docs/spoofing.md): the receiver of the canyon scene
+// (Tokyo Station) under the open sky; a spoofer sends every satellite's
+// signal as seen from a fake place, then the software receiver tracks the
+// capture, runs its spoofing checks, and SPP gives the position.
+export const SPOOF_SCENE = CANYON_SCENE;
+export const SPOOF_TARGETS = Object.freeze({
+  tower: { lat: 35.6586, lon: 139.7454, height: 40, ja: '東京タワー', en: 'Tokyo Tower' },
+  haneda: { lat: 35.5494, lon: 139.7798, height: 10, ja: '羽田空港', en: 'Haneda Airport' },
+  bay: { lat: 35.42, lon: 139.86, height: 0, ja: '東京湾の海上', en: 'Out in Tokyo Bay' },
+  fuji: { lat: 35.3606, lon: 138.7274, height: 3776, ja: '富士山頂', en: 'The summit of Mt Fuji' },
+});
+
+/**
+ * opts: { nav, attack, target, spoofCn0, spoofOnly, cn0, elevationLoss, duration, seed }
+ * Returns { sim, rx, spp }.
+ */
+export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
+  if (!opts.nav) throw new Error('choose a RINEX navigation file');
+  const num = (value, fallback, label, min, max) => {
+    const v = finite(value);
+    const n = v === null ? fallback : v;
+    if (n < min || n > max) throw new Error(`${label} must be in [${min}, ${max}]: ${value}`);
+    return n;
+  };
+  const cn0 = num(opts.cn0, 45, 'C/N0', 30, 55);
+  const loss = num(opts.elevationLoss, 10, 'Elevation loss', 0, 20);
+  const duration = num(opts.duration, 3, 'Duration', 1.5, 10);
+  const seed = count(opts.seed ?? 1, 'Seed') || 1;
+
+  const sim = new Command('gnss_signal_sim');
+  sim.input('--nav', opts.nav).output('--out', 'spoof.bin');
+  sim.flag('--receiver-llh', scene.lat, scene.lon, scene.height);
+  sim.flag('--gps-week', scene.week, '--tow', scene.tow, '--duration', duration, '--cn0', cn0, '--seed', seed);
+  if (loss) sim.flag('--cn0-elevation-loss', loss);
+  if (opts.attack) {
+    const target = SPOOF_TARGETS[opts.target];
+    if (!target) throw new Error(`unknown spoofing target: ${opts.target}`);
+    sim.flag('--spoof-llh', target.lat, target.lon, target.height);
+    sim.flag('--spoof-cn0', num(opts.spoofCn0, 50, 'Spoofer C/N0', 40, 65));
+    if (opts.spoofOnly) sim.flag('--spoof-only');
+  }
+  sim.output('--summary-json', 'spoof_sim.json');
+  sim.flag('--quiet');
+
+  const rx = new Command('gnss_signal_rx');
+  rx.input('--iq', 'spoof.bin').flag('--gps-week', scene.week);
+  rx.output('--obs-out', 'spoof.obs').flag('--interval', 0.5);
+  rx.output('--summary-json', 'spoof_rx.json').output('--acq-profile-json', 'spoof_acq.json');
+  rx.flag('--quiet');
+
+  const spp = new Command('gnss_spp');
+  spp.input('--obs', 'spoof.obs').input('--nav', opts.nav).output('--out', 'spoof_spp.pos');
+  spp.flag('--elevation-mask-deg', 5);
+  return { sim: sim.result(), rx: rx.result(), spp: spp.result() };
 }

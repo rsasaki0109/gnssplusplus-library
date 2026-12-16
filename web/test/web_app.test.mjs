@@ -22,6 +22,13 @@ import { describeStored } from '../js/store.js';
 import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
+import {
+  buildCityVisibilityCommand, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_TARGETS,
+} from '../js/commands.js';
+import {
+  bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
+} from '../js/skymap.js';
+import { featuredChannel, offsetBetween, spoofVerdict } from '../js/spoofview.js';
 
 const root = new URL('../../', import.meta.url);
 const fixture = (path) => readFileSync(new URL(path, root));
@@ -913,4 +920,112 @@ test('canyon demo: summary, errors and skyline', () => {
   assert.equal(skylineElevation(street, 0), 0);
   const right = { ...street, offset: 5 };
   assert.ok(skylineElevation(right, 90) > 45 && skylineElevation(right, 270) < 45);
+});
+
+// ---------------------------------------------------------------- sky forecast / spoofing
+test('sky forecast: gnss city-visibility over a bundled place', () => {
+  const grid = buildCityVisibilityCommand({ spot: 'shibuya' });
+  assert.equal(grid.commandLine,
+    'gnss city-visibility --nav sky_2024205.nav --city-model city_shibuya.gml --center 35.6595 139.7005 '
+    + '--radius 250 --step 5 --out shibuya_sky.json --quiet');
+  assert.deepEqual(grid.inputs, [SKY_NAV, 'city_shibuya.gml']);
+  assert.deepEqual(grid.outputs, ['shibuya_sky.json']);
+  assert.equal(grid.args[grid.args.indexOf('--city-model') + 1], '/in/city_shibuya.gml');
+
+  const point = buildCityVisibilityCommand({ spot: 'umeda', nav: 'my.nav', point: [34.70261234567, 135.4961], systems: 'gej', mask: 15 });
+  assert.equal(point.commandLine,
+    'gnss city-visibility --nav my.nav --city-model city_umeda.gml --center 34.7025 135.4959 --radius 250 --step 5 '
+    + '--elevation-mask-deg 15 --systems GEJ --point 34.7026123 135.4961 --point-json umeda_point.json --quiet');
+  assert.deepEqual(point.outputs, ['umeda_point.json']);
+  assert.match(buildCityVisibilityCommand({ spot: 'marunouchi', start: '2024-07-23T03:00', intervalMin: 30, hours: 6 }).commandLine,
+    /--start 2024-07-23T03:00 --hours 6 --interval-min 30 --out/);
+  assert.throws(() => buildCityVisibilityCommand({ spot: 'nowhere' }), /unknown place/);
+  assert.throws(() => buildCityVisibilityCommand({ spot: 'umeda', systems: 'GX' }), /systems/);
+  assert.throws(() => buildCityVisibilityCommand({ spot: 'umeda', radius: 900 }), /Radius/);
+  assert.throws(() => buildCityVisibilityCommand({ spot: 'umeda', start: '2024-07-23 03:00' }), /start/);
+  for (const spot of Object.values(SKY_SPOTS)) {
+    assert.ok(readFileSync(new URL(`tests/fixtures/plateau/${spot.file.replace('city_', '').replace('.gml', '_lod1.gml')}`, root)).length > 1000);
+  }
+});
+
+// A 3 x 3 grid with one building cell and two time steps.
+const TINY_GRID = {
+  center: { lat: 35.0, lon: 139.0, ground_height_m: 40 },
+  radius_m: 10, step_m: 5, n: 3, antenna_height_m: 1.5, elevation_mask_deg: 10, systems: 'GRECJ', open_cells: 4,
+  times: [{ utc: '2024-07-23T00:00:00Z', week: 2324, tow: 172818, satellites: 30 },
+    { utc: '2024-07-23T05:00:00Z', week: 2324, tow: 190818, satellites: 32 }],
+  mean_los_fraction: [0.5, 0.25],
+  cells: [2, 0, 2, 0, 1, 0, 2, 0, 2],
+  los: [[-1, 20, -1, 10, -1, 15, -1, 15, -1], [-1, 3, -1, 8, -1, 8, -1, 13, -1]],
+  pdop_x10: [[-1, 15, -1, 25, -1, 20, -1, 20, -1], [-1, 0, -1, 120, -1, 60, -1, 40, -1]],
+  buildings: [{ height_m: 30, top_m: 70, ring: [[-2, -2], [2, -2], [2, 2], [-2, 2]] }],
+};
+
+test('sky forecast: grid parsing, cells, classes and the day statistics', () => {
+  const grid = parseCityGrid(JSON.stringify(TINY_GRID));
+  assert.equal(grid.half, 1);
+  assert.equal(cellIndex(grid, 0, 0), 4);
+  assert.equal(cellIndex(grid, 5, 0), 5);
+  assert.equal(cellIndex(grid, 0, -5), 1);
+  assert.equal(cellIndex(grid, 20, 0), -1);
+  const [e, n] = toLocal(grid, ...toLatLon(grid, 12.5, -7.5));
+  assert.ok(Math.abs(e - 12.5) < 1e-6 && Math.abs(n + 7.5) < 1e-6);
+  assert.equal(losClass(3).en, 'no fix');
+  assert.equal(losClass(4).en, 'stormy');
+  assert.equal(losClass(40).en, 'clear');
+  assert.equal(pdopClass(0).en, '> 10 / none');
+  assert.equal(pdopClass(15).en, '≤ 1.5');
+  assert.equal(pdopClass(45).en, '≤ 5');
+  const stats = timeStats(grid);
+  assert.equal(stats.length, 2);
+  assert.equal(stats[0].meanLos, 15);
+  assert.equal(stats[1].noFixShare, 0.25);
+  assert.deepEqual(bestAndWorst(stats), { best: 0, worst: 1 });
+  assert.equal(localClock('2024-07-23T05:00:00Z'), '14:00');
+  assert.equal(localClock('2024-07-23T23:30:00Z'), '08:30');
+  assert.equal(timeIndexForHour(grid, 14), 1);
+  assert.equal(timeIndexForHour(grid, 9), 0);
+  assert.throws(() => parseCityGrid('{"n": 2, "cells": [0]}'), /not a city-visibility grid/);
+});
+
+test('spoofing demo: signal-sim with a spoofer -> signal-rx checks -> spp', () => {
+  const cmds = buildSpoofCommands({ nav: 'signal_sim.nav', attack: true, target: 'tower', spoofCn0: 52 });
+  assert.equal(cmds.sim.commandLine,
+    'gnss signal-sim --nav signal_sim.nav --out spoof.bin --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 '
+    + '--duration 3 --cn0 45 --seed 1 --cn0-elevation-loss 10 --spoof-llh 35.6586 139.7454 40 --spoof-cn0 52 '
+    + '--summary-json spoof_sim.json --quiet');
+  assert.equal(cmds.rx.commandLine,
+    'gnss signal-rx --iq spoof.bin --gps-week 2324 --obs-out spoof.obs --interval 0.5 --summary-json spoof_rx.json '
+    + '--acq-profile-json spoof_acq.json --quiet');
+  assert.deepEqual(cmds.rx.outputs, ['spoof.obs', 'spoof_rx.json', 'spoof_acq.json']);
+  assert.equal(cmds.spp.commandLine, 'gnss spp --obs spoof.obs --nav signal_sim.nav --out spoof_spp.pos --elevation-mask-deg 5');
+  const clean = buildSpoofCommands({ nav: 'signal_sim.nav', attack: false, target: 'tower' });
+  assert.doesNotMatch(clean.sim.commandLine, /spoof-/);
+  assert.match(buildSpoofCommands({ nav: 'n', attack: true, target: 'fuji', spoofOnly: true }).sim.commandLine,
+    /--spoof-llh 35.3606 138.7274 3776 --spoof-cn0 50 --spoof-only/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', attack: true, target: 'moon' }), /unknown spoofing target/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', spoofCn0: 90 }), /Spoofer C\/N0/);
+  assert.throws(() => buildSpoofCommands({ attack: false }), /navigation/);
+  assert.equal(Object.keys(SPOOF_TARGETS).length, 4);
+});
+
+test('spoofing demo: verdict, featured channel and the offset to the fake place', () => {
+  const summary = {
+    channels: [
+      { prn: 5, peak_to_noise: 33, second_peak_to_noise: 3, second_peak: false, cn0_dbhz: 47 },
+      { prn: 6, peak_to_noise: 37, second_peak_to_noise: 10.3, second_peak: true, cn0_dbhz: 46.7 },
+      { prn: 11, peak_to_noise: 48, second_peak_to_noise: 12.4, second_peak: true, cn0_dbhz: 47.4 },
+    ],
+    spoofing: { alarm: true, duplicate_alarm: true, duplicate_prns: [6, 11], power_alarm: false, cn0_mean_dbhz: 47, cn0_std_db: 0.3 },
+  };
+  const v = spoofVerdict(summary);
+  assert.equal(v.alarm, true);
+  assert.deepEqual(v.duplicatePrns, [6, 11]);
+  assert.equal(v.channels, 3);
+  assert.equal(featuredChannel(summary), 11);
+  assert.equal(featuredChannel({ channels: [summary.channels[0]] }), 5);
+  assert.equal(spoofVerdict({}).alarm, false);
+  const off = offsetBetween([35.6812, 139.7671, 40], [35.6586, 139.7454, 40]);
+  assert.ok(off.horizontal > 3000 && off.horizontal < 3300, String(off.horizontal));
+  assert.ok(off.bearing > 200 && off.bearing < 230, String(off.bearing));
 });
