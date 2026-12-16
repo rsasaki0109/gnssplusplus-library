@@ -10,6 +10,7 @@
 #include <libgnss++/io/rinex.hpp>
 
 #include <libgnss++/algorithms/rtk.hpp>
+#include <libgnss++/algorithms/rtk_cn0_mask.hpp>
 #include <libgnss++/core/coordinates.hpp>
 
 #include "synthetic_rtk_scene.hpp"
@@ -1162,6 +1163,32 @@ TEST(RTKLegacyCompatibilityStandaloneTest, SnrElevationAwareReferenceAndCodeOnly
     processor.setRTKConfig(cfg);
     EXPECT_NEAR(Peer::varerr(processor, elevation, false, 30.5), model_code * 10.0, 1e-9);
     EXPECT_DOUBLE_EQ(Peer::varerr(processor, elevation, true, 30.5), model_phase);
+}
+
+TEST(RTKLegacyCompatibilityStandaloneTest, ElevationDependentCn0RejectionMask) {
+    EXPECT_DOUBLE_EQ(RTKProcessor().getRTKConfig().snr_elevation_mask_margin_dbhz, 0.0);
+
+    const double deg = M_PI / 180.0;
+    // Linear below 45 deg, flat 50 dB-Hz above (continuous at 45 deg).
+    EXPECT_NEAR(rtk_cn0_mask::expectedCn0DbHz(GNSSSystem::GPS, 15.0 * deg),
+                39.7 + 0.2286 * 15.0, 1e-9);
+    EXPECT_NEAR(rtk_cn0_mask::expectedCn0DbHz(GNSSSystem::Galileo, 45.0 * deg),
+                49.987, 1e-9);
+    EXPECT_DOUBLE_EQ(rtk_cn0_mask::expectedCn0DbHz(GNSSSystem::QZSS, 70.0 * deg), 50.0);
+    EXPECT_DOUBLE_EQ(rtk_cn0_mask::expectedCn0DbHz(GNSSSystem::BeiDou, 70.0 * deg), 46.5);
+    EXPECT_DOUBLE_EQ(rtk_cn0_mask::expectedCn0DbHz(GNSSSystem::GLONASS, 70.0 * deg), 45.0);
+
+    // Margin 8: a 70 deg GPS satellite needs > 42 dB-Hz.
+    EXPECT_TRUE(rtk_cn0_mask::rejects(GNSSSystem::GPS, 70.0 * deg, 42.0, 8.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejects(GNSSSystem::GPS, 70.0 * deg, 42.5, 8.0));
+    // The same C/N0 passes for BeiDou (threshold 38.5) and at low elevation.
+    EXPECT_FALSE(rtk_cn0_mask::rejects(GNSSSystem::BeiDou, 70.0 * deg, 42.0, 8.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejects(GNSSSystem::GPS, 15.0 * deg, 36.0, 8.0));
+    // Off, or C/N0 not reported: never rejects.
+    EXPECT_FALSE(rtk_cn0_mask::rejects(GNSSSystem::GPS, 70.0 * deg, 20.0, 0.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejects(GNSSSystem::GPS, 70.0 * deg, 0.0, 8.0));
+    EXPECT_FALSE(rtk_cn0_mask::rejects(
+        GNSSSystem::GPS, 70.0 * deg, std::numeric_limits<double>::quiet_NaN(), 8.0));
 }
 
 TEST(RTKLegacyCompatibilityStandaloneTest, DynamicSlipThresholdFloorConfigurable) {

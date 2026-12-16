@@ -204,6 +204,13 @@ public:
         /// carrier loses lock, so the phase rows keep their weight and the fix
         /// rate is not traded for code robustness. Default off.
         bool snr_inflate_code_only = false;
+        /// Elevation-dependent rover C/N0 rejection mask (rtk_cn0_mask.hpp,
+        /// after Kubo's RTK core check_cn): drop a satellite whose rover L1
+        /// C/N0 is at or below the expected open-sky C/N0 for its elevation
+        /// and constellation minus this margin [dB-Hz]. Kubo uses 8. Unlike
+        /// the SNR weighting above it removes the satellite. 0 (default) is
+        /// off, bit-identical.
+        double snr_elevation_mask_margin_dbhz = 0.0;
 
         /// Carrier-propagated position prior for NLOS canyons (opt-in). In a
         /// kinematic run the position is re-seeded from SPP every epoch, which
