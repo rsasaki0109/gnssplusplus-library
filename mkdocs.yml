@@ -49,6 +49,7 @@ nav:
       - Urban canyon RTK options: use_cases/urban_canyon_rtk_options.md
       - Signal simulation and map-aided ranging: signal_simulation.md
       - Street-level GNSS sky forecast: city_visibility.md
+      - GNSS radio propagation in the city: city_propagation.md
       - GPS spoofing attack and detection: spoofing.md
       - Real-time RTK with gnss live: use_cases/realtime_rtk_gnss_live.md
       - R1 urban RTK/IMU field checklist: use_cases/urban_rtk_imu_field_checklist.md

@@ -50,7 +50,10 @@ JSON holds `times`, `cells` (0 street, 1 building, 2 outside the radius),
 `los[time][cell]` (satellites in view), `pdop_x10[time][cell]` (−1 off the
 street), `mean_los_fraction` and the building outlines in local east/north
 metres. The point JSON holds `skyline_deg[360]` and, per time, every
-satellite's azimuth, elevation and whether it is in view.
+satellite's azimuth, elevation and whether it is in view. With `--paths` it
+also ray-traces every satellite (direct, wall reflections, blocked) and the
+position error the reflections give; see
+[radio propagation](city_propagation.md).
 
 ## Results (2024-07-23, 24 hours)
 

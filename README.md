@@ -40,10 +40,14 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-Two demos in the browser:
+Three demos in the browser:
 [street-level GNSS sky forecast](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
 (satellites in view past the PLATEAU buildings of Shibuya, Shinjuku,
-Marunouchi and Umeda, hour by hour; [guide](docs/city_visibility.md)) and
+Marunouchi and Umeda, hour by hour; [guide](docs/city_visibility.md)),
+[GNSS radio propagation in the city](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html)
+(every satellite's signal ray-traced through the buildings in 3D: direct,
+reflected or blocked, and how far the reflections move your fix;
+[guide](docs/city_propagation.md)) and
 [GPS spoofing attack and detection](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
 (fake signals move your fix to Tokyo Tower; [guide](docs/spoofing.md)).
 
