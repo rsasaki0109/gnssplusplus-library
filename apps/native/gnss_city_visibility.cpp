@@ -42,6 +42,7 @@ struct Options {
     double point_lat = 0.0;
     double point_lon = 0.0;
     bool has_point = false;
+    bool paths = false;
     double radius_m = 200.0;
     double step_m = 5.0;
     double antenna_height_m = 1.5;
@@ -77,6 +78,9 @@ void printUsage(const char* program_name) {
         << "  --max-glonass-age-h <h>          GLONASS ephemeris age limit (default: 1)\n"
         << "  --point <lat> <lon>              Also write the skyline and satellites at one point\n"
         << "  --point-json <path>              ... to this file (needs --point)\n"
+        << "  --paths                          At the point, also ray-trace every satellite (line of\n"
+        << "                                   sight and wall reflections) and the position error\n"
+        << "                                   that tracking the NLOS reflections gives\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
 }
@@ -103,6 +107,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.out_path = argv[++i];
         } else if (arg == "--point-json" && i + 1 < argc) {
             o.point_json_path = argv[++i];
+        } else if (arg == "--paths") {
+            o.paths = true;
         } else if (arg == "--center" && i + 2 < argc) {
             o.lat = number(1);
             o.lon = number(2);
@@ -158,6 +164,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.point_json_path.empty() && !o.has_point) {
         argumentError("--point-json needs --point", argv[0]);
+    }
+    if (o.paths && o.point_json_path.empty()) {
+        argumentError("--paths needs --point and --point-json", argv[0]);
     }
     if (!(o.radius_m > 0.0 && o.radius_m <= 2000.0)) argumentError("--radius must be in (0, 2000]", argv[0]);
     if (!(o.step_m >= 1.0)) argumentError("--step must be at least 1 m", argv[0]);
@@ -332,6 +341,45 @@ double pdop(const std::vector<const SkySatellite*>& sats, int systems) {
     const double v = q(0, 0) + q(1, 1) + q(2, 2);
     return v > 0.0 ? std::sqrt(v) : 0.0;
 }
+
+// Position error (ENU, m) of a least-squares fix whose pseudoranges carry
+// `bias` (m) on top of the true range, one receiver clock per constellation;
+// NaN without enough satellites.
+libgnss::Vector3d biasError(const std::vector<const SkySatellite*>& sats, const std::vector<double>& bias,
+                            int systems) {
+    const libgnss::Vector3d none = libgnss::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+    std::vector<int> column(static_cast<std::size_t>(systems), -1);
+    int params = 3;
+    for (const auto* s : sats) {
+        if (column[static_cast<std::size_t>(s->system)] < 0) {
+            column[static_cast<std::size_t>(s->system)] = params++;
+        }
+    }
+    if (static_cast<int>(sats.size()) < params) {
+        return none;
+    }
+    Eigen::MatrixXd n = Eigen::MatrixXd::Zero(params, params);
+    Eigen::VectorXd rhs = Eigen::VectorXd::Zero(params);
+    Eigen::VectorXd row(params);
+    for (std::size_t i = 0; i < sats.size(); ++i) {
+        const auto* s = sats[i];
+        row.setZero();
+        row(0) = -std::cos(s->el) * std::sin(s->az);
+        row(1) = -std::cos(s->el) * std::cos(s->az);
+        row(2) = -std::sin(s->el);
+        row(column[static_cast<std::size_t>(s->system)]) = 1.0;
+        n.noalias() += row * row.transpose();
+        rhs += row * bias[i];
+    }
+    const Eigen::LDLT<Eigen::MatrixXd> ldlt(n);
+    if (ldlt.info() != Eigen::Success || ldlt.rcond() < 1e-12) {
+        return none;
+    }
+    const Eigen::VectorXd dx = ldlt.solve(rhs);
+    return libgnss::Vector3d(dx(0), dx(1), dx(2));
+}
+
+double round1(double v) { return std::round(10.0 * v) / 10.0; }
 
 }  // namespace
 
@@ -554,8 +602,14 @@ int main(int argc, char* argv[]) {
             }
             js << "],\n  \"sky\": [";
             std::vector<const SkySatellite*> visible;
+            std::vector<const SkySatellite*> tracked;  // --paths: LOS and NLOS (reflection only)
+            std::vector<double> bias;
             for (std::size_t k = 0; k < times.size(); ++k) {
                 visible.clear();
+                tracked.clear();
+                bias.clear();
+                int nlos = 0;
+                int blocked = 0;
                 js << (k ? ",\n    {" : "\n    {") << "\"satellites\": [";
                 bool first = true;
                 for (const auto& s : skies[k]) {
@@ -565,11 +619,49 @@ int main(int argc, char* argv[]) {
                     }
                     js << (first ? "" : ",") << "{\"id\": \"" << s.id << "\", \"az\": "
                        << std::round(10.0 * s.az / kDeg) / 10.0 << ", \"el\": " << std::round(10.0 * s.el / kDeg) / 10.0
-                       << ", \"los\": " << (los ? "true" : "false") << "}";
+                       << ", \"los\": " << (los ? "true" : "false");
                     first = false;
+                    if (o.paths && !indoor) {
+                        // The ray tracer itself, not the skyline: exact walls,
+                        // and the specular reflections within 150 m.
+                        const auto paths = city.paths(p, s.az, s.el, 2, 150.0, true);
+                        const char* state = "blocked";
+                        if (paths.los) {
+                            state = "los";
+                            tracked.push_back(&s);
+                            bias.push_back(0.0);
+                        } else if (!paths.reflections.empty()) {
+                            state = "nlos";
+                            ++nlos;
+                            tracked.push_back(&s);
+                            bias.push_back(paths.reflections.front().excess_m);
+                        } else {
+                            ++blocked;
+                        }
+                        js << ", \"state\": \"" << state << "\", \"reflections\": [";
+                        for (std::size_t r = 0; r < paths.reflections.size(); ++r) {
+                            const auto& ref = paths.reflections[r];
+                            js << (r ? "," : "") << "{\"excess_m\": " << round1(ref.excess_m) << ", \"at\": ["
+                               << round1(ref.point_enu.x()) << "," << round1(ref.point_enu.y()) << ","
+                               << round1(ref.point_enu.z()) << "]}";
+                        }
+                        js << "]";
+                    }
+                    js << "}";
                 }
                 js << "], \"los\": " << visible.size() << ", \"pdop\": "
-                   << std::round(10.0 * std::min(99.9, pdop(visible, systems))) / 10.0 << "}";
+                   << std::round(10.0 * std::min(99.9, pdop(visible, systems))) / 10.0;
+                if (o.paths && !indoor) {
+                    const auto err = biasError(tracked, bias, systems);
+                    js << ", \"nlos\": " << nlos << ", \"blocked\": " << blocked << ", \"error_enu\": ";
+                    if (std::isfinite(err.x())) {
+                        js << "[" << round1(err.x()) << "," << round1(err.y()) << "," << round1(err.z())
+                           << "], \"error_2d_m\": " << round1(std::hypot(err.x(), err.y()));
+                    } else {
+                        js << "null, \"error_2d_m\": null";
+                    }
+                }
+                js << "}";
             }
             js << "\n  ]\n}\n";
             if (!o.quiet) {
