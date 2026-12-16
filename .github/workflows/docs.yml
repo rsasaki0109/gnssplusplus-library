@@ -8,6 +8,8 @@ on:
       - "README.md"
       - "docs/**"
       - "mkdocs.yml"
+      - "pages/**"
+      - "scripts/docs/**"
       - "requirements-docs.txt"
       - "scripts/generate_architecture_diagram.py"
       - "tests/test_cli_ux.py"
@@ -28,6 +30,8 @@ on:
       - "README.md"
       - "docs/**"
       - "mkdocs.yml"
+      - "pages/**"
+      - "scripts/docs/**"
       - "requirements-docs.txt"
       - "scripts/generate_architecture_diagram.py"
       - "tests/test_cli_ux.py"
@@ -76,8 +80,9 @@ jobs:
         env:
           MPLBACKEND: Agg
         run: python scripts/generate_architecture_diagram.py --output docs/libgnsspp_architecture.png
-      - name: Build MkDocs site
-        run: python -m mkdocs build --strict
+      # The site root is the landing page (pages/); the docs live under /docs/.
+      - name: Build MkDocs site (/docs/)
+        run: python -m mkdocs build --strict -d site/docs
       - name: Restore WebAssembly tools
         id: wasm-cache
         uses: actions/cache@v6
@@ -146,6 +151,8 @@ jobs:
         run: node wasm/test/smoke.mjs build-wasm/wasm/dist --samples ppp-samples
       - name: Add browser GUI to the site (/app/)
         run: python wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
+      - name: Add the landing page (/) and redirects from the old docs addresses
+        run: python scripts/docs/assemble_pages_root.py --site site
       - name: Install Playwright Chromium for the browser GUI test
         run: |
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/pw" playwright@1.63.0

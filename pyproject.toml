@@ -32,7 +32,7 @@ gnss = "libgnsspp._cli:main"
 
 [project.urls]
 Homepage = "https://github.com/rsasaki0109/gnssplusplus-library"
-Documentation = "https://rsasaki0109.github.io/gnssplusplus-library/"
+Documentation = "https://rsasaki0109.github.io/gnssplusplus-library/docs/"
 Issues = "https://github.com/rsasaki0109/gnssplusplus-library/issues"
 
 [tool.scikit-build]

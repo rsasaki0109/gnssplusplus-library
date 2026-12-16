@@ -28,7 +28,7 @@ def load_module(name: str, path: Path):
 
 validator = load_module("release_validate_version", VALIDATOR_PATH)
 release_notes = load_module("release_notes", NOTES_PATH)
-SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/"
+SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/docs/"
 
 
 class ReleaseVersionValidatorTest(unittest.TestCase):

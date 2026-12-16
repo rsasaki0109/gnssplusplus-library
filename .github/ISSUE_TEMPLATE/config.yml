@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=question.yml
     about: Search the docs first, then use the structured question form for help.
   - name: Documentation and quick starts
-    url: https://rsasaki0109.github.io/gnssplusplus-library/
+    url: https://rsasaki0109.github.io/gnssplusplus-library/docs/
     about: Read the published quick starts, interfaces, and validation notes.
   - name: Private security report
     url: https://github.com/rsasaki0109/gnssplusplus-library/security/advisories/new

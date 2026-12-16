@@ -105,6 +105,11 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
 - The wasm link sets mirror `apps/CMakeLists.txt`; keep them in step, and do
   not add `Threads::Threads` / `-pthread` there (static hosting has no
   cross-origin isolation, so no SharedArrayBuffer).
+- The Pages site root is the landing page `pages/` (copied by
+  `scripts/docs/assemble_pages_root.py`, which also redirects the old docs
+  addresses); MkDocs is published under `/docs/` (`site_url` in
+  `mkdocs.yml`), the GUI under `/app/`. Link to docs from `web/` as
+  `../docs/<page>/`.
 - The page makes no requests to other sites except map tiles in Plot
   (`web/js/tiles.js`), and only after the user picks a map background;
   keep it that way (no CDNs or analytics; vendor anything the GUI needs).
