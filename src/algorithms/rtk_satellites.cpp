@@ -1,6 +1,7 @@
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/rtk_ar_evaluation.hpp>
 #include <libgnss++/algorithms/rtk_ar_selection.hpp>
+#include <libgnss++/algorithms/rtk_cn0_mask.hpp>
 #include <libgnss++/algorithms/lambda.hpp>
 #include <libgnss++/algorithms/rtk_cp_pr_gate.hpp>
 #include <libgnss++/algorithms/rtk_ddpr_anchor.hpp>
@@ -143,6 +144,22 @@ std::map<SatelliteId, RTKProcessor::SatelliteData> RTKProcessor::collectSatellit
         auto base_geom = nav.calculateGeometry(base_position_, base_sat_pos);
         sd.base_elevation = base_geom.elevation;
         if (sd.elevation < rtk_config_.elevation_mask) continue;
+        if (rtk_config_.snr_elevation_mask_margin_dbhz > 0.0) {
+            double expected_cn0 = std::numeric_limits<double>::quiet_NaN();
+            if (rtk_config_.snr_elevation_mask_adaptive_percentile > 0.0) {
+                // Decide from past epochs, then record this one.
+                adaptive_cn0_reference_.expected(
+                    sat.system, sd.elevation,
+                    rtk_config_.snr_elevation_mask_adaptive_percentile, expected_cn0);
+                adaptive_cn0_reference_.observe(rover_obs.time.tow, sat, sd.elevation, r_obs->snr);
+            } else {
+                expected_cn0 = rtk_cn0_mask::expectedCn0DbHz(sat.system, sd.elevation);
+            }
+            if (rtk_cn0_mask::rejectsAgainst(expected_cn0, r_obs->snr,
+                                             rtk_config_.snr_elevation_mask_margin_dbhz)) {
+                continue;
+            }
+        }
         const Ephemeris* eph = nav.getEphemeris(sat, t_refined);
         sd.l1_signal = r_obs->signal;
         sd.l1_frequency_hz = signalFrequencyHz(sd.l1_signal, eph);

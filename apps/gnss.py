@@ -301,6 +301,11 @@ COMMANDS = {
         "target": "gnss_visibility",
         "summary": "Analyze satellite visibility from rover/nav RINEX into azimuth/elevation/SNR CSV and summary JSON.",
     },
+    "fisheye-nlos": {
+        "kind": "binary",
+        "target": "gnss_fisheye_nlos",
+        "summary": "Per-satellite LOS probability from sky-pointing fisheye images into a `gnss solve --nlos-weights` CSV (needs OpenCV).",
+    },
     "signal-sim": {
         "kind": "binary",
         "target": "gnss_signal_sim",
