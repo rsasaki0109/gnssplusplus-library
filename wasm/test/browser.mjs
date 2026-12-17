@@ -3,7 +3,8 @@
 //   node wasm/test/browser.mjs <site dir> [--samples <samples dir>] [--screenshots <dir>]
 //
 // <site dir> is the output of wasm/assemble_site.py's parent (the GUI under
-// <site dir>/app/). The site is served on localhost and driven in headless
+// <site dir>/app/; with scripts/docs/assemble_pages_root.py also the landing
+// page at its root). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
 // runs, the urban canyon demo, the sky forecast, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
@@ -421,6 +422,26 @@ try {
   const [, dup] = (await text('#checks')).match(/twice on (\d+) of \d+ satellites/) || [];
   assert.ok(Number(dup) >= 2, await text('#checks'));
   await shot('web_app_spoof.png');
+
+  // Landing page at the site root (scripts/docs/assemble_pages_root.py),
+  // when it was assembled: the demos and the GUI one click away, and the
+  // old docs addresses redirect to /docs/.
+  const root = new URL('../', base).href;
+  if ((await page.request.get(root)).ok() && existsSync(join(siteDir, 'index.html'))) {
+    await page.goto(`${root}?lang=en`, { waitUntil: 'networkidle' });
+    assert.match(await page.title(), /libgnss\+\+/);
+    const hrefs = await page.$$eval('a', (as) => as.map((a) => a.getAttribute('href')));
+    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'docs/']) {
+      assert.ok(hrefs.includes(target), `landing page links to ${target}`);
+    }
+    assert.ok(await page.$$eval('img', (imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0)), 'landing images load');
+    if (existsSync(join(siteDir, 'docs', 'quickstart', 'index.html'))) {
+      const stub = await (await page.request.get(`${root}quickstart/`)).text();
+      assert.match(stub, /url=\.\.\/docs\/quickstart\//);
+    }
+    await shot('site_landing.png');
+    log('landing page: ok');
+  }
 
   assert.deepEqual(external, [], `requests to other sites: ${external.join(', ')}`);
   assert.deepEqual(problems, []);

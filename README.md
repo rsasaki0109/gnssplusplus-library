@@ -549,7 +549,7 @@ docker run --rm -it -p 8085:8085 -v "$PWD:/workspace" \
 
 ## Docs
 
-- <https://rsasaki0109.github.io/gnssplusplus-library/>
+- [Project site](https://rsasaki0109.github.io/gnssplusplus-library/) (demos) and [documentation](https://rsasaki0109.github.io/gnssplusplus-library/docs/)
 - [Browser GUI](https://rsasaki0109.github.io/gnssplusplus-library/app/) ([guide](docs/web_app.md))
 - [Documentation index](docs/index.md)
 - [Quick start](docs/quickstart.md)

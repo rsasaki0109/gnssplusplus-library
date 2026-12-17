@@ -35,7 +35,7 @@ STATUS_COLORS = {
 }
 
 MAX_RENDER_POINTS = 2000
-DOCS_SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/"
+DOCS_SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/docs/"
 
 
 def default_root_dir() -> Path:

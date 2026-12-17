@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ARCHITECTURE_PNG = ROOT_DIR / "docs" / "libgnsspp_architecture.png"
-SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/"
+SITE_URL = "https://rsasaki0109.github.io/gnssplusplus-library/docs/"
 
 
 class DocsSiteTest(unittest.TestCase):

@@ -3,8 +3,8 @@
 Use the smallest route that matches the question. Please do not include
 credentials, private datasets, or sensitive receiver logs in public issues.
 
-1. Start with the [quick start](https://rsasaki0109.github.io/gnssplusplus-library/quickstart/),
-   search the [documentation index](https://rsasaki0109.github.io/gnssplusplus-library/),
+1. Start with the [quick start](https://rsasaki0109.github.io/gnssplusplus-library/docs/quickstart/),
+   search the [documentation index](https://rsasaki0109.github.io/gnssplusplus-library/docs/),
    and check existing issues.
 2. For a usage question or unclear documentation, open the
    [question form](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=question.yml).
