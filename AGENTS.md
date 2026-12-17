@@ -63,6 +63,17 @@ tests (`gnss_fgo_tc`, `python_gnss_fgo_tc_cli_tests`, the GTSAM gtests).
 Changing the GTSAM version or its options means updating that workflow and
 bumping its cache key.
 
+## Published gnss_fgo_tc figures
+
+The README and `docs/fgo_tc_port.md` quote `gnss_fgo_tc` PPC figures held in
+`docs/fgo_tc_release_baseline.json`; ctest
+(`python_fgo_tc_release_figures_tests`) checks the docs against it. After a
+change to the `fgo_tc*` sources, and before a release, run
+`python3 scripts/release/check_fgo_tc_figures.py run --binary
+build/apps/gnss_fgo_tc --dataset-root <PPC-Dataset> --jobs 3`. If a figure
+moves on purpose, rerun with `--update-baseline` and update the docs in the
+same change.
+
 ## Behavior-preserving refactor gate
 
 Solver refactors must be pure code motion. Verify on real data:

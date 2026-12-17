@@ -732,6 +732,30 @@ later integer is right. Telling them apart needs evidence the seeds do not
 carry, such as the GNSS-only relations (`--batch-gnss-seed`, 98.1% on run3,
 but 0.0 pp on average over the other five).
 
+## Checking the published figures
+
+The within-50 cm and RMS figures this page and the README quote for the
+sequential pass and `--hybrid --zupt` are kept in
+[`fgo_tc_release_baseline.json`](fgo_tc_release_baseline.json).
+`scripts/release/check_fgo_tc_figures.py` keeps the code, the baseline and
+the docs in step:
+
+```bash
+# run all six PPC runs (one --hybrid --zupt call each) and compare
+python3 scripts/release/check_fgo_tc_figures.py run \
+    --binary build/apps/gnss_fgo_tc --dataset-root PPC-Dataset --jobs 3
+# after an intended change: write the new figures, then update the docs
+python3 scripts/release/check_fgo_tc_figures.py run ... --update-baseline
+# check that README.md and this page quote the baseline (ctest runs this)
+python3 scripts/release/check_fgo_tc_figures.py docs
+```
+
+The comparison is at the printed precision (0.1 % and 1 mm), so any change
+that moves a published figure fails until the baseline and the docs are
+updated with it. A run takes about 30 minutes with `--jobs 3`. PPC-Dataset
+is not in CI, so run it before a release and after changes to the
+`gnss_fgo_tc` solvers.
+
 ## Run time
 
 Measured on 4 cores, PPC Tokyo run3 (15301 epochs). Three changes leave the

@@ -239,7 +239,7 @@ failures.
 | upstream batch (local CPU run) | 93.7% | 92.3% | 92.2% | 46 min |
 | upstream batch (published, `gtsam.cuda`) | 97.4% | 97.8% | **99.5%** | - |
 | libgnss++ `gnss_fgo_parity` preset | 46.1% | 83.0% | 72.7% | **106 s** |
-| libgnss++ `gnss_fgo_tc` (C++ port of the sequential pipeline) | 91.2% | 95.4% | 98.1% | ~16 min |
+| libgnss++ `gnss_fgo_tc` (C++ port of the sequential pipeline) | 91.1% | 95.4% | 98.1% | ~16 min |
 | libgnss++ `gnss_fgo_tc --hybrid --zupt` | 95.6% | 97.2% | 99.3% | sequential + batch |
 
 `gnss_fgo_tc` ports upstream's sequential fixed-lag smoother and its batch

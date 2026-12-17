@@ -1,0 +1,68 @@
+{
+  "schema": "fgo_tc_release_baseline.v1",
+  "description": "Published gnss_fgo_tc figures on PPC-Dataset: within 50 cm (3D, % of reference epochs) and 3D RMS, for the sequential pass and for --hybrid --zupt. Checked by scripts/release/check_fgo_tc_figures.py.",
+  "command": "gnss_fgo_tc rover.obs base.obs base.nav imu.csv reference.csv --hybrid --zupt --quiet --out <run>.csv",
+  "measured_on": "develop da4ded6d (GTSAM 4.3, Linux x86_64)",
+  "runs": {
+    "tokyo/run1": {
+      "sequential": {
+        "within_50cm_pct": 91.1,
+        "rms_3d_m": 0.409
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 95.6,
+        "rms_3d_m": 0.173
+      }
+    },
+    "tokyo/run2": {
+      "sequential": {
+        "within_50cm_pct": 95.4,
+        "rms_3d_m": 0.658
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 97.2,
+        "rms_3d_m": 0.157
+      }
+    },
+    "tokyo/run3": {
+      "sequential": {
+        "within_50cm_pct": 98.1,
+        "rms_3d_m": 0.366
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 99.3,
+        "rms_3d_m": 0.12
+      }
+    },
+    "nagoya/run1": {
+      "sequential": {
+        "within_50cm_pct": 91.6,
+        "rms_3d_m": 0.574
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 98.6,
+        "rms_3d_m": 0.376
+      }
+    },
+    "nagoya/run2": {
+      "sequential": {
+        "within_50cm_pct": 66.0,
+        "rms_3d_m": 1.028
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 66.9,
+        "rms_3d_m": 1.013
+      }
+    },
+    "nagoya/run3": {
+      "sequential": {
+        "within_50cm_pct": 97.1,
+        "rms_3d_m": 0.258
+      },
+      "hybrid_zupt": {
+        "within_50cm_pct": 94.6,
+        "rms_3d_m": 0.232
+      }
+    }
+  }
+}
