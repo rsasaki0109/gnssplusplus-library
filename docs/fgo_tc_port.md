@@ -439,8 +439,9 @@ than first measured: the sequential pass now marks 2945 epochs instead of
 2956, and the seeds differ slightly (264,899 relations instead of 265,380).
 A local build from the day before #798 was merged, a run with
 `--no-recover`, and one without ISAM2 slot reuse all give the same 97.2%, so
-the 97.8% came from an earlier development build that was never merged. The ZUPT gain on run2
-therefore depends on small changes in the sequential speed near stops.
+the 97.8% came from an earlier development build that was never merged.
+The difference is in the seeds, not in the stop marks (see
+[Stop-mark gaps and short-arc seeds](#stop-mark-gaps-and-short-arc-seeds-tried-not-kept)).
 
 No run gets worse. On run2 the stop-and-go stretch at epochs 4657-5107
 drops from 0.71 to 0.46 m median, and 171 epochs come under 50 cm against 2
@@ -731,6 +732,45 @@ support order, the filter cannot tell whether the sequential pass's first or
 later integer is right. Telling them apart needs evidence the seeds do not
 carry, such as the GNSS-only relations (`--batch-gnss-seed`, 98.1% on run3,
 but 0.0 pp on average over the other five).
+
+### Stop-mark gaps and short-arc seeds (tried, not kept)
+
+Tokyo run2 with `--hybrid --zupt` gave 97.8% on the earlier development
+build and gives 97.2% on develop. All 57 epochs that moved across 50 cm sit
+in one stop, from TOW 177993.4 on (true speed below 0.03 m/s throughout).
+Two things differ between the builds there:
+
+- **Stop marks.** Develop leaves 11 epochs unmarked inside the stop
+  (TOW 177981.8-177983.8), because the sequential speed crosses 0.05 m/s,
+  so the zero-motion chain breaks in two. Filling such gaps (at most 3 s
+  between two marked epochs, every sequential speed in the gap below
+  0.2 m/s) restores the earlier build's marks exactly. Run2 then gives
+  97.1% (0.155 m), and the other five runs do not change. The gap is not
+  the cause.
+- **Seeds.** The batch rows are byte-identical between the builds, but the
+  seeds are not. Develop seeds one short satellite pair on two
+  frequencies (TOW 177992.2-178001.2) that the earlier build left to
+  LAMBDA, and from there the error grows from about 0.45 to 0.56 m. Their carrier
+  residuals stay below 0.1 cycle, because in a stop the position can absorb
+  a wrong integer.
+
+Dropping every seed on an arc shorter than T seconds costs more than it
+gains:
+
+| Run | `--hybrid --zupt` | T = 15 s | T = 30 s |
+|---|---:|---:|---:|
+| Tokyo run1 | 95.6% (0.173 m) | 94.9% (0.199 m) | 94.5% (0.209 m) |
+| Tokyo run2 | 97.2% (0.157 m) | 94.7% (0.223 m) | 93.4% (0.229 m) |
+| Tokyo run3 | 99.3% (0.120 m) | 98.5% (0.136 m) | 98.5% (0.135 m) |
+| Nagoya run1 | 98.6% (0.376 m) | 98.6% (0.376 m) | 98.6% (0.376 m) |
+| Nagoya run2 | 66.9% (1.013 m) | 66.1% (1.027 m) | 66.1% (1.027 m) |
+| Nagoya run3 | 94.6% (0.232 m) | 94.2% (0.238 m) | 92.8% (0.341 m) |
+
+Neither change is kept. An IMU-only stop detector (gyro below 0.5 deg/s
+and accelerometer-norm spread below 0.05 m/s² over 1 s) was also checked
+against the reference speed. It finds 4-64% of the true stops; looser
+thresholds mark epochs moving at up to 1.6 m/s. The sequential-speed rule
+stays.
 
 ## Checking the published figures
 
