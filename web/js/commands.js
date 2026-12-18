@@ -657,9 +657,39 @@ export const SPOOF_TARGETS = Object.freeze({
   fuji: { lat: 35.3606, lon: 138.7274, height: 3776, ja: '富士山頂', en: 'The summit of Mt Fuji' },
 });
 
+// Targets for a receiver anywhere (the visitor's own position): offsets
+// [east, north, up] in metres from where the receiver really is.
+export const SPOOF_OFFSETS = Object.freeze({
+  n300: { offset: [0, 300, 0], ja: '北へ 300 m', en: '300 m north' },
+  e3k: { offset: [3000, 0, 0], ja: '東へ 3 km', en: '3 km east' },
+  s30k: { offset: [0, -30000, 0], ja: '南へ 30 km', en: '30 km south' },
+  w300k: { offset: [-300000, 0, 0], ja: '西へ 300 km', en: '300 km west' },
+});
+
+/**
+ * The spoofing scene at any place: the receiver at [lat, lon, height] at
+ * the time of day of `date` (UTC) on 2024-07-23, the day the bundled
+ * multi-GNSS ephemerides (SKY_NAV) cover. Whole hours from 01:00 UTC; the
+ * capture starts 0.5 s before the 6 s subframe boundary the receiver needs.
+ */
+export function spoofSceneAt(lat, lon, height, date = new Date()) {
+  const la = finite(lat);
+  const lo = finite(lon);
+  if (la === null || la < -90 || la > 90 || lo === null || lo < -180 || lo > 180) {
+    throw new Error(`not a position: ${lat}, ${lon}`);
+  }
+  const h = Math.min(9000, Math.max(-500, finite(height) ?? 0));
+  const hour = Math.max(1, date.getUTCHours());
+  return Object.freeze({
+    lat: Number(la.toFixed(6)), lon: Number(lo.toFixed(6)), height: Math.round(h),
+    week: 2324, tow: 3600 * hour + 18 + 2 * 86400 - 0.5, hour, nav: SKY_NAV,
+  });
+}
+
 /**
  * opts: { nav, attack, target, spoofCn0, spoofOnly, cn0, elevationLoss, duration, seed }
- * Returns { sim, rx, spp }.
+ * `target` names SPOOF_TARGETS (a fixed place) or SPOOF_OFFSETS (an offset
+ * from the receiver). Returns { sim, rx, spp }.
  */
 export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
   if (!opts.nav) throw new Error('choose a RINEX navigation file');
@@ -681,8 +711,10 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
   if (loss) sim.flag('--cn0-elevation-loss', loss);
   if (opts.attack) {
     const target = SPOOF_TARGETS[opts.target];
-    if (!target) throw new Error(`unknown spoofing target: ${opts.target}`);
-    sim.flag('--spoof-llh', target.lat, target.lon, target.height);
+    const offset = SPOOF_OFFSETS[opts.target];
+    if (target) sim.flag('--spoof-llh', target.lat, target.lon, target.height);
+    else if (offset) sim.flag('--spoof-offset', ...offset.offset);
+    else throw new Error(`unknown spoofing target: ${opts.target}`);
     sim.flag('--spoof-cn0', num(opts.spoofCn0, 50, 'Spoofer C/N0', 40, 65));
     if (opts.spoofOnly) sim.flag('--spoof-only');
   }

@@ -23,7 +23,7 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_TARGETS,
+  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt,
 } from '../js/commands.js';
 import {
   direction, errorSeries, localScene, makeCamera, nlosError, satellitesFor, stateCounts,
@@ -1010,6 +1010,24 @@ test('spoofing demo: signal-sim with a spoofer -> signal-rx checks -> spp', () =
   assert.throws(() => buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', spoofCn0: 90 }), /Spoofer C\/N0/);
   assert.throws(() => buildSpoofCommands({ attack: false }), /navigation/);
   assert.equal(Object.keys(SPOOF_TARGETS).length, 4);
+});
+
+test('spoofing demo at the visitor\'s own position: scene and offset targets', () => {
+  const here = spoofSceneAt(51.50071234, -0.1246, null, new Date(Date.UTC(2026, 11, 18, 15, 42)));
+  assert.deepEqual({ ...here }, {
+    lat: 51.500712, lon: -0.1246, height: 0, week: 2324, tow: 3600 * 15 + 18 + 2 * 86400 - 0.5, hour: 15, nav: SKY_NAV,
+  });
+  // 00:xx UTC moves to 01:00 (the start of the ephemeris day leaves too few satellites).
+  assert.equal(spoofSceneAt(35, 135, 50, new Date(Date.UTC(2026, 0, 1, 0, 10))).hour, 1);
+  assert.throws(() => spoofSceneAt(95, 0, 0), /not a position/);
+  assert.throws(() => spoofSceneAt('x', 0, 0), /not a number/);
+  const cmds = buildSpoofCommands({ nav: here.nav, attack: true, target: 'e3k' }, here);
+  assert.equal(cmds.sim.commandLine,
+    'gnss signal-sim --nav sky_2024205.nav --out spoof.bin --receiver-llh 51.500712 -0.1246 0 --gps-week 2324 --tow 226817.5 '
+    + '--duration 3 --cn0 45 --seed 1 --cn0-elevation-loss 10 --spoof-offset 3000 0 0 --spoof-cn0 50 '
+    + '--summary-json spoof_sim.json --quiet');
+  assert.match(cmds.spp.commandLine, /--nav sky_2024205.nav/);
+  assert.deepEqual(Object.keys(SPOOF_OFFSETS), ['n300', 'e3k', 's30k', 'w300k']);
 });
 
 test('spoofing demo: verdict, featured channel and the offset to the fake place', () => {

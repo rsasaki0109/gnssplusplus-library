@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildPropagationCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
+  buildPropagationCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS, spoofSceneAt,
 } from '../../web/js/commands.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
@@ -378,6 +378,18 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     assert.equal(checks.alarm, attack);
     assert.ok(miss < 30, `spoofing ${attack ? 'attack' : 'clean'} fix ${miss} m off`);
   }
+  // ... and at the visitor's own position (here London, 15:00 UTC), the
+  // spoofer pushing the fix 3 km east.
+  const london = spoofSceneAt(51.5007, -0.1246, 20, new Date(Date.UTC(2026, 0, 1, 15)));
+  const away = buildSpoofCommands({ nav: london.nav, attack: true, target: 'e3k' }, london);
+  for (const cmd of [away.sim, away.rx, away.spp]) await run(cmd);
+  const awayChecks = JSON.parse(text('spoof_rx.json')).spoofing;
+  const awayFix = fixOf('spoof_spp.pos');
+  const east = horizontal([london.lat, london.lon], [london.lat, awayFix[1]]) * Math.sign(awayFix[1] - london.lon);
+  const awayMiss = Math.hypot(east - 3000, horizontal([london.lat, london.lon], [awayFix[0], london.lon]));
+  log(`Spoofing at your position (London): alarm ${awayChecks.alarm}, fix ${awayMiss.toFixed(1)} m from 3 km east`);
+  assert.equal(awayChecks.alarm, true);
+  assert.ok(awayMiss < 30, `spoofing at your position: fix ${awayMiss} m off`);
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

@@ -32,8 +32,10 @@ Three standalone pages run on the same WebAssembly tools, made to be shared
   signal-level check (`gnss_signal_sim --city-model`, `gnss_signal_rx`,
   `gnss_spp` and `gnss_spp --city-model`) ([guide](city_propagation.md)).
 - [`spoof.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html),
-  a GPS spoofing attack and its detection: `gnss_signal_sim --spoof-llh`,
-  `gnss_signal_rx` and `gnss_spp` ([guide](spoofing.md)).
+  a GPS spoofing attack and its detection: `gnss_signal_sim --spoof-llh`
+  (or `--spoof-offset` from your own position, via the browser's
+  geolocation, kept on the device), `gnss_signal_rx` and `gnss_spp`
+  ([guide](spoofing.md)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.

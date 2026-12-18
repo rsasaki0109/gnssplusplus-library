@@ -20,6 +20,29 @@ and it shows where GPS puts you, which checks raised an alarm, the
 correlation of one satellite with its two peaks and the C/N0 of every
 channel.
 
+*Try it where you are* puts the receiver at your own position (the
+browser's geolocation) and offers offsets from it instead: 300 m north,
+3 km east, 30 km south or 300 km west (`--spoof-offset <e> <n> <u>`). The
+satellites are those of the bundled multi-GNSS ephemerides of 2024-07-23
+(`sky_2024205.nav`) at the current UTC hour of day (from 01:00; the first
+hour of the file leaves too few GPS satellites in some places). The
+position is used only inside the page: it is not sent anywhere and not
+written to the share link or the post text; only picking a map background
+fetches tiles around it. The same run on the command line, for London at
+15:00 UTC:
+
+```bash
+gnss signal-sim --nav sky_2024205.nav --out spoof.bin --receiver-llh 51.5007 -0.1246 20 \
+    --gps-week 2324 --tow 226817.5 --duration 3 --cn0 45 --cn0-elevation-loss 10 \
+    --spoof-offset 3000 0 0 --summary-json spoof_sim.json
+gnss signal-rx --iq spoof.bin --gps-week 2324 --obs-out spoof.obs --interval 0.5 --summary-json spoof_rx.json
+gnss spp --obs spoof.obs --nav sky_2024205.nav --out spoof_spp.pos --elevation-mask-deg 5
+```
+
+Far-away fixed destinations are not offered there: the spoofer sends only
+the satellites the fake place sees, and from the other side of the Earth
+those overlap the real sky so little that the fix often does not converge.
+
 ## The spoofer model
 
 - One spoofed signal per visible satellite, with the code phase, Doppler
