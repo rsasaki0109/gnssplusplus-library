@@ -23,7 +23,8 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt,
+  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS,
+  SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity,
 } from '../js/commands.js';
 import {
   direction, errorSeries, localScene, makeCamera, nlosError, satellitesFor, stateCounts,
@@ -1040,6 +1041,24 @@ test('spoofing demo at the visitor\'s own position: scene and offset targets', (
     + '--summary-json spoof_sim.json --quiet');
   assert.match(cmds.spp.commandLine, /--nav sky_2024205.nav/);
   assert.deepEqual(Object.keys(SPOOF_OFFSETS), ['n300', 'e3k', 's30k', 'w300k']);
+});
+
+test('spoofing demo in a city street: ray-traced street, then the spoofer', () => {
+  const prep = buildSpoofCityCommands('midtown');
+  assert.equal(prep.grid.commandLine, 'gnss city-visibility --nav sky_2024205.nav --city-model city_midtown.gml '
+    + '--center 40.755659 -73.986449 --radius 160 --step 50 --hours 1 --out spoof_city.json --quiet');
+  assert.equal(prep.point.commandLine, 'gnss city-visibility --nav sky_2024205.nav --city-model city_midtown.gml '
+    + '--center 40.755659 -73.986449 --radius 160 --point 40.755659 -73.986449 --point-json spoof_point.json --paths --quiet');
+  assert.throws(() => buildSpoofCityCommands('atlantis'), /unknown place/);
+  const point = { lat: 40.755659, lon: -73.986449, antenna_up_m: 38.19951, times: [{ utc: '2024-07-23T17:00:00Z', week: 2324, tow: 233118 }] };
+  const sc = spoofSceneInCity('midtown', point, 0);
+  assert.deepEqual({ ...sc }, {
+    lat: 40.755659, lon: -73.986449, height: 38.2, week: 2324, tow: 233117.5, nav: SKY_NAV, city: 'city_midtown.gml', spot: 'midtown',
+  });
+  assert.throws(() => spoofSceneInCity('midtown', point, 3), /no time step/);
+  const cmds = buildSpoofCommands({ nav: sc.nav, attack: true, target: 'n300' }, sc);
+  assert.match(cmds.sim.commandLine, /--receiver-llh 40.755659 -73.986449 38.2 --gps-week 2324 --tow 233117.5 .*--cn0-elevation-loss 10 --city-model city_midtown.gml --spoof-offset 0 300 0 --spoof-cn0 50/);
+  assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'city_midtown.gml']);
 });
 
 test('spoofing demo: verdict, featured channel and the offset to the fake place', () => {

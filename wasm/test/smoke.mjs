@@ -24,7 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildPropagationCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS, spoofSceneAt,
+  buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
+  spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
@@ -415,6 +416,26 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   log(`Spoofing at your position (London): alarm ${awayChecks.alarm}, fix ${awayMiss.toFixed(1)} m from 3 km east`);
   assert.equal(awayChecks.alarm, true);
   assert.ok(awayMiss < 30, `spoofing at your position: fix ${awayMiss} m off`);
+
+  // ... and in a New York street at 13:00 EDT (OpenStreetMap buildings): the
+  // real signals are mostly blocked, the spoofer leads the fix 300 m north
+  // and only the few real signals left show the second peak (native: 8
+  // channels, 3 with two peaks, fix 298 m north).
+  const nyc = buildSpoofCityCommands('midtown');
+  await run(nyc.grid);
+  await run(nyc.point);
+  const nycPoint = parseCityPoint(text('spoof_point.json'));
+  const nycScene = spoofSceneInCity('midtown', nycPoint, nycPoint.times.findIndex((tm) => tm.utc.startsWith('2024-07-23T17:00')));
+  const street = buildSpoofCommands({ nav: nycScene.nav, attack: true, target: 'n300' }, nycScene);
+  for (const cmd of [street.sim, street.rx, street.spp]) await run(cmd);
+  const streetChecks = JSON.parse(text('spoof_rx.json')).spoofing;
+  const streetFix = fixOf('spoof_spp.pos');
+  const north = (streetFix[0] - nycScene.lat) * Math.PI / 180 * 6378137;
+  const streetMiss = Math.hypot(north - 300, horizontal([nycScene.lat, nycScene.lon], [nycScene.lat, streetFix[1]]));
+  log(`Spoofing in a New York street: alarm ${streetChecks.alarm} (duplicate PRNs ${streetChecks.duplicate_prns}), `
+    + `fix ${streetMiss.toFixed(1)} m from 300 m north`);
+  assert.equal(streetChecks.alarm, true);
+  assert.ok(streetMiss < 30, `spoofing in a street: fix ${streetMiss} m off`);
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

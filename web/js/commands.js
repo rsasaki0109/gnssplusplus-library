@@ -695,7 +695,44 @@ export function spoofSceneAt(lat, lon, height, date = new Date()) {
 }
 
 /**
+ * The spoofing demo in a street of a bundled city (SKY_SPOTS): the street at
+ * its demo point, ray-traced like prop.html. `grid` gives the building
+ * outlines around it (`spoof_city.json`), `point` the antenna height and
+ * every satellite's path at each hour (`spoof_point.json`).
+ */
+export function buildSpoofCityCommands(spotKey, nav = SKY_NAV) {
+  const spot = SKY_SPOTS[spotKey];
+  if (!spot) throw new Error(`unknown place: ${spotKey}`);
+  const [lat, lon] = spot.demo;
+  const grid = new Command('gnss_city_visibility');
+  grid.input('--nav', nav).input('--city-model', spot.file).flag('--center', lat, lon);
+  grid.flag('--radius', 160, '--step', 50, '--hours', 1).output('--out', 'spoof_city.json').flag('--quiet');
+  const point = new Command('gnss_city_visibility');
+  point.input('--nav', nav).input('--city-model', spot.file).flag('--center', lat, lon, '--radius', 160);
+  point.flag('--point', lat, lon).output('--point-json', 'spoof_point.json').flag('--paths', '--quiet');
+  return { grid: grid.result(), point: point.result() };
+}
+
+/**
+ * The receiver of the city spoofing demo: the street point of
+ * `gnss city-visibility --point-json` (`point`) at its time step `k`
+ * (13:00 local on the page), its real signals through the city model.
+ */
+export function spoofSceneInCity(spotKey, point, k) {
+  const spot = SKY_SPOTS[spotKey];
+  if (!spot) throw new Error(`unknown place: ${spotKey}`);
+  const time = point.times[k];
+  if (!time) throw new Error(`no time step ${k}`);
+  return Object.freeze({
+    lat: point.lat, lon: point.lon, height: round(point.antenna_up_m, 3),
+    week: time.week, tow: time.tow - 0.5, nav: SKY_NAV, city: spot.file, spot: spotKey,
+  });
+}
+
+/**
  * opts: { nav, attack, target, spoofCn0, spoofOnly, cn0, elevationLoss, duration, seed }
+ * scene: where and when the receiver is ({ lat, lon, height, week, tow }),
+ * and with `city` the city model its real signals go through.
  * `target` names SPOOF_TARGETS (a fixed place) or SPOOF_OFFSETS (an offset
  * from the receiver). Returns { sim, rx, spp }.
  */
@@ -717,6 +754,7 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
   sim.flag('--receiver-llh', scene.lat, scene.lon, scene.height);
   sim.flag('--gps-week', scene.week, '--tow', scene.tow, '--duration', duration, '--cn0', cn0, '--seed', seed);
   if (loss) sim.flag('--cn0-elevation-loss', loss);
+  if (scene.city) sim.input('--city-model', scene.city);
   if (opts.attack) {
     const target = SPOOF_TARGETS[opts.target];
     const offset = SPOOF_OFFSETS[opts.target];

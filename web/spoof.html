@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GPS spoofing: attack and detection in your browser | libgnss++</title>
-  <meta name="description" content="Fake GPS signals move a receiver at Tokyo Station to Tokyo Tower, Haneda or Mt Fuji. Signal simulator, software receiver and its spoofing checks, all running in your browser with WebAssembly.">
+  <meta name="description" content="Fake GPS signals move a receiver at Tokyo Station to Tokyo Tower, Haneda or Mt Fuji, or in the streets of Tokyo, New York, London, Hong Kong and Singapore, where the buildings make the real signals weak. Signal simulator, software receiver and its spoofing checks, all running in your browser with WebAssembly.">
   <link rel="stylesheet" href="css/showcase.css">
   <script type="module" src="js/spoof_page.js"></script>
 </head>
@@ -29,6 +29,7 @@
   <main class="stage">
     <section class="card">
       <div class="controls">
+        <label><span data-i18n="placeLabel">Place</span> <select id="place"></select></label>
         <button type="button" class="btn" id="use-here" data-i18n="useHere">📍 Try it where you are</button>
         <span class="note" id="here-note" hidden></span>
       </div>
@@ -46,6 +47,11 @@
         <li data-step="spp" data-i18n="stepSpp">3. Position (SPP)</li>
       </ol>
       <div class="verdict" id="verdict" hidden></div>
+      <div id="city-box" hidden>
+        <h2 data-i18n="cityTitle">Signals in the street (GPS)</h2>
+        <canvas class="scene" id="scene" aria-label="3D view"></canvas>
+        <p class="note" data-i18n="cityHint"></p>
+      </div>
       <div class="controls">
         <label><span data-i18n="background">Map</span>
           <select id="bg">
@@ -90,6 +96,7 @@
   <footer class="note">
     <p data-i18n="method"></p>
     <p data-i18n="caveat"></p>
+    <p data-i18n="buildingCredits"></p>
   </footer>
 </body>
 </html>

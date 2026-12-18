@@ -1,8 +1,11 @@
 // GPS spoofing demo page (spoof.html, docs/spoofing.md).
 
 import {
-  buildSpoofCommands, SKY_NAV, spoofSceneAt, SPOOF_OFFSETS, SPOOF_SCENE, SPOOF_TARGETS,
+  buildSpoofCityCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, spoofSceneAt, spoofSceneInCity, SPOOF_OFFSETS, SPOOF_SCENE,
+  SPOOF_TARGETS,
 } from './commands.js';
+import { drawScene, localScene, satellitesFor, stateCounts } from './propview.js';
+import { parseCityGrid, parseCityPoint, timeIndexForHour } from './skymap.js';
 import { parseSolution } from './formats.js';
 import { enuFrame } from './geo.js';
 import {
@@ -27,7 +30,7 @@ const I18N = {
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
     title: 'GPSスプーフィング：攻撃と検知をブラウザで',
-    lead: '受信機は東京駅にいます。そこへ偽のGPS信号（スプーフィング）を送ると、受信機は自分が東京タワーや富士山頂にいると思い込みます。GPS信号の生成、ソフトウェア受信機、偽信号の検知まで、すべてこのブラウザの中（WebAssembly）で動かします。「自分の現在地で試す」を押せば、あなたのいる場所で同じ実験ができます。',
+    lead: '受信機は東京駅にいます。そこへ偽のGPS信号（スプーフィング）を送ると、受信機は自分が東京タワーや富士山頂にいると思い込みます。GPS信号の生成、ソフトウェア受信機、偽信号の検知まで、すべてこのブラウザの中（WebAssembly）で動かします。「自分の現在地で試す」を押せば、あなたのいる場所で同じ実験ができます。東京・大阪・ニューヨーク・ロンドン・香港・シンガポールのビル街も選べます：ビルで本物の電波が弱い路上では、偽物のほうが「よく見える」ことがあります。',
     attack: '偽信号を送る',
     target: '偽の場所',
     power: '偽信号の強さ',
@@ -47,6 +50,18 @@ const I18N = {
     keyFake: '攻撃者が狙った場所',
     truthLabel: '東京駅（本当の位置）',
     hereLabel: 'あなたの現在地（本当の位置）',
+    cityLabel: '{place}（本当の位置）',
+    placeLabel: '場所',
+    placeTokyo: '東京駅（開けた空）',
+    placeHere: '📍 あなたの現在地（開けた空）',
+    placeCity: 'ビル街：{place}',
+    cityLoading: '{place} の路上を準備中（建物と衛星の電波をレイトレース）…',
+    cityReady: '{place} の路上、{clock}（{tz}）。本物の GPS 信号は 直接 {los}・反射だけ {nlos}・遮断 {blocked}。偽信号は路上の送信機から、全衛星ぶん同じ強さで届きます。',
+    cityTitle: 'ビル街の電波（GPS）',
+    cityHint: '緑：直接届く本物の信号　橙：壁で反射してだけ届く本物の信号　赤の点線：ビルに遮られた衛星　ピンク：偽信号の送信機（全衛星ぶん）。ドラッグで回せます。',
+    spooferLabel: '偽信号の送信機',
+    gpsFix: 'GPS の位置 {dist}',
+    postCity: '{here}のビル街で、偽のGPS信号を受けたら位置が{place}（{dist}先）に。ビルで本物の電波が弱い街なかでは偽物のほうが「よく見える」。検知は「{verdict}」。全部ブラウザで動くスプーフィング実験 #GNSS #GPS #OpenStreetMap',
     tokyo: '東京駅',
     here: 'あなたの現在地',
     useHere: '📍 自分の現在地で試す',
@@ -74,6 +89,7 @@ const I18N = {
     headSpoofed: 'あなたは{here}にいますが、GPS は「{place}」（{dir}へ {dist}）だと言っています。',
     headTrue: 'GPS は正しく{here}を示しています（誤差 {err} m）。',
     headSpoofedHere: 'あなたは一歩も動いていないのに、GPS は{dir}へ {dist} 離れた場所にいると言っています。',
+    headSpoofedCity: '受信機は{here}の路上から動いていないのに、GPS は{dir}へ {dist} 離れた場所にいると言っています。',
     headNoFix: '測位できませんでした（信号が混ざって追尾できない衛星があります）。',
     checkDup: '二重ピーク',
     checkDupValue: '{n} / {m} 衛星で同じ信号が2つ',
@@ -100,6 +116,9 @@ const I18N = {
     cardLine2: '検知：{verdict}',
     cardLine3: '二重ピーク {n}/{m}・C/N0 ±{std} dB',
     credits: 'libgnss++：GPS 信号シミュレータ → ソフトウェア受信機 → SPP を WebAssembly で。シミュレーションのみ。',
+    creditsOsm: '建物：© OpenStreetMap contributors（ODbL）。',
+    creditsPlateau: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工。',
+    buildingCredits: 'ビル街の建物：国土交通省 Project PLATEAU（東京・大阪、CC BY 4.0）を加工して作成、© OpenStreetMap contributors（ニューヨーク・ロンドン・香港・シンガポール、ODbL）。衛星軌道：IGS 放送暦。',
   },
   en: {
     pageTitle: 'GPS spoofing: attack and detection in your browser | libgnss++',
@@ -108,7 +127,7 @@ const I18N = {
     navGui: 'Full GUI',
     navDocs: 'How it works',
     title: 'GPS spoofing: attack and detection in your browser',
-    lead: 'A receiver stands at Tokyo Station. Send it fake GPS signals and it believes it is at Tokyo Tower, Haneda Airport or on top of Mt Fuji. Signal generation, the software receiver and its spoofing checks all run here, in your browser (WebAssembly). Press “Try it where you are” to run the same experiment at your own position.',
+    lead: 'A receiver stands at Tokyo Station. Send it fake GPS signals and it believes it is at Tokyo Tower, Haneda Airport or on top of Mt Fuji. Signal generation, the software receiver and its spoofing checks all run here, in your browser (WebAssembly). Press “Try it where you are” to run the same experiment at your own position, or pick a street in Tokyo, Osaka, New York, London, Hong Kong or Singapore: between the buildings the real signals are weak, and the fake ones can look better.',
     attack: 'Spoofer on',
     target: 'Fake place',
     power: 'Spoofer strength',
@@ -128,6 +147,18 @@ const I18N = {
     keyFake: "the spoofer's target",
     truthLabel: 'Tokyo Station (truth)',
     hereLabel: 'where you are (truth)',
+    cityLabel: '{place} (truth)',
+    placeLabel: 'Place',
+    placeTokyo: 'Tokyo Station (open sky)',
+    placeHere: '📍 Where you are (open sky)',
+    placeCity: 'Street: {place}',
+    cityLoading: 'Setting up the street in {place} (ray tracing the buildings)…',
+    cityReady: 'On the street in {place}, {clock} {tz}. Real GPS signals: {los} direct, {nlos} only as reflections, {blocked} blocked. The spoofer sends every satellite from one transmitter on the street, all equally strong.',
+    cityTitle: 'Signals in the street (GPS)',
+    cityHint: 'green: real signal, direct · amber: real signal, reflections only · red dashes: blocked · pink: the spoofer (every satellite). Drag to turn.',
+    spooferLabel: 'spoofer',
+    gpsFix: 'GPS fix {dist}',
+    postCity: 'In the streets of {here}, fake GPS signals moved the fix {place} ({dist}). Between the buildings the real signals are weak, so the fake ones look better. Spoofing checks: {verdict}. All in the browser #GNSS #GPS #OpenStreetMap',
     tokyo: 'Tokyo Station',
     here: 'your own position',
     useHere: '📍 Try it where you are',
@@ -155,6 +186,7 @@ const I18N = {
     headSpoofed: 'You are at {here}, but GPS says you are at {place}, {dist} to the {dir}.',
     headTrue: 'GPS correctly puts you at {here} ({err} m off).',
     headSpoofedHere: 'You have not moved an inch, but GPS says you are {dist} to the {dir}.',
+    headSpoofedCity: 'The receiver stands still in a street of {here}, but GPS says it is {dist} to the {dir}.',
     headNoFix: 'No position (the mixed signals kept some satellites from tracking).',
     checkDup: 'Two peaks',
     checkDupValue: 'the same signal twice on {n} of {m} satellites',
@@ -181,6 +213,9 @@ const I18N = {
     cardLine2: 'Checks: {verdict}',
     cardLine3: 'two peaks {n}/{m} · C/N0 ±{std} dB',
     credits: 'libgnss++: GPS signal simulator → software receiver → SPP, in WebAssembly. Simulation only.',
+    creditsOsm: 'Buildings: © OpenStreetMap contributors (ODbL).',
+    creditsPlateau: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified.',
+    buildingCredits: 'Street buildings: Project PLATEAU, MLIT (Tokyo, Osaka; CC BY 4.0), modified; © OpenStreetMap contributors (New York, London, Hong Kong, Singapore; ODbL). Orbits: IGS broadcast ephemerides.',
   },
 };
 
@@ -191,10 +226,22 @@ let result = null; // { opts, sim, rx, acq, fixes: [[e, n, u]], llh: [[lat, lon,
 let bg = 'none';
 let busy = false;
 let here = null; // spoofSceneAt(...) once the visitor shared their position; never stored
+let city = null; // { key, grid, point, k, scene, sats } in a street of SKY_SPOTS
+const cities = new Map();
+const view = { yaw: 30, pitch: 50, zoom: 0.85 }; // from above: the towers stay out of the way
 
-/** The receiver's scene: the visitor's position, or Tokyo Station. */
+/** The receiver's scene: the visitor's position, a city street, or Tokyo Station. */
 function scene() {
-  return here || SPOOF_SCENE;
+  return here || (city && city.scene) || SPOOF_SCENE;
+}
+
+/** Targets are offsets from the receiver anywhere but at Tokyo Station. */
+function relative() {
+  return Boolean(here || city);
+}
+
+function spotName(key) {
+  return SKY_SPOTS[key][currentLang()];
 }
 
 function sceneLlh() {
@@ -202,8 +249,14 @@ function sceneLlh() {
   return [s.lat, s.lon, s.height];
 }
 
-function hereName() {
-  return t(here ? 'here' : 'tokyo');
+function placeName(r = { here: Boolean(here), city: city && city.key }) {
+  if (r.city) return spotName(r.city);
+  return t(r.here ? 'here' : 'tokyo');
+}
+
+function truthLabel(r = { here: Boolean(here), city: city && city.key }) {
+  if (r.city) return t('cityLabel', { place: spotName(r.city) });
+  return t(r.here ? 'hereLabel' : 'truthLabel');
 }
 
 /** { name, enu: [e, n] from the receiver } of a target key (fixed place or offset). */
@@ -225,7 +278,7 @@ function status(message, error = false) {
 function options() {
   const el = form.elements;
   return {
-    nav: here ? SKY_NAV : NAV,
+    nav: relative() ? SKY_NAV : NAV,
     attack: el.attack.checked,
     target: el.target.value,
     spoofCn0: el.spoofCn0.value,
@@ -244,7 +297,7 @@ function compass(bearing) {
 function saveState() {
   const o = options();
   writeHash({
-    attack: o.attack ? '' : '0', target: SPOOF_TARGETS[o.target] ? o.target : '', p: o.spoofCn0 === '50' ? '' : o.spoofCn0, jam: o.spoofOnly ? '1' : '',
+    place: city ? city.key : '', attack: o.attack ? '' : '0', target: relative() || o.target === 'tower' ? '' : o.target, p: o.spoofCn0 === '50' ? '' : o.spoofCn0, jam: o.spoofOnly ? '1' : '',
     bg: bg === 'none' ? '' : bg, lang: currentLang(),
   });
   $('#post').href = postIntent(postText());
@@ -279,7 +332,7 @@ function outcome() {
 function postText() {
   const o = outcome();
   if (!o || !o.hijacked || !o.target) return t('postClean');
-  return t(result.here ? 'postHere' : 'postSpoofed', { place: o.target.name, dist: distanceText(o.off.horizontal), verdict: t(o.verdictKey).replace(/^\W+/, '') });
+  return t(result.city ? 'postCity' : result.here ? 'postHere' : 'postSpoofed', { here: placeName(result), place: o.target.name, dist: distanceText(o.off.horizontal), verdict: t(o.verdictKey).replace(/^\W+/, '') });
 }
 
 function colors() {
@@ -297,18 +350,19 @@ function draw() {
     fake: target ? target.enu : null,
     tiles: painter,
     colors: colors(),
-    labels: { truth: t((result ? result.here : here) ? 'hereLabel' : 'truthLabel'), fake: target ? target.name : '' },
+    labels: { truth: truthLabel(result || undefined), fake: target ? target.name : '' },
   });
+  drawCity();
   if (!o) return;
 
   const v = o.verdict;
   const box = $('#verdict');
   box.hidden = false;
   box.className = `verdict ${v.alarm || o.hijacked ? 'alarm' : 'ok'}`;
-  const where = t(result.here ? 'here' : 'tokyo');
+  const where = placeName(result);
   let head;
   if (!o.off) head = t('headNoFix');
-  else if (o.hijacked) head = t(result.here ? 'headSpoofedHere' : 'headSpoofed', { here: where, place: o.target ? o.target.name : '?', dir: compass(o.off.bearing), dist: distanceText(o.off.horizontal) });
+  else if (o.hijacked) head = t(result.city ? 'headSpoofedCity' : result.here ? 'headSpoofedHere' : 'headSpoofed', { here: where, place: o.target ? o.target.name : '?', dir: compass(o.off.bearing), dist: distanceText(o.off.horizontal) });
   else head = t('headTrue', { here: where, err: o.off.horizontal.toFixed(1) });
   box.innerHTML = '';
   box.append(t(o.verdictKey));
@@ -384,6 +438,7 @@ async function runDemo() {
     result = {
       opts,
       here: Boolean(here),
+      city: city ? city.key : null,
       truth: [sc.lat, sc.lon, sc.height],
       target: opts.attack ? targetInfo(opts.target) : null,
       sim: JSON.parse(text(sim.outputs.get('spoof_sim.json'))),
@@ -403,6 +458,7 @@ async function runDemo() {
     if (featured !== null) prnSelect.value = featured;
     draw();
     saveState();
+    if (city) status(cityStatus());
   } catch (error) {
     status(t('failed', { msg: error.message }), true);
   } finally {
@@ -416,7 +472,7 @@ function card() {
   const o = outcome();
   const lines = [];
   if (o && o.off) {
-    const place = o.hijacked && o.target ? o.target.name : t(result.here ? 'hereLabel' : 'truthLabel');
+    const place = o.hijacked && o.target ? o.target.name : truthLabel(result);
     lines.push(t('cardLine1', { place, dist: distanceText(o.off.horizontal) }));
   }
   if (o) {
@@ -426,11 +482,12 @@ function card() {
   const target = result && result.target ? result.target.name : '—';
   return shareCard({
     title: t('cardTitle'),
-    subtitle: t('cardSub', { here: t(result && result.here ? 'here' : 'tokyo'), place: target }),
-    main: $('#map'),
+    subtitle: t('cardSub', { here: result ? placeName(result) : t('tokyo'), place: target }),
+    main: result && result.city ? $('#scene') : $('#map'),
     side: $('#corr'),
     lines,
-    credits: `${t('credits')}${bg !== 'none' ? ` ${tileAttribution(bg)}` : ''}`,
+    credits: `${t('credits')}${result && result.city ? ` ${t(SKY_SPOTS[result.city].source === 'osm' ? 'creditsOsm' : 'creditsPlateau')}` : ''}`
+      + `${bg !== 'none' ? ` ${tileAttribution(bg)}` : ''}`,
     accent: o && (o.verdict.alarm || o.hijacked) ? '#f43f5e' : '#22c55e',
   });
 }
@@ -441,7 +498,7 @@ setupLanguage(I18N, hash.lang);
 function fillTargets() {
   const select = form.elements.target;
   const value = select.value;
-  const keys = Object.keys(here ? SPOOF_OFFSETS : SPOOF_TARGETS);
+  const keys = Object.keys(relative() ? SPOOF_OFFSETS : SPOOF_TARGETS);
   select.replaceChildren(...keys.map((key) => {
     const option = document.createElement('option');
     option.value = key;
@@ -452,6 +509,7 @@ function fillTargets() {
   if (keys.includes(value)) select.value = value;
 }
 fillTargets();
+fillPlaces();
 if (hash.attack === '0') form.elements.attack.checked = false;
 if (SPOOF_TARGETS[hash.target]) form.elements.target.value = hash.target;
 if (/^\d+$/.test(hash.p || '') && Number(hash.p) >= 46 && Number(hash.p) <= 60) form.elements.spoofCn0.value = hash.p;
@@ -482,24 +540,121 @@ $('#prn').onchange = drawProfile;
 function showHere() {
   $('#use-here').textContent = t(here ? 'useTokyo' : 'useHere');
   $('#here-note').hidden = !here;
-  $('#key-truth').textContent = t(here ? 'keyHere' : 'keyTruth');
+  $('#key-truth').textContent = city ? t('cityLabel', { place: spotName(city.key) }) : t(here ? 'keyHere' : 'keyTruth');
   if (here) $('#here-note').textContent = t('hereTime', { hour: String(here.hour).padStart(2, '0') });
+  fillPlaces();
+  $('#city-box').hidden = !city;
+}
+
+function fillPlaces() {
+  const select = $('#place');
+  const option = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    return o;
+  };
+  select.replaceChildren(option('tokyo', t('placeTokyo')), option('here', t('placeHere')),
+    ...Object.keys(SKY_SPOTS).map((key) => option(key, t('placeCity', { place: spotName(key) }))));
+  select.value = here ? 'here' : city ? city.key : 'tokyo';
+}
+
+/** Back to a fresh page state for a new place. */
+function placeChanged() {
+  result = null;
+  $('#verdict').hidden = true;
+  fillTargets();
+  showHere();
+  updatePreview();
+  draw();
+}
+
+/** A street of a bundled city: ray-trace it once (buildings, every satellite's path at 13:00 local). */
+async function useCity(key) {
+  if (busy) return;
+  here = null;
+  if (cities.has(key)) {
+    city = cities.get(key);
+    placeChanged();
+    status(cityStatus());
+    return;
+  }
+  busy = true;
+  $('#run').disabled = true;
+  status(t('cityLoading', { place: spotName(key) }));
+  try {
+    const spot = SKY_SPOTS[key];
+    for (const name of [SKY_NAV, spot.file]) if (!files.has(name)) files.set(name, await sample(name));
+    const cmds = buildSpoofCityCommands(key);
+    const grid = parseCityGrid(text((await run(cmds.grid, files)).outputs.get('spoof_city.json')));
+    const point = parseCityPoint(text((await run(cmds.point, files)).outputs.get('spoof_point.json')));
+    const k = timeIndexForHour(point, 13, spot.tz);
+    const sats = satellitesFor(point, k, 'G');
+    city = { key, grid, point, k, scene: spoofSceneInCity(key, point, k), sats, counts: stateCounts(sats), local: localScene(grid, point) };
+    cities.set(key, city);
+    placeChanged();
+    status(cityStatus());
+  } catch (error) {
+    city = null;
+    placeChanged();
+    status(t('failed', { msg: error.message }), true);
+  } finally {
+    busy = false;
+    $('#run').disabled = false;
+  }
+}
+
+function cityStatus() {
+  const spot = SKY_SPOTS[city.key];
+  const clock = new Date(Date.parse(city.point.times[city.k].utc) + spot.tz * 3600e3).toISOString().slice(11, 16);
+  return t('cityReady', { place: spotName(city.key), clock, tz: spot.tzName, ...city.counts });
+}
+
+/** Where the spoofer stands: 35 m down the most open direction (the street), 2.5 m up. */
+function spooferSpot(point) {
+  const sky = point.skyline_deg || [];
+  let best = 0;
+  sky.forEach((v, az) => { if (v < sky[best]) best = az; });
+  const a = (best * Math.PI) / 180;
+  return [35 * Math.sin(a), 35 * Math.cos(a), 1];
+}
+
+function drawCity() {
+  if (!city) return;
+  const show = result && result.city === city.key ? result : null;
+  const last = show && show.fixes.length ? show.fixes[show.fixes.length - 1] : null;
+  drawScene($('#scene'), city.local, city.sats, {
+    view,
+    spoofer: !show || show.opts.attack ? { at: spooferSpot(city.point), label: t('spooferLabel') } : null,
+    fixes: last ? [{ east: last[0], north: last[1], color: '#facc15', label: t('gpsFix', { dist: distanceText(Math.hypot(last[0], last[1])) }) }] : [],
+  });
 }
 
 /** Ask the browser for the visitor's position; it stays in this page. */
+function useTokyo() {
+  here = null;
+  city = null;
+  placeChanged();
+  status('');
+}
+
 $('#use-here').onclick = () => {
   if (busy) return;
   if (here) {
-    here = null;
-    result = null;
-    $('#verdict').hidden = true;
-    fillTargets();
-    showHere();
-    status('');
-    updatePreview();
-    draw();
+    useTokyo();
     return;
   }
+  locate();
+};
+
+$('#place').onchange = () => {
+  const value = $('#place').value;
+  if (value === 'tokyo') useTokyo();
+  else if (value === 'here') locate();
+  else useCity(value);
+};
+
+function locate() {
   if (!navigator.geolocation) {
     status(t('noGeo'), true);
     return;
@@ -507,15 +662,29 @@ $('#use-here').onclick = () => {
   status(t('locating'));
   navigator.geolocation.getCurrentPosition((pos) => {
     here = spoofSceneAt(pos.coords.latitude, pos.coords.longitude, pos.coords.altitude ?? 0);
-    result = null;
-    $('#verdict').hidden = true;
-    fillTargets();
-    showHere();
+    city = null;
+    placeChanged();
     status(t('hereReady', { acc: Math.round(pos.coords.accuracy || 0) }));
-    updatePreview();
-    draw();
-  }, (error) => status(t('geoDenied', { msg: error.message || error.code }), true), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
-};
+  }, (error) => {
+    fillPlaces();
+    status(t('geoDenied', { msg: error.message || error.code }), true);
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+}
+
+// Turn the 3D street by dragging.
+{
+  const c = $('#scene');
+  let drag = null;
+  c.addEventListener('pointerdown', (event) => { drag = { x: event.clientX, y: event.clientY }; c.setPointerCapture(event.pointerId); });
+  c.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    view.yaw = (view.yaw - (event.clientX - drag.x) * 0.4 + 360) % 360;
+    view.pitch = Math.max(8, Math.min(80, view.pitch + (event.clientY - drag.y) * 0.3));
+    drag = { x: event.clientX, y: event.clientY };
+    drawCity();
+  });
+  c.addEventListener('pointerup', () => { drag = null; });
+}
 $('#bg').onchange = () => { bg = $('#bg').value; saveState(); draw(); };
 $('#save-png').onclick = () => result && downloadCanvas(card(), `gps-spoofing-${result.opts.attack ? result.opts.target : 'clean'}.png`);
 $('#copy-link').onclick = async () => {
@@ -530,5 +699,7 @@ window.addEventListener('resize', () => draw());
   if (!(await engineAvailable())) {
     status(t('noEngine'), true);
     $('#run').disabled = true;
+    return;
   }
+  if (SKY_SPOTS[hash.place]) await useCity(hash.place);
 })();

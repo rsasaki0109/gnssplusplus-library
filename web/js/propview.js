@@ -280,7 +280,11 @@ export function drawScene(canvas, scene, sats, opts = {}) {
   ctx.globalAlpha = 1;
 
   // Where the fix lands: the NLOS error, and signal-level fixes.
-  const marker = (e, n, color, label, ring = false) => {
+  const marker = (e0, n0, color, label, ring = false) => {
+    // Beyond the scene: at its edge, in the right direction.
+    const k = Math.min(1, (R * 0.96) / Math.max(1e-9, Math.hypot(e0, n0)));
+    const e = e0 * k;
+    const n = n0 * k;
     line([0, 0, g], [e, n, g], color, 1.6, [6, 4]);
     const p = cam.project([e, n, g]);
     if (!p) return;
@@ -295,6 +299,19 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     marker(opts.error.east, opts.error.north, '#facc15', opts.errorLabel || '', true);
   }
   for (const fx of opts.fixes || []) marker(fx.east, fx.north, fx.color, fx.label);
+
+  // A spoofing transmitter near the street: one beam carries every fake signal.
+  if (opts.spoofer) {
+    const [e, n, u] = opts.spoofer.at;
+    line([e, n, g], [e, n, u], '#f43f5e', 2.4);
+    for (const w of [7, 3.2]) line([e, n, u], [0, 0, 0], w > 5 ? 'rgba(244,63,94,0.28)' : '#f43f5e', w, w > 5 ? null : [8, 5]);
+    const p = cam.project([e, n, u]);
+    if (p) {
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath(); ctx.moveTo(p[0], p[1] - 9); ctx.lineTo(p[0] - 7, p[1] + 5); ctx.lineTo(p[0] + 7, p[1] + 5); ctx.closePath(); ctx.fill();
+      labels.push({ x: p[0] + 10, y: p[1] + 4, text: opts.spoofer.label || 'spoofer', color: '#fda4af' });
+    }
+  }
 
   // The antenna.
   const a = cam.project([0, 0, 0]);
