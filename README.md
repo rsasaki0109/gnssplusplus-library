@@ -49,7 +49,7 @@ Marunouchi and Umeda, hour by hour; [guide](docs/city_visibility.md)),
 reflected or blocked, and how far the reflections move your fix;
 [guide](docs/city_propagation.md)) and
 [GPS spoofing attack and detection](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
-(fake signals move your fix to Tokyo Tower; [guide](docs/spoofing.md)).
+(fake signals move your fix to Tokyo Tower, or away from where you are; [guide](docs/spoofing.md)).
 
 ![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 

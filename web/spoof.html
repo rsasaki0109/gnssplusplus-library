@@ -28,6 +28,10 @@
 
   <main class="stage">
     <section class="card">
+      <div class="controls">
+        <button type="button" class="btn" id="use-here" data-i18n="useHere">📍 Try it where you are</button>
+        <span class="note" id="here-note" hidden></span>
+      </div>
       <form id="form" class="controls" autocomplete="off">
         <label><input type="checkbox" name="attack" checked> <span data-i18n="attack">Spoofer on</span></label>
         <label><span data-i18n="target">Fake place</span> <select name="target"></select></label>
@@ -50,7 +54,7 @@
             <option value="gsi-photo" data-i18n="bgPhoto">GSI aerial photo</option>
             <option value="osm">OpenStreetMap</option>
           </select></label>
-        <span class="legend"><span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyTruth">where the receiver is</span></span>
+        <span class="legend"><span><i style="background:#22c55e;border-radius:50%"></i><span id="key-truth" data-i18n="keyTruth">where the receiver is</span></span>
           <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where GPS says it is</span></span>
           <span><i style="background:#f43f5e"></i><span data-i18n="keyFake">the spoofer's target</span></span></span>
       </div>

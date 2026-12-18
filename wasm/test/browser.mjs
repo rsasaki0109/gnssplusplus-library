@@ -75,7 +75,11 @@ const TILE = tilePng();
 const TILE_HOSTS = ['tile.openstreetmap.org', 'cyberjapandata.gsi.go.jp'];
 
 const browser = await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true });
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: shotsDir ? 2 : 1, acceptDownloads: true,
+  // The spoofing page's "Try it where you are" (London).
+  geolocation: { latitude: 51.5007, longitude: -0.1246, accuracy: 12 }, permissions: ['geolocation'],
+});
 const page = await context.newPage();
 const problems = [];
 const external = [];
@@ -422,6 +426,22 @@ try {
   const [, dup] = (await text('#checks')).match(/twice on (\d+) of \d+ satellites/) || [];
   assert.ok(Number(dup) >= 2, await text('#checks'));
   await shot('web_app_spoof.png');
+
+  // ... and at the visitor's own position: never in the link, fix 3 km east.
+  await page.click('#use-here');
+  await page.waitForFunction(() => !document.querySelector('#here-note').hidden);
+  await page.selectOption('select[name=target]', 'e3k');
+  await page.click('#run');
+  await page.waitForFunction(() => !document.querySelector('#verdict').hidden, null, { timeout: 300000 });
+  const hereVerdict = await text('#verdict');
+  log(`spoof page at your position: ${hereVerdict}`);
+  assert.match(hereVerdict, /spoof/i);
+  assert.match(hereVerdict, /not moved.*3\.0 km to the east/);
+  const hereHash = decodeURIComponent(new URL(page.url()).hash);
+  assert.doesNotMatch(hereHash, /51\.5|0\.12/, hereHash);
+  assert.doesNotMatch(await page.getAttribute('#post', 'href'), /51\.5|0\.12/);
+  assert.match(await text('#key-truth'), /where you are/);
+  await shot('web_app_spoof_here.png');
 
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
