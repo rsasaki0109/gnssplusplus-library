@@ -42,8 +42,9 @@ anything ([guide](docs/web_app.md)).
 
 Three demos in the browser:
 [street-level GNSS sky forecast](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
-(satellites in view past the PLATEAU buildings of Shibuya, Shinjuku,
-Marunouchi and Umeda, hour by hour; [guide](docs/city_visibility.md)),
+(satellites in view past the buildings of Shibuya, Shinjuku, Marunouchi
+and Umeda from PLATEAU, and of New York, London, Hong Kong and Singapore
+from OpenStreetMap, hour by hour; [guide](docs/city_visibility.md)),
 [GNSS radio propagation in the city](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html)
 (every satellite's signal ray-traced through the buildings in 3D: direct,
 reflected or blocked, and how far the reflections move your fix;

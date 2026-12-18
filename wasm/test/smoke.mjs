@@ -47,6 +47,7 @@ const FIXTURES = {
   'signal_sim.nav': 'tests/fixtures/signal_sim/base.nav',
   'sky_2024205.nav': 'tests/fixtures/sky_forecast/brdc_2024205_thin.nav',
   'city_marunouchi.gml': 'tests/fixtures/plateau/marunouchi_lod1.gml',
+  'city_midtown.gml': 'tests/fixtures/osm/midtown_lod1.gml',
 };
 
 // Public PPP correction samples, relative to the --samples directory:
@@ -354,6 +355,30 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   log(`Propagation signal check: SPP ${mean(sppOff).toFixed(1)} m, 3D-map-aided ${mean(mapOff).toFixed(1)} m (mean 2D)`);
   assert.ok(mean(mapOff) < 5, `map-aided ${mapOff}`);
   assert.ok(mean(sppOff) > 2 * mean(mapOff), `SPP ${sppOff} vs map-aided ${mapOff}`);
+
+  // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
+  // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).
+  const ny = SKY_SPOTS.midtown;
+  await run(buildCityVisibilityCommand({ spot: 'midtown', point: ny.demo, paths: true }));
+  const nyRays = parseCityPoint(text('midtown_point.json'));
+  const nyK = nyRays.times.findIndex((tm) => tm.utc.startsWith('2024-07-23T17:00'));
+  log(`New York: ${nyRays.sky[nyK].los} LOS, ${nyRays.sky[nyK].nlos} NLOS, ${nyRays.sky[nyK].blocked} blocked at 13:00 EDT`);
+  assert.ok(!nyRays.indoor && nyRays.sky[nyK].nlos > 3);
+  const nyProp = buildPropagationCommands({
+    spot: 'midtown', lat: nyRays.lat, lon: nyRays.lon, height: nyRays.antenna_up_m,
+    week: nyRays.times[nyK].week, tow: nyRays.times[nyK].tow - 0.5,
+  });
+  for (const cmd of [nyProp.sim, nyProp.rx, nyProp.spp, nyProp.map]) await run(cmd);
+  const nyPoint = enuFrame(nyRays.lat, nyRays.lon, nyRays.antenna_up_m);
+  const nyOffsets = (name) => {
+    const sol = parseSolution(name, text(name));
+    return Array.from({ length: sol.n }, (_, i) => { const [e, n] = nyPoint(sol.x[i], sol.y[i], sol.z[i]); return Math.hypot(e, n); });
+  };
+  const nySpp = nyOffsets('prop_spp.pos');
+  const nyMap = nyOffsets('prop_map.pos');
+  log(`New York signal check: SPP ${mean(nySpp).toFixed(1)} m, 3D-map-aided ${mean(nyMap).toFixed(1)} m (mean 2D)`);
+  assert.ok(mean(nyMap) < 5, `New York map-aided ${nyMap}`);
+  assert.ok(mean(nySpp) > 2 * mean(nyMap), `New York SPP ${nySpp} vs map-aided ${nyMap}`);
 
   // Spoofing demo: clean sky first (no alarm, fix at the receiver), then a
   // spoofer pulling the fix to Tokyo Tower (alarm, fix at the tower).

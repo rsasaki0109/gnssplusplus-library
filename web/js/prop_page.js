@@ -22,7 +22,7 @@ const I18N = {
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
     title: 'ビル街の GNSS 電波伝搬シミュレーター',
-    lead: '衛星からの電波は、ビルの谷間でまっすぐ届く・壁で跳ね返って届く・遮られて届かない、のどれ？ 3D都市モデル PLATEAU の建物で全衛星の電波をレイトレースし、反射波で位置が何メートルずれるかを計算します。GPS 信号の生成から受信機まで、全部このブラウザの中（WebAssembly）で動きます。',
+    lead: '衛星からの電波は、ビルの谷間でまっすぐ届く・壁で跳ね返って届く・遮られて届かない、のどれ？ 3D都市モデル PLATEAU（日本）や OpenStreetMap（ニューヨーク・ロンドン・香港・シンガポール）の建物で全衛星の電波をレイトレースし、反射波で位置が何メートルずれるかを計算します。GPS 信号の生成から受信機まで、全部このブラウザの中（WebAssembly）で動きます。',
     place: '場所',
     systems: '衛星',
     sysAll: '全部（GPS・GLONASS・Galileo・BeiDou・みちびき）',
@@ -80,15 +80,20 @@ const I18N = {
     chkSatValue: '直接 {los}・反射のみ {nlos}・遮断 {blocked}',
     fixSpp: 'SPP {d} m',
     fixMap: '3D地図 {d} m',
-    method: '計算：C++ のツール gnss city-visibility --paths が、アンテナから各衛星の方向へ PLATEAU LOD1 の壁でレイトレースし（直接波の遮断判定と、150 m 以内の壁での鏡面反射をイメージ法で探索）、反射波の余分な経路長を求めます。位置ずれは、直接波と反射波だけで届く衛星をそのまま使った最小二乗測位（衛星系ごとに時計を推定）の誤差です。「信号レベルで確かめる」は gnss signal-sim --city-model（GPS L1 C/A の I/Q 信号を同じレイトレースで生成、反射は 6 dB 減衰）→ gnss signal-rx → gnss spp と gnss spp --city-model を実行します。',
+    method: '計算：C++ のツール gnss city-visibility --paths が、アンテナから各衛星の方向へ 建物（PLATEAU LOD1、または OpenStreetMap の輪郭を高さで立ち上げたもの）の壁でレイトレースし（直接波の遮断判定と、150 m 以内の壁での鏡面反射をイメージ法で探索）、反射波の余分な経路長を求めます。位置ずれは、直接波と反射波だけで届く衛星をそのまま使った最小二乗測位（衛星系ごとに時計を推定）の誤差です。「信号レベルで確かめる」は gnss signal-sim --city-model（GPS L1 C/A の I/Q 信号を同じレイトレースで生成、反射は 6 dB 減衰）→ gnss signal-rx → gnss spp と gnss spp --city-model を実行します。',
     caveat: '前提：衛星は 2024-07-23 の放送暦です。建物は LOD1 の箱で、看板・樹木・高架は含みません。反射は 1 回の鏡面反射のみで、回折・地面反射・アンテナの指向性は扱いません。位置ずれの予測は、受信機が反射波を外れ値として除かない場合の値です。ふつうの測位（gnss spp）は外れ値を除くので、予測より小さくなることがあります。',
-    credits: '出典：国土交通省 Project PLATEAU（千代田区・渋谷区・新宿区・大阪市 3D都市モデル、CC BY 4.0）を加工して作成。軌道：IGS 放送暦。計算：libgnss++。',
+    credits: '建物：国土交通省 Project PLATEAU（千代田区・渋谷区・新宿区・大阪市 3D都市モデル、CC BY 4.0）を加工して作成（日本）、© OpenStreetMap contributors（ODbL、ニューヨーク・ロンドン・香港・シンガポール）。軌道：IGS 放送暦。計算：libgnss++。',
+    creditsPlateau: '出典：国土交通省 Project PLATEAU（3D都市モデル、CC BY 4.0）を加工して作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
+    creditsOsm: '建物：© OpenStreetMap contributors（ODbL）の輪郭と高さから作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
+    modelPlateau: 'PLATEAU 3D都市モデル',
+    modelOsm: 'OpenStreetMap の建物',
+
     cardTitle: '{place} の GNSS 電波',
-    cardSub: '{date} {clock} JST · PLATEAU 3D都市モデル × 実際の衛星軌道',
+    cardSub: '{date} {clock}（{tz}）・{model} × 実際の衛星軌道',
     cardLine1: '直接 {los}・反射だけ {nlos}・遮断 {blocked}',
     cardLine2: '反射波で位置が {h} m ずれる',
     cardLine3: 'ふつうの測位 {spp} m / 3D地図 {map} m',
-    postText: '{place}の路上、{clock}。衛星の電波は直接 {los} 機・ビル反射だけ {nlos} 機・遮断 {blocked} 機で、反射波で位置が約 {h} m ずれる計算。PLATEAU の 3D 都市モデルで GNSS の電波をブラウザ内レイトレース #GNSS #PLATEAU',
+    postText: '{place}の路上、{clock}。衛星の電波は直接 {los} 機・ビル反射だけ {nlos} 機・遮断 {blocked} 機で、反射波で位置が約 {h} m ずれる計算。{model}で GNSS の電波をブラウザ内レイトレース #GNSS{tag}',
   },
   en: {
     pageTitle: 'GNSS radio propagation in the city | libgnss++',
@@ -97,7 +102,7 @@ const I18N = {
     navGui: 'Full GUI',
     navDocs: 'How it works',
     title: 'GNSS radio propagation in the city',
-    lead: 'Does a satellite signal reach the street directly, only as a reflection off a wall, or not at all? Every satellite is ray-traced through the PLATEAU 3D buildings, and the page shows how far the reflections throw your position. GPS signal generation and the receiver run here in your browser (WebAssembly).',
+    lead: 'Does a satellite signal reach the street directly, only as a reflection off a wall, or not at all? Every satellite is ray-traced through the buildings of the PLATEAU 3D city model (Japan) or OpenStreetMap (New York, London, Hong Kong, Singapore), and the page shows how far the reflections throw your position. GPS signal generation and the receiver run here in your browser (WebAssembly).',
     place: 'Place',
     systems: 'Satellites',
     sysAll: 'All (GPS, GLONASS, Galileo, BeiDou, QZSS)',
@@ -155,15 +160,20 @@ const I18N = {
     chkSatValue: '{los} direct · {nlos} reflection only · {blocked} blocked',
     fixSpp: 'SPP {d} m',
     fixMap: '3D map {d} m',
-    method: 'How: the C++ tool gnss city-visibility --paths traces a ray from the antenna towards every satellite through the PLATEAU LOD1 walls (blocking, and specular reflections off the walls within 150 m by the image method) and gives each reflection\'s extra path. The position error is that of a least-squares fix from every satellite that arrives, direct or reflected only, with one receiver clock per constellation. "Check it at the signal level" runs gnss signal-sim --city-model (GPS L1 C/A I/Q through the same ray tracer, reflections 6 dB down) → gnss signal-rx → gnss spp and gnss spp --city-model.',
+    method: 'How: the C++ tool gnss city-visibility --paths traces a ray from the antenna towards every satellite through the LOD1 walls (PLATEAU, or OpenStreetMap outlines raised to their height) (blocking, and specular reflections off the walls within 150 m by the image method) and gives each reflection\'s extra path. The position error is that of a least-squares fix from every satellite that arrives, direct or reflected only, with one receiver clock per constellation. "Check it at the signal level" runs gnss signal-sim --city-model (GPS L1 C/A I/Q through the same ray tracer, reflections 6 dB down) → gnss signal-rx → gnss spp and gnss spp --city-model.',
     caveat: 'Assumptions: the satellites are the broadcast ephemerides of 2024-07-23. Buildings are LOD1 blocks without signs, trees or elevated roads. Single specular reflections only: no diffraction, ground reflection or antenna pattern. The predicted error is for a receiver that does not reject the reflected signals as outliers; the normal fix (gnss spp) does reject some, so it can be smaller.',
-    credits: 'Buildings: Project PLATEAU, MLIT (Chiyoda, Shibuya, Shinjuku and Osaka 3D city models, CC BY 4.0), modified. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    credits: 'Buildings: Project PLATEAU, MLIT (Chiyoda, Shibuya, Shinjuku and Osaka 3D city models, CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (New York, London, Hong Kong, Singapore). Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    creditsPlateau: 'Buildings: Project PLATEAU, MLIT (3D city models, CC BY 4.0), modified. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    creditsOsm: 'Buildings: © OpenStreetMap contributors (ODbL), outlines and heights. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    modelPlateau: 'PLATEAU 3D city model',
+    modelOsm: 'OpenStreetMap buildings',
+
     cardTitle: 'GNSS signals at {place}',
-    cardSub: '{date} {clock} JST · PLATEAU 3D city model × real satellite orbits',
+    cardSub: '{date} {clock} {tz} · {model} × real satellite orbits',
     cardLine1: '{los} direct · {nlos} reflection only · {blocked} blocked',
     cardLine2: 'Reflections move the fix by {h} m',
     cardLine3: 'Normal fix {spp} m / 3D map {map} m',
-    postText: 'On the street at {place}, {clock}: {los} satellite signals arrive directly, {nlos} only as reflections off buildings, {blocked} are blocked, and the reflections throw the fix by about {h} m. GNSS ray tracing on the PLATEAU 3D city model, in the browser #GNSS #PLATEAU',
+    postText: 'On the street at {place}, {clock}: {los} satellite signals arrive directly, {nlos} only as reflections off buildings, {blocked} are blocked, and the reflections throw the fix by about {h} m. GNSS ray tracing on the {model}, in the browser #GNSS{tag}',
   },
 };
 
@@ -172,6 +182,13 @@ const state = {
 };
 const view = { yaw: 35, pitch: 34, zoom: 1, auto: true };
 const files = new Map();
+/** The place's local time and where its buildings come from. */
+const spotTz = () => SKY_SPOTS[state.spot].tz;
+const clock = (utc) => localClock(utc, spotTz());
+const osmSpot = () => SKY_SPOTS[state.spot].source === 'osm';
+const spotWords = () => ({
+  tz: SKY_SPOTS[state.spot].tzName, model: t(osmSpot() ? 'modelOsm' : 'modelPlateau'), tag: osmSpot() ? ' #OpenStreetMap' : ' #PLATEAU',
+});
 const grids = new Map();
 let grid = null;
 let point = null; // --paths point JSON
@@ -188,7 +205,7 @@ function status(message, error = false) {
 }
 
 const spotName = (key = state.spot) => SKY_SPOTS[key][currentLang()];
-const k = () => (grid ? timeIndexForHour(grid, state.hour) : 0);
+const k = () => (grid ? timeIndexForHour(grid, state.hour, spotTz()) : 0);
 const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 
 function checkKey() {
@@ -215,7 +232,7 @@ function postText() {
   if (!point || point.indoor) return '';
   const { counts, error } = current();
   return t('postText', {
-    place: spotName(), clock: localClock(grid.times[k()].utc), ...counts, h: error ? fmt(error.horizontal) : '-',
+    ...spotWords(), place: spotName(), clock: clock(grid.times[k()].utc), ...counts, h: error ? fmt(error.horizontal) : '-',
   });
 }
 
@@ -261,7 +278,7 @@ function drawMap() {
 function drawPanel() {
   if (!grid) return;
   const step = k();
-  $('#clock').textContent = localClock(grid.times[step].utc);
+  $('#clock').textContent = `${clock(grid.times[step].utc)} ${SKY_SPOTS[state.spot].tzName}`;
   const row = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
   if (!point) {
     $('#headline').textContent = '';
@@ -283,9 +300,9 @@ function drawPanel() {
   const worst = valid.length ? valid.reduce((a, b) => (b[0] > a[0] ? b : a)) : null;
   $('#stats').innerHTML = row(t('statError'), error
     ? `<b style="color:#facc15">${t('statErrorValue', { h: fmt(error.horizontal), u: fmt(Math.abs(error.up)) })}</b>` : t('statNoFix'))
-    + (worst ? row(t('statWorst'), `${localClock(grid.times[worst[1]].utc)} · ${fmt(worst[0])} m`) : '')
+    + (worst ? row(t('statWorst'), `${clock(grid.times[worst[1]].utc)} · ${fmt(worst[0])} m`) : '')
     + row(t('statSpot'), `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`);
-  drawErrorBars($('#bars'), series, step, { labels: grid.times.map((tm) => localClock(tm.utc).slice(0, 2)) });
+  drawErrorBars($('#bars'), series, step, { labels: grid.times.map((tm) => clock(tm.utc).slice(0, 2)) });
 
   const order = { nlos: 0, los: 1, blocked: 2 };
   const sorted = [...sats].sort((a, b) => order[a.state] - order[b.state] || b.el - a.el);
@@ -476,11 +493,11 @@ function card() {
   }
   return shareCard({
     title: t('cardTitle', { place: spotName() }),
-    subtitle: t('cardSub', { date: time.utc.slice(0, 10), clock: localClock(time.utc) }),
+    subtitle: t('cardSub', { ...spotWords(), date: time.utc.slice(0, 10), clock: clock(time.utc) }),
     main: $('#scene'),
     side: $('#map'),
     lines,
-    credits: t('credits'),
+    credits: t(osmSpot() ? 'creditsOsm' : 'creditsPlateau'),
     accent: '#f59e0b',
   });
 }

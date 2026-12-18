@@ -44,6 +44,10 @@ SAMPLES = {
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
     "city_umeda.gml": "tests/fixtures/plateau/umeda_lod1.gml",
+    "city_midtown.gml": "tests/fixtures/osm/midtown_lod1.gml",
+    "city_cityoflondon.gml": "tests/fixtures/osm/cityoflondon_lod1.gml",
+    "city_central.gml": "tests/fixtures/osm/central_lod1.gml",
+    "city_rafflesplace.gml": "tests/fixtures/osm/rafflesplace_lod1.gml",
 }
 SAMPLE_NOTES = """Sample inputs for the libgnss++ browser GUI.
 
@@ -64,10 +68,15 @@ sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
 (thinned; tests/fixtures/sky_forecast/README.md), the satellites of the sky
 forecast.
 
-city_*.gml: LOD1 buildings within 250 m of Tokyo Station (Marunouchi),
+city_marunouchi/shibuya/nishishinjuku/umeda.gml: LOD1 buildings within 250 m of Tokyo Station (Marunouchi),
 Shibuya Crossing, Nishi-Shinjuku and Osaka Umeda, from Project PLATEAU
 (MLIT), CC BY 4.0, modified (tests/fixtures/plateau/README.md).
 出典：国土交通省 Project PLATEAU を加工して作成。
+city_midtown.gml, city_cityoflondon.gml, city_central.gml,
+city_rafflesplace.gml: buildings within 250 m of New York Midtown, the City
+of London, Hong Kong Central and Singapore Raffles Place, extruded from
+OpenStreetMap outlines and heights, (c) OpenStreetMap contributors, ODbL 1.0
+(tests/fixtures/osm/README.md).
 """
 
 
