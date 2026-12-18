@@ -146,7 +146,8 @@ export function drawCn0Bars(canvas, rxSummary, simSummary, opts = {}) {
 
 /**
  * Where the receiver is and where it thinks it is, in kilometres east /
- * north of the truth. state: { fixes: [[e, n]], fake: [e, n] | null, colors, labels }
+ * north of the truth. state: { fixes: [[e, n]], fake: [e, n] | null, colors, labels }.
+ * Returns { tiles }: what the map background painter returned (null without one).
  */
 export function drawSpoofMap(canvas, state) {
   const { ctx, width, height } = prepare(canvas);
@@ -160,7 +161,7 @@ export function drawSpoofMap(canvas, state) {
   const cx = width / 2;
   const cy = height / 2;
   const px = (e, n) => [cx + e * scale, cy - n * scale];
-  if (state.tiles) state.tiles(ctx, { x0: -width / 2 / scale, x1: width / 2 / scale, y0: -height / 2 / scale, y1: height / 2 / scale }, { width, height }, { px: (e) => cx + e * scale, py: (n) => cy - n * scale });
+  const tiles = state.tiles ? state.tiles(ctx, { x0: -width / 2 / scale, x1: width / 2 / scale, y0: -height / 2 / scale, y1: height / 2 / scale }, { width, height }, { px: (e) => cx + e * scale, py: (n) => cy - n * scale }) : null;
 
   // Range rings.
   const step = [100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5].find((v) => v >= reach / 2.5) || reach / 2;
@@ -198,4 +199,5 @@ export function drawSpoofMap(canvas, state) {
   if (state.labels && state.labels.truth) ctx.fillText(state.labels.truth, cx + 12, cy + 16);
   ctx.fillStyle = c.ink || '#e5e7eb';
   ctx.fillText('N ↑', width - 34, 18);
+  return { tiles };
 }
