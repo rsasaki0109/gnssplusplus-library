@@ -453,6 +453,20 @@ try {
   assert.match(await text('#key-truth'), /where you are/);
   await shot('web_app_spoof_here.png');
 
+  // ... and in a New York street (OpenStreetMap buildings): ray-traced in 3D,
+  // the spoofer drags the fix 300 m north.
+  await page.selectOption('#place', 'midtown');
+  await page.waitForFunction(() => /On the street in New York/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  assert.equal(await page.isVisible('#scene'), true);
+  await page.selectOption('select[name=target]', 'n300');
+  await page.click('#run');
+  await page.waitForFunction(() => !document.querySelector('#verdict').hidden, null, { timeout: 300000 });
+  const streetVerdict = await text('#verdict');
+  log(`spoof page in a New York street: ${await text('#status')} · ${streetVerdict}`);
+  assert.match(streetVerdict, /street of New York, Midtown.*(2\d\d|3\d\d) m to the north/);
+  assert.match(page.url(), /place=midtown/);
+  await shot('web_app_spoof_city.png');
+
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
   // old docs addresses redirect to /docs/.

@@ -43,6 +43,36 @@ Far-away fixed destinations are not offered there: the spoofer sends only
 the satellites the fake place sees, and from the other side of the Earth
 those overlap the real sky so little that the fix often does not converge.
 
+### In a city street
+
+*Place* also offers a street of each bundled city of the
+[sky forecast](city_visibility.md) (PLATEAU in Tokyo and Osaka,
+OpenStreetMap buildings in New York, London, Hong Kong and Singapore), at
+13:00 local time on 2024-07-23. The page first ray-traces the street
+(`gnss city-visibility --point ... --paths`, as on the
+[radio propagation page](city_propagation.md)), then simulates the real
+GPS signals through the buildings (`gnss signal-sim --city-model`: blocked,
+or arriving only as wall reflections) while the spoofer sends every
+satellite, all equally strong, from one transmitter in line of sight. A 3D
+view shows the real signals and the spoofer's beam.
+
+Between the buildings the fake GPS looks better than the real one: in
+Hong Kong Central the real signals alone give 3 channels and no fix, and
+with the spoofer on the receiver tracks 7 and puts itself 300 m north.
+The two-peak check only sees the few satellites whose real signal still
+gets through (1 to 4 here, against 6 under the open sky at Tokyo Station),
+so a weaker spoofer that also passes the power check is caught on one or
+two satellites, and one that jams the real signals as well leaves no
+second peak at all. Native runs at the demo points, 300 m north, spoofer
+C/N0 50 dB-Hz:
+
+| Street | Real signals only | With the spoofer |
+|---|---|---|
+| New York, Midtown | 4 channels, fix 45 m off | 8 channels, 3 with two peaks, fix 298 m north |
+| Hong Kong, Central | 3 channels, no fix | 7 channels, 1 with two peaks, fix 300 m north |
+| Tokyo, Marunouchi | 6 channels, fix 11 m off | 10 channels, 4 with two peaks, fix 299 m north |
+
+
 ## The spoofer model
 
 - One spoofed signal per visible satellite, with the code phase, Doppler
