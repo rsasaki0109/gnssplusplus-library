@@ -42,6 +42,8 @@ const I18N = {
     stepSpp: '③ 測位（単独測位 SPP）',
     background: '背景',
     bgNone: '地図なし（通信なし）',
+    showMap: '🗺 地図を表示（OpenStreetMap）',
+    mapTooWide: '範囲が 300 km を超えるため地図は表示しません（偽の場所を近くにすると表示されます）。',
     bgStd: '地理院 地図',
     bgPhoto: '地理院 航空写真',
     keyTruth: '受信機の本当の位置（東京駅）',
@@ -139,6 +141,8 @@ const I18N = {
     stepSpp: '3. Position (SPP)',
     background: 'Map',
     bgNone: 'No map (offline)',
+    showMap: '🗺 Show the map (OpenStreetMap)',
+    mapTooWide: 'No map over 300 km: pick a nearer fake place to see one.',
     bgStd: 'GSI map',
     bgPhoto: 'GSI aerial photo',
     keyTruth: 'where the receiver is (Tokyo Station)',
@@ -340,18 +344,20 @@ function colors() {
 }
 
 function draw() {
-  $('#tile-credit').textContent = bg !== 'none' ? tileAttribution(bg) : '';
   const o = outcome();
   const truth = result ? result.truth : sceneLlh();
   const painter = tilePainter(tiles, bg, truth);
   const target = result && result.opts.attack ? result.target : null;
-  drawSpoofMap($('#map'), {
+  const drawn = drawSpoofMap($('#map'), {
     fixes: result ? result.fixes.map(([e, n]) => [e, n]) : [],
     fake: target ? target.enu : null,
     tiles: painter,
     colors: colors(),
     labels: { truth: truthLabel(result || undefined), fake: target ? target.name : '' },
   });
+  $('#show-map').hidden = bg !== 'none';
+  const tooWide = Boolean(drawn && drawn.tiles && drawn.tiles.tooWide);
+  $('#tile-credit').textContent = bg === 'none' ? '' : tooWide ? t('mapTooWide') : tileAttribution(bg);
   drawCity();
   if (!o) return;
 
@@ -686,6 +692,7 @@ function locate() {
   c.addEventListener('pointerup', () => { drag = null; });
 }
 $('#bg').onchange = () => { bg = $('#bg').value; saveState(); draw(); };
+$('#show-map').onclick = () => { bg = 'osm'; $('#bg').value = bg; saveState(); draw(); };
 $('#save-png').onclick = () => result && downloadCanvas(card(), `gps-spoofing-${result.opts.attack ? result.opts.target : 'clean'}.png`);
 $('#copy-link').onclick = async () => {
   if (await copyLink()) {

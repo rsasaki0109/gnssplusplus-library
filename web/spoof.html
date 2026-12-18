@@ -64,7 +64,10 @@
           <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where GPS says it is</span></span>
           <span><i style="background:#f43f5e"></i><span data-i18n="keyFake">the spoofer's target</span></span></span>
       </div>
-      <canvas class="wide" id="map" aria-label="map"></canvas>
+      <div class="map-wrap">
+        <canvas class="wide" id="map" aria-label="map"></canvas>
+        <button type="button" class="btn map-show" id="show-map" data-i18n="showMap">Show the map (OpenStreetMap)</button>
+      </div>
       <div class="status" id="status" role="status"></div>
       <p class="note" id="tile-credit"></p>
     </section>

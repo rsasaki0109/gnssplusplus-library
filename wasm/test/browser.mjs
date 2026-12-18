@@ -451,7 +451,21 @@ try {
   assert.doesNotMatch(hereHash, /51\.5|0\.12/, hereHash);
   assert.doesNotMatch(await page.getAttribute('#post', 'href'), /51\.5|0\.12/);
   assert.match(await text('#key-truth'), /where you are/);
+  // No tiles until the visitor asks; the button over the map turns on OpenStreetMap.
+  assert.equal(await page.isVisible('#show-map'), true);
+  const spoofTilesBefore = tiles;
+  await page.click('#show-map');
+  for (let i = 0; i < 100 && tiles === spoofTilesBefore; i += 1) await page.waitForTimeout(100);
+  assert.ok(tiles > spoofTilesBefore, 'map tiles after Show the map');
+  assert.equal(await page.inputValue('#bg'), 'osm');
+  assert.equal(await page.isVisible('#show-map'), false);
+  assert.match(await text('#tile-credit'), /OpenStreetMap/);
   await shot('web_app_spoof_here.png');
+  // Fake place 300 km away: too wide for tiles, said so instead of a blank map.
+  await page.selectOption('select[name=target]', 'w300k');
+  await page.click('#run');
+  await page.waitForFunction(() => /300 km/.test(document.querySelector('#tile-credit').textContent), null, { timeout: 300000 });
+  await page.selectOption('#bg', 'none');
 
   // ... and in a New York street (OpenStreetMap buildings): ray-traced in 3D,
   // the spoofer drags the fix 300 m north.
