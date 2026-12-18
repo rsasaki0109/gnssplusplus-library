@@ -947,8 +947,16 @@ test('sky forecast: gnss city-visibility over a bundled place', () => {
   assert.throws(() => buildCityVisibilityCommand({ spot: 'umeda', radius: 900 }), /Radius/);
   assert.throws(() => buildCityVisibilityCommand({ spot: 'umeda', start: '2024-07-23 03:00' }), /start/);
   for (const spot of Object.values(SKY_SPOTS)) {
-    assert.ok(readFileSync(new URL(`tests/fixtures/plateau/${spot.file.replace('city_', '').replace('.gml', '_lod1.gml')}`, root)).length > 1000);
+    const dir = { plateau: 'plateau', osm: 'osm' }[spot.source];
+    assert.ok(readFileSync(new URL(`tests/fixtures/${dir}/${spot.file.replace('city_', '').replace('.gml', '_lod1.gml')}`, root)).length > 1000);
+    assert.ok(Number.isInteger(spot.tz) && /^[A-Z]{3}$/.test(spot.tzName), spot.en);
   }
+  // PLATEAU in Japan, OpenStreetMap elsewhere, each in its own local time.
+  assert.deepEqual(Object.entries(SKY_SPOTS).filter(([, s]) => s.source === 'osm').map(([k]) => k),
+    ['midtown', 'cityoflondon', 'central', 'rafflesplace']);
+  assert.equal(SKY_SPOTS.shibuya.tzName, 'JST');
+  assert.match(buildCityVisibilityCommand({ spot: 'midtown' }).commandLine,
+    /--city-model city_midtown.gml --center 40.7553 -73.9855 --radius 250/);
 });
 
 // A 3 x 3 grid with one building cell and two time steps.
@@ -988,6 +996,10 @@ test('sky forecast: grid parsing, cells, classes and the day statistics', () => 
   assert.equal(localClock('2024-07-23T23:30:00Z'), '08:30');
   assert.equal(timeIndexForHour(grid, 14), 1);
   assert.equal(timeIndexForHour(grid, 9), 0);
+  assert.equal(localClock('2024-07-23T17:00:00Z', SKY_SPOTS.midtown.tz), '13:00');
+  assert.equal(localClock('2024-07-23T02:00:00Z', -4), '22:00');
+  assert.equal(timeIndexForHour(grid, 1, -4), 1);
+  assert.equal(timeIndexForHour(grid, 20, -4), 0);
   assert.throws(() => parseCityGrid('{"n": 2, "cells": [0]}'), /not a city-visibility grid/);
 });
 

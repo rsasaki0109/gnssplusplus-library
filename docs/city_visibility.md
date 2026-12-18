@@ -2,10 +2,13 @@
 
 How many navigation satellites can a receiver on the street see past the
 buildings, at each point of a neighbourhood and at each hour of the day?
-`gnss city-visibility` answers that from real broadcast orbits and a PLATEAU
-LOD1 3D city model. The browser page [`/app/sky.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
-runs the same tool, compiled to WebAssembly, over four bundled places
-(Shibuya Crossing, Nishi-Shinjuku, Tokyo Station Marunouchi, Osaka Umeda):
+`gnss city-visibility` answers that from real broadcast orbits and a LOD1
+3D city model: PLATEAU in Japan, OpenStreetMap buildings elsewhere. The
+browser page [`/app/sky.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
+runs the same tool, compiled to WebAssembly, over eight bundled places
+(Shibuya Crossing, Nishi-Shinjuku, Tokyo Station Marunouchi, Osaka Umeda;
+New York Midtown, the City of London, Hong Kong Central, Singapore Raffles
+Place), each hour in its local time:
 a heat map of the street, a time slider, the sky from any point you tap,
 a share card PNG and a link that restores the view.
 
@@ -74,6 +77,14 @@ run over one place takes about 1–2 s; in the browser about 3 s.
 - Buildings: Project PLATEAU (MLIT) LOD1 extracts in `tests/fixtures/plateau/`
   (CC BY 4.0, see its README). `scripts/signal/fetch_plateau_area.py` cuts
   another place out of the PLATEAU CityGML zips.
+- Outside Japan: OpenStreetMap buildings in `tests/fixtures/osm/`
+  (© OpenStreetMap contributors, ODbL, see its README).
+  `scripts/signal/fetch_osm_area.py out.gml --center <lat> <lon> --radius 250`
+  extrudes the outlines (and `building:part`s) of any place from the
+  OpenStreetMap API to their `height`, else `building:levels` × 3.2 m, else
+  10 m, on flat ground, in the same CityGML subset; every tool that takes
+  `--city-model` reads it. Buildings without a height or a storey count are
+  the weak point: 10 m is low for many offices in London and Hong Kong.
 - Orbits: `tests/fixtures/sky_forecast/brdc_2024205_thin.nav`, the IGS
   multi-GNSS broadcast file of 2024-07-23 thinned to one Keplerian record per
   satellite every 4 hours and one GLONASS record per hour

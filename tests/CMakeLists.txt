@@ -28,6 +28,10 @@ add_test(NAME python_score_fused_output_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_score_fused_output.py)
 set_tests_properties(python_score_fused_output_tests PROPERTIES LABELS core)
 
+add_test(NAME python_fetch_osm_area_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_fetch_osm_area.py)
+set_tests_properties(python_fetch_osm_area_tests PROPERTIES LABELS core)
+
 add_test(NAME python_road_height_maps_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_road_height_maps.py)
 set_tests_properties(python_road_height_maps_tests PROPERTIES LABELS core)

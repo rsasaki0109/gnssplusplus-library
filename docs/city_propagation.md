@@ -4,8 +4,10 @@ Between tall buildings a satellite's signal reaches the antenna in one of
 three ways: **directly**, **only as a reflection off a wall** (NLOS: the
 pseudorange is too long by the reflection's extra path), or **not at all**.
 The browser page [`/app/prop.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html)
-shows every satellite's path through the PLATEAU LOD1 buildings of
-Shibuya Crossing, Nishi-Shinjuku, Tokyo Station Marunouchi or Osaka Umeda
+shows every satellite's path through the LOD1 buildings of Shibuya
+Crossing, Nishi-Shinjuku, Tokyo Station Marunouchi or Osaka Umeda (PLATEAU),
+or of New York Midtown, the City of London, Hong Kong Central or Singapore
+Raffles Place (OpenStreetMap, see [the sky forecast](city_visibility.md#data)),
 in a 3D view you can turn. It also shows how far the reflections move the
 position, hour by hour. Then it checks the result at the signal level with
 the GPS L1 C/A simulator and software receiver. Everything runs in the

@@ -18,7 +18,7 @@ const I18N = {
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
     title: 'ビル街のGNSS天気予報',
-    lead: '渋谷・西新宿・丸の内・梅田の路上で、ビルに遮られずに見える測位衛星はいくつ？ 3D都市モデル PLATEAU の建物と実際の衛星軌道から、1時間ごとに計算します。計算はすべてこのブラウザの中（WebAssembly）で行います。',
+    lead: '渋谷・西新宿・丸の内・梅田、そしてニューヨーク・ロンドン・香港・シンガポールの路上で、ビルに遮られずに見える測位衛星はいくつ？ 3D都市モデル PLATEAU（日本）と OpenStreetMap（海外）の建物と実際の衛星軌道から、現地時刻で1時間ごとに計算します。計算はすべてこのブラウザの中（WebAssembly）で行います。',
     place: '場所',
     metric: '表示',
     metricLos: '見える衛星の数',
@@ -56,16 +56,21 @@ const I18N = {
     dayMean: '路上の平均',
     meanLine: '{n} 機（{pct}%）',
     pdopNone: '計算不可',
-    method: 'このブラウザで計算しています：C++ のツール gnss city-visibility を WebAssembly にしたもので、建物の輪郭（PLATEAU LOD1）から路上 5 m 間隔の各地点でスカイライン（各方位で建物が空を隠す仰角）を求め、GPS・GLONASS・Galileo・BeiDou・みちびきの衛星がそれより上にあるかを判定します。PDOP は見えている衛星だけで、衛星システムごとの受信機時計を推定する前提で計算しています。',
+    method: 'このブラウザで計算しています：C++ のツール gnss city-visibility を WebAssembly にしたもので、建物の輪郭と高さ（PLATEAU LOD1、または OpenStreetMap の輪郭を高さ・階数で立ち上げたもの）から路上 5 m 間隔の各地点でスカイライン（各方位で建物が空を隠す仰角）を求め、GPS・GLONASS・Galileo・BeiDou・みちびきの衛星がそれより上にあるかを判定します。PDOP は見えている衛星だけで、衛星システムごとの受信機時計を推定する前提で計算しています。',
     caveat: '予報の前提：衛星の配置は同梱した 2024-07-23 の放送暦です（GPS は約1恒星日で同じ空に戻り、毎日約4分ずつ早まります。別の日は「自分のRINEX NAVを使う」で読み込めます）。建物は LOD1 の箱形で、看板・樹木・高架は含みません。ビルの反射で届く NLOS 信号は「見えない」として数えています。アンテナは地面から 1.5 m です。',
-    credits: '出典：国土交通省 Project PLATEAU（3D都市モデル 千代田区・渋谷区・新宿区・大阪市、CC BY 4.0）を加工して作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
-    cardSub: '{date} {clock}（日本時間）・3D都市モデル PLATEAU × 実際の衛星軌道',
+    credits: '建物：国土交通省 Project PLATEAU（3D都市モデル 千代田区・渋谷区・新宿区・大阪市、CC BY 4.0）を加工して作成（日本）、© OpenStreetMap contributors（ODbL、ニューヨーク・ロンドン・香港・シンガポール）。衛星軌道：IGS 放送暦。計算：libgnss++。',
+    creditsPlateau: '出典：国土交通省 Project PLATEAU（3D都市モデル、CC BY 4.0）を加工して作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
+    creditsOsm: '建物：© OpenStreetMap contributors（ODbL）の輪郭と高さから作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
+    modelPlateau: 'PLATEAU 3D都市モデル',
+    modelOsm: 'OpenStreetMap の建物',
+
+    cardSub: '{date} {clock}（{tz}）・{model} × 実際の衛星軌道',
     cardTitle: '{place} のGNSS天気',
     cardLine1: '路上の平均：見える衛星 {n} 機',
     cardLine2: '測位できない路上：{pct}%',
     cardLine3: 'いちばん見える {best} / 見えない {worst}',
     cardPoint: '●地点：{los}/{sats} 機・PDOP {pdop}',
-    postText: '{place} の {clock}、ビルに遮られずに見える測位衛星は路上の平均で {n} 機。3D都市モデルPLATEAUで計算する「ビル街のGNSS天気予報」 #PLATEAU #GNSS',
+    postText: '{place} の {clock}、ビルに遮られずに見える測位衛星は路上の平均で {n} 機。{model}で計算する「ビル街のGNSS天気予報」 #GNSS{tag}',
     navName: '衛星：{name}',
   },
   en: {
@@ -75,7 +80,7 @@ const I18N = {
     navGui: 'Full GUI',
     navDocs: 'How it works',
     title: 'Street-level GNSS sky forecast',
-    lead: 'How many navigation satellites can you see from the street in Shibuya, Shinjuku, Marunouchi or Umeda, past the buildings, hour by hour? Real satellite orbits against the PLATEAU 3D city model, computed right here in your browser (WebAssembly).',
+    lead: 'How many navigation satellites can you see from the street in Shibuya, Shinjuku, Marunouchi, Umeda, New York, London, Hong Kong or Singapore, past the buildings, hour by hour in local time? Real satellite orbits against the buildings of the PLATEAU 3D city model (Japan) and OpenStreetMap (elsewhere), computed right here in your browser (WebAssembly).',
     place: 'Place',
     metric: 'Show',
     metricLos: 'Satellites in view',
@@ -113,16 +118,21 @@ const I18N = {
     dayMean: 'Street average',
     meanLine: '{n} satellites ({pct}%)',
     pdopNone: 'none',
-    method: 'Computed in your browser by the C++ tool gnss city-visibility, compiled to WebAssembly: from the building outlines (PLATEAU LOD1) it finds, at every street point 5 m apart, the skyline (the elevation the buildings hide in each direction), and counts the GPS, GLONASS, Galileo, BeiDou and QZSS satellites above it. PDOP uses the satellites in view only, with one receiver clock per constellation.',
+    method: 'Computed in your browser by the C++ tool gnss city-visibility, compiled to WebAssembly: from the building outlines (PLATEAU LOD1, or OpenStreetMap outlines raised to their height or storeys) it finds, at every street point 5 m apart, the skyline (the elevation the buildings hide in each direction), and counts the GPS, GLONASS, Galileo, BeiDou and QZSS satellites above it. PDOP uses the satellites in view only, with one receiver clock per constellation.',
     caveat: 'Assumptions: the satellites are the bundled broadcast ephemerides of 2024-07-23 (GPS repeats its sky every sidereal day, about 4 minutes earlier each day; load your own RINEX NAV for another day). Buildings are LOD1 blocks without signs, trees or elevated roads. Signals that only arrive reflected (NLOS) count as not in view. The antenna is 1.5 m above the ground.',
-    credits: 'Buildings: Project PLATEAU, MLIT (Chiyoda, Shibuya, Shinjuku and Osaka 3D city models, CC BY 4.0), modified. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
-    cardSub: '{date} {clock} JST · PLATEAU 3D city model × real satellite orbits',
+    credits: 'Buildings: Project PLATEAU, MLIT (Chiyoda, Shibuya, Shinjuku and Osaka 3D city models, CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (New York, London, Hong Kong, Singapore). Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    creditsPlateau: 'Buildings: Project PLATEAU, MLIT (3D city models, CC BY 4.0), modified. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    creditsOsm: 'Buildings: © OpenStreetMap contributors (ODbL), outlines and heights. Orbits: IGS broadcast ephemerides. Computation: libgnss++.',
+    modelPlateau: 'PLATEAU 3D city model',
+    modelOsm: 'OpenStreetMap buildings',
+
+    cardSub: '{date} {clock} {tz} · {model} × real satellite orbits',
     cardTitle: 'GNSS weather at {place}',
     cardLine1: 'Street average: {n} satellites in view',
     cardLine2: 'Street with no fix: {pct}%',
     cardLine3: 'Best {best} / worst {worst}',
     cardPoint: '● spot: {los}/{sats} · PDOP {pdop}',
-    postText: 'At {clock} in {place}, a phone on the street sees {n} navigation satellites past the buildings on average. GNSS sky forecast on the PLATEAU 3D city model #GNSS',
+    postText: 'At {clock} in {place}, a phone on the street sees {n} navigation satellites past the buildings on average. GNSS sky forecast on the {model} #GNSS{tag}',
     navName: 'Satellites: {name}',
   },
 };
@@ -131,6 +141,13 @@ const state = {
   spot: 'shibuya', hour: 12, metric: 'los', bg: 'none', point: null, playing: null,
 };
 const files = new Map();
+/** The place's local time and where its buildings come from. */
+const spotTz = () => SKY_SPOTS[state.spot].tz;
+const clock = (utc) => localClock(utc, spotTz());
+const osmSpot = () => SKY_SPOTS[state.spot].source === 'osm';
+const spotWords = () => ({
+  tz: SKY_SPOTS[state.spot].tzName, model: t(osmSpot() ? 'modelOsm' : 'modelPlateau'), tag: osmSpot() ? ' #OpenStreetMap' : ' #PLATEAU',
+});
 const grids = new Map(); // spot -> parsed grid (for the current NAV)
 let navName = SKY_NAV;
 let grid = null;
@@ -151,7 +168,7 @@ function spotName(key = state.spot) {
 }
 
 function k() {
-  return grid ? timeIndexForHour(grid, state.hour) : 0;
+  return grid ? timeIndexForHour(grid, state.hour, spotTz()) : 0;
 }
 
 function saveState() {
@@ -169,7 +186,7 @@ function saveState() {
 function postText() {
   if (!grid) return '';
   const s = timeStats(grid)[k()];
-  return t('postText', { place: spotName(), clock: localClock(grid.times[k()].utc), n: s.meanLos.toFixed(1) });
+  return t('postText', { ...spotWords(), place: spotName(), clock: clock(grid.times[k()].utc), n: s.meanLos.toFixed(1) });
 }
 
 function legend() {
@@ -193,21 +210,21 @@ function legend() {
 function draw() {
   if (!grid) return;
   const step = k();
-  $('#clock').textContent = localClock(grid.times[step].utc);
+  $('#clock').textContent = `${clock(grid.times[step].utc)} ${SKY_SPOTS[state.spot].tzName}`;
   const painter = tilePainter(tiles, state.bg, [grid.center.lat, grid.center.lon, grid.center.ground_height_m || 0]);
   const point = state.point ? toLocal(grid, ...state.point) : null;
   transform = drawSkyMap($('#map'), grid, step, { metric: state.metric, point, tiles: painter });
   $('#tile-credit').textContent = painter ? tileAttribution(state.bg) : '';
 
   const stats = timeStats(grid);
-  drawDayBars($('#bars'), stats, step);
+  drawDayBars($('#bars'), stats, step, { offsetHours: spotTz() });
   const { best, worst } = bestAndWorst(stats);
   const s = stats[step];
   const row = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
   $('#day-stats').innerHTML = row(t('dayMean'), t('meanLine', { n: s.meanLos.toFixed(1), pct: Math.round(100 * s.losFraction) }))
     + row(t('dayNoFix'), `${Math.round(100 * s.noFixShare)}%`)
-    + row(t('dayBest'), `${localClock(stats[best].utc)} (${Math.round(100 * stats[best].losFraction)}%)`)
-    + row(t('dayWorst'), `${localClock(stats[worst].utc)} (${Math.round(100 * stats[worst].losFraction)}%)`);
+    + row(t('dayBest'), `${clock(stats[best].utc)} (${Math.round(100 * stats[best].losFraction)}%)`)
+    + row(t('dayWorst'), `${clock(stats[worst].utc)} (${Math.round(100 * stats[worst].losFraction)}%)`);
 
   if (pointData) {
     drawPointSky($('#sky'), pointData, step);
@@ -302,7 +319,7 @@ function card() {
   const lines = [
     t('cardLine1', { n: s.meanLos.toFixed(1) }),
     t('cardLine2', { pct: Math.round(100 * s.noFixShare) }),
-    t('cardLine3', { best: localClock(stats[best].utc), worst: localClock(stats[worst].utc) }),
+    t('cardLine3', { best: clock(stats[best].utc), worst: clock(stats[worst].utc) }),
   ];
   if (pointData && !pointData.indoor) {
     const e = pointData.sky[step];
@@ -310,11 +327,11 @@ function card() {
   }
   return shareCard({
     title: t('cardTitle', { place: spotName() }),
-    subtitle: t('cardSub', { date, clock: localClock(grid.times[step].utc) }),
+    subtitle: t('cardSub', { ...spotWords(), date, clock: clock(grid.times[step].utc) }),
     main: $('#map'),
     side: pointData ? $('#sky') : null,
     lines,
-    credits: `${t('credits')}${state.bg !== 'none' ? ` ${tileAttribution(state.bg)}` : ''}`,
+    credits: `${t(osmSpot() ? 'creditsOsm' : 'creditsPlateau')}${state.bg !== 'none' ? ` ${tileAttribution(state.bg)}` : ''}`,
   });
 }
 

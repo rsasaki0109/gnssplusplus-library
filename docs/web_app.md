@@ -24,7 +24,8 @@ Three standalone pages run on the same WebAssembly tools, made to be shared
 
 - [`sky.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html),
   the street-level GNSS sky forecast: `gnss_city_visibility` over PLATEAU
-  buildings of Shibuya, Nishi-Shinjuku, Marunouchi and Umeda
+  buildings of Shibuya, Nishi-Shinjuku, Marunouchi and Umeda, and
+  OpenStreetMap buildings of New York, London, Hong Kong and Singapore
   ([guide](city_visibility.md)).
 - [`prop.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html),
   GNSS radio propagation in the city: every satellite ray-traced through

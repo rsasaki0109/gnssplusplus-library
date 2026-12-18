@@ -389,6 +389,16 @@ try {
   assert.match(await page.getAttribute('#post', 'href'), /^https:\/\/x\.com\/intent\/post\?/);
   await shot('web_app_sky.png');
 
+  // Outside Japan: New York on OpenStreetMap buildings, in local time (EDT).
+  await page.selectOption('#bg', 'none');
+  await page.selectOption('#spot', 'midtown');
+  await page.waitForFunction(() => /New York/.test(document.querySelector('#status').textContent)
+    && !/Computing/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  const nyClock = await text('#clock');
+  log(`sky page, New York: ${await text('#status')} · ${nyClock}`);
+  assert.match(nyClock, /^14:00 EDT$/); // the same local hour as in Shibuya
+  await shot('web_app_sky_newyork.png');
+
   // Radio propagation page: the Marunouchi demo point ray-traced in 3D, a
   // satellite highlighted from the table, then the signal-level check.
   const tp = Date.now();

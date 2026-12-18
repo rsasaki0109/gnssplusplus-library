@@ -527,17 +527,25 @@ export function parseCanyonSummary(text) {
 
 // ---------------------------------------------------------------- sky forecast
 // Street-level GNSS sky forecast (docs/city_visibility.md): line-of-sight
-// satellites and PDOP over a grid around a place, past its PLATEAU LOD1
-// buildings, hour by hour. The places are the bundled city models
-// (tests/fixtures/plateau), the satellites the bundled multi-GNSS ephemerides
-// of 2024-07-23 (tests/fixtures/sky_forecast) unless the user brings a NAV file.
+// satellites and PDOP over a grid around a place, past its LOD1 buildings,
+// hour by hour. The places are the bundled city models (PLATEAU in Japan,
+// tests/fixtures/plateau; OpenStreetMap elsewhere, tests/fixtures/osm), the
+// satellites the bundled multi-GNSS ephemerides of 2024-07-23
+// (tests/fixtures/sky_forecast) unless the user brings a NAV file.
 export const SKY_NAV = 'sky_2024205.nav';
-// demo: the street point prop.html opens on (many NLOS reflections at 13:00 JST).
+// demo: the street point prop.html opens on; tz: local time (hours from UTC)
+// on that day, tzName its name; source: where the buildings come from.
+const JAPAN = Object.freeze({ tz: 9, tzName: 'JST', source: 'plateau' });
 export const SKY_SPOTS = Object.freeze({
-  shibuya: { lat: 35.6595, lon: 139.7005, demo: [35.659949, 139.701219], file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing' },
-  nishishinjuku: { lat: 35.69, lon: 139.694, demo: [35.689865, 139.695217], file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises' },
-  marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi' },
-  umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda' },
+  shibuya: { lat: 35.6595, lon: 139.7005, demo: [35.659949, 139.701219], file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing', ...JAPAN },
+  nishishinjuku: { lat: 35.69, lon: 139.694, demo: [35.689865, 139.695217], file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises', ...JAPAN },
+  marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi', ...JAPAN },
+  umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda', ...JAPAN },
+  // OpenStreetMap buildings (scripts/signal/fetch_osm_area.py); summer time on 2024-07-23.
+  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
+  cityoflondon: { lat: 51.5134, lon: -0.089, demo: [51.512861, -0.088783], file: 'city_cityoflondon.gml', ja: 'ロンドン シティ', en: 'London, the City', tz: 1, tzName: 'BST', source: 'osm' },
+  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
+  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
 });
 
 /**
