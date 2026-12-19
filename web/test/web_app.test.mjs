@@ -23,11 +23,11 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS,
-  SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity,
+  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands,
+  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity,
 } from '../js/commands.js';
 import {
-  direction, errorSeries, localScene, makeCamera, nlosError, satellitesFor, stateCounts,
+  direction, errorSeries, localScene, makeCamera, nlosError, routeRun, satellitesFor, stateCounts,
 } from '../js/propview.js';
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
@@ -1178,4 +1178,50 @@ test('The WebGL city and 2D paths project to the same pixels throughout the orbi
       assert.ok(Math.abs(260 * (1 - clip(1) / w) - point[1]) < 0.001);
     }
   }
+});
+
+test('route mode: densified routes, the track command and the run along it', () => {
+  // Every place's demo route stays inside its grid (radius 250 m around the centre).
+  for (const [key, spot] of Object.entries(SKY_SPOTS)) {
+    assert.ok(spot.route.length >= 2, key);
+    const mLon = 111320 * Math.cos((spot.lat * Math.PI) / 180);
+    for (const [lat, lon] of densifyRoute(spot.route, 10)) {
+      assert.ok(Math.hypot((lat - spot.lat) * 111320, (lon - spot.lon) * mLon) < 245, key);
+    }
+  }
+  const square = densifyRoute([[35, 139], [35.0009, 139], [35.0009, 139.001]], 2);
+  assert.deepEqual(square[0], [35, 139]);
+  assert.deepEqual(square[square.length - 1], [35.0009, 139.001]);
+  assert.equal(square.length, 1 + 50 + 46); // 100.2 m then 91.2 m at 2 m
+  assert.throws(() => densifyRoute([[35, 139]]), /two points/);
+  assert.throws(() => densifyRoute([[35, 139], [95, 139]]), /latitude/);
+
+  const job = buildCityTrackCommand({ spot: 'marunouchi', route: SKY_SPOTS.marunouchi.route, start: '2024-07-23T04:00' });
+  assert.equal(job.csvName, 'marunouchi_track.csv');
+  assert.match(job.csv, /^35\.6818040,139\.7626370\n/);
+  assert.equal(job.command.commandLine,
+    'gnss city-visibility --nav sky_2024205.nav --city-model city_marunouchi.gml --center 35.6812 139.765 --radius 250 '
+    + '--start 2024-07-23T04:00 --hours 1 --track-csv marunouchi_track.csv --track-json marunouchi_track.json --quiet');
+  assert.deepEqual(job.command.inputs, ['sky_2024205.nav', 'city_marunouchi.gml', 'marunouchi_track.csv']);
+  assert.throws(() => buildCityTrackCommand({ spot: 'marunouchi', route: SKY_SPOTS.marunouchi.route, start: '04:00' }), /start/);
+  assert.throws(() => buildCityTrackCommand({ spot: 'nowhere', route: [], start: '2024-07-23T04:00' }), /unknown place/);
+
+  // A run: three points heading east, the middle one indoors.
+  const sat = (id, az, el, st, excess = 0) => ({ id, az, el, los: st === 'los', state: st, reflections: st === 'nlos' ? [{ excess_m: excess, at: [0, 0, 0] }] : [] });
+  const sky = [{ satellites: [sat('G01', 0, 60, 'los'), sat('G02', 90, 40, 'los'), sat('G03', 180, 40, 'los'), sat('G04', 270, 40, 'nlos', 30), sat('G05', 45, 20, 'los')] }];
+  const track = { times: [{}], points: [
+    { east_m: 0, north_m: 0, indoor: false, sky },
+    { east_m: 3, north_m: 4, indoor: true, sky: [{ satellites: [] }] },
+    { east_m: 6, north_m: 8, indoor: false, sky },
+  ] };
+  const r = routeRun(track);
+  assert.deepEqual(r.dist, [0, 5, 10]);
+  assert.ok(Math.abs(r.heading[0] - 36.87) < 0.01);
+  assert.equal(r.errors[1], null);
+  assert.ok(r.errors[0].horizontal > 5);
+  assert.equal(r.stats.length, 10);
+  assert.equal(r.stats.indoor, 1);
+  assert.equal(r.stats.max, r.errors[0].horizontal);
+  assert.equal(r.stats.over10, r.errors[0].horizontal > 10 ? 1 : 0);
+  assert.equal(routeRun(track, 'E').errors[0], null); // no Galileo: no fix
 });

@@ -36,6 +36,10 @@
 
   <main class="stage">
     <section class="card">
+      <div class="modes" role="group">
+        <button type="button" class="btn" id="mode-point" aria-pressed="true" data-i18n="modePoint">📍 One spot</button>
+        <button type="button" class="btn" id="mode-route" aria-pressed="false" data-i18n="modeRoute">🚶 Walk a route</button>
+      </div>
       <div class="controls">
         <label><span data-i18n="place">Place</span> <select id="spot"></select></label>
         <label><span data-i18n="systems">Satellites</span>
@@ -49,6 +53,11 @@
         <button type="button" class="btn" id="play" data-i18n="play">▶ Play</button>
         <input type="range" id="hour" min="0" max="23" step="1" value="13" aria-label="hour">
         <span class="clock" id="clock">--:--</span>
+      </div>
+      <div class="timebar" id="route-bar" hidden>
+        <span class="note" data-i18n="routePos">Position</span>
+        <input type="range" id="route-pos" min="0" max="0" step="1" value="0" aria-label="position on the route">
+        <span class="clock small" id="route-dist">0 m</span>
       </div>
       <canvas class="scene" id="scene" aria-label="3D view"></canvas>
       <div class="legend">
@@ -66,11 +75,21 @@
     </section>
 
     <section class="card">
-      <h2 data-i18n="mapTitle">Tap a street to move the antenna</h2>
+      <h2 id="map-title" data-i18n="mapTitle">Tap a street to move the antenna</h2>
       <canvas class="map small" id="map" aria-label="map"></canvas>
-      <h2 data-i18n="dayTitle">Position error here, hour by hour</h2>
+      <div class="share" id="route-tools" hidden>
+        <button type="button" class="btn primary" id="route-run" data-i18n="routeRun" disabled>Walk this route</button>
+        <button type="button" class="btn" id="route-demo" data-i18n="routeDemo">Demo route</button>
+        <span class="note" id="route-hint"></span>
+      </div>
+      <div class="legend" id="route-key" hidden>
+        <span><i style="background:#f8fafc"></i><span data-i18n="keyRoute">the route walked</span></span>
+        <span><i style="background:#facc15"></i><span data-i18n="keyTrail">where GPS puts you (reflections kept)</span></span>
+      </div>
+      <h2 id="bars-title" data-i18n="dayTitle">Position error here, hour by hour</h2>
       <canvas class="bars" id="bars"></canvas>
 
+      <div id="check-box">
       <h2 data-i18n="checkTitle">Check it at the signal level</h2>
       <p class="note" data-i18n="checkLead">GPS L1 C/A samples ray-traced through these buildings, a software receiver, then a normal fix and a 3D-map-aided fix.</p>
       <button type="button" class="btn primary" id="check" data-i18n="checkRun">Run (about 15 s)</button>
@@ -81,6 +100,7 @@
         <li data-step="map" data-i18n="stepMap">3D-map-aided position</li>
       </ol>
       <dl class="stat" id="check-stats"></dl>
+      </div>
 
 
       <div class="share">

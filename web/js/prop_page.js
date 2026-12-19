@@ -1,6 +1,8 @@
 // GNSS radio propagation page (prop.html, docs/city_propagation.md).
 
-import { buildCityVisibilityCommand, buildPropagationCommands, SKY_NAV, SKY_SPOTS } from './commands.js';
+import {
+  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, SKY_NAV, SKY_SPOTS,
+} from './commands.js';
 import { parseSolution } from './formats.js';
 import { enuFrame } from './geo.js';
 import {
@@ -11,7 +13,8 @@ import {
   cellIndex, drawSkyMap, localClock, parseCityGrid, parseCityPoint, SYSTEM_COLORS, timeIndexForHour, toLatLon, toLocal,
 } from './skymap.js';
 import {
-  drawErrorBars, drawScene, errorSeries, localScene, nlosError, satellitesFor, STATE_COLORS, stateCounts,
+  drawErrorBars, drawRouteProfile, drawScene, errorSeries, localScene, nlosError, routeRun, satellitesFor, STATE_COLORS,
+  stateCounts,
 } from './propview.js';
 
 const I18N = {
@@ -88,6 +91,31 @@ const I18N = {
     modelPlateau: 'PLATEAU 3D都市モデル',
     modelOsm: 'OpenStreetMap の建物',
 
+    modePoint: '📍 1 地点',
+    modeRoute: '🚶 ルートを歩く',
+    routePos: '位置',
+    routeRun: 'このルートを歩く',
+    routeDemo: 'デモのルート',
+    keyRoute: '歩いたルート',
+    keyTrail: 'GPS が示す軌跡（反射波をそのまま使う場合）',
+    routeMapTitle: '地図をタップしてルートを描く',
+    routeTitle: 'ルート上の位置ずれ',
+    routeHintDraw: '地図を 2 点以上タップすると、自分のルートを描けます',
+    routeHintPoints: '{n} 点。「このルートを歩く」で計算します',
+    routeTracing: 'ルート {len} m の {n} 地点で全衛星をレイトレース中…',
+    routeReady: '{place}：ルート {len} m・{n} 地点',
+    routeIndoor: 'ここは建物の中です（ルートがビルを横切っています）',
+    routeTooShort: 'ルートが短すぎます',
+    statRouteNow: 'いまの位置ずれ',
+    statRouteLen: 'ルートの長さ',
+    statRouteMean: '平均 / 最大のずれ',
+    statRouteMeanValue: '{mean} m / {max} m',
+    statRouteOver: '10 m 以上ずれる区間',
+    statRouteOverValue: 'ルートの {p}%',
+    cardRouteTitle: '{place} を歩くと GPS は',
+    cardRouteLine1: 'ルート {len} m・平均 {mean} m・最大 {max} m ずれる',
+    cardRouteLine2: '10 m 以上ずれる区間：{p}%',
+    postRouteText: '{place}の路上を {len} m 歩くと、ビル反射で GPS の位置は平均 {mean} m・最大 {max} m ずれる計算（{clock}）。{model}で全衛星の電波をブラウザ内レイトレース #GNSS{tag}',
     cardTitle: '{place} の GNSS 電波',
     cardSub: '{date} {clock}（{tz}）・{model} × 実際の衛星軌道',
     cardLine1: '直接 {los}・反射だけ {nlos}・遮断 {blocked}',
@@ -168,6 +196,31 @@ const I18N = {
     modelPlateau: 'PLATEAU 3D city model',
     modelOsm: 'OpenStreetMap buildings',
 
+    modePoint: '📍 One spot',
+    modeRoute: '🚶 Walk a route',
+    routePos: 'Position',
+    routeRun: 'Walk this route',
+    routeDemo: 'Demo route',
+    keyRoute: 'the route walked',
+    keyTrail: 'where GPS puts you (reflections kept)',
+    routeMapTitle: 'Tap the map to draw a route',
+    routeTitle: 'Position error along the route',
+    routeHintDraw: 'Tap two or more points on the map to draw your own route',
+    routeHintPoints: '{n} points: press "Walk this route"',
+    routeTracing: 'Ray tracing every satellite at {n} points along {len} m…',
+    routeReady: '{place}: a {len} m route, {n} points',
+    routeIndoor: 'Inside a building here (the route cuts through it)',
+    routeTooShort: 'The route is too short',
+    statRouteNow: 'Off right here',
+    statRouteLen: 'Route length',
+    statRouteMean: 'Mean / worst error',
+    statRouteMeanValue: '{mean} m / {max} m',
+    statRouteOver: 'Off by more than 10 m',
+    statRouteOverValue: '{p}% of the route',
+    cardRouteTitle: 'Walking {place}: where GPS puts you',
+    cardRouteLine1: '{len} m route · off by {mean} m on average, {max} m at worst',
+    cardRouteLine2: 'Off by more than 10 m on {p}% of it',
+    postRouteText: 'Walk {len} m along the street at {place} and the reflections off the buildings throw GPS {mean} m off on average, {max} m at worst ({clock}). Every satellite ray-traced on the {model}, in the browser #GNSS{tag}',
     cardTitle: 'GNSS signals at {place}',
     cardSub: '{date} {clock} {tz} · {model} × real satellite orbits',
     cardLine1: '{los} direct · {nlos} reflection only · {blocked} blocked',
@@ -179,6 +232,7 @@ const I18N = {
 
 const state = {
   spot: 'shibuya', hour: 13, systems: 'GRECJ', echoes: false, point: null, playing: null,
+  mode: 'point', route: null, // route mode: [[lat, lon]] vertices, null for the place's demo route
 };
 const view = { yaw: 35, pitch: 34, zoom: 1, auto: true };
 const files = new Map();
@@ -197,6 +251,10 @@ let highlight = null;
 let check = null; // { key, spp: {east, north, d} | null, map: ..., pred, sim }
 let mapTransform = null;
 let busy = false;
+// Route mode: the run (routeRun of the track JSON) and the point shown.
+let track = null; // { key, raw, run }
+let routeIdx = 0;
+let draft = null; // vertices tapped on the map, not yet walked
 
 function status(message, error = false) {
   const el = $('#status');
@@ -206,6 +264,12 @@ function status(message, error = false) {
 
 const spotName = (key = state.spot) => SKY_SPOTS[key][currentLang()];
 const k = () => (grid ? timeIndexForHour(grid, state.hour, spotTz()) : 0);
+const routeMode = () => state.mode === 'route';
+/** The time step of `point`: a route run holds only the chosen hour. */
+const kp = () => (routeMode() ? 0 : k());
+const routeOf = () => state.route || SKY_SPOTS[state.spot].route;
+const routeKey = () => `${state.spot}|${k()}|${JSON.stringify(routeOf())}`;
+const metres = (v) => `${Math.round(v)} m`;
 const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 
 function checkKey() {
@@ -213,7 +277,7 @@ function checkKey() {
 }
 
 function current() {
-  const sats = satellitesFor(point, k(), state.systems);
+  const sats = satellitesFor(point, kp(), state.systems);
   return { sats, counts: stateCounts(sats), error: nlosError(sats) };
 }
 
@@ -222,13 +286,25 @@ function saveState() {
     spot: state.spot,
     h: state.hour,
     sys: state.systems === 'GRECJ' ? '' : state.systems,
-    p: state.point ? state.point.map((v) => v.toFixed(6)).join(',') : '',
+    p: state.point && !routeMode() ? state.point.map((v) => v.toFixed(6)).join(',') : '',
+    m: routeMode() ? 'route' : '',
+    r: routeMode() && state.route ? state.route.map((v) => v.map((x) => x.toFixed(6)).join(',')).join(';') : '',
     lang: currentLang(),
   });
   $('#post').href = postIntent(postText());
 }
 
+function routeWords() {
+  const st = track.run.stats;
+  return {
+    ...spotWords(), place: spotName(), clock: clock(grid.times[k()].utc), len: Math.round(st.length),
+    mean: st.mean === null ? '-' : fmt(st.mean), max: st.max === null ? '-' : fmt(st.max),
+    p: st.over10 === null ? '-' : Math.round(100 * st.over10),
+  };
+}
+
 function postText() {
+  if (routeMode()) return track ? t('postRouteText', routeWords()) : '';
   if (!point || point.indoor) return '';
   const { counts, error } = current();
   return t('postText', {
@@ -237,6 +313,10 @@ function postText() {
 }
 
 function drawView() {
+  if (routeMode() && scene && point && point.indoor) {
+    drawScene($('#scene'), scene, [], { view });
+    return;
+  }
   if (!scene || !point || point.indoor) {
     const c = $('#scene');
     const ctx = c.getContext('2d');
@@ -255,8 +335,66 @@ function drawView() {
   });
 }
 
+function drawRouteMap() {
+  mapTransform = drawSkyMap($('#map'), grid, k(), { metric: 'los' });
+  const ctx = $('#map').getContext('2d');
+  const tr = mapTransform;
+  // Dim the sky colours so the route and the GPS trail stand out.
+  ctx.fillStyle = 'rgba(7,11,22,0.55)';
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const polyline = (pts, color, w, dash = []) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.setLineDash(dash);
+    let pen = false;
+    ctx.beginPath();
+    for (const p of pts) {
+      if (!p) { pen = false; continue; }
+      const [x, y] = [tr.px(p[0]), tr.py(p[1])];
+      if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      pen = true;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  const dot = ([e, n], color, r = 4, ring = false) => {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(tr.px(e), tr.py(n), r, 0, 2 * Math.PI);
+    if (ring) ctx.stroke(); else ctx.fill();
+  };
+  if (draft) {
+    const pts = draft.map((ll) => toLocal(grid, ...ll));
+    polyline(pts, '#f8fafc', 2.5, [6, 4]);
+    for (const p of pts) dot(p, '#f8fafc', 4);
+    return;
+  }
+  if (!track || track.key !== routeKey()) {
+    polyline(routeOf().map((ll) => toLocal(grid, ...ll)), 'rgba(248,250,252,0.7)', 2.5, [6, 4]);
+    return;
+  }
+  const { run } = track;
+  polyline(run.points.map((p) => [p.east_m, p.north_m]), '#f8fafc', 3);
+  // Where a receiver that keeps the reflections puts you, point by point.
+  const trail = run.points.map((p, i) => (run.errors[i] ? [p.east_m + run.errors[i].east, p.north_m + run.errors[i].north] : null));
+  polyline(trail, 'rgba(250,204,21,0.9)', 1.8);
+  const here = run.points[routeIdx];
+  const e = run.errors[routeIdx];
+  if (e) {
+    const fix = [here.east_m + e.east, here.north_m + e.north];
+    polyline([[here.east_m, here.north_m], fix], '#facc15', 1.5, [4, 3]);
+    dot(fix, '#facc15', 6, true);
+  }
+  dot([here.east_m, here.north_m], '#e11d48', 6);
+}
+
 function drawMap() {
   if (!grid) return;
+  if (routeMode()) {
+    drawRouteMap();
+    return;
+  }
   const here = point && !point.indoor ? [point.east_m, point.north_m] : (state.point ? toLocal(grid, ...state.point) : null);
   mapTransform = drawSkyMap($('#map'), grid, k(), { metric: 'los', point: here });
   if (here && point && !point.indoor) {
@@ -275,11 +413,53 @@ function drawMap() {
   }
 }
 
+function drawRoutePanel(row) {
+  const fresh = track && track.key === routeKey();
+  $('#route-hint').textContent = draft ? t('routeHintPoints', { n: draft.length }) : t('routeHintDraw');
+  $('#route-run').disabled = busy || !draft || draft.length < 2;
+  if (!fresh) {
+    $('#headline').textContent = '';
+    $('#stats').innerHTML = '';
+    $('#sats').innerHTML = '';
+    drawErrorBars($('#bars'), [], -1);
+    return false;
+  }
+  const { run } = track;
+  const st = run.stats;
+  $('#route-pos').max = String(run.points.length - 1);
+  $('#route-pos').value = String(routeIdx);
+  $('#route-dist').textContent = metres(run.dist[routeIdx]);
+  const e = run.errors[routeIdx];
+  $('#stats').innerHTML = row(t('statRouteNow'), point.indoor ? '–'
+    : e ? `<b style="color:#facc15">${t('statErrorValue', { h: fmt(e.horizontal), u: fmt(Math.abs(e.up)) })}</b>` : t('statNoFix'))
+    + row(t('statRouteLen'), metres(st.length))
+    + (st.mean === null ? '' : row(t('statRouteMean'), t('statRouteMeanValue', { mean: fmt(st.mean), max: fmt(st.max) })))
+    + (st.over10 === null ? '' : row(t('statRouteOver'), t('statRouteOverValue', { p: Math.round(100 * st.over10) })));
+  drawRouteProfile($('#bars'), run, routeIdx, { distLabel: metres });
+  if (point.indoor) {
+    $('#headline').textContent = t('routeIndoor');
+    $('#sats').innerHTML = '';
+    return false;
+  }
+  return true;
+}
+
 function drawPanel() {
   if (!grid) return;
   const step = k();
   $('#clock').textContent = `${clock(grid.times[step].utc)} ${SKY_SPOTS[state.spot].tzName}`;
   const row = (label, value) => `<dt>${label}</dt><dd>${value}</dd>`;
+  for (const [id, on] of [['#mode-point', !routeMode()], ['#mode-route', routeMode()]]) $(id).setAttribute('aria-pressed', String(on));
+  for (const id of ['#route-bar', '#route-tools', '#route-key']) $(id).hidden = !routeMode();
+  $('#check-box').hidden = routeMode();
+  $('#map-title').textContent = t(routeMode() ? 'routeMapTitle' : 'mapTitle');
+  $('#bars-title').textContent = t(routeMode() ? 'routeTitle' : 'dayTitle');
+  if (routeMode()) {
+    if (!drawRoutePanel(row)) return;
+    $('#headline').textContent = t('headline', current().counts);
+    drawSatTable();
+    return;
+  }
   if (!point) {
     $('#headline').textContent = '';
     $('#stats').innerHTML = '';
@@ -293,7 +473,7 @@ function drawPanel() {
     drawErrorBars($('#bars'), point.sky.map(() => null), step);
     return;
   }
-  const { sats, counts, error } = current();
+  const { counts, error } = current();
   $('#headline').textContent = t('headline', counts);
   const series = errorSeries(point, state.systems);
   const valid = series.map((v, i) => [v, i]).filter(([v]) => v !== null);
@@ -304,6 +484,12 @@ function drawPanel() {
     + row(t('statSpot'), `${point.lat.toFixed(5)}, ${point.lon.toFixed(5)}`);
   drawErrorBars($('#bars'), series, step, { labels: grid.times.map((tm) => clock(tm.utc).slice(0, 2)) });
 
+  drawSatTable();
+  drawCheckStats();
+}
+
+function drawSatTable() {
+  const { sats } = current();
   const order = { nlos: 0, los: 1, blocked: 2 };
   const sorted = [...sats].sort((a, b) => order[a.state] - order[b.state] || b.el - a.el);
   const stateText = { los: t('stLos'), nlos: t('stNlos'), blocked: t('stBlocked') };
@@ -320,7 +506,6 @@ function drawPanel() {
       drawView();
     };
   }
-  drawCheckStats();
 }
 
 function drawCheckStats() {
@@ -380,13 +565,57 @@ async function loadPoint() {
   status(t('ready', { place: spotName(), sats: grid.times[k()].satellites }));
 }
 
+/** Show route point i: the antenna, its satellites and the 3D street there. */
+function showRoutePoint(i) {
+  if (!track) return;
+  const { run, scenes } = track;
+  routeIdx = Math.max(0, Math.min(run.points.length - 1, i));
+  point = run.points[routeIdx];
+  if (!scenes.has(routeIdx)) {
+    if (scenes.size > 64) scenes.clear();
+    scenes.set(routeIdx, localScene(grid, point));
+  }
+  scene = scenes.get(routeIdx);
+}
+
+/** Ray-trace the route (state.route, or the place's demo route) at the chosen hour. */
+async function loadTrack() {
+  if (track && track.key === routeKey()) {
+    showRoutePoint(routeIdx);
+    return;
+  }
+  setRoutePlaying(false);
+  track = null;
+  point = null;
+  scene = null;
+  const start = grid.times[k()].utc.slice(0, 16);
+  const job = buildCityTrackCommand({ spot: state.spot, route: routeOf(), start });
+  const n = job.csv.trim().split('\n').length;
+  status(t('routeTracing', { n, len: Math.round(routeLength()) }));
+  $('#cmdline').textContent = job.command.commandLine;
+  files.set(job.csvName, new Blob([job.csv], { type: 'text/csv' }));
+  const result = await run(job.command, files);
+  const raw = JSON.parse(text(result.outputs.get(`${state.spot}_track.json`)));
+  track = { key: routeKey(), raw, run: routeRun(raw, state.systems), scenes: new Map() };
+  highlight = null;
+  showRoutePoint(0);
+  status(t('routeReady', { place: spotName(), n: raw.points.length, len: Math.round(track.run.stats.length) }));
+}
+
+function routeLength() {
+  const pts = routeOf().map((ll) => toLocal(grid, ...ll));
+  return pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+}
+
 async function refresh({ newGrid = true } = {}) {
   if (busy) return;
   busy = true;
   try {
     if (newGrid) await loadGrid();
-    await loadPoint();
+    if (routeMode()) await loadTrack();
+    else await loadPoint();
     draw();
+    if (routeMode() && track && routeIdx === 0) setRoutePlaying(true);
   } catch (error) {
     status(t('failed', { msg: error.message }), true);
   } finally {
@@ -473,7 +702,29 @@ async function runCheck() {
   }
 }
 
+let routeTimer = null;
+function setRoutePlaying(on) {
+  clearInterval(routeTimer);
+  routeTimer = null;
+  if (on && track) {
+    if (routeIdx >= track.run.points.length - 1) showRoutePoint(0);
+    routeTimer = setInterval(() => {
+      if (!track || routeIdx >= track.run.points.length - 1) {
+        setRoutePlaying(false);
+        return;
+      }
+      showRoutePoint(routeIdx + 1);
+      draw();
+    }, 90);
+  }
+  if (routeMode()) $('#play').textContent = t(routeTimer ? 'pause' : 'play');
+}
+
 function setPlaying(on) {
+  if (routeMode()) {
+    setRoutePlaying(on);
+    return;
+  }
   clearInterval(state.playing);
   state.playing = on ? setInterval(() => {
     state.hour = (state.hour + 1) % 24;
@@ -484,6 +735,19 @@ function setPlaying(on) {
 }
 
 function card() {
+  if (routeMode()) {
+    const w = routeWords();
+    const time = grid.times[k()];
+    return shareCard({
+      title: t('cardRouteTitle', { place: spotName() }),
+      subtitle: t('cardSub', { ...spotWords(), date: time.utc.slice(0, 10), clock: clock(time.utc) }),
+      main: $('#scene'),
+      side: $('#map'),
+      lines: [t('cardRouteLine1', w), t('cardRouteLine2', w)],
+      credits: t(osmSpot() ? 'creditsOsm' : 'creditsPlateau'),
+      accent: '#f59e0b',
+    });
+  }
   const { counts, error } = current();
   const time = grid.times[k()];
   const lines = [t('cardLine1', counts)];
@@ -504,7 +768,15 @@ function card() {
 
 // ---------------------------------------------------------------- 3D view interaction
 function animate() {
-  if (view.auto && point && !point.indoor) {
+  if (routeMode() && track && view.auto) {
+    // Behind the walker, looking along the route.
+    const target = (track.run.heading[routeIdx] + 180) % 360;
+    const turn = ((target - view.yaw + 540) % 360) - 180;
+    if (Math.abs(turn) > 0.2) {
+      view.yaw = (view.yaw + turn * 0.08 + 360) % 360;
+      drawView();
+    }
+  } else if (view.auto && point && !point.indoor) {
     view.yaw = (view.yaw + 0.12) % 360;
     drawView();
   }
@@ -554,6 +826,11 @@ if (hash.p) {
   const [lat, lon] = hash.p.split(',').map(Number);
   if (Number.isFinite(lat) && Number.isFinite(lon)) state.point = [lat, lon];
 }
+if (hash.m === 'route') state.mode = 'route';
+if (hash.r) {
+  const route = hash.r.split(';').map((v) => v.split(',').map(Number));
+  if (route.length >= 2 && route.length <= 50 && route.every((p) => p.length === 2 && p.every(Number.isFinite))) state.route = route;
+}
 $('#spot').value = state.spot;
 $('#hour').value = state.hour;
 $('#systems').value = state.systems;
@@ -562,7 +839,8 @@ for (const button of $$('[data-lang]')) {
   button.onclick = () => {
     setLanguage(button.dataset.lang);
     relabelSpots();
-    setPlaying(Boolean(state.playing));
+    if (routeMode()) setRoutePlaying(Boolean(routeTimer));
+    else setPlaying(Boolean(state.playing));
     $('#check').textContent = t(busy ? 'running' : 'checkRun');
     draw();
   };
@@ -570,24 +848,68 @@ for (const button of $$('[data-lang]')) {
 $('#spot').onchange = () => {
   state.spot = $('#spot').value;
   state.point = null;
+  state.route = null;
+  draft = null;
   check = null;
   refresh();
 };
-$('#systems').onchange = () => { state.systems = $('#systems').value; highlight = null; draw(); };
+$('#systems').onchange = () => {
+  state.systems = $('#systems').value;
+  highlight = null;
+  if (track) track.run = routeRun(track.raw, state.systems);
+  draw();
+};
 $('#echoes').onchange = () => { state.echoes = $('#echoes').checked; drawView(); };
 $('#hour').oninput = () => { state.hour = Number($('#hour').value); draw(); };
-$('#play').onclick = () => setPlaying(!state.playing);
+// A route run holds one hour: walk it again once the slider is let go.
+$('#hour').onchange = () => { if (routeMode()) refresh({ newGrid: false }); };
+$('#play').onclick = () => (routeMode() ? setRoutePlaying(!routeTimer) : setPlaying(!state.playing));
 $('#check').onclick = () => runCheck();
+const setMode = (mode) => {
+  if (state.mode === mode || busy) return;
+  setPlaying(false);
+  setRoutePlaying(false);
+  state.mode = mode;
+  draft = null;
+  view.auto = true;
+  $('#play').textContent = t('play');
+  refresh({ newGrid: false });
+};
+$('#mode-point').onclick = () => setMode('point');
+$('#mode-route').onclick = () => setMode('route');
+$('#route-demo').onclick = () => {
+  if (busy) return;
+  state.route = null;
+  draft = null;
+  refresh({ newGrid: false });
+};
+$('#route-run').onclick = () => {
+  if (busy || !draft || draft.length < 2) return;
+  state.route = draft;
+  draft = null;
+  refresh({ newGrid: false });
+};
+$('#route-pos').oninput = () => {
+  setRoutePlaying(false);
+  showRoutePoint(Number($('#route-pos').value));
+  draw();
+};
 $('#map').addEventListener('click', (event) => {
   if (!grid || !mapTransform || busy) return;
   const rect = event.target.getBoundingClientRect();
   const [e, n] = mapTransform.toLocal(event.clientX - rect.left, event.clientY - rect.top);
   if (Math.hypot(e, n) > grid.radius_m) return;
+  if (routeMode()) {
+    setRoutePlaying(false);
+    draft = [...(draft || []), toLatLon(grid, e, n)].slice(0, 50);
+    draw();
+    return;
+  }
   state.point = toLatLon(grid, e, n);
   check = null;
   refresh({ newGrid: false });
 });
-$('#save-png').onclick = () => point && downloadCanvas(card(), `gnss-propagation-${state.spot}-${String(state.hour).padStart(2, '0')}.png`);
+$('#save-png').onclick = () => point && downloadCanvas(card(), `gnss-propagation-${state.spot}-${routeMode() ? 'route-' : ''}${String(state.hour).padStart(2, '0')}.png`);
 $('#copy-link').onclick = async () => {
   if (await copyLink()) {
     $('#copy-link').textContent = t('copied');
