@@ -533,19 +533,20 @@ export function parseCanyonSummary(text) {
 // satellites the bundled multi-GNSS ephemerides of 2024-07-23
 // (tests/fixtures/sky_forecast) unless the user brings a NAV file.
 export const SKY_NAV = 'sky_2024205.nav';
-// demo: the street point prop.html opens on; tz: local time (hours from UTC)
-// on that day, tzName its name; source: where the buildings come from.
+// demo: the street point prop.html opens on; route: the demo walk of its
+// route mode (along open street from the demo point); tz: local time (hours
+// from UTC) on that day, tzName its name; source: where the buildings come from.
 const JAPAN = Object.freeze({ tz: 9, tzName: 'JST', source: 'plateau' });
 export const SKY_SPOTS = Object.freeze({
-  shibuya: { lat: 35.6595, lon: 139.7005, demo: [35.659949, 139.701219], file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing', ...JAPAN },
-  nishishinjuku: { lat: 35.69, lon: 139.694, demo: [35.689865, 139.695217], file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises', ...JAPAN },
-  marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi', ...JAPAN },
-  umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda', ...JAPAN },
+  shibuya: { lat: 35.6595, lon: 139.7005, demo: [35.659949, 139.701219], route: [[35.659707, 139.702417], [35.659321, 139.701178], [35.661295, 139.701306]], file: 'city_shibuya.gml', ja: '渋谷スクランブル交差点', en: 'Shibuya Crossing', ...JAPAN },
+  nishishinjuku: { lat: 35.69, lon: 139.694, demo: [35.689865, 139.695217], route: [[35.690959, 139.69617], [35.691183, 139.694872], [35.688547, 139.695562]], file: 'city_nishishinjuku.gml', ja: '西新宿 高層ビル街', en: 'Nishi-Shinjuku high-rises', ...JAPAN },
+  marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], route: [[35.681804, 139.762637], [35.681438, 139.765477], [35.682479, 139.765134]], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi', ...JAPAN },
+  umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], route: [[34.702621, 135.497143], [34.703515, 135.498023], [34.703953, 135.496826]], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda', ...JAPAN },
   // OpenStreetMap buildings (scripts/signal/fetch_osm_area.py); summer time on 2024-07-23.
-  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
-  cityoflondon: { lat: 51.5134, lon: -0.089, demo: [51.512861, -0.088783], file: 'city_cityoflondon.gml', ja: 'ロンドン シティ', en: 'London, the City', tz: 1, tzName: 'BST', source: 'osm' },
-  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
-  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
+  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], route: [[40.754754, -73.987764], [40.754341, -73.986819], [40.756977, -73.986079]], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
+  cityoflondon: { lat: 51.5134, lon: -0.089, demo: [51.512861, -0.088783], route: [[51.513108, -0.088501], [51.512919, -0.089026], [51.512526, -0.087382]], file: 'city_cityoflondon.gml', ja: 'ロンドン シティ', en: 'London, the City', tz: 1, tzName: 'BST', source: 'osm' },
+  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], route: [[22.28123, 114.158536], [22.280953, 114.157948], [22.281761, 114.158133]], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
+  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], route: [[1.284179, 103.851263], [1.283719, 103.852682], [1.283236, 103.852369]], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
 });
 
 /**
@@ -594,6 +595,55 @@ export function buildCityVisibilityCommand(opts) {
   }
   cmd.flag('--quiet');
   return cmd.result();
+}
+
+/**
+ * Points every `step` metres along a route of [lat, lon] vertices, both ends
+ * included (a flat-earth frame at the first vertex: routes are a few hundred
+ * metres long). Returns [[lat, lon]].
+ */
+export function densifyRoute(route, step = 2) {
+  if (!Array.isArray(route) || route.length < 2) throw new Error('a route needs at least two points');
+  const pts = route.map((p) => p.map(Number));
+  if (pts.some(([lat, lon]) => !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)) {
+    throw new Error('route points need a latitude and a longitude');
+  }
+  const [lat0, lon0] = pts[0];
+  const mLat = 111320;
+  const mLon = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i += 1) {
+    const [a, b] = [pts[i - 1], pts[i]];
+    const length = Math.hypot((b[0] - a[0]) * mLat, (b[1] - a[1]) * mLon);
+    const n = Math.max(1, Math.round(length / step));
+    for (let j = 1; j <= n; j += 1) out.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
+  }
+  return out;
+}
+
+/**
+ * gnss city-visibility along a route through a bundled place: every
+ * satellite ray-traced at every point (`--track-csv` / `--track-json`) at one
+ * time, `start` (UTC, YYYY-MM-DDTHH:MM). The grid's centre and radius, so the
+ * points share the local frame of `<spot>_sky.json`.
+ * opts: { spot, route: [[lat, lon]], start, step (m between points), nav }
+ * Returns { command, csvName, csv }: write `csv` to `csvName` before running.
+ */
+export function buildCityTrackCommand(opts) {
+  const spot = SKY_SPOTS[opts.spot];
+  if (!spot) throw new Error(`unknown place: ${opts.spot}`);
+  const step = finite(opts.step) ?? 2;
+  if (step < 0.5 || step > 50) throw new Error(`step must be in [0.5, 50] m: ${opts.step}`);
+  const points = densifyRoute(opts.route, step);
+  if (points.length > 5000) throw new Error('the route is too long');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(opts.start || '')) throw new Error(`start must be YYYY-MM-DDTHH:MM (UTC): ${opts.start}`);
+  const csvName = `${opts.spot}_track.csv`;
+  const csv = `${points.map(([lat, lon]) => `${lat.toFixed(7)},${lon.toFixed(7)}`).join('\n')}\n`;
+  const cmd = new Command('gnss_city_visibility');
+  cmd.input('--nav', opts.nav || SKY_NAV).input('--city-model', spot.file).flag('--center', spot.lat, spot.lon);
+  cmd.flag('--radius', 250).flag('--start', opts.start).flag('--hours', 1);
+  cmd.input('--track-csv', csvName).output('--track-json', `${opts.spot}_track.json`).flag('--quiet');
+  return { command: cmd.result(), csvName, csv };
 }
 
 // ---------------------------------------------------------------- propagation

@@ -46,6 +46,10 @@ gnss city-visibility \
 # one point: its skyline and every satellite per hour
 gnss city-visibility --nav ... --city-model ... --center 35.6595 139.7005 \
   --point 35.65955 139.7006 --point-json shibuya_point.json
+
+# a route ("lat,lon" per line): every satellite ray-traced at every point
+gnss city-visibility --nav ... --city-model ... --center 35.6595 139.7005 \
+  --track-csv route.csv --track-json shibuya_track.json
 ```
 
 Without `--start` the day is the UTC day of the median GPS ephemeris. The grid
@@ -56,7 +60,9 @@ metres. The point JSON holds `skyline_deg[360]` and, per time, every
 satellite's azimuth, elevation and whether it is in view. With `--paths` it
 also ray-traces every satellite (direct, wall reflections, blocked) and the
 position error the reflections give; see
-[radio propagation](city_propagation.md).
+[radio propagation](city_propagation.md). `--track-csv` / `--track-json` do
+the same ray tracing at every point of a route (at most 5000 points; see
+[walking a route](city_propagation.md#walking-a-route-track-csv-track-json)).
 
 ## Results (2024-07-23, 24 hours)
 

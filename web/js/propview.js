@@ -432,3 +432,85 @@ export function drawErrorBars(canvas, series, k, opts = {}) {
   ctx.fillText(`${Math.round(max)} m`, 0, 12);
   ctx.fillText('0', 12, base);
 }
+
+/**
+ * A route run (`gnss city-visibility --track-json`) for the page: per point
+ * the distance along the route (m), heading (deg from north) and, for
+ * `systems`, the satellites and the NLOS fix error (null indoors or without
+ * a fix). Returns { points, dist, heading, sats, errors, stats } where stats
+ * = { length, mean, max, over10 (fraction of outdoor points off by > 10 m),
+ * indoor (points inside buildings) }.
+ */
+export function routeRun(track, systems = 'GRECJ') {
+  const points = track.points;
+  const dist = [0];
+  const heading = [];
+  for (let i = 1; i < points.length; i += 1) {
+    const de = points[i].east_m - points[i - 1].east_m;
+    const dn = points[i].north_m - points[i - 1].north_m;
+    dist.push(dist[i - 1] + Math.hypot(de, dn));
+  }
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[Math.max(0, i - 2)];
+    const b = points[Math.min(points.length - 1, i + 2)];
+    heading.push(((Math.atan2(b.east_m - a.east_m, b.north_m - a.north_m) / DEG) + 360) % 360);
+  }
+  const sats = points.map((p) => (p.indoor ? [] : satellitesFor(p, 0, systems)));
+  const errors = points.map((p, i) => (p.indoor ? null : nlosError(sats[i])));
+  const outdoor = errors.filter((e) => e !== null);
+  const h = outdoor.map((e) => e.horizontal);
+  const stats = {
+    length: dist[dist.length - 1],
+    mean: h.length ? h.reduce((a, b) => a + b, 0) / h.length : null,
+    max: h.length ? Math.max(...h) : null,
+    over10: h.length ? h.filter((v) => v > 10).length / h.length : null,
+    indoor: points.filter((p) => p.indoor).length,
+  };
+  return { points, dist, heading, sats, errors, stats };
+}
+
+/** Horizontal NLOS error along a route (m) against distance; point i marked. */
+export function drawRouteProfile(canvas, run, i, opts = {}) {
+  const { ctx, width, height } = prepare(canvas);
+  const pad = { l: 34, r: 8, t: 10, b: 20 };
+  const length = Math.max(1, run.stats.length);
+  const max = Math.max(10, ...run.errors.filter(Boolean).map((e) => e.horizontal));
+  const px = (d) => pad.l + ((width - pad.l - pad.r) * d) / length;
+  const py = (v) => height - pad.b - ((height - pad.t - pad.b) * Math.min(v, max)) / max;
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+  ctx.fillStyle = '#94a3b8';
+  for (const v of [0, 10, max]) {
+    ctx.beginPath(); ctx.moveTo(pad.l, py(v)); ctx.lineTo(width - pad.r, py(v)); ctx.stroke();
+    // Label the 10 m line only where it clears the others.
+    if (v !== 10 || (py(0) - py(10) > 14 && py(10) - py(max) > 14)) ctx.fillText(`${Math.round(v)} m`, 0, py(v) + 4);
+  }
+  ctx.fillText(opts.distLabel ? opts.distLabel(length) : `${Math.round(length)} m`, width - pad.r - 40, height - 4);
+  // Indoor stretches grey, the error as an area: orange where over 10 m.
+  run.errors.forEach((e, k) => {
+    if (k === 0) return;
+    const x0 = px(run.dist[k - 1]);
+    const x1 = px(run.dist[k]);
+    if (e === null || run.errors[k - 1] === null) {
+      ctx.fillStyle = run.points[k].indoor ? 'rgba(71,85,105,0.45)' : 'rgba(0,0,0,0)';
+      ctx.fillRect(x0, pad.t, x1 - x0 + 0.5, height - pad.t - pad.b);
+      return;
+    }
+    const v = e.horizontal;
+    ctx.fillStyle = v > 10 ? 'rgba(249,115,22,0.75)' : 'rgba(100,116,139,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(x0, py(0)); ctx.lineTo(x0, py(run.errors[k - 1].horizontal)); ctx.lineTo(x1, py(v)); ctx.lineTo(x1, py(0));
+    ctx.closePath(); ctx.fill();
+  });
+  if (i >= 0 && i < run.points.length) {
+    const x = px(run.dist[i]);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, height - pad.b); ctx.stroke();
+    const e = run.errors[i];
+    if (e) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.arc(x, py(e.horizontal), 4, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+}

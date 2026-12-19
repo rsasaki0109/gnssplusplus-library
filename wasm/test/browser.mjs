@@ -424,6 +424,26 @@ try {
   assert.match(propPng.suggestedFilename(), /^gnss-propagation-marunouchi-13\.png$/);
   await shot('web_app_prop.png');
 
+  // ... and walking a route: the demo route ray-traced point by point and
+  // played back, then a route drawn on the map (kept in the link).
+  const tr = Date.now();
+  await page.click('#mode-route');
+  await page.waitForFunction(() => /a \d+ m route, \d+ points/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  log(`propagation route: ${((Date.now() - tr) / 1000).toFixed(1)} s · ${await text('#status')} · ${await text('#stats')}`);
+  assert.match(await text('#stats'), /Mean \/ worst error\s*\d+ m \/ \d+ m/);
+  assert.equal(await page.isVisible('#check'), false);
+  assert.match(page.url(), /m=route/);
+  await page.waitForFunction(() => Number(document.querySelector('#route-pos').value) > 5, null, { timeout: 30000 });
+  await shot('web_app_prop_route.png');
+  const mapBox = await page.locator('#map').boundingBox();
+  for (const [fx, fy] of [[0.5, 0.5], [0.62, 0.5]]) await page.mouse.click(mapBox.x + fx * mapBox.width, mapBox.y + fy * mapBox.height);
+  assert.match(await text('#route-hint'), /^2 points/);
+  await page.click('#route-run');
+  await page.waitForFunction(() => /m=route.*r=/.test(decodeURIComponent(location.hash)) && /a \d+ m route/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  log(`propagation drawn route: ${await text('#status')}`);
+  await page.click('#mode-point');
+  await page.waitForFunction(() => document.querySelector('#check').offsetParent !== null);
+
   // Spoofing page: the Tokyo Tower attack is detected and moves the fix ~3 km.
   const tsp = Date.now();
   await page.goto(`${base}spoof.html#target=tower&lang=en`, { waitUntil: 'networkidle' });
