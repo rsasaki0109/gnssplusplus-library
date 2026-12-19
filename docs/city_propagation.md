@@ -47,6 +47,41 @@ page computes the same number in JavaScript (`web/js/propview.js`
 `nlosError`), for GPS only or all constellations; `wasm/test/smoke.mjs`
 checks that the two agree.
 
+## Walking a route (`--track-csv` / `--track-json`)
+
+The page's **Walk a route** mode does the same ray tracing at every point of
+a route. Each place has a demo route along open street from its demo point,
+and you can tap your own on the map.
+
+```bash
+# one "lat,lon" per line; the page puts a point every 2 m along the route
+gnss city-visibility --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav \
+  --city-model tests/fixtures/plateau/marunouchi_lod1.gml --center 35.6812 139.765 \
+  --radius 250 --start 2024-07-23T04:00 --hours 1 \
+  --track-csv route.csv --track-json marunouchi_track.json
+```
+
+The track JSON holds `times` and, per route point, the same fields as a
+`--point-json` file with `--paths`: `lat`, `lon`, `east_m`, `north_m`,
+`antenna_up_m`, `indoor`, and per time step every satellite's `state` and
+`reflections` with `nlos`, `blocked` and `error_enu` / `error_2d_m`. It
+leaves out `skyline_deg`. A point inside a building is marked `indoor` and
+has no rays.
+
+The page plays the walk back:
+
+- the antenna moves along the route in the 3D view, with the camera behind it;
+- the map shows the route (white) and where a receiver that keeps the
+  reflections puts you, point by point (yellow);
+- a profile gives the error along the route, with its mean, worst and the
+  share over 10 m.
+
+Marunouchi demo route at 13:00 JST, all constellations: 380 m and 191
+points, ray-traced in about 2 s in the browser. The fix is off by 37 m on
+average and 114 m at worst, and by more than 10 m on 83 % of the route.
+`wasm/test/smoke.mjs` checks the C++ errors against the page's JavaScript
+and against a `--point` run at a route point.
+
 ## Signal-level check
 
 At the chosen point and hour the page runs:

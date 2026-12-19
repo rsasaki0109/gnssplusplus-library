@@ -29,8 +29,9 @@ Three standalone pages run on the same WebAssembly tools, made to be shared
   ([guide](city_visibility.md)).
 - [`prop.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html),
   GNSS radio propagation in the city: every satellite ray-traced through
-  the same buildings in a 3D view (`gnss_city_visibility --paths`), then a
-  signal-level check (`gnss_signal_sim --city-model`, `gnss_signal_rx`,
+  the same buildings in a 3D view (`gnss_city_visibility --paths`), or at
+  every point of a route walked through the street
+  (`gnss_city_visibility --track-csv`), then a signal-level check (`gnss_signal_sim --city-model`, `gnss_signal_rx`,
   `gnss_spp` and `gnss_spp --city-model`) ([guide](city_propagation.md)).
 - [`spoof.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html),
   a GPS spoofing attack and its detection: `gnss_signal_sim --spoof-llh`

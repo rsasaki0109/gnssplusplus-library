@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { runTool } from '../../web/js/engine.js';
 import {
-  buildCanyonCommands, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
+  buildCanyonCommands, buildCityTrackCommand, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
   buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
   spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
@@ -339,6 +339,31 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(compared > 20);
   const k13 = sky.times.findIndex((tm) => tm.utc.startsWith('2024-07-23T04:00'));
   const at13 = rays.sky[k13];
+
+  // Walking the demo route (--track-csv / --track-json): every point ray-traced
+  // at 13:00 JST, the C++ fix error equal to the page's, and the same as a
+  // --point run at a route point.
+  const walk = buildCityTrackCommand({ spot: 'marunouchi', route: SKY_SPOTS.marunouchi.route, start: '2024-07-23T04:00' });
+  files.set(walk.csvName, new TextEncoder().encode(walk.csv));
+  await run(walk.command);
+  const trackJson = JSON.parse(text('marunouchi_track.json'));
+  assert.equal(trackJson.times.length, 1);
+  assert.equal(trackJson.points.length, walk.csv.trim().split('\n').length);
+  let walked = 0;
+  for (const p of trackJson.points) {
+    const step = p.sky[0];
+    if (p.indoor || !step.error_enu) continue;
+    const js = nlosError(satellitesFor(p, 0));
+    assert.ok(Math.hypot(js.east - step.error_enu[0], js.north - step.error_enu[1]) < Math.max(0.5, 0.03 * step.error_2d_m));
+    walked += 1;
+  }
+  const mid = trackJson.points[Math.floor(trackJson.points.length / 2)];
+  await run(buildCityVisibilityCommand({ spot: 'marunouchi', point: [mid.lat, mid.lon], paths: true }));
+  const midPoint = parseCityPoint(text('marunouchi_point.json'));
+  assert.deepEqual(midPoint.sky[k13].error_enu, mid.sky[0].error_enu);
+  const errs = trackJson.points.filter((p) => !p.indoor && p.sky[0].error_2d_m !== null).map((p) => p.sky[0].error_2d_m);
+  log(`Route: ${trackJson.points.length} points, ${walked} with a fix, NLOS error mean ${(errs.reduce((a, b) => a + b, 0) / errs.length).toFixed(1)} m, max ${Math.max(...errs)} m`);
+  assert.ok(walked > trackJson.points.length * 0.8 && Math.max(...errs) > 20);
   log(`Propagation: ${at13.los} LOS, ${at13.nlos} NLOS, ${at13.blocked} blocked at 13:00 JST, NLOS error ${at13.error_2d_m} m`);
   assert.ok(at13.nlos > 3 && at13.error_2d_m > 5);
   const prop = buildPropagationCommands({

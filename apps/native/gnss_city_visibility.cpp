@@ -1,6 +1,7 @@
 // Street-level GNSS sky forecast over a 3D city model: for every point of a
 // grid around a place and every time step, how many satellites have line of
 // sight past the buildings, and the PDOP they give (docs/city_visibility.md).
+// At one point, or along a route, it can also ray-trace every satellite.
 #include "cli_numbers.hpp"
 
 #include <algorithm>
@@ -13,7 +14,9 @@
 #include <limits>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -36,6 +39,8 @@ struct Options {
     std::string city_path;
     std::string out_path;
     std::string point_json_path;
+    std::string track_csv_path;
+    std::string track_json_path;
     double lat = 0.0;
     double lon = 0.0;
     bool has_center = false;
@@ -81,6 +86,9 @@ void printUsage(const char* program_name) {
         << "  --paths                          At the point, also ray-trace every satellite (line of\n"
         << "                                   sight and wall reflections) and the position error\n"
         << "                                   that tracking the NLOS reflections gives\n"
+        << "  --track-csv <path>               A route: one \"lat,lon\" point per line (at most 5000)\n"
+        << "  --track-json <path>              Ray-trace every satellite at every route point, as\n"
+        << "                                   --paths does at --point, to this file\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
 }
@@ -107,6 +115,10 @@ Options parseArguments(int argc, char* argv[]) {
             o.out_path = argv[++i];
         } else if (arg == "--point-json" && i + 1 < argc) {
             o.point_json_path = argv[++i];
+        } else if (arg == "--track-csv" && i + 1 < argc) {
+            o.track_csv_path = argv[++i];
+        } else if (arg == "--track-json" && i + 1 < argc) {
+            o.track_json_path = argv[++i];
         } else if (arg == "--paths") {
             o.paths = true;
         } else if (arg == "--center" && i + 2 < argc) {
@@ -159,8 +171,11 @@ Options parseArguments(int argc, char* argv[]) {
     if (o.nav_path.empty()) argumentError("--nav is required", argv[0]);
     if (o.city_path.empty()) argumentError("--city-model is required", argv[0]);
     if (!o.has_center) argumentError("--center is required", argv[0]);
-    if (o.out_path.empty() && o.point_json_path.empty()) {
-        argumentError("--out or --point-json is required", argv[0]);
+    if (o.out_path.empty() && o.point_json_path.empty() && o.track_json_path.empty()) {
+        argumentError("--out, --point-json or --track-json is required", argv[0]);
+    }
+    if (o.track_csv_path.empty() != o.track_json_path.empty()) {
+        argumentError("--track-csv and --track-json go together", argv[0]);
     }
     if (!o.point_json_path.empty() && !o.has_point) {
         argumentError("--point-json needs --point", argv[0]);
@@ -381,6 +396,40 @@ libgnss::Vector3d biasError(const std::vector<const SkySatellite*>& sats, const 
 
 double round1(double v) { return std::round(10.0 * v) / 10.0; }
 
+// A route of "lat,lon" lines (blank lines and lines starting with # skipped).
+std::vector<std::pair<double, double>> readTrack(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error("cannot read " + path);
+    }
+    std::vector<std::pair<double, double>> track;
+    std::string line;
+    int number = 0;
+    while (std::getline(in, line)) {
+        ++number;
+        const auto first = line.find_first_not_of(" \t\r");
+        if (first == std::string::npos || line[first] == '#') {
+            continue;
+        }
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream fields(line);
+        double lat = 0.0;
+        double lon = 0.0;
+        if (!(fields >> lat >> lon) || !std::isfinite(lat) || !std::isfinite(lon) || std::abs(lat) > 90.0 ||
+            std::abs(lon) > 180.0) {
+            throw std::runtime_error(path + ":" + std::to_string(number) + ": expected \"lat,lon\"");
+        }
+        track.emplace_back(lat, lon);
+        if (track.size() > 5000) {
+            throw std::runtime_error(path + ": more than 5000 route points");
+        }
+    }
+    if (track.empty()) {
+        throw std::runtime_error(path + ": no route point");
+    }
+    return track;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -577,32 +626,34 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        if (!o.point_json_path.empty()) {
-            const double m_lat = 111320.0;
-            const double m_lon = 111320.0 * std::cos(o.lat * kDeg);
+        const double m_lat = 111320.0;
+        const double m_lon = 111320.0 * std::cos(o.lat * kDeg);
+        // One street point as JSON: where it is, and at every time step the
+        // satellites (with `paths`, each ray-traced) and the NLOS fix error.
+        const auto writePoint = [&](std::ostream& js, double lat, double lon, bool paths, bool skyline,
+                                    const std::string& indent) {
             // East / north of the centre: the local frame's axes to well under
             // a metre over a few hundred metres.
-            const double x = (o.point_lon - o.lon) * m_lon;
-            const double y = (o.point_lat - o.lat) * m_lat;
+            const double x = (lon - o.lon) * m_lon;
+            const double y = (lat - o.lat) * m_lat;
             const auto p = antennaAt(x, y);
             const bool indoor = city.indoor(p);
             const auto sky = city.skyline(p, kSkylineBins);
-            std::ofstream js(o.point_json_path);
-            if (!js) {
-                std::cerr << "Error: cannot write " << o.point_json_path << "\n";
-                return 1;
-            }
-            js << std::setprecision(10) << "{\n  \"lat\": " << o.point_lat << ", \"lon\": " << o.point_lon
+            js << std::setprecision(10) << "{\n" << indent << "  \"lat\": " << lat << ", \"lon\": " << lon
                << ", \"east_m\": " << x << ", \"north_m\": " << y << ", \"antenna_up_m\": " << p.z()
-               << ", \"indoor\": " << (indoor ? "true" : "false") << ",\n  \"times\": ";
-            timesJson(js);
-            js << ",\n  \"skyline_deg\": [" << std::setprecision(4);
-            for (int k = 0; k < kSkylineBins; ++k) {
-                js << (k ? "," : "") << std::round(10.0 * sky[static_cast<std::size_t>(k)] / kDeg) / 10.0;
+               << ", \"indoor\": " << (indoor ? "true" : "false");
+            if (skyline) {
+                js << ",\n" << indent << "  \"times\": ";
+                timesJson(js);
+                js << ",\n" << indent << "  \"skyline_deg\": [" << std::setprecision(4);
+                for (int k = 0; k < kSkylineBins; ++k) {
+                    js << (k ? "," : "") << std::round(10.0 * sky[static_cast<std::size_t>(k)] / kDeg) / 10.0;
+                }
+                js << "]";
             }
-            js << "],\n  \"sky\": [";
+            js << std::setprecision(10) << ",\n" << indent << "  \"sky\": [";
             std::vector<const SkySatellite*> visible;
-            std::vector<const SkySatellite*> tracked;  // --paths: LOS and NLOS (reflection only)
+            std::vector<const SkySatellite*> tracked;  // paths: LOS and NLOS (reflection only)
             std::vector<double> bias;
             for (std::size_t k = 0; k < times.size(); ++k) {
                 visible.clear();
@@ -610,7 +661,7 @@ int main(int argc, char* argv[]) {
                 bias.clear();
                 int nlos = 0;
                 int blocked = 0;
-                js << (k ? ",\n    {" : "\n    {") << "\"satellites\": [";
+                js << (k ? ",\n" : "\n") << indent << "    {\"satellites\": [";
                 bool first = true;
                 for (const auto& s : skies[k]) {
                     const bool los = !indoor && s.el > sky[static_cast<std::size_t>(skylineBin(s.az))];
@@ -621,26 +672,26 @@ int main(int argc, char* argv[]) {
                        << std::round(10.0 * s.az / kDeg) / 10.0 << ", \"el\": " << std::round(10.0 * s.el / kDeg) / 10.0
                        << ", \"los\": " << (los ? "true" : "false");
                     first = false;
-                    if (o.paths && !indoor) {
+                    if (paths && !indoor) {
                         // The ray tracer itself, not the skyline: exact walls,
                         // and the specular reflections within 150 m.
-                        const auto paths = city.paths(p, s.az, s.el, 2, 150.0, true);
+                        const auto traced = city.paths(p, s.az, s.el, 2, 150.0, true);
                         const char* state = "blocked";
-                        if (paths.los) {
+                        if (traced.los) {
                             state = "los";
                             tracked.push_back(&s);
                             bias.push_back(0.0);
-                        } else if (!paths.reflections.empty()) {
+                        } else if (!traced.reflections.empty()) {
                             state = "nlos";
                             ++nlos;
                             tracked.push_back(&s);
-                            bias.push_back(paths.reflections.front().excess_m);
+                            bias.push_back(traced.reflections.front().excess_m);
                         } else {
                             ++blocked;
                         }
                         js << ", \"state\": \"" << state << "\", \"reflections\": [";
-                        for (std::size_t r = 0; r < paths.reflections.size(); ++r) {
-                            const auto& ref = paths.reflections[r];
+                        for (std::size_t r = 0; r < traced.reflections.size(); ++r) {
+                            const auto& ref = traced.reflections[r];
                             js << (r ? "," : "") << "{\"excess_m\": " << round1(ref.excess_m) << ", \"at\": ["
                                << round1(ref.point_enu.x()) << "," << round1(ref.point_enu.y()) << ","
                                << round1(ref.point_enu.z()) << "]}";
@@ -651,7 +702,7 @@ int main(int argc, char* argv[]) {
                 }
                 js << "], \"los\": " << visible.size() << ", \"pdop\": "
                    << std::round(10.0 * std::min(99.9, pdop(visible, systems))) / 10.0;
-                if (o.paths && !indoor) {
+                if (paths && !indoor) {
                     const auto err = biasError(tracked, bias, systems);
                     js << ", \"nlos\": " << nlos << ", \"blocked\": " << blocked << ", \"error_enu\": ";
                     if (std::isfinite(err.x())) {
@@ -663,9 +714,45 @@ int main(int argc, char* argv[]) {
                 }
                 js << "}";
             }
-            js << "\n  ]\n}\n";
+            js << "\n" << indent << "  ]\n" << indent << "}";
+            return indoor;
+        };
+
+        if (!o.point_json_path.empty()) {
+            std::ofstream js(o.point_json_path);
+            if (!js) {
+                std::cerr << "Error: cannot write " << o.point_json_path << "\n";
+                return 1;
+            }
+            const bool indoor = writePoint(js, o.point_lat, o.point_lon, o.paths, true, "");
+            js << "\n";
             if (!o.quiet) {
                 std::cout << "Wrote " << o.point_json_path << (indoor ? " (the point is inside a building)" : "") << "\n";
+            }
+        }
+
+        if (!o.track_json_path.empty()) {
+            const auto track = readTrack(o.track_csv_path);
+            std::ofstream js(o.track_json_path);
+            if (!js) {
+                std::cerr << "Error: cannot write " << o.track_json_path << "\n";
+                return 1;
+            }
+            js << "{\n  \"times\": ";
+            timesJson(js);
+            js << ",\n  \"points\": [";
+            std::size_t indoors = 0;
+            for (std::size_t i = 0; i < track.size(); ++i) {
+                js << (i ? ",\n    " : "\n    ");
+                indoors += writePoint(js, track[i].first, track[i].second, true, false, "    ") ? 1 : 0;
+            }
+            js << "\n  ]\n}\n";
+            if (!o.quiet) {
+                std::cout << "Wrote " << o.track_json_path << ": " << track.size() << " route points";
+                if (indoors) {
+                    std::cout << ", " << indoors << " inside buildings";
+                }
+                std::cout << "\n";
             }
         }
         return 0;
