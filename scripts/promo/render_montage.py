@@ -3,7 +3,8 @@
 
 Scenes, in order:
 
-1. title card;
+1. title: satellites of five constellations lock onto a receiver in Tokyo,
+   then the name comes in;
 2. the README hero (docs/odaiba_hero.gif, UrbanNav Odaiba, selected segment);
 3. gnss_fgo_tc on PPC Tokyo run1, drawn from a solution CSV you pass in;
 4. the browser GUI walkthrough (docs/web_app_demo.gif);
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageSequence
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageSequence
 
 REPO = Path(__file__).resolve().parents[2]
 W, H = 1920, 1080
@@ -122,23 +123,203 @@ class Scene:
 MEDIA_BOX = (80, 170, W - 80, H - 80)
 
 
-def title_scene() -> Scene:
+CONSTELLATIONS = [  # name, colour, satellites shown, orbit inclination (deg)
+    ("GPS", (88, 166, 255), 8, 55.0),
+    ("GLONASS", (248, 81, 73), 6, 64.8),
+    ("Galileo", (210, 168, 255), 6, 56.0),
+    ("BeiDou", (240, 136, 62), 6, 55.0),
+    ("QZSS", (63, 185, 80), 3, 41.0),
+]
+TOKYO = (35.68, 139.77)  # receiver marker, lat/lon in degrees
+
+
+def mix(a: tuple, b: tuple, x: float) -> tuple:
+    x = min(max(x, 0.0), 1.0)
+    return tuple(round(a[i] + (b[i] - a[i]) * x) for i in range(3))
+
+
+def glow_text(img: Image.Image, center: tuple[float, float], text: str, fnt,
+              fill: tuple, glow: tuple, alpha: float, scale: float = 1.0) -> None:
+    """Draw text centred on `center` with a soft additive glow."""
+    if alpha <= 0:
+        return
+    box = fnt.getbbox(text)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    pad = 60
+    layer = Image.new("L", (tw + 2 * pad, th + 2 * pad), 0)
+    ImageDraw.Draw(layer).text((pad - box[0], pad - box[1]), text, font=fnt, fill=255)
+    if scale != 1.0:
+        layer = layer.resize((round(layer.width * scale), round(layer.height * scale)), Image.LANCZOS)
+    x, y = round(center[0] - layer.width / 2), round(center[1] - layer.height / 2)
+    halo = layer.filter(ImageFilter.GaussianBlur(22))
+    glow_img = Image.new("RGB", layer.size, tuple(round(c * 0.9 * alpha) for c in glow))
+    region = img.crop((x, y, x + layer.width, y + layer.height))
+    region = ImageChops.add(region, Image.composite(glow_img, Image.new("RGB", layer.size), halo))
+    region.paste(Image.new("RGB", layer.size, fill), (0, 0),
+                 layer.point(lambda v: round(v * alpha)))
+    img.paste(region, (x, y))
+
+
+def text_center_alpha(img: Image.Image, y: int, text: str, fnt, fill: tuple, alpha: float) -> None:
+    """Centred text blended over whatever is behind it (text_center assumes a plain BG)."""
+    if alpha <= 0:
+        return
+    mask = Image.new("L", img.size, 0)
+    md = ImageDraw.Draw(mask)
+    w = md.textlength(text, font=fnt)
+    md.text(((W - w) / 2, y), text, font=fnt, fill=round(255 * min(alpha, 1.0)))
+    img.paste(Image.new("RGB", img.size, fill), (0, 0), mask)
+
+
+def title_scene(seconds: float = 5.5) -> Scene:
+    rng = np.random.default_rng(7)
+    stars = [(rng.uniform(0, W), rng.uniform(0, H), rng.uniform(0.2, 1.0), rng.uniform(0, 6.3))
+             for _ in range(260)]
+    sats = []  # (colour, inclination, node, phase)
+    for c, (_, col, n, inc) in enumerate(CONSTELLATIONS):
+        for k in range(n):
+            sats.append((col, math.radians(inc), math.radians(72 * c + 360 / n * k * 0.37),
+                         2 * math.pi * k / n + c))
+    order = list(rng.permutation(len(sats)))
+    cx, cy, r0 = W / 2, H / 2 + 10, 300.0
+    tilt = math.radians(20)
+
+    def rot(v: np.ndarray, spin: float) -> np.ndarray:
+        """Earth-fixed -> view: spin about the pole, then tilt toward the viewer."""
+        x, y, z = v
+        x, y = x * math.cos(spin) - y * math.sin(spin), x * math.sin(spin) + y * math.cos(spin)
+        # view axes: screen-x = y, screen-up = z, depth (toward viewer) = x
+        up = z * math.cos(tilt) - x * math.sin(tilt)
+        depth = x * math.cos(tilt) + z * math.sin(tilt)
+        return np.array([y, up, depth])
+
+    def ll(lat: float, lon: float) -> np.ndarray:
+        la, lo = math.radians(lat), math.radians(lon)
+        return np.array([math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la)])
+
     def frame(t: float) -> Image.Image:
+        # spin so that Tokyo faces the viewer at t = 1.9 s
+        spin = math.radians(-TOKYO[1]) + math.radians(14) * (t - 1.9)
+        zoom = 1.0 + 0.55 * ease((t - 1.9) / 1.4)
+        dim = 1.0 - 0.8 * ease((t - 2.0) / 1.0)
+        r = r0 * zoom
+
+        def px(v: np.ndarray, rad: float) -> tuple[float, float, float]:
+            q = rot(v, spin)
+            return cx + q[0] * rad, cy - q[1] * rad, q[2]
+
         img = blank()
         d = ImageDraw.Draw(img)
-        a = ease(t / 0.8)
-        y_shift = round((1 - a) * 30)
-        col = tuple(round(BG[i] + (FG[i] - BG[i]) * a) for i in range(3))
-        text_center(d, 360 + y_shift, "libgnss++", font("bold", 150), col)
-        b = ease((t - 0.6) / 0.8)
-        col2 = tuple(round(BG[i] + (MUTED[i] - BG[i]) * b) for i in range(3))
-        text_center(d, 560, "A modern C++20 GNSS toolkit", font("regular", 48), col2)
-        c = ease((t - 1.2) / 0.8)
-        col3 = tuple(round(BG[i] + (ACCENT[i] - BG[i]) * c) for i in range(3))
-        text_center(d, 640, "CLI  ·  library  ·  browser GUI  ·  Python  ·  ROS 2", font("semibold", 36), col3)
+        for sx, sy, b, ph in stars:
+            v = round(255 * b * (0.75 + 0.25 * math.sin(3 * t + ph)) * (0.55 + 0.45 * dim))
+            d.point((sx, sy), fill=(v, v, min(255, v + 15)))
+
+        globe = Image.new("RGB", (W, H))
+        g = ImageDraw.Draw(globe)
+        # atmosphere halo
+        halo = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(halo).ellipse((cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6), fill=255)
+        halo = halo.filter(ImageFilter.GaussianBlur(28))
+        globe = Image.composite(Image.new("RGB", (W, H), (30, 80, 150)), globe, halo)
+        g = ImageDraw.Draw(globe)
+        g.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(10, 22, 40))
+        line = (52, 110, 180)
+        for lat in range(-60, 61, 30):
+            pts = [px(ll(lat, lon), r) for lon in range(0, 361, 4)]
+            for a, b in zip(pts, pts[1:]):
+                if a[2] > 0 and b[2] > 0:
+                    g.line((a[0], a[1], b[0], b[1]), fill=line, width=2)
+        for lon in range(0, 360, 30):
+            pts = [px(ll(lat, lon), r) for lat in range(-90, 91, 4)]
+            for a, b in zip(pts, pts[1:]):
+                if a[2] > 0 and b[2] > 0:
+                    g.line((a[0], a[1], b[0], b[1]), fill=line, width=2)
+
+        # satellites on inclined circular orbits (radius 2.1 R)
+        ro = 2.1
+        sat_px = []
+        for col, inc, node, ph in sats:
+            u = ph + 0.35 * t
+            p = np.array([math.cos(u), math.sin(u) * math.cos(inc), math.sin(u) * math.sin(inc)])
+            p = np.array([p[0] * math.cos(node) - p[1] * math.sin(node),
+                          p[0] * math.sin(node) + p[1] * math.cos(node), p[2]]) * ro
+            sx, sy, sz = px(p, r)
+            hidden = sz < 0 and math.hypot(sx - cx, sy - cy) < r
+            above = float(np.dot(p - ll(*TOKYO), ll(*TOKYO))) > 0.05
+            sat_px.append((sx, sy, sz, col, hidden, above))
+
+        rx, ry, rz = px(ll(*TOKYO), r)
+        layer = Image.new("RGB", (W, H))
+        ld = ImageDraw.Draw(layer)
+        locked = 0
+        for i, idx in enumerate(order):
+            sx, sy, sz, col, hidden, above = sat_px[idx]
+            if hidden or not above or rz <= 0:
+                continue
+            on = ease((t - 0.45 - 0.045 * i) / 0.35)
+            if on <= 0:
+                continue
+            locked += 1
+            ex, ey = sx + (rx - sx) * on, sy + (ry - sy) * on
+            ld.line((sx, sy, ex, ey), fill=mix((0, 0, 0), col, 0.85), width=3)
+        glow = layer.filter(ImageFilter.GaussianBlur(6))
+        globe = ImageChops.add(globe, ImageChops.add(layer, glow))
+        g = ImageDraw.Draw(globe)
+        for sx, sy, sz, col, hidden, _ in sat_px:
+            if hidden:
+                continue
+            rad = 7 if sz >= 0 else 5
+            g.ellipse((sx - rad - 5, sy - rad - 5, sx + rad + 5, sy + rad + 5), fill=mix((0, 0, 0), col, 0.35))
+            g.ellipse((sx - rad, sy - rad, sx + rad, sy + rad), fill=col)
+        if rz > 0:
+            for k in range(3):
+                ph = (t * 1.3 + k / 3) % 1.0
+                rr = 10 + 60 * ph
+                g.ellipse((rx - rr, ry - rr, rx + rr, ry + rr), outline=mix((0, 0, 0), FG, 1 - ph), width=2)
+            g.ellipse((rx - 8, ry - 8, rx + 8, ry + 8), fill=FG)
+            fix = ease((t - 1.75) / 0.15) * (1 - ease((t - 1.95) / 0.5))
+            if fix > 0:
+                fl = Image.new("L", (W, H), 0)
+                rr = 40 + 160 * ease((t - 1.75) / 0.6)
+                ImageDraw.Draw(fl).ellipse((rx - rr, ry - rr, rx + rr, ry + rr), fill=round(255 * fix))
+                fl = fl.filter(ImageFilter.GaussianBlur(40))
+                globe = Image.composite(Image.new("RGB", (W, H), FG), globe, fl)
+            lab = ease((t - 1.9) / 0.2) * (1 - ease((t - 2.3) / 0.4))
+            if lab > 0:
+                m = Image.new("L", (W, H), 0)
+                ImageDraw.Draw(m).text((rx + 34, ry - 62), "FIX", font=font("bold", 44),
+                                       fill=round(255 * lab))
+                globe.paste(Image.new("RGB", (W, H), GOOD), (0, 0), m)
+        img = ImageChops.add(img, globe.point(lambda v: round(v * dim)))
+        band = ease((t - 2.0) / 0.8)
+        if band > 0:  # darken the middle so the title reads over the globe
+            m = Image.new("L", (W, H), 0)
+            ImageDraw.Draw(m).rectangle((0, 330, W, 810), fill=round(200 * band))
+            img = Image.composite(blank(), img, m.filter(ImageFilter.GaussianBlur(70)))
+
+        a = ease((t - 2.05) / 0.6)
+        glow_text(img, (W / 2, 430), "libgnss++", font("bold", 170), FG, ACCENT, a,
+                  scale=1.0 + 0.25 * (1 - a))
+        text_center_alpha(img, 560, "A modern C++20 GNSS toolkit", font("regular", 50), FG,
+                          ease((t - 2.6) / 0.6))
+        text_center_alpha(img, 640, "CLI  ·  library  ·  browser GUI  ·  Python  ·  ROS 2",
+                          font("semibold", 36), ACCENT, ease((t - 3.0) / 0.6))
+        d = ImageDraw.Draw(img)
+        chip = font("semibold", 28)
+        widths = [d.textlength(name, font=chip) + 56 for name, *_ in CONSTELLATIONS]
+        x = (W - sum(widths) - 18 * (len(widths) - 1)) / 2
+        for i, ((name, col, *_), w) in enumerate(zip(CONSTELLATIONS, widths)):
+            e = ease((t - 3.35 - 0.1 * i) / 0.4)
+            if e > 0:
+                y = 740 + round((1 - e) * 20)
+                d.rounded_rectangle((x, y, x + w, y + 50), radius=25,
+                                    outline=mix(BG, col, e), width=2, fill=mix(BG, col, 0.12 * e))
+                d.ellipse((x + 18, y + 19, x + 30, y + 31), fill=mix(BG, col, e))
+                d.text((x + 40, y + 9), name, font=chip, fill=mix(BG, FG, e))
+            x += w + 18
         return img
 
-    return Scene(3.5, frame)
+    return Scene(seconds, frame)
 
 
 def gif_scene(path: Path, speed: float, kicker: str, headline: str, note: str,
