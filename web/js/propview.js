@@ -3,6 +3,7 @@
 // the PLATEAU buildings, the position error that tracking the NLOS
 // reflections gives, and the hour-by-hour bars of that error.
 
+import { drawCity } from './prop_city.js';
 import { SYSTEM_COLORS } from './skymap.js';
 
 const DEG = Math.PI / 180;
@@ -124,7 +125,19 @@ export function makeCamera(view, width, height) {
   const near = 1;
   const toCam = (p) => { const d = sub(p, eye); return [dot(d, r), dot(d, u), dot(d, f)]; };
   const screen = (c) => [width / 2 + focal * c[0] / c[2], height / 2 - focal * c[1] / c[2]];
+  // The same basis in WebGL column-major order. Clip w is forward depth,
+  // with the near plane at -w and an infinite far plane.
+  const origin = toCam([0, 0, 0]);
+  const sx = 2 * focal / width;
+  const sy = 2 * focal / height;
+  const projection = new Float32Array([
+    sx * r[0], sy * u[0], f[0], f[0],
+    sx * r[1], sy * u[1], f[1], f[1],
+    sx * r[2], sy * u[2], f[2], f[2],
+    sx * origin[0], sy * origin[1], origin[2] - 2 * near, origin[2],
+  ]);
   return {
+    projection,
     toCam,
     screen,
     near,
@@ -154,34 +167,8 @@ function prepare(canvas) {
   return { ctx, width, height };
 }
 
-/**
- * The 3D view: buildings around the antenna and every satellite's rays.
- * opts: { view: {yaw, pitch, zoom}, highlight: id | null, echoes: bool,
- *         error: {east, north, up} | null, fixes: [{ east, north, color, label }] }
- */
-export function drawScene(canvas, scene, sats, opts = {}) {
-  const { ctx, width, height } = prepare(canvas);
-  const cam = makeCamera(opts.view || { yaw: 30, pitch: 32, zoom: 1 }, width, height);
-  const sky = ctx.createLinearGradient(0, 0, 0, height);
-  sky.addColorStop(0, '#0b1230');
-  sky.addColorStop(1, '#151d38');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, width, height);
-
-  const line = (a, b, color, w = 1, dash = null) => {
-    const s = cam.segment(a, b);
-    if (!s) return;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = w;
-    ctx.setLineDash(dash || []);
-    ctx.beginPath();
-    ctx.moveTo(...s[0]);
-    ctx.lineTo(...s[1]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  };
-
-  // Ground grid and compass.
+/** Canvas fallback for browsers without WebGL 2. */
+function drawCity2d(ctx, scene, cam, line) {
   const g = scene.ground;
   const R = scene.radius;
   for (let v = -R; v <= R + 1e-6; v += 25) {
@@ -189,13 +176,6 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     line([v, -h, g], [v, h, g], 'rgba(148,163,184,0.16)');
     line([-h, v, g], [h, v, g], 'rgba(148,163,184,0.16)');
   }
-  ctx.font = '600 13px system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(226,232,240,0.75)';
-  for (const [label, e, n] of [['N', 0, R + 12], ['E', R + 12, 0], ['S', 0, -R - 12], ['W', -R - 12, 0]]) {
-    const p = cam.project([e, n, g]);
-    if (p) ctx.fillText(label, p[0] - 4, p[1] + 4);
-  }
-
   // Building faces, far to near.
   const faces = [];
   const light = [0.55, 0.35, 0.76];
@@ -234,6 +214,91 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     ctx.fill();
     ctx.stroke();
   }
+}
+
+/** Place each label next to its point, favouring the least overlap. */
+function drawLabels(ctx, labels, occupied, width, height) {
+  ctx.font = '600 12px system-ui, sans-serif';
+  for (const { p: [x, y], text, color } of labels) {
+    if (!text || x < 0 || x > width || y < 0 || y > height) continue;
+    const w = ctx.measureText(text).width + 6;
+    const choices = [[x + 9, y - 8], [x - w - 9, y - 8], [x - w / 2, y - 25], [x - w / 2, y + 9]];
+    let best;
+    let minArea = Infinity;
+    for (const [u, v] of choices) {
+      const left = Math.max(0, Math.min(u, width - w));
+      const top = Math.max(0, Math.min(v, height - 16));
+      let area = 0;
+      for (const [l, t, dx, dy] of occupied) {
+        const overlap = Math.min(left + w, l + dx) - Math.max(left, l);
+        if (overlap > 0) area += overlap * Math.max(0, Math.min(top + 16, t + dy) - Math.max(top, t));
+      }
+      if (area < minArea) {
+        best = [left, top, w, 16];
+        minArea = area;
+      }
+      if (!area) break;
+    }
+    occupied.push(best);
+    ctx.fillStyle = 'rgba(2,6,23,0.78)';
+    ctx.fillRect(...best);
+    ctx.fillStyle = color;
+    ctx.fillText(text, best[0] + 3, best[1] + 12);
+  }
+}
+
+/**
+ * The 3D view: buildings around the antenna and every satellite's rays.
+ * opts: { view: {yaw, pitch, zoom}, highlight: id | null, echoes: bool,
+ *         error: {east, north, up} | null, fixes: [{ east, north, color, label }] }
+ */
+export function drawScene(canvas, scene, sats, opts = {}) {
+  const { ctx, width, height } = prepare(canvas);
+  const cam = makeCamera(opts.view || { yaw: 30, pitch: 32, zoom: 1 }, width, height);
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, '#070e27');
+  sky.addColorStop(0.27, '#1e2c55');
+  sky.addColorStop(0.4, '#39385f');
+  sky.addColorStop(0.64, '#121e39');
+  sky.addColorStop(1, '#060d20');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+
+  const line = (a, b, color, w = 1, dash = null) => {
+    const s = cam.segment(a, b);
+    if (!s) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    ctx.moveTo(...s[0]);
+    ctx.lineTo(...s[1]);
+    // Two translucent strokes give the paths a halo without a blur per ray.
+    if (color === STATE_COLORS.los || color === STATE_COLORS.nlos || color === STATE_COLORS.blocked) {
+      const opacity = ctx.globalAlpha;
+      ctx.globalAlpha = opacity * 0.08;
+      ctx.lineWidth = w + 7;
+      ctx.stroke();
+      ctx.globalAlpha = opacity * 0.18;
+      ctx.lineWidth = w + 3;
+      ctx.stroke();
+      ctx.globalAlpha = opacity;
+      ctx.lineWidth = w;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  const g = scene.ground;
+  const R = scene.radius;
+  // Compass letters first: the buildings in front of one hide it.
+  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(226,232,240,0.75)';
+  for (const [label, e, n] of [['N', 0, R + 12], ['E', R + 12, 0], ['S', 0, -R - 12], ['W', -R - 12, 0]]) {
+    const p = cam.project([e, n, g]);
+    if (p) ctx.fillText(label, p[0] - 4, p[1] + 4);
+  }
+  if (!drawCity(ctx, scene, cam, width, height)) drawCity2d(ctx, scene, cam, line);
 
   // Rays: drawn over the buildings so every path stays visible.
   const L = 230;
@@ -241,6 +306,7 @@ export function drawScene(canvas, scene, sats, opts = {}) {
   const alpha = (s) => (!hl || hl === s.id ? 1 : 0.18);
   const width0 = (s) => (hl === s.id ? 3.2 : 1.6);
   const labels = [];
+  const dots = [];
   for (const s of sats) {
     const d = direction(s.az, s.el);
     const far = [L * d[0], L * d[1], L * d[2]];
@@ -261,23 +327,30 @@ export function drawScene(canvas, scene, sats, opts = {}) {
       line(p, [0, 0, 0], STATE_COLORS.nlos, width0(s) + 0.6);
       const q = cam.project(p);
       if (q) {
-        ctx.fillStyle = '#fff7ed';
-        ctx.beginPath(); ctx.arc(q[0], q[1], hl === s.id ? 4.5 : 3, 0, 2 * Math.PI); ctx.fill();
-        if (hl === s.id) labels.push({ x: q[0] + 6, y: q[1] - 4, text: `+${r.excess_m.toFixed(1)} m`, color: '#fde68a' });
+        dots.push({ p: q, s, reflection: true });
+        if (hl === s.id) labels.push({ p: q, text: `+${r.excess_m.toFixed(1)} m`, color: '#fde68a' });
       }
     } else {
       line([0, 0, 0], far, STATE_COLORS.blocked, Math.max(1, width0(s) - 0.4), [5, 5]);
     }
     const end = cam.project(far);
     if (end) {
-      ctx.fillStyle = SYSTEM_COLORS[s.id[0]] || '#e2e8f0';
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(end[0], end[1], hl === s.id ? 7 : 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
-      if (!hl || hl === s.id) labels.push({ x: end[0] + 8, y: end[1] + 4, text: s.id, color: '#e2e8f0' });
+      dots.push({ p: end, s });
+      if (!hl || hl === s.id) labels.push({ p: end, text: s.id, color: '#e2e8f0' });
     }
   }
+  // Keep points above crossing rays, including their halos.
+  for (const { p, s, reflection } of dots) {
+    const radius = reflection ? (hl === s.id ? 4.5 : 3) : (hl === s.id ? 7 : 5);
+    ctx.globalAlpha = alpha(s);
+    ctx.fillStyle = reflection ? '#fff7ed' : SYSTEM_COLORS[s.id[0]] || '#e2e8f0';
+    ctx.strokeStyle = reflection ? '#8a4a0d' : '#fff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(...p, radius, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+  }
   ctx.globalAlpha = 1;
+
+  const occupied = dots.map(({ p }) => [p[0] - 6, p[1] - 6, 12, 12]);
 
   // Where the fix lands: the NLOS error, and signal-level fixes.
   const marker = (e0, n0, color, label, ring = false) => {
@@ -293,7 +366,8 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.arc(p[0], p[1], 6, 0, 2 * Math.PI);
     if (ring) ctx.stroke(); else ctx.fill();
-    labels.push({ x: p[0] + 9, y: p[1] + 4, text: label, color });
+    occupied.push([p[0] - 7, p[1] - 7, 14, 14]);
+    labels.push({ p, text: label, color });
   };
   if (opts.error && opts.error.horizontal > 0.5) {
     marker(opts.error.east, opts.error.north, '#facc15', opts.errorLabel || '', true);
@@ -309,7 +383,8 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     if (p) {
       ctx.fillStyle = '#f43f5e';
       ctx.beginPath(); ctx.moveTo(p[0], p[1] - 9); ctx.lineTo(p[0] - 7, p[1] + 5); ctx.lineTo(p[0] + 7, p[1] + 5); ctx.closePath(); ctx.fill();
-      labels.push({ x: p[0] + 10, y: p[1] + 4, text: opts.spoofer.label || 'spoofer', color: '#fda4af' });
+      occupied.push([p[0] - 8, p[1] - 9, 16, 16]);
+      labels.push({ p, text: opts.spoofer.label || 'spoofer', color: '#fda4af' });
     }
   }
 
@@ -324,14 +399,8 @@ export function drawScene(canvas, scene, sats, opts = {}) {
     ctx.beginPath(); ctx.arc(a[0], a[1], 6, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
   }
 
-  ctx.font = '600 12px system-ui, sans-serif';
-  for (const l of labels) {
-    ctx.fillStyle = 'rgba(2,6,23,0.65)';
-    const w = ctx.measureText(l.text).width;
-    ctx.fillRect(l.x - 3, l.y - 12, w + 6, 16);
-    ctx.fillStyle = l.color;
-    ctx.fillText(l.text, l.x, l.y);
-  }
+  if (a) occupied.push([a[0] - 9, a[1] - 9, 18, 18]);
+  drawLabels(ctx, labels, occupied, width, height);
   return cam;
 }
 

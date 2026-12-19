@@ -32,6 +32,7 @@ import {
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
+import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, offsetBetween, spoofVerdict } from '../js/spoofview.js';
 
 const root = new URL('../../', import.meta.url);
@@ -1144,4 +1145,37 @@ test('propagation page: NLOS position error, scene and camera', () => {
   assert.ok(Math.abs(x - 400) < 1e-6 && Math.abs(y - 300) < 1e-6);
   assert.equal(cam.project([0, 1000, 600]), null); // behind the camera
   assert.ok(cam.segment([0, 0, 0], [0, 1000, 600]) !== null);
+});
+
+test('City roofs cover concave footprints in either winding without filling the courtyard', () => {
+  const ring = [[0, 0], [8, 0], [8, 6], [6, 6], [6, 2], [2, 2], [2, 6], [0, 6], [0, 0]];
+  for (const outline of [ring, ring.slice().reverse()]) {
+    const points = roofTriangles(outline);
+    let area = 0;
+    for (let i = 0; i < points.length; i += 3) {
+      const [[x, y], [u, v], [a, b]] = points.slice(i, i + 3);
+      const twice = (u - x) * (b - y) - (v - y) * (a - x);
+      assert.ok(twice > 0);
+      assert.ok(Math.max(y, v, b) <= 2 || Math.max(x, u, a) <= 2 || Math.min(x, u, a) >= 6);
+      area += twice / 2;
+    }
+    assert.equal(area, 32);
+  }
+  assert.deepEqual(roofTriangles([[1, 1], [2, 1], [3, 1]]), []);
+});
+
+test('The WebGL city and 2D paths project to the same pixels throughout the orbit', () => {
+  for (const [yaw, pitch, zoom] of [[35, 34, 1], [230, 4, 5], [90, 89, 0.4]]) {
+    const cam = makeCamera({ yaw, pitch, zoom }, 810, 520);
+    const m = cam.projection;
+    for (const [e, n, u] of [[0, 0, 0], [-24, 16, 37], [80, -15, 0], [-150, -110, 90]]) {
+      const clip = (i) => e * m[i] + n * m[4 + i] + u * m[8 + i] + m[12 + i];
+      const point = cam.project([e, n, u]);
+      const w = clip(3);
+      assert.equal(clip(2) > -w, point !== null);
+      if (!point) continue;
+      assert.ok(Math.abs(405 * (1 + clip(0) / w) - point[0]) < 0.001);
+      assert.ok(Math.abs(260 * (1 - clip(1) / w) - point[1]) < 0.001);
+    }
+  }
 });
