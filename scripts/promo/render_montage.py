@@ -3,7 +3,8 @@
 
 Scenes, in order:
 
-1. title card;
+1. a cold open: quick cuts of the three results below, each with its
+   headline number, ending on the name;
 2. the README hero (docs/odaiba_hero.gif, UrbanNav Odaiba, selected segment);
 3. gnss_fgo_tc on PPC Tokyo run1, drawn from a solution CSV you pass in;
 4. the browser GUI walkthrough (docs/web_app_demo.gif);
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageSequence
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageSequence
 
 REPO = Path(__file__).resolve().parents[2]
 W, H = 1920, 1080
@@ -122,23 +123,141 @@ class Scene:
 MEDIA_BOX = (80, 170, W - 80, H - 80)
 
 
-def title_scene() -> Scene:
+def gif_frames(path: Path) -> tuple[list[Image.Image], list[float]]:
+    gif = Image.open(path)
+    frames: list[Image.Image] = []
+    stamps: list[float] = []
+    t = 0.0
+    for f in ImageSequence.Iterator(gif):
+        frames.append(f.convert("RGB"))
+        stamps.append(t)
+        t += (f.info.get("duration", 100) or 100) / 1000.0
+    return frames, stamps
+
+
+def cover(img: Image.Image, zoom: float = 1.0) -> Image.Image:
+    """Scale to fill the whole frame (cropping the overflow), with an extra zoom."""
+    s = max(W / img.width, H / img.height) * zoom
+    big = img.resize((round(img.width * s), round(img.height * s)), Image.LANCZOS)
+    x, y = (big.width - W) // 2, (big.height - H) // 2
+    return big.crop((x, y, x + W, y + H))
+
+
+def lower_third(img: Image.Image, big: str, big_col: tuple, line: str, note: str, a: float) -> None:
+    """Dark gradient along the bottom, a headline number and two lines of text."""
+    grad = Image.new("L", (1, H))
+    for y in range(H):
+        grad.putpixel((0, y), round(235 * ease((y - H * 0.45) / (H * 0.4))))
+    img.paste(blank(), (0, 0), grad.resize((W, H)))
+    if a <= 0:
+        return
+    shift = round((1 - a) * 40)
+    mask = Image.new("L", (W, H), 0)
+    md = ImageDraw.Draw(mask)
+    md.text((110, 700 + shift), big, font=font("bold", 190), fill=255)
+    img.paste(Image.new("RGB", (W, H), big_col), (0, 0), mask.point(lambda v: round(v * a)))
+    d = ImageDraw.Draw(img)
+    x = 110 + md.textlength(big, font=font("bold", 190)) + 50
+    d.text((x, 770 + shift), line, font=font("semibold", 54), fill=mix(BG, FG, a))
+    d.text((x, 850 + shift), note, font=font("regular", 30), fill=mix(BG, MUTED, a))
+
+
+def mix(a: tuple, b: tuple, x: float) -> tuple:
+    x = min(max(x, 0.0), 1.0)
+    return tuple(round(a[i] + (b[i] - a[i]) * x) for i in range(3))
+
+
+def teaser_scene(solution: Path, reference: Path) -> Scene:
+    """Cold open: the three results that follow, cut fast, then the name."""
+    hero, hero_t = gif_frames(REPO / "docs/odaiba_hero.gif")
+    hero = [f.crop((270, 118, f.width, 446)) for f in hero]  # the 3D view only
+    gui, gui_t = gif_frames(REPO / "docs/web_app_demo.gif")
+    gui = [f.crop((0, 0, f.width, f.height - 40)) for f in gui]  # drop the caption strip
+
+    tows, xyz, err, ref_xyz = read_fgo(solution, reference)
+    origin = ref_xyz[0]
+    ref_en = ecef_to_enu(ref_xyz, origin)[:, :2]
+    sol_en = ecef_to_enu(xyz, origin)[:, :2]
+    within = err < 0.5
+    lo, hi = ref_en.min(axis=0), ref_en.max(axis=0)
+    box = (160, 60, W - 160, 660)
+    sc = min((box[2] - box[0]) / (hi - lo)[0], (box[3] - box[1]) / (hi - lo)[1])
+    mid = (lo + hi) / 2
+    cxp, cyp = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    sol_px = np.column_stack([cxp + (sol_en[:, 0] - mid[0]) * sc, cyp - (sol_en[:, 1] - mid[1]) * sc])
+    ref_px = np.column_stack([cxp + (ref_en[:, 0] - mid[0]) * sc, cyp - (ref_en[:, 1] - mid[1]) * sc])
+    fgo_base = blank()
+    ImageDraw.Draw(fgo_base).line([tuple(p) for p in ref_px], fill=(52, 58, 66), width=12, joint="curve")
+    fgo_layer, fgo_drawn = fgo_base.copy(), 0
+    n = len(sol_px)
+
+    cuts = [2.1, 2.1, 1.9, 2.2]  # urban RTK, FGO, browser, title
+    starts = np.cumsum([0.0] + cuts)
+    title_bg: list[Image.Image] = []
+
+    def pick(frames, stamps, src_t):
+        return frames[min(len(frames) - 1, max(0, int(np.searchsorted(stamps, src_t, side="right")) - 1))]
+
     def frame(t: float) -> Image.Image:
-        img = blank()
-        d = ImageDraw.Draw(img)
-        a = ease(t / 0.8)
-        y_shift = round((1 - a) * 30)
-        col = tuple(round(BG[i] + (FG[i] - BG[i]) * a) for i in range(3))
-        text_center(d, 360 + y_shift, "libgnss++", font("bold", 150), col)
-        b = ease((t - 0.6) / 0.8)
-        col2 = tuple(round(BG[i] + (MUTED[i] - BG[i]) * b) for i in range(3))
-        text_center(d, 560, "A modern C++20 GNSS toolkit", font("regular", 48), col2)
-        c = ease((t - 1.2) / 0.8)
-        col3 = tuple(round(BG[i] + (ACCENT[i] - BG[i]) * c) for i in range(3))
-        text_center(d, 640, "CLI  ·  library  ·  browser GUI  ·  Python  ·  ROS 2", font("semibold", 36), col3)
+        nonlocal fgo_layer, fgo_drawn
+        k = int(np.searchsorted(starts, t, side="right")) - 1
+        k = min(k, len(cuts) - 1)
+        lt = t - starts[k]
+        punch = 1.0 + 0.06 * (1 - ease(lt / 0.35))  # small zoom-in on every cut
+        if k == 0:
+            img = cover(pick(hero, hero_t, 2.4 + lt * 2.0), punch + 0.04 * lt)
+            lower_third(img, "0.38 m", GOOD, "vs 7.41 m (RTKLIB demo5)",
+                        "Urban RTK, UrbanNav Odaiba: median horizontal error, selected segment",
+                        ease((lt - 0.15) / 0.4))
+        elif k == 1:
+            upto = int(n * ease(lt / 1.6))
+            if upto < fgo_drawn:
+                fgo_layer, fgo_drawn = fgo_base.copy(), 0
+            ld = ImageDraw.Draw(fgo_layer)
+            for i in range(fgo_drawn, upto):
+                x, y = sol_px[i]
+                ld.ellipse((x - 6, y - 6, x + 6, y + 6), fill=GOOD if within[i] else WARN)
+            fgo_drawn = upto
+            img = fgo_layer.copy()
+            if 0 < upto < n:
+                x, y = sol_px[upto - 1]
+                ImageDraw.Draw(img).ellipse((x - 14, y - 14, x + 14, y + 14), outline=FG, width=5)
+            if punch > 1.0:
+                img = cover(img, punch)
+            pct = 100.0 * within[:max(upto, 1)].mean()
+            lower_third(img, f"{pct:.1f}%", GOOD, "within 50 cm, GNSS/IMU factor graph",
+                        "gnss_fgo_tc on PPC-Dataset Tokyo run1  ·  3D error vs reference",
+                        ease((lt - 0.1) / 0.3))
+        elif k == 2:
+            src = 15.0 + lt * 3.2  # map overlay, then the skyplot
+            img = cover(pick(gui, gui_t, src), punch + 0.03 * lt)
+            if lt > cuts[2] - 0.05 and not title_bg:
+                title_bg.append(img.filter(ImageFilter.GaussianBlur(18)))
+            lower_third(img, "0 installs", ACCENT, "the same solvers in your browser",
+                        "WebAssembly GUI  ·  files never leave the page",
+                        ease((lt - 0.1) / 0.4))
+        else:
+            bg = title_bg[0] if title_bg else blank()
+            img = Image.blend(bg, blank(), 0.55 + 0.25 * ease(lt / 0.6))
+            a = ease(lt / 0.45)
+            mask = Image.new("L", (W, H), 0)
+            md = ImageDraw.Draw(mask)
+            fnt = font("bold", 190)
+            w = md.textlength("libgnss++", font=fnt)
+            md.text(((W - w) / 2, 330 + round((1 - a) * 30)), "libgnss++", font=fnt, fill=round(255 * a))
+            img.paste(Image.new("RGB", (W, H), FG), (0, 0), mask)
+            d = ImageDraw.Draw(img)
+            b = ease((lt - 0.35) / 0.5)
+            if b > 0:
+                text_center(d, 590, "A modern C++20 GNSS toolkit", font("regular", 52), mix(BG, FG, b))
+                text_center(d, 670, "CLI  ·  library  ·  browser GUI  ·  Python  ·  ROS 2",
+                            font("semibold", 38), mix(BG, ACCENT, b))
+        flash = 1 - ease(lt / 0.12) if k > 0 else 0.0
+        if flash > 0:
+            img = Image.blend(img, Image.new("RGB", (W, H), FG), 0.7 * flash)
         return img
 
-    return Scene(3.5, frame)
+    return Scene(float(starts[-1]), frame)
 
 
 def gif_scene(path: Path, speed: float, kicker: str, headline: str, note: str,
@@ -358,7 +477,7 @@ def main() -> None:
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     scenes = [
-        title_scene(),
+        teaser_scene(args.fgo_solution, args.fgo_reference),
         gif_scene(REPO / "docs/odaiba_hero.gif", 1.0, "Urban RTK",
                   "Built for urban canyons",
                   "UrbanNav Odaiba, selected segment: median horizontal error 0.38 m (libgnss++) vs 7.41 m (RTKLIB demo5)"),
