@@ -134,9 +134,11 @@ vec3 facade(float sun, float seed, vec2 footprint) {
   vec2 opening = vec2(.28 + seed * .13, .275);
   vec2 pane = 1. - smoothstep(opening - .5 * pixel, opening + .5 * pixel, edge);
   float night = noise2d(cell);
-  float lit = smoothstep(.69, .78, night + .18 * noise2d(floor(cell / vec2(4., 1.))));
-  vec3 glow = mix(vec3(.42, .84, 1.), vec3(1., .74, .4), step(.36, noise2d(cell.yx)));
-  float detail = 1. - smoothstep(.36, 1.05, max(pixel.x, pixel.y));
+  // Few, dim, soft-coloured lit rooms: bright speckle reads as glare and shimmers as the view turns.
+  float lit = .55 * smoothstep(.78, .9, night + .14 * noise2d(floor(cell / vec2(4., 1.))));
+  vec3 glow = mix(vec3(.5, .72, .86), vec3(.92, .76, .55), step(.36, noise2d(cell.yx)));
+  // Windows only where a bay spans several pixels; farther walls get their average tone.
+  float detail = 1. - smoothstep(.05, .14, max(pixel.x, pixel.y));
   float level = uv.y / size.y;
   vec3 wall = mix(vec3(.067, .105, .21), vec3(.15, .26, .39), seed);
   wall += vec3(.2, .14, .13) * sun + vec3(.06, .1, .16) * level;
@@ -146,7 +148,8 @@ vec3 facade(float sun, float seed, vec2 footprint) {
   float shade = smoothstep(.2, .8, fract(p.y));
   vec3 glass = wall * (.34 + .38 * shade) + glow * lit * (.29 + .5 * night + .13 * shade);
   wall += glow * lit * .075 * detail * (1. - smoothstep(.28, .5, max(edge.x, edge.y)));
-  wall = mix(wall, glass, pane.x * pane.y * detail * smoothstep(1., 3., size.x));
+  vec3 average = wall * .82 + glow * .03;
+  wall = mix(average, mix(wall, glass, pane.x * pane.y * smoothstep(1., 3., size.x)), detail);
   vec2 border = min(uv, size - uv) / max(footprint, vec2(.001));
   wall += vec3(.085, .14, .2) * (1. - smoothstep(0., 1.35, min(border.x, border.y)));
   return wall;
