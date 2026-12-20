@@ -187,6 +187,7 @@ class Scene:
     seconds: float
     frame: Callable[[float], Image.Image]
     fade_s: float = 0.35
+    fade_in: bool = True  # False: the first frame is shown at full strength (cold open, thumbnail)
 
 
 # ---------------------------------------------------------------------------
@@ -269,25 +270,6 @@ def fix_series(pos: Path, ref_path: Path) -> list[dict]:
 # ---------------------------------------------------------------------------
 # scenes
 # ---------------------------------------------------------------------------
-def open_scene() -> Scene:
-    def frame(t: float) -> Image.Image:
-        img = blank()
-        d = ImageDraw.Draw(img)
-        a1, a2 = ease((t - 0.2) / 0.6), ease((t - 0.9) / 0.6)
-        text_center(d, 250, tr("open1"), font("bold", 86), mix(BG, FG, a1))
-        text_center(d, 360, tr("open2"), font("bold", 86), mix(BG, BAD, a2))
-        items = tr("open3")
-        for i, item in enumerate(items):
-            a = ease((t - 2.0 - 0.35 * i) / 0.4)
-            cx = W / 2 + (i - 1) * 520
-            text_center(d, 560 + (1 - a) * 30, item, font("semibold", 46), mix(BG, WARN, a), cx)
-        a4 = ease((t - 3.6) / 0.6)
-        text_center(d, 760, tr("open4"), font("semibold", 52), mix(BG, ACCENT, a4))
-        return img
-
-    return Scene(5.2, frame)
-
-
 class Camera:
     def __init__(self, eye: np.ndarray, target: np.ndarray, focal: float, scale: float):
         f = target - eye
@@ -305,93 +287,207 @@ class Camera:
         return np.column_stack([x, y]), c[:, 2]
 
 
-def map_scene(buildings: list[Building], ref_enu: dict[float, np.ndarray], rays: dict[float, list[tuple]],
-              detection: dict[str, float], seconds: float = 11.0) -> Scene:
-    ss = 2  # supersampling
-    light = np.array([0.55, -0.35, 0.76])
-    light /= np.linalg.norm(light)
-    faces = []  # (points (n,3), colour, centroid)
-    for b in buildings:
-        ring = b.ring
-        n = len(ring)
-        h = b.top - b.bottom
-        roof = mix((52, 64, 82), (120, 150, 196), min(h / 180.0, 1.0))
-        for i in range(n):
-            a, c = ring[i], ring[(i + 1) % n]
-            edge = c - a
-            if np.linalg.norm(edge) < 0.2:
-                continue
-            normal = np.array([edge[1], -edge[0], 0.0]) / np.linalg.norm(edge)
-            shade = 0.45 + 0.55 * max(0.0, float(normal @ light))
-            col = tuple(int(v * shade) for v in (96, 116, 148))
-            quad = np.array([[a[0], a[1], b.bottom], [c[0], c[1], b.bottom], [c[0], c[1], b.top], [a[0], a[1], b.top]])
-            faces.append((quad, col, quad.mean(axis=0), normal))
-        top = np.column_stack([ring, np.full(n, b.top)])
-        faces.append((top, roof, top.mean(axis=0), None))
+class CityRenderer:
+    """PLATEAU buildings, the route, the car and its satellite rays, drawn in 3D."""
 
-    tows = sorted(ref_enu)
+    ss = 2  # supersampling
+
+    def __init__(self, buildings: list[Building], ref_enu: dict[float, np.ndarray], rays: dict[float, list[tuple]]):
+        light = np.array([0.55, -0.35, 0.76])
+        light /= np.linalg.norm(light)
+        self.faces = []  # (points (n,3), colour, centroid, outward normal or None for roofs)
+        for b in buildings:
+            ring = b.ring
+            n = len(ring)
+            roof = mix((52, 64, 82), (120, 150, 196), min((b.top - b.bottom) / 180.0, 1.0))
+            for i in range(n):
+                a, c = ring[i], ring[(i + 1) % n]
+                edge = c - a
+                if np.linalg.norm(edge) < 0.2:
+                    continue
+                normal = np.array([edge[1], -edge[0], 0.0]) / np.linalg.norm(edge)
+                shade = 0.45 + 0.55 * max(0.0, float(normal @ light))
+                col = tuple(int(v * shade) for v in (96, 116, 148))
+                quad = np.array([[a[0], a[1], b.bottom], [c[0], c[1], b.bottom],
+                                 [c[0], c[1], b.top], [a[0], a[1], b.top]])
+                self.faces.append((quad, col, quad.mean(axis=0), normal))
+            top = np.column_stack([ring, np.full(n, b.top)])
+            self.faces.append((top, roof, top.mean(axis=0), None))
+        self.ref_enu, self.rays = ref_enu, rays
+        self.tows = sorted(ref_enu)
+        self.route = np.array([ref_enu[t] for t in self.tows if t - self.tows[0] < 80.0])
+
+    def nearest_tow(self, tow: float) -> float:
+        tow = round(round(tow * 5.0) / 5.0, 1)
+        return tow if tow in self.ref_enu else min(self.tows, key=lambda x: abs(x - tow))
+
+    def render(self, eye: np.ndarray, target: np.ndarray, tow: float, focal: float = 1350.0,
+               grow: Callable[[int], float] = lambda i: 1.0,
+               pulse: Callable[[int], float] | None = None) -> tuple[Image.Image, int, int]:
+        """The scene at `tow`; grow(i) in [0, 1] is how far ray i has left the car, and pulse(i)
+        where along it (0: satellite, 1: car) a bright signal pulse is."""
+        ss = self.ss
+        cam = Camera(eye, target, focal, ss)
+        img = Image.new("RGB", (W * ss, H * ss), (16, 21, 28))
+        d = ImageDraw.Draw(img)
+        for g in range(-300, 301, 50):
+            for line in (np.array([[g, -300, 38.0], [g, 300, 38.0]]), np.array([[-300, g, 38.0], [300, g, 38.0]])):
+                pts, _ = cam.project(line)
+                d.line([tuple(p) for p in pts], fill=(26, 32, 40), width=ss)
+        rpts, _ = cam.project(self.route)
+        d.line([tuple(p) for p in rpts], fill=(60, 72, 88), width=3 * ss, joint="curve")
+        for quad, col, cen, normal in sorted(self.faces, key=lambda f: -np.linalg.norm(f[2] - eye)):
+            if normal is not None and float(normal @ (eye - cen)) < 0:
+                continue  # back-facing wall
+            pts, depth = cam.project(quad)
+            if depth.min() < 5.0:
+                continue  # behind or at the camera
+            d.polygon([tuple(p) for p in pts], fill=col, outline=tuple(min(255, v + 18) for v in col))
+
+        tow = self.nearest_tow(tow)
+        car = self.ref_enu[tow]
+        overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        od = ImageDraw.Draw(overlay)
+
+        def dot(p, r, fill):
+            od.ellipse([p[0] - r * ss, p[1] - r * ss, p[0] + r * ss, p[1] + r * ss], fill=fill)
+
+        n_los = n_nlos = 0
+        for i, (_sat, direction, los, refl) in enumerate(self.rays.get(tow, [])):
+            g = min(max(grow(i), 0.0), 1.0)
+            n_los += los
+            n_nlos += not los
+            if g <= 0.0:
+                continue
+            path = [car, car + 260.0 * direction] if los else [car, refl, refl + 260.0 * direction]
+            lengths = [float(np.linalg.norm(path[j + 1] - path[j])) for j in range(len(path) - 1)]
+            left = g * sum(lengths)
+            pts3 = [path[0]]
+            for j, seg in enumerate(lengths):
+                if left <= 0:
+                    break
+                f = min(1.0, left / seg)
+                pts3.append(path[j] + f * (path[j + 1] - path[j]))
+                left -= seg
+            pts, _ = cam.project(np.array(pts3))
+            colour = GOOD if los else BAD
+            od.line([tuple(p) for p in pts], fill=colour + ((150,) if los else (235,)),
+                    width=(3 if los else 4) * ss, joint="curve")
+            if not los and len(pts3) > 2:
+                dot(cam.project(refl)[0][0], 6, (255, 220, 120, 255))
+            if g >= 1.0:
+                dot(pts[-1], 7, colour + (230,))
+                if pulse is not None:
+                    # travel from the satellite towards the car
+                    f = pulse(i) % 1.0
+                    left = (1.0 - f) * sum(lengths)
+                    for j, seg in enumerate(lengths):
+                        if left <= seg:
+                            q = path[j] + (left / seg) * (path[j + 1] - path[j])
+                            dot(cam.project(q)[0][0], 9 if not los else 7, (255, 245, 220, 255))
+                            break
+                        left -= seg
+        cp = cam.project(car)[0][0]
+        glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(glow).ellipse([cp[0] - 26 * ss, cp[1] - 26 * ss, cp[0] + 26 * ss, cp[1] + 26 * ss],
+                                     fill=ACCENT + (120,))
+        overlay = Image.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10 * ss)), overlay)
+        dot_d = ImageDraw.Draw(overlay)
+        dot_d.ellipse([cp[0] - 11 * ss, cp[1] - 11 * ss, cp[0] + 11 * ss, cp[1] + 11 * ss], fill=FG + (255,))
+        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB").resize((W, H), Image.LANCZOS)
+        return img, n_los, n_nlos
+
+
+def vignette(img: Image.Image, strength: float = 0.75) -> Image.Image:
+    yy, xx = np.mgrid[0:H, 0:W]
+    r = np.hypot((xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2)) / math.sqrt(2)
+    mask = np.clip((r - 0.35) / 0.65, 0, 1) ** 1.6 * strength
+    return Image.composite(Image.new("RGB", (W, H), BG), img, Image.fromarray((mask * 255).astype(np.uint8)))
+
+
+def overlay_text(img: Image.Image, xy: tuple[float, float], text: str, fnt, colour: tuple, alpha: float,
+                 glitch: float = 0.0) -> None:
+    """Text blended over whatever is behind it; `glitch` pixels of chromatic split."""
+    if alpha <= 0.0:
+        return
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    if glitch >= 0.5:
+        ld.text((xy[0] - glitch, xy[1]), text, font=fnt, fill=(0, 200, 255, int(170 * alpha)))
+        ld.text((xy[0] + glitch, xy[1] + glitch * 0.3), text, font=fnt, fill=(255, 40, 90, int(170 * alpha)))
+    ld.text(xy, text, font=fnt, fill=tuple(colour) + (int(255 * alpha),))
+    img.paste(Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB"))
+
+
+def hero_scene(city: CityRenderer, seconds: float = 6.5) -> Scene:
+    """Cold open: from the first frame, the city and its reflected signals, with the claim on top."""
+    nlos_at = {t: sum(not r[2] for r in city.rays.get(t, [])) for t in city.tows}
+    tow = max(city.tows, key=lambda t: (nlos_at[t], -abs(t - city.tows[len(city.tows) // 2])))
+    car = city.ref_enu[tow]
+    order = sorted(range(len(city.rays[tow])), key=lambda i: city.rays[tow][i][2])  # NLOS first
+    rank = {i: k for k, i in enumerate(order)}
+    # darken the lower left, where the words go
+    yy, xx = np.mgrid[0:H, 0:W]
+    shade = np.clip((yy - 430) / 420.0, 0, 1) ** 0.8 * np.clip(1.25 - xx / 1500.0, 0, 1) * 0.93
+    shade = Image.fromarray((np.clip(shade, 0, 1) * 255).astype(np.uint8))
+    title_f, sub_f = font("bold", 96), font("semibold", 40)
+
+    def frame(t: float) -> Image.Image:
+        k = ease(t / seconds)
+        theta = math.radians(-45.0 - 45.0 * k)
+        radius, height = 250.0 + 150.0 * k, 330.0 - 50.0 * k
+        eye = car + np.array([radius * math.cos(theta), radius * math.sin(theta), height])
+        right = np.array([math.sin(theta), -math.cos(theta), 0.0])  # screen-right, horizontal
+        target = car + 0.24 * radius * right + np.array([0.0, 0.0, 10.0])
+        img, _, _ = city.render(eye, target, tow, focal=1250.0 + 150.0 * k,
+                                grow=lambda i: 0.8 + t / 0.5 - 0.03 * rank[i],
+                                pulse=lambda i: 0.37 * i + t / 1.6)
+        img = vignette(img, 0.6)
+        img = Image.composite(Image.new("RGB", (W, H), BG), img, shade)
+        x = 110
+        a1, a2 = 1.0, ease((t - 0.25) / 0.4)  # the first line is there from frame 0 (thumbnail)
+        overlay_text(img, (x, 590 + 40 * (1 - a1)), tr("open1"), title_f, FG, a1)
+        glitch = 14.0 * max(0.0, 1.0 - abs(t - 0.8) / 0.35) + (6.0 if 2.05 < t < 2.15 else 0.0)
+        overlay_text(img, (x, 705 + 40 * (1 - a2)), tr("open2"), title_f, BAD, a2, glitch)
+        d = ImageDraw.Draw(img)
+        cx = x
+        for i, (label, colour) in enumerate(zip(tr("open3"), (BAD, WARN, (240, 200, 80)))):
+            a = ease((t - 1.6 - 0.3 * i) / 0.4)
+            w = d.textlength(label, font=sub_f) + 74
+            if a > 0:
+                y = 865 + 20 * (1 - a)
+                layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                ld = ImageDraw.Draw(layer)
+                ld.rounded_rectangle([cx, y, cx + w, y + 66], 33, fill=BG + (int(200 * a),),
+                                     outline=colour + (int(255 * a),), width=3)
+                ld.ellipse([cx + 24, y + 24, cx + 42, y + 42], fill=colour + (int(255 * a),))
+                ld.text((cx + 54, y + 10), label, font=sub_f, fill=FG + (int(255 * a),))
+                img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+                d = ImageDraw.Draw(img)
+            cx += w + 24
+        overlay_text(img, (x, 965), tr("open4"), font("semibold", 44), ACCENT, ease((t - 3.1) / 0.6))
+        brand = font("bold", 44)
+        overlay_text(img, (W - 110 - ImageDraw.Draw(img).textlength("libgnss++", font=brand), 60), "libgnss++",
+                     brand, FG, 1.0)
+        return img
+
+    return Scene(seconds, frame, fade_in=False)
+
+
+def map_scene(city: CityRenderer, detection: dict[str, float], seconds: float = 11.0) -> Scene:
+    tows = city.tows
     span = 5.0 * seconds  # the drive plays at 5x
-    nlos_at = np.array([sum(not r[2] for r in rays.get(t, [])) for t in tows])
+    nlos_at = np.array([sum(not r[2] for r in city.rays.get(t, [])) for t in tows])
     starts = [i for i, t in enumerate(tows) if t + span <= tows[-1]]
     best = max(starts[::5], key=lambda i: nlos_at[i:i + int(span * 5)].sum())
     t_start = tows[best]
-    route = np.array([ref_enu[t] for t in tows if t - tows[0] < 80.0])
     center = np.array([32.0, 0.0, 45.0])
 
     def frame(t: float) -> Image.Image:
         k = t / seconds
         theta = math.radians(-128.0 + 38.0 * k)
         eye = center + np.array([470.0 * math.cos(theta), 470.0 * math.sin(theta), 330.0 - 40.0 * k])
-        cam = Camera(eye, center, 1350.0, ss)
-        img = Image.new("RGB", (W * ss, H * ss), (16, 21, 28))
-        d = ImageDraw.Draw(img)
-        # ground grid
-        for g in range(-300, 301, 50):
-            for line in (np.array([[g, -300, 38.0], [g, 300, 38.0]]), np.array([[-300, g, 38.0], [300, g, 38.0]])):
-                pts, _ = cam.project(line)
-                d.line([tuple(p) for p in pts], fill=(26, 32, 40), width=2 * ss // 2)
-        rpts, _ = cam.project(route)
-        d.line([tuple(p) for p in rpts], fill=(60, 72, 88), width=6 * ss // 2, joint="curve")
-        # buildings, far to near
-        order = sorted(faces, key=lambda f: -np.linalg.norm(f[2] - eye))
-        for quad, col, cen, normal in order:
-            if normal is not None and float(normal @ (eye - cen)) < 0:
-                continue  # back-facing wall
-            pts, _ = cam.project(quad)
-            d.polygon([tuple(p) for p in pts], fill=col, outline=tuple(min(255, v + 18) for v in col))
-        # rays
-        tow = round(round((t_start + 5.0 * t) * 5.0) / 5.0, 1)
-        if tow not in ref_enu:
-            tow = min(tows, key=lambda x: abs(x - tow))
-        car = ref_enu[tow]
-        overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        od = ImageDraw.Draw(overlay)
-        n_los = n_nlos = 0
-        for _sat, direction, los, refl in rays.get(tow, []):
-            if los:
-                n_los += 1
-                seg = np.array([car, car + 260.0 * direction])
-                pts, _ = cam.project(seg)
-                od.line([tuple(p) for p in pts], fill=GOOD + (150,), width=3 * ss)
-                od.ellipse([pts[1][0] - 7 * ss, pts[1][1] - 7 * ss, pts[1][0] + 7 * ss, pts[1][1] + 7 * ss],
-                           fill=GOOD + (230,))
-            else:
-                n_nlos += 1
-                seg = np.array([car, refl, refl + 260.0 * direction])
-                pts, _ = cam.project(seg)
-                od.line([tuple(p) for p in pts], fill=BAD + (235,), width=4 * ss, joint="curve")
-                od.ellipse([pts[1][0] - 6 * ss, pts[1][1] - 6 * ss, pts[1][0] + 6 * ss, pts[1][1] + 6 * ss],
-                           fill=(255, 220, 120, 255))
-                od.ellipse([pts[2][0] - 7 * ss, pts[2][1] - 7 * ss, pts[2][0] + 7 * ss, pts[2][1] + 7 * ss],
-                           fill=BAD + (230,))
-        cp, _ = cam.project(car)
-        glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(glow).ellipse([cp[0][0] - 26 * ss, cp[0][1] - 26 * ss, cp[0][0] + 26 * ss, cp[0][1] + 26 * ss],
-                                     fill=ACCENT + (120,))
-        overlay = Image.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10 * ss)), overlay)
-        ImageDraw.Draw(overlay).ellipse(
-            [cp[0][0] - 11 * ss, cp[0][1] - 11 * ss, cp[0][0] + 11 * ss, cp[0][1] + 11 * ss], fill=FG + (255,))
-        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB").resize((W, H), Image.LANCZOS)
+        img, n_los, n_nlos = city.render(eye, center, t_start + 5.0 * t)
         # top shade for the caption
         shade = Image.linear_gradient("L").rotate(180).resize((W, 260))
         img.paste(Image.new("RGB", (W, 260), BG), (0, 0), shade.point(lambda v: int(v * 0.85)))
@@ -591,7 +687,7 @@ def frames(scenes: list[Scene]) -> Iterator[Image.Image]:
         for i in range(round(scene.seconds * FPS)):
             t = i / FPS
             img = scene.frame(t)
-            alpha = min(1.0, t / scene.fade_s, (scene.seconds - t) / scene.fade_s)
+            alpha = min(1.0, t / scene.fade_s if scene.fade_in else 1.0, (scene.seconds - t) / scene.fade_s)
             yield img if alpha >= 1.0 else Image.blend(blank(), img, max(alpha, 0.0))
 
 
@@ -634,9 +730,10 @@ def main() -> None:
     arms = summary["nishishinjuku"]["arms"]
     window = misleading_window(before)
 
+    city = CityRenderer(buildings, ref_enu, rays)
     scenes = [
-        open_scene(),
-        map_scene(buildings, ref_enu, rays, summary["nishishinjuku"]["nlos_detection"]),
+        hero_scene(city),
+        map_scene(city, summary["nishishinjuku"]["nlos_detection"]),
         fix_scene(before, after, arms["baseline"]["wrong_fix_rate"], arms["all"]["wrong_fix_rate"]),
         cov_scene(before, after, arms["baseline"], arms["all"], window),
         summary_scene(summary),
@@ -652,6 +749,11 @@ def main() -> None:
                 return
             t -= s.seconds
         raise SystemExit("--preview is past the end")
+
+    # the cold open, fully revealed, doubles as the poster / thumbnail
+    poster = out.with_suffix(".png")
+    scenes[0].frame(5.5).save(poster)
+    print(f"wrote {poster}")
 
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
@@ -671,7 +773,7 @@ def main() -> None:
     print(f"wrote {out}")
     if not args.no_gif:
         gif = out.with_suffix(".gif")
-        vf = ("fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];"
+        vf = ("fps=10,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];"
               "[b][p]paletteuse=dither=bayer:bayer_scale=4")
         subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(out), "-vf", vf, str(gif)], check=True)
         print(f"wrote {gif}")

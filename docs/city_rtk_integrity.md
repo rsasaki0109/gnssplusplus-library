@@ -190,7 +190,7 @@ Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:
 `tests/test_rtk_fix_consistency.cpp`, `tests/test_city_rtk_cli.py`.
 
-A 46-second video of these results (3D rays, wrong fixes, covariance) is
+A 48-second video of these results (3D rays, wrong fixes, covariance) is
 drawn from the benchmark output, so every number on screen comes from
 `summary.json`:
 
