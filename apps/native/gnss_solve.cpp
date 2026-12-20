@@ -313,7 +313,7 @@ struct SolveConfig {
     double max_fix_ambiguity_misfit = 0.0;
     double max_fix_float_position_nis = 0.0;
     bool report_fixed_covariance = false;
-    double fixed_covariance_floor_m = 0.02;
+    double fixed_covariance_floor_m = 0.05;
     double fixed_covariance_confirm_s = 2.0;
     bool enable_wide_lane_ar = false;
     bool wide_lane_ar_set = false;
@@ -1607,8 +1607,7 @@ void printAdvancedUsage(const char* program_name) {
         << "                             plus a suspicious float-to-fixed jump) instead of the\n"
         << "                             constant 0.1 m sigma (see --pos-uncertainty)\n"
         << "  --fixed-covariance-floor <m>\n"
-        << "                             Model-error sigma per axis added to it (default: 0.02;\n"
-        << "                             0.05 on real PPC drives)\n"
+        << "                             Model-error sigma per axis added to it (default: 0.05)\n"
         << "  --fixed-covariance-confirm <s>\n"
         << "                             Add the float covariance until a FIX run is this old\n"
         << "                             (default: 2; 0 = off)\n"

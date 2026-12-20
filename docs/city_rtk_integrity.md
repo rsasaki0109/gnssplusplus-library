@@ -25,8 +25,10 @@ All solver options are off by default, and with them off the output is
 byte-identical to the solver without them.
 
 On the six real PPC drives ([Real data](#real-data-ppc)) the 3D-map NLOS
-exclusion holds up, the integer-misfit gate does not, and the FIX covariance
-needs a 5 cm floor instead of the simulation's 2 cm.
+exclusion mostly holds up, the integer-misfit gate does not, and the FIX
+covariance needed a 5 cm floor (now the default). The wrong-fix gate that
+does work on real data is the existing `--min-fix-satellites 5`: wrong FIX
+3.89 % to 1.43 % over six runs, misleading epochs 851/1040 to 248/267.
 
 ## 3D-map NLOS detection (`gnss city-nlos`)
 
@@ -83,7 +85,7 @@ reports
     P = max(1, misfit) * P_fixed  +  floor^2 I  +  [d d' if NIS > 16.3]  +  [P_float while the FIX run is < confirm s old]
 
 * `P_fixed = P_float - Qab Qb^-1 Qba` is the conditional covariance of the fix.
-* `floor` (`--fixed-covariance-floor`, 0.02 m) accounts for what the Kalman
+* `floor` (`--fixed-covariance-floor`, 0.05 m) accounts for what the Kalman
   filter does not model: it treats carrier noise as white, so time-correlated
   multipath leaves a fixed solution centimetres off while `P_fixed` shrinks
   to millimetres.
@@ -137,8 +139,10 @@ python3 scripts/run_city_rtk_integrity_benchmark.py --build-dir build \
 
 Two 10-minute, 5 Hz drives: Nishi-Shinjuku (the development set) and
 Marunouchi (held out: another district, another time of day, another noise
-seed). The thresholds (`--max-fix-misfit 12`, floor, confirmation time) were
-chosen on Nishi-Shinjuku and only checked on Marunouchi. Wrong FIX means a
+seed). The thresholds (`--max-fix-misfit 12`, confirmation time) were
+chosen on Nishi-Shinjuku and only checked on Marunouchi. The 5 cm floor was
+chosen on real data (below); the simulation was chosen with 2 cm and reran
+with 5 cm (2 cm gave sigma_H 0.031 m and misleading 3/5, 1/1, 11/9, 9/10). Wrong FIX means a
 FIX epoch with 3D error > 0.5 m (share of FIX epochs). Correct FIX is the
 share of all epochs. sigma_H is the median reported horizontal sigma of FIX
 epochs. "Misleading" counts FIX epochs whose error exceeds 5.33 sigma
@@ -149,16 +153,16 @@ epochs. "Misleading" counts FIX epochs whose error exceeds 5.33 sigma
 | `--preset odaiba` | 93.2 % | 3.11 % | 90.3 % | 0.141 m | 1.69 % | 14 / 54 |
 | + `--max-fix-misfit 12` | 91.3 % | 1.16 % | 90.2 % | 0.141 m | 1.07 % | 12 / 17 |
 | + 3D-map NLOS exclusion | 95.6 % | 2.00 % | 93.7 % | 0.141 m | 1.50 % | 13 / 36 |
-| + 3D map + `--fixed-covariance` | 95.6 % | 2.00 % | 93.7 % | 0.031 m | 0.21 % | 3 / 5 |
-| all three | 90.1 % | 0.67 % | 89.5 % | 0.031 m | 0.13 % | 1 / 1 |
+| + 3D map + `--fixed-covariance` | 95.6 % | 2.00 % | 93.7 % | 0.072 m | 0.21 % | 2 / 4 |
+| all three | 90.1 % | 0.67 % | 89.5 % | 0.072 m | 0.13 % | 1 / 0 |
 
 | Marunouchi (held out) | FIX | wrong FIX | correct FIX | sigma_H | P(e_H > 3 sigma_H) | misleading H / V |
 |---|---:|---:|---:|---:|---:|---:|
 | `--preset odaiba` | 71.0 % | 2.30 % | 69.4 % | 0.141 m | 1.80 % | 19 / 27 |
 | + `--max-fix-misfit 12` | 70.3 % | 1.83 % | 69.0 % | 0.141 m | 1.46 % | 14 / 21 |
 | + 3D-map NLOS exclusion | 73.0 % | 1.49 % | 71.9 % | 0.141 m | 1.49 % | 20 / 22 |
-| + 3D map + `--fixed-covariance` | 73.0 % | 1.49 % | 71.9 % | 0.030 m | 1.16 % | 11 / 9 |
-| all three | 69.8 % | 1.14 % | 69.0 % | 0.030 m | 0.74 % | 9 / 10 |
+| + 3D map + `--fixed-covariance` | 73.0 % | 1.49 % | 71.9 % | 0.071 m | 1.16 % | 11 / 9 |
+| all three | 69.8 % | 1.14 % | 69.0 % | 0.071 m | 0.74 % | 9 / 9 |
 
 NLOS is 22 % of the tracked satellite-epochs in both drives. Traced around
 the first-pass RTK solution, `gnss city-nlos` labels them with 98.2 % recall
@@ -174,8 +178,9 @@ What the numbers say:
 * The 3D map adds fixes **and** removes wrong ones; the misfit gate removes
   wrong fixes at a small cost in fixes. Together they cut wrong FIX by a
   factor of 2 to 5.
-* `--fixed-covariance` makes the reported sigma about 5 times tighter
-  (0.14 to 0.03 m) while the number of misleading epochs falls.
+* `--fixed-covariance` makes the reported sigma about 2 times tighter
+  (0.14 to 0.07 m; the floor sets it) while the number of misleading epochs
+  falls.
 * Not solved: Marunouchi keeps about 10 misleading epochs. These are short
   bursts of wrong fixes whose float was already wrong. The integers fit it
   perfectly, so no test inside one epoch can see them.
@@ -193,8 +198,9 @@ The six runs of the [PPC dataset](https://github.com/taroz/PPC-Dataset)
 (Tokyo, Nagoya; rover 5 Hz, base 1 Hz, Applanix ground truth) with the arms of
 the simulated benchmark, the settings unchanged (`--preset odaiba
 --pos-uncertainty`, `--max-fix-misfit 12`, exclusion with
-`--nlos-min-los-sats 6`). The only setting picked after seeing this data is
-the 5 cm covariance floor (in-sample).
+`--nlos-min-los-sats 6`). Two settings were picked after seeing this data:
+the 5 cm covariance floor (in-sample, all six runs) and `--min-fix-satellites
+5` (chosen on Tokyo from 5-8, then checked on Nagoya).
 
 ```bash
 # PLATEAU LOD1 buildings and bridges within 300 m of the drives (range requests
@@ -261,26 +267,59 @@ wrong). At `30` / `100`: Tokyo FIX 31 % / 62 % (baseline 76 %), Nagoya 10 % /
 36 % (66 %), wrong rate up in both. Do not use `--max-fix-misfit` on real
 data. The misfit values are still logged for analysis.
 
+**A wrong-fix gate that works: `--min-fix-satellites 5`.** In nagoya/run3
+the wrong position is entered by AR fixes over only 4-8 distinct satellites
+with a high ratio, which hold-fix then keeps. The existing
+`--min-fix-satellites k` refuses an AR fix whose fixed set has fewer than k
+non-reference satellites. Chosen on Tokyo with the map (k = none / 5 / 6 / 7 / 8: wrong FIX
+1.37 / 0.35 / 0.82 / 0.83 / 0.32 %, correct FIX 77.9 / 74.3 / ... / 64.0 %),
+then checked on Nagoya without changes:
+
+| Nagoya (held out) | FIX / wrong / correct | misleading H / V |
+|---|---|---|
+| baseline | 66.2 / 4.52 / 63.2 | 360 / 304 |
+| + `--min-fix-satellites 5` | 61.7 / 2.05 / 60.4 | 140 / 191 |
+| 3D-map exclusion | 66.9 / 5.93 / 62.9 | 116 / 557 |
+| 3D map + `--min-fix-satellites 5` | 63.5 / 4.66 / 60.5 | 45 / 461 |
+
+| Six runs | FIX / wrong / correct | misleading H / V |
+|---|---|---|
+| baseline | 72.6 / 3.89 / 69.8 | 851 / 1040 |
+| + `--min-fix-satellites 5` | 68.5 / 1.43 / 67.5 | **248 / 267** |
+| 3D-map exclusion | 74.9 / 2.77 / 72.8 | 278 / 849 |
+| 3D map + `--min-fix-satellites 5` | 70.8 / 1.66 / 69.7 | **53** / 524 |
+
+Without the map, k = 5 lowers wrong FIX on every one of the six runs (e.g.
+tokyo/run1 7.14 to 1.33 %, nagoya/run1 4.72 to 0.88 %) for 2-8 points of
+correct FIX. It is the robust choice. With the map it gives the fewest
+horizontal misleading epochs, but nagoya/run3 stays broken (46.0 / 26.00 /
+34.0): the wrong basin there survives k = 5. A hold-fix limit on the jump
+against the float motion was also tried and dropped (Tokyo with the map: wrong
+FIX 1.37 to 3.43 %).
+
 **The FIX covariance needs a realistic floor.** Correct fixes on PPC are
 typically 1.3-10 cm off horizontally (median), and Nagoya's are 5-8 cm off on average
 in a consistent direction. That is a bias the filter cannot know about (long
-baseline, antenna models, reference definition). With the simulation's 2 cm
+baseline, antenna models, reference definition). With the first 2 cm
 floor the reported sigma is too small and misleading epochs double. With
-5 cm they fall:
+5 cm, now the default, they fall on every run:
 
 | Six runs | median sigma_H | misleading H / V |
 |---|---|---|
 | baseline (constant 0.1 m sigma) | 14.1 cm | 851 / 1040 |
-| `--fixed-covariance` (floor 2 cm) | 3.0 cm | 1749 / 954 |
-| `--fixed-covariance-floor 0.05` | 7.1 cm | 708 / 613 |
-| 3D-map exclusion | 14.1 cm | 278 / 849 |
-| 3D-map exclusion + floor 0.05 | 7.1 cm | **147 / 477** |
+| `--fixed-covariance-floor 0.02` | 3.0 cm | 1749 / 954 |
+| `--fixed-covariance` (floor 5 cm) | 7.1 cm | 708 / 613 |
+| 3D-map exclusion + `--fixed-covariance` | 7.1 cm | 147 / 477 |
+| 3D map + `--min-fix-satellites 5` + `--fixed-covariance` | 7.1 cm | 128 / 719 |
 
 The floor dominates the reported sigma (sigma_H about floor x sqrt 2). The gain
 over a constant sigma comes from the misfit, jump and confirmation terms
 widening the suspicious epochs. A 10 cm floor gives Tokyo 348/399 and Nagoya
 302/146 misleading epochs, against 397/450 and 311/163 for 5 cm. Both
-numbers are in-sample.
+numbers are in-sample. On top of `--min-fix-satellites 5` the covariance no
+longer pays: the floor is isotropic, the constant sigma it replaces is not,
+and vertical misleading epochs rise (tokyo/run1 32 to 197). A larger
+vertical floor is the obvious next step, not done here.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/algorithms/rtk_fix_consistency.cpp`

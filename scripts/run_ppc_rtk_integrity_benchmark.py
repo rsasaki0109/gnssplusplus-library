@@ -6,15 +6,19 @@ docs/city_rtk_integrity.md measures `gnss city-nlos`, `--max-fix-misfit` and
 the six PPC runs (tokyo/run1-3, nagoya/run1-3; rover 5 Hz, base 1 Hz, ground
 truth in reference.csv):
 
-  baseline   gnss solve --preset odaiba --pos-uncertainty
-  fix_float  + --max-fix-misfit 12
-  cov        + --fixed-covariance                  (default 2 cm floor, from the simulation)
-  cov05      + --fixed-covariance --fixed-covariance-floor 0.05
-  map        + gnss city-nlos weights, --nlos-weight-mode exclude --nlos-min-los-sats 6
-  map_cov05  map + --fixed-covariance --fixed-covariance-floor 0.05
+  baseline    gnss solve --preset odaiba --pos-uncertainty
+  fix_float   + --max-fix-misfit 12
+  cov02       + --fixed-covariance --fixed-covariance-floor 0.02  (the simulation's floor)
+  cov         + --fixed-covariance                                 (5 cm floor, the default)
+  k5          + --min-fix-satellites 5
+  map         + gnss city-nlos weights, --nlos-weight-mode exclude --nlos-min-los-sats 6
+  map_k5      map + --min-fix-satellites 5
+  map_k5_cov  map_k5 + --fixed-covariance
 
-All settings are the ones chosen on the simulated drives except the 5 cm floor,
-which was picked after seeing the cov arm here (in-sample).
+Where the settings come from: --max-fix-misfit 12 and the exclusion settings
+were chosen on the simulated drives. The 5 cm floor was picked after seeing
+cov02 on all six runs (in-sample). --min-fix-satellites 5 was picked on the
+three Tokyo runs, from 5-8, so the Nagoya runs check it.
 
 The map arms run only for cities with a PLATEAU model, <city-models>/<city>.gml
 (fetch with scripts/signal/fetch_plateau_area.py --route, see the docs).
@@ -42,8 +46,8 @@ RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
 # (geoid height, antenna height above the ground) in metres; their sum is the measured
 # reference-height-above-PLATEAU-ground of the drives (Tokyo 38.0, Nagoya 39.75)
 HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
-ARMS = ["baseline", "fix_float", "cov", "cov05", "map", "map_cov05"]
-FLOOR05 = ["--fixed-covariance", "--fixed-covariance-floor", "0.05"]
+ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov"]
+K5 = ["--min-fix-satellites", "5"]
 
 
 def route_center(ref: dict[float, tuple[float, ...]]) -> tuple[float, float]:
@@ -72,8 +76,9 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
     arms: dict[str, dict] = {}
     arms["baseline"] = score(solve("baseline", []), ref)
     arms["fix_float"] = score(solve("fix_float", FIX_FLOAT), ref)
+    arms["cov02"] = score(solve("cov02", ["--fixed-covariance", "--fixed-covariance-floor", "0.02"]), ref)
     arms["cov"] = score(solve("cov", ["--fixed-covariance"]), ref)
-    arms["cov05"] = score(solve("cov05", FLOOR05), ref)
+    arms["k5"] = score(solve("k5", K5), ref)
     result: dict = {"arms": arms}
     gml = args.city_models / f"{city}.gml" if args.city_models else None
     if gml is not None and gml.exists():
@@ -86,7 +91,8 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
                  "--out", str(weights), "--quiet"])
         nlos = ["--nlos-weights", str(weights), *MAP_GATE]
         arms["map"] = score(solve("map", nlos), ref)
-        arms["map_cov05"] = score(solve("map_cov05", nlos + FLOOR05), ref)
+        arms["map_k5"] = score(solve("map_k5", nlos + K5), ref)
+        arms["map_k5_cov"] = score(solve("map_k5_cov", nlos + K5 + ["--fixed-covariance"]), ref)
         # city-nlos labels every satellite above the mask, tracked or not
         probs = [float(line.split(",")[2]) for line in weights.read_text().splitlines()[1:] if line]
         result["map_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
@@ -96,7 +102,7 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset-root", type=Path, required=True)
-    ap.add_argument("--city-models", type=Path, help="directory of <city>_<run>.gml PLATEAU cut-outs")
+    ap.add_argument("--city-models", type=Path, help="directory of <city>.gml PLATEAU cut-outs (tokyo.gml, nagoya.gml)")
     ap.add_argument("--build-dir", type=Path, default=REPO / "build")
     ap.add_argument("--out-dir", type=Path, default=REPO / "output/ppc_rtk_integrity")
     ap.add_argument("--run", action="append", choices=RUNS, help="default: all six")

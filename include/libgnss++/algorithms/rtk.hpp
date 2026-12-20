@@ -638,8 +638,11 @@ public:
         /// keeps the legacy constant bit-for-bit.
         bool report_fixed_covariance = false;
         /// Model-error floor (m, 1-sigma per axis) added to that covariance
-        /// (rtk_fix_consistency::reportedFixedCovariance).
-        double fixed_covariance_floor_m = 0.02;
+        /// (rtk_fix_consistency::reportedFixedCovariance). On the six PPC
+        /// drives correct fixes are 1-10 cm off (median horizontal error), so
+        /// a 2 cm floor doubled the misleading epochs and 5 cm reduced them
+        /// (docs/city_rtk_integrity.md).
+        double fixed_covariance_floor_m = 0.05;
         /// Confirmation time (s) of a FIX run for that covariance: until the
         /// solution has stayed FIXED this long, the float position covariance
         /// of its LAMBDA fix is added (a fresh fix is no more trustworthy
