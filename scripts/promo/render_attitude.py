@@ -102,6 +102,13 @@ class Track:
         lock = self.summary["heading_lock"]["tow"]
         self.lock_t = (lock - self.t0) if lock is not None else None
 
+    def smooth_camera(self, window_s: float) -> None:
+        """Centered moving average of the reference heading for the chase camera."""
+        n = max(1, int(round(window_s / max(np.median(np.diff(self.t)), 1e-3))))
+        kernel = np.ones(n) / n
+        padded = np.pad(self.head_ref, (n // 2, n - 1 - n // 2), mode="edge")
+        self.cam_head = np.convolve(padded, kernel, mode="valid")
+
     def at(self, t: float) -> dict[str, float]:
         f = lambda a: float(np.interp(t, self.t, a))  # noqa: E731
         e, n = float(np.interp(t, self.pos_t, self.pos_e)), float(np.interp(t, self.pos_t, self.pos_n))
@@ -402,8 +409,11 @@ class Traces:
         ("HEADING ERROR", "head"),
     )
 
-    def __init__(self, track: Track) -> None:
+    def __init__(self, track: Track, window_s: float = 0.0, heading_range_deg: float = 15.0) -> None:
+        self.heading_range = heading_range_deg
         self.track = track
+        self.window_s = window_s if 0.0 < window_s < track.duration else track.duration
+        self.t_lo = 0.0
         x0, y0, x1, y1 = TRACE_BOX
         self.x0, self.x1 = x0 + 230, x1
         self.row_h = (y1 - y0) / 3
@@ -417,14 +427,15 @@ class Traces:
         self.ranges = {}
         for key, (est, ref, _) in self.series.items():
             if key == "head":
-                self.ranges[key] = (-15.0, 15.0)
+                self.ranges[key] = (-self.heading_range, self.heading_range)
             else:
-                lo = float(np.nanmin(np.concatenate([est, ref]))) - 1.0
-                hi = float(np.nanmax(np.concatenate([est, ref]))) + 1.0
+                both = np.concatenate([est, ref])
+                lo = float(np.nanpercentile(both, 0.5)) - 1.0
+                hi = float(np.nanpercentile(both, 99.5)) + 1.0
                 self.ranges[key] = (lo, hi)
 
     def xp(self, t: np.ndarray) -> np.ndarray:
-        return self.x0 + (self.x1 - self.x0) * t / max(self.track.duration, 1e-9)
+        return self.x0 + (self.x1 - self.x0) * (t - self.t_lo) / max(self.window_s, 1e-9)
 
     def yp(self, key: str, row: int, v: np.ndarray) -> np.ndarray:
         lo, hi = self.ranges[key]
@@ -437,6 +448,8 @@ class Traces:
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(layer, "RGBA")
         tr = self.track
+        self.t_lo = min(max(0.0, t - 0.85 * self.window_s), max(0.0, tr.duration - self.window_s))
+        i0 = max(0, int(np.searchsorted(tr.t, self.t_lo, side="left")) - 1)
         n = int(np.searchsorted(tr.t, t, side="right"))
         for row, (name, key) in enumerate(self.ROWS):
             top = self.y0 + row * self.row_h + 8
@@ -449,8 +462,10 @@ class Traces:
                 d.line([(self.x0, zy), (self.x1, zy)], fill=GRID + (255,), width=1)
             if n < 2:
                 continue
-            est, ref, sig = (a[:n] for a in self.series[key])
-            xs = self.xp(tr.t[:n])
+            if n - i0 < 2:
+                continue
+            est, ref, sig = (a[i0:n] for a in self.series[key])
+            xs = np.maximum(self.xp(tr.t[i0:n]), self.x0)
             centre = est if key != "head" else est
             if np.isfinite(sig).any():
                 upper = self.yp(key, row, centre + sig)
@@ -461,7 +476,7 @@ class Traces:
                 d.line(list(zip(xs, self.yp(key, row, ref))), fill=REF_COL + (220,), width=2)
             d.line(list(zip(xs, self.yp(key, row, est))), fill=ACCENT + (255,), width=3)
             if key == "head":
-                clipped = np.abs(est) > 15.0
+                clipped = np.abs(est) > self.heading_range
                 if clipped.any():
                     first = int(np.argmax(clipped))
                     last = int(len(clipped) - 1 - np.argmax(clipped[::-1]))
@@ -479,7 +494,7 @@ class Traces:
         events = ((tr.move_t, "starts moving", MUTED, "right"), (tr.latch_t, "heading latch", WARN, "left"),
                   (tr.lock_t, "heading error < 5° for good", GOOD, "left"))
         for when, text, col, side in events:
-            if when is None or when > t:
+            if when is None or when > t or when < self.t_lo:
                 continue
             x = float(self.xp(np.array([when]))[0])
             d.line([(x, self.y0 - 26), (x, TRACE_BOX[3])], fill=col + (200,), width=2)
@@ -494,6 +509,29 @@ class Traces:
 # ---------------------------------------------------------------------------
 # frames
 # ---------------------------------------------------------------------------
+def draw_minimap(img: Image.Image, track: Track, t: float, box: tuple[int, int, int, int]) -> None:
+    """Route inset: the whole reference path, the part driven so far, and the car."""
+    x0, y0, x1, y1 = box
+    e, n = track.pos_e, track.pos_n
+    span = max(float(np.ptp(e)), float(np.ptp(n)), 1.0)
+    scale = min(x1 - x0 - 24, y1 - y0 - 24) / span
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    me, mn = (float(e.max()) + float(e.min())) / 2, (float(n.max()) + float(n.min())) / 2
+    px = np.stack([cx + (e - me) * scale, cy - (n - mn) * scale], 1)
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer, "RGBA")
+    d.rounded_rectangle(box, radius=12, fill=(13, 17, 23, 215), outline=(48, 54, 61, 255), width=2)
+    step = max(1, len(px) // 1500)
+    d.line([tuple(p) for p in px[::step]], fill=(70, 78, 88, 255), width=3)
+    k = int(np.searchsorted(track.pos_t, t, side="right"))
+    if k >= 2:
+        d.line([tuple(p) for p in px[:k:step]] + [tuple(px[k - 1])], fill=ACCENT + (255,), width=4)
+    here = px[max(k - 1, 0)]
+    d.ellipse((here[0] - 7, here[1] - 7, here[0] + 7, here[1] + 7), fill=FG + (255,), outline=ACCENT + (255,), width=3)
+    d.text((x0 + 12, y0 + 8), "ROUTE", font=font("semibold", 16), fill=MUTED + (255,))
+    img.paste(layer.crop(box), box[:2], layer.crop(box))
+
+
 def phase_text(track: Track, t: float, s: dict) -> tuple[str, str, tuple]:
     if track.latch_t is None or t < track.latch_t:
         if track.move_t is not None and t >= track.move_t:
@@ -501,7 +539,16 @@ def phase_text(track: Track, t: float, s: dict) -> tuple[str, str, tuple]:
         return ("PARKED", "roll/pitch from gravity · heading unobservable (no magnetometer)", WARN)
     if track.lock_t is not None and t >= track.lock_t:
         return ("LOCKED", f"heading error {s['head_err']:+.1f}° · 1σ {s['head_sig']:.1f}°", GOOD)
+    if args_long_run(track):
+        good = abs(s["head_err"]) < 5.0
+        return ("TRACKING" if good else "OFF TRACK",
+                f"heading error {s['head_err']:+.1f}° · 1σ {s['head_sig']:.1f}° · {s['speed'] * 3.6:.0f} km/h",
+                GOOD if good else WARN)
     return ("HEADING LATCHED", "from the GNSS course over ground, then refined by RTK + IMU", ACCENT)
+
+
+def args_long_run(track: Track) -> bool:
+    return track.duration > 120.0
 
 
 def header(img: Image.Image, title: str, subtitle: str) -> None:
@@ -516,7 +563,7 @@ def main_frame(track: Track, traces: Traces, cam: Camera, t: float, args) -> Ima
     img = Image.new("RGB", (W, H), BG)
     s = track.at(t)
     # Chase camera follows the reference heading, smoothed so cuts never jump.
-    cam.aim(math.degrees(float(np.interp(max(t - 1.5, 0.0), track.t, track.head_ref))))
+    cam.aim(math.degrees(float(np.interp(t, track.t, track.cam_head))))
     draw_scene(img, cam, s, track, args.tilt_exaggeration, t)
     header(img, args.title, f"t = {t:5.1f} s")
     big, small, col = phase_text(track, t, s)
@@ -531,6 +578,8 @@ def main_frame(track: Track, traces: Traces, cam: Camera, t: float, args) -> Ima
     note = f"roll/pitch ×{args.tilt_exaggeration:g} in this view"
     d.text((VIEW[2] - 24 - d.textlength(note, font=font("regular", 20)), legend_y + 2), note,
            font=font("regular", 20), fill=MUTED)
+    if args.minimap:
+        draw_minimap(img, track, t, (VIEW[2] - 300, VIEW[1] + 16, VIEW[2] - 16, VIEW[1] + 236))
     draw_adi(img, s)
     draw_compass(img, s)
     draw_readout(img, s)
@@ -554,6 +603,8 @@ def title_card(args, a: float) -> Image.Image:
 
 
 def end_card(track: Track, args, a: float) -> Image.Image:
+    if args.baseline_summary is not None:
+        return compare_card(track, args, a)
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     s = track.summary["axes"]
@@ -588,6 +639,35 @@ def end_card(track: Track, args, a: float) -> Image.Image:
     return img
 
 
+def compare_card(track: Track, args, a: float) -> Image.Image:
+    """Before/after tiles: the run without and with the boresight correction."""
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    new, old = track.summary["axes"], args.baseline_summary["axes"]
+    tiles = [
+        ("ROLL RMS", old["roll"]["rms_deg"], new["roll"]["rms_deg"], "°"),
+        ("PITCH RMS", old["pitch"]["rms_deg"], new["pitch"]["rms_deg"], "°"),
+        ("HEADING |err| p50", old["heading"]["p50_abs_deg"], new["heading"]["p50_abs_deg"], "°"),
+        ("HEADING < 5°", 100 * args.baseline_summary["heading_lock"]["moving_fraction_within"],
+         100 * track.summary["heading_lock"]["moving_fraction_within"], " %"),
+    ]
+    d.text((120, 120), args.compare_kicker.upper(), font=font("semibold", 30), fill=mix(BG, ACCENT, a))
+    d.text((120, 165), args.compare_headline, font=font("bold", 58), fill=mix(BG, FG, a))
+    tw = (W - 240 - 3 * 40) / 4
+    for i, (name, before, after, unit) in enumerate(tiles):
+        x = 120 + i * (tw + 40)
+        y = 340 + round((1 - ease(min(1.0, a * 1.2 - i * 0.08))) * 40)
+        d.rounded_rectangle((x, y, x + tw, y + 300), radius=18, fill=mix(BG, PANEL, a))
+        d.text((x + 30, y + 30), name, font=font("semibold", 28), fill=mix(BG, MUTED, a))
+        fmt = (lambda v: f"{v:.2f}{unit}") if unit == " %" else (lambda v: f"{v:.2f}{unit}")
+        d.text((x + 30, y + 80), fmt(after), font=font("bold", 92), fill=mix(BG, GOOD, a))
+        d.text((x + 30, y + 220), f"was {fmt(before)}", font=font("regular", 30), fill=mix(BG, MUTED, a))
+    for i, line in enumerate(args.compare_notes):
+        d.text((120, 720 + i * 44), line, font=font("regular", 28), fill=mix(BG, MUTED, a))
+    d.text((120, H - 80), args.credit, font=font("regular", 20), fill=mix(BG, MUTED, a))
+    return img
+
+
 def sigma_line(axes: dict) -> str:
     inside = [axes[k]["sigma"]["inside"]["3sigma"]["observed"] for k in ("roll", "pitch", "heading")
               if "sigma" in axes[k]]
@@ -598,10 +678,12 @@ def sigma_line(axes: dict) -> str:
 
 
 def frames(track: Track, args):
-    traces = Traces(track)
+    traces = Traces(track, args.trace_window_s, args.heading_range_deg)
     cam = Camera(VIEW)
     intro, outro = args.intro_s, args.outro_s
-    play = track.duration / args.speed
+    start = max(0.0, args.start_s)
+    end = min(track.duration, args.end_s) if args.end_s > 0 else track.duration
+    play = (end - start) / args.speed
     total = intro + play + outro
     for i in range(int(round(total * FPS))):
         t = i / FPS
@@ -609,7 +691,7 @@ def frames(track: Track, args):
             a = ease(min(t / 0.6, 1.0)) * ease(min((intro - t) / 0.4, 1.0))
             yield title_card(args, a)
         elif t < intro + play:
-            lt = (t - intro) * args.speed
+            lt = start + (t - intro) * args.speed
             img = main_frame(track, traces, cam, lt, args)
             fade_in = ease(min((t - intro) / 0.4, 1.0))
             yield img if fade_in >= 1.0 else Image.blend(Image.new("RGB", (W, H), BG), img, fade_in)
@@ -626,6 +708,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--still", type=float, action="append", default=[],
                    help="instead of a video, write a PNG of the main view at this time (s); repeatable")
     p.add_argument("--speed", type=float, default=1.0, help="playback speed (default real time)")
+    p.add_argument("--start-s", type=float, default=0.0, help="play from this time (s after the first epoch)")
+    p.add_argument("--end-s", type=float, default=0.0, help="play until this time (default: the end)")
+    p.add_argument("--trace-window-s", type=float, default=0.0,
+                   help="scroll the traces over this many seconds (default: the whole run)")
+    p.add_argument("--camera-smooth-s", type=float, default=0.0,
+                   help="chase-camera heading smoothing window (default: 1.5 s x max(1, speed/4))")
+    p.add_argument("--heading-range-deg", type=float, default=15.0, help="heading-error trace range (+-deg)")
+    p.add_argument("--minimap", action="store_true", help="draw a route inset in the 3D view")
+    p.add_argument("--baseline-attitude", type=Path,
+                   help="attitude CSV of a reference configuration: the end card then compares the two")
+    p.add_argument("--compare-kicker", default="Same drive, boresight calibrated on the other runs")
+    p.add_argument("--compare-headline", default="Mounting angle removed")
+    p.add_argument("--compare-note", dest="compare_notes", action="append", default=[],
+                   help="extra line on the comparison end card; repeatable")
     p.add_argument("--intro-s", type=float, default=2.5)
     p.add_argument("--outro-s", type=float, default=5.0)
     p.add_argument("--tilt-exaggeration", type=float, default=5.0)
@@ -640,9 +736,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     args = build_parser().parse_args()
     track = Track(args.attitude, args.reference_csv, args.match_tolerance_s)
+    track.smooth_camera(args.camera_smooth_s or 1.5 * max(1.0, args.speed / 4.0))
+    args.baseline_summary = None
+    if args.baseline_attitude is not None:
+        args.baseline_summary = Track(args.baseline_attitude, args.reference_csv,
+                                      args.match_tolerance_s).summary
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.still:
-        traces, cam = Traces(track), Camera(VIEW)
+        traces, cam = Traces(track, args.trace_window_s, args.heading_range_deg), Camera(VIEW)
         for t in args.still:
             out = args.output.with_name(f"{args.output.stem}_{t:05.1f}s.png")
             main_frame(track, traces, cam, t, args).save(out)

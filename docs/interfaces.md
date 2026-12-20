@@ -728,7 +728,15 @@ is removed), P50/P95/max of the absolute error and, with the sigma columns,
 the fraction of epochs within 1/2/3 sigma beside the Gaussian 68.3/95.4/99.7 %.
 Heading statistics use only epochs at reference speed `>= --min-speed`
 (default 1 m/s). The heading lock time is the first epoch from which the
-heading error stays below `--heading-lock-deg` (default 5 deg).
+heading error stays below `--heading-lock-deg` (default 5 deg). The summary also
+gives the fraction of moving epochs under that threshold and
+`suggested_boresight_rpy_deg`, the median roll/pitch/heading offset.
+
+`gnss fuse --imu-boresight-rpy-deg r,p,y` (default off) rotates the IMU
+samples by that mounting angle into the vehicle frame, after the axis
+convention, so the attitude refers to the vehicle. Calibrate it on other
+drives of the same installation; the cross-validated PPC results and their
+limits are in [Attitude on the PPC runs](attitude_ppc_validation.md).
 
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and

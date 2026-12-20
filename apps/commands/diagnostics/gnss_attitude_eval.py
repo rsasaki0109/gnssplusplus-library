@@ -15,14 +15,19 @@ reports, per axis:
   epochs inside 1/2/3 sigma against the Gaussian 68.3/95.4/99.7 %, and the
   P95 of ``|error| / sigma``;
 * the heading lock time: the first epoch from which the heading error stays
-  below ``--heading-lock-deg`` for good.
+  below ``--heading-lock-deg`` for good, and the fraction of moving epochs
+  below it (the lock time is fragile on long runs: one late excursion
+  resets it);
+* the median roll/pitch/heading offset, i.e. the IMU-to-reference mounting
+  angle, ready for ``gnss fuse --imu-boresight-rpy-deg`` on *another* run of
+  the same installation.
 
 Heading is unobservable while the vehicle stands still (no magnetometer), so
 ``--min-speed`` restricts the heading statistics to moving epochs (reference
 speed); roll and pitch always use every matched epoch.
 
-The comparison is in the reference's own frame: no mounting rotation is fitted
-or removed.  A constant offset shows up as ``mean`` and is left to the reader.
+The comparison is in the reference's own frame: no mounting rotation is
+removed from the statistics.  A constant offset shows up as ``mean``.
 """
 
 from __future__ import annotations
@@ -208,6 +213,18 @@ def evaluate(matched: list[dict[str, float]], min_speed: float,
         "heading": axis_stats(moving, "heading"),
     }
     lock = heading_lock_time(matched, heading_lock_deg)
+    within = None
+    if moving:
+        within = sum(1 for r in moving if abs(r["heading_err"]) <= heading_lock_deg) / len(moving)
+    boresight = None
+    if matched and moving:
+        # Medians resist the pre-latch heading and transient outliers. Heading
+        # uses moving epochs only (it is unobservable at rest).
+        boresight = [
+            _percentile(sorted(r["roll_err"] for r in matched), 0.5),
+            _percentile(sorted(r["pitch_err"] for r in matched), 0.5),
+            _percentile(sorted(r["heading_err"] for r in moving), 0.5),
+        ]
     return {
         "epochs_matched": len(matched),
         "epochs_moving": len(moving),
@@ -219,7 +236,13 @@ def evaluate(matched: list[dict[str, float]], min_speed: float,
             "threshold_deg": heading_lock_deg,
             "tow": lock,
             "seconds_after_start": (lock - matched[0]["tow"]) if (lock is not None and matched) else None,
+            "moving_fraction_within": within,
         },
+        # Median roll/pitch/heading error: the constant IMU-to-reference
+        # mounting angle, in the form `gnss fuse --imu-boresight-rpy-deg`
+        # takes. Calibrate on one run and apply it to other runs of the same
+        # installation; applying it to the run it came from is in-sample.
+        "suggested_boresight_rpy_deg": boresight,
     }
 
 
@@ -252,6 +275,15 @@ def format_text(summary: dict[str, Any]) -> str:
             f"heading lock (< {lock['threshold_deg']:g} deg): TOW {lock['tow']:.2f} "
             f"({lock['seconds_after_start']:.1f} s after the first epoch)"
         )
+    if lock.get("moving_fraction_within") is not None:
+        lines.append(
+            f"heading within {lock['threshold_deg']:g} deg while moving: "
+            f"{lock['moving_fraction_within'] * 100:.1f}% of epochs"
+        )
+    bore = summary.get("suggested_boresight_rpy_deg")
+    if bore is not None:
+        lines.append("median offset (for --imu-boresight-rpy-deg on another run of this vehicle): "
+                     + ",".join(f"{v:.3f}" for v in bore))
     lines.append("degrees; error = estimate - reference, heading/roll wrapped")
     return "\n".join(lines)
 

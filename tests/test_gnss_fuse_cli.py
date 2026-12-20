@@ -295,5 +295,43 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("--independent-output-filter requires --base", result.stderr)
 
+    def test_attitude_csv_sigma_columns_and_boresight(self) -> None:
+        """40 s PPC Tokyo fixture: sigma columns, identity and 1-degree boresight."""
+        fixture = Path(__file__).resolve().parent / "fixtures" / "realtime_stress"
+        convert = self.executable.with_name(self.executable.name.replace("gnss_fuse", "gnss_convert"))
+        with tempfile.TemporaryDirectory(prefix="gnss_fuse_attitude_") as temp:
+            work = Path(temp)
+            for args in (("rover.rtcm", "--obs-out", "rover.obs"),
+                         ("base.rtcm", "--obs-out", "base.obs", "--nav-out", "base.nav")):
+                subprocess.run([str(convert), "--input", str(fixture / args[0]), "--format", "rtcm",
+                                "--gps-week", "2324", "--quiet",
+                                *(str(work / a) if a.endswith((".obs", ".nav")) else a for a in args[1:])],
+                               check=True, capture_output=True)
+
+            def fuse(tag: str, *extra: str) -> list[list[float]]:
+                result = self.run_fuse(
+                    "--rover", str(work / "rover.obs"), "--base", str(work / "base.obs"),
+                    "--nav", str(work / "base.nav"), "--imu", str(fixture / "imu.csv"),
+                    "--lever-arm", "0.31,0,0.55", "--navi776-tc", "--quiet",
+                    "--out", str(work / f"{tag}.pos"), "--attitude-csv", str(work / f"{tag}.csv"), *extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = (work / f"{tag}.csv").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(lines[0], "gps_week,tow,roll_deg,pitch_deg,yaw_deg,"
+                                           "roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg")
+                return [[float(v) for v in line.split(",")] for line in lines[1:]]
+
+            plain = fuse("plain")
+            self.assertGreater(len(plain), 150)
+            # Unknown heading before the latch, a few degrees after it.
+            self.assertGreater(plain[0][7], 90.0)
+            self.assertLess(plain[-1][7], 10.0)
+            identity = fuse("identity", "--imu-boresight-rpy-deg", "0,0,0")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "identity.pos").read_bytes())
+            self.assertEqual(plain, identity)
+            # A +1 degree pitch mount: the vehicle-frame pitch reads about 1 degree lower.
+            tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
+            shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked
+            self.assertAlmostEqual(sum(shift) / len(shift), -1.0, delta=0.05)
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,7 @@ nav:
       - Real-time stress harness: realtime_stress.md
       - Architecture: architecture.md
       - IMU fusion: imu_fusion.md
+      - Attitude on the PPC runs: attitude_ppc_validation.md
       - Online position velocity attitude: online_pva.md
       - PVA development contract: online_pva_development_plan.md
       - PVA candidate contract: online_pva_candidate_v1.md

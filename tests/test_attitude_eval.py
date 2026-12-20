@@ -110,6 +110,26 @@ class EvaluateTest(unittest.TestCase):
         self.assertLess(max(abs(r["heading_err"]) for r in matched), 40.01)
         self.assertAlmostEqual(summary["heading_lock"]["tow"], 1000.0 + 0.2 * 100 + 0.001, places=6)
         self.assertAlmostEqual(summary["heading_lock"]["seconds_after_start"], 20.0, places=6)
+        # 50 of 350 moving epochs are the unconverged 40-degree ones.
+        self.assertAlmostEqual(summary["heading_lock"]["moving_fraction_within"], 300 / 350, places=9)
+        roll_off, pitch_off, heading_off = summary["suggested_boresight_rpy_deg"]
+        self.assertLess(abs(roll_off), 0.05)
+        self.assertLess(abs(pitch_off), 0.05)
+        self.assertLess(abs(heading_off), 0.2)  # the median ignores the 40-degree epochs
+
+    def test_suggested_boresight_recovers_constant_offset(self) -> None:
+        ref = self.dir / "reference.csv"
+        att = self.dir / "attitude.csv"
+        rows, est = [], []
+        for i in range(200):
+            tow = 50.0 + 0.2 * i
+            rows.append((tow, 0.5, 1.0, 90.0, 5.0))
+            est.append((tow, 0.5 + 0.3, 1.0 - 0.4, 90.0 - 1.2, 0.1, 0.1, 1.0))
+        write_reference(ref, rows)
+        write_attitude(att, est)
+        summary = ae.evaluate(ae.match(ae.read_attitude(att)[0], ae.read_reference(ref), 0.02), 1.0, 5.0)
+        for got, want in zip(summary["suggested_boresight_rpy_deg"], (0.3, -0.4, -1.2)):
+            self.assertAlmostEqual(got, want, places=3)
 
     def test_constant_offset_shows_as_mean_not_std(self) -> None:
         rows = [{"tow": float(i), "speed": 5.0, "pitch_err": 0.4 + (0.1 if i % 2 else -0.1)} for i in range(100)]

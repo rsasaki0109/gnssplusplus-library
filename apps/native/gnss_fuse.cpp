@@ -40,6 +40,10 @@ struct FuseOptions {
     bool rtklibexplorer_imu_format = false;
     bool imu_mount_rotation_enabled = false;
     Eigen::Matrix3d imu_raw_to_body_flu = Eigen::Matrix3d::Identity();
+    /// --imu-boresight-rpy-deg: IMU body FLU -> vehicle body FLU, applied
+    /// after the axis convention (identity when unset).
+    bool imu_boresight_enabled = false;
+    Eigen::Matrix3d imu_boresight_flu = Eigen::Matrix3d::Identity();
     std::string out_path = "output/fused_solution.pos";
     std::string kml_path;
     bool write_kml = false;
@@ -279,16 +283,36 @@ Eigen::Matrix3d rtklibExplorerRawToBodyFlu(const Eigen::Vector3d& rpy_deg) {
     return Eigen::Vector3d(1.0, -1.0, -1.0).asDiagonal() * raw_to_body_frd;
 }
 
+// IMU body -> vehicle body rotation for a boresight (mounting) angle given
+// as the attitude offset it causes: roll/pitch/yaw (deg) of the IMU frame
+// relative to the vehicle frame, aerospace 3-2-1 in FRD, i.e. the `mean`
+// error `gnss attitude-eval` reports for a run without the correction.
+// Returned in FLU, the filter's body frame.
+Eigen::Matrix3d boresightImuToVehicleFlu(const Eigen::Vector3d& rpy_deg) {
+    const Eigen::Vector3d rpy = rpy_deg * (M_PI / 180.0);
+    const Eigen::Matrix3d imu_to_vehicle_frd =
+        (Eigen::AngleAxisd(rpy.z(), Eigen::Vector3d::UnitZ()) *
+         Eigen::AngleAxisd(rpy.y(), Eigen::Vector3d::UnitY()) *
+         Eigen::AngleAxisd(rpy.x(), Eigen::Vector3d::UnitX()))
+            .toRotationMatrix();
+    const Eigen::Matrix3d flu_frd = Eigen::Vector3d(1.0, -1.0, -1.0).asDiagonal();
+    return flu_frd * imu_to_vehicle_frd * flu_frd;
+}
+
 void transformImuSample(libgnss::ImuSample& sample, const FuseOptions& options,
                         const libgnss::ImuAxisConvention& axis_convention) {
     if (options.imu_mount_rotation_enabled) {
         sample.accel_raw = options.imu_raw_to_body_flu * sample.accel_raw;
         sample.gyro_raw_radps =
             options.imu_raw_to_body_flu * sample.gyro_raw_radps;
-        return;
+    } else {
+        sample.accel_raw = axis_convention.apply(sample.accel_raw);
+        sample.gyro_raw_radps = axis_convention.apply(sample.gyro_raw_radps);
     }
-    sample.accel_raw = axis_convention.apply(sample.accel_raw);
-    sample.gyro_raw_radps = axis_convention.apply(sample.gyro_raw_radps);
+    if (options.imu_boresight_enabled) {
+        sample.accel_raw = options.imu_boresight_flu * sample.accel_raw;
+        sample.gyro_raw_radps = options.imu_boresight_flu * sample.gyro_raw_radps;
+    }
 }
 
 void applyImuGradePreset(const std::string& grade, libgnss::ProcessNoiseConfig& cfg) {
@@ -388,6 +412,13 @@ void printAdvancedUsage(const char* program_name) {
         << "  --imu-misalignment-rpy-deg r,p,y\n"
         << "                                Upstream Euler_to_CTM raw -> body-FRD rotation,\n"
         << "                                followed by FRD -> FLU conversion\n"
+        << "  --imu-boresight-rpy-deg r,p,y\n"
+        << "                                Small IMU-to-vehicle mounting angle (deg): the roll/\n"
+        << "                                pitch/heading offset of the IMU frame from the vehicle\n"
+        << "                                frame, as `gnss attitude-eval` reports it (`mean`, or\n"
+        << "                                its suggested_boresight_rpy_deg). Rotates the IMU samples\n"
+        << "                                into the vehicle frame after the axis convention, so\n"
+        << "                                attitude output refers to the vehicle. Default: none\n"
         << "  --out <fused.pos>            Output position file (default: output/fused_solution.pos)\n"
         << "  --kml <fused.kml>            Optional KML trajectory output\n"
         << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) CSV with the filter's\n"
@@ -732,6 +763,7 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         },
         {
             {"--base-ecef", libgnss_apps::TomlArrayStyle::SEPARATE_ARGUMENTS},
+            {"--imu-boresight-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--imu-misalignment-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--lever-arm", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
         },
@@ -810,6 +842,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
                 argumentError("--imu-format must be ppc or rtklibexplorer-sf",
                               argv[0]);
             }
+        } else if (arg == "--imu-boresight-rpy-deg") {
+            options.imu_boresight_flu = boresightImuToVehicleFlu(
+                parseVector3(requireValue(arg, i, argc, argv), arg));
+            options.imu_boresight_enabled = true;
         } else if (arg == "--imu-misalignment-rpy-deg") {
             options.imu_raw_to_body_flu = rtklibExplorerRawToBodyFlu(
                 parseVector3(requireValue(arg, i, argc, argv), arg));
