@@ -3,7 +3,7 @@
 
 Three axes, one story, on PLATEAU Nishi-Shinjuku (docs/city_rtk_integrity.md):
 
-1. cold open: in a street canyon, RTK sometimes lies;
+1. cold open: in a street canyon, wall reflections pull RTK off;
 2. 3D-map NLOS detection: the PLATEAU buildings in 3D, the simulated car
    driving through them, every satellite's ray (line of sight or a wall
    reflection), and how well ``gnss city-nlos`` labels them;
@@ -76,7 +76,7 @@ _font_cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 TEXT = {
     "en": {
         "open1": "In a street canyon,",
-        "open2": "RTK sometimes lies.",
+        "open2": "reflections pull RTK off.",
         "open3": ["Reflected signals", "Wrong fixes", "Overconfident σ"],
         "open4": "libgnss++ checks all three.",
         "map_k": "1 · 3D city model",
@@ -100,13 +100,13 @@ TEXT = {
         "sum_h": "Same thresholds, a district it never saw",
         "sum_rows": ["Wrong FIX", "Misleading epochs (H / V)", "Median σ_H of FIX", "NLOS recall / precision"],
         "dev": "Nishi-Shinjuku", "hold": "Marunouchi (held out)",
-        "sum_n": "Simulated PLATEAU drives (gnss city-rtk-sim) · not yet evaluated on PPC / UrbanNav",
+        "sum_n": "Simulated PLATEAU drives (gnss city-rtk-sim) · real PPC drives: docs/city_rtk_integrity.md",
         "end_h": "Urban RTK you can check",
         "end_n": "Buildings: Project PLATEAU (MLIT), CC BY 4.0 · docs/city_rtk_integrity.md",
     },
     "ja": {
         "open1": "ビル街のRTKは、",
-        "open2": "ときどき嘘をつく。",
+        "open2": "壁の反射に引っぱられる。",
         "open3": ["反射波 (NLOS)", "ミスFIX", "過信した共分散"],
         "open4": "libgnss++ は、3つとも検査する。",
         "map_k": "1 · 3D都市モデル",
@@ -130,7 +130,7 @@ TEXT = {
         "sum_h": "同じしきい値のまま、未知の街区でも",
         "sum_rows": ["ミスFIX率", "誤誘導エポック (水平 / 垂直)", "FIX の σ_H 中央値", "NLOS 再現率 / 適合率"],
         "dev": "西新宿", "hold": "丸の内 (ホールドアウト)",
-        "sum_n": "PLATEAU 都市での走行シミュレーション (gnss city-rtk-sim) · PPC / UrbanNav では未評価",
+        "sum_n": "PLATEAU 都市での走行シミュレーション (gnss city-rtk-sim) · PPC 実データ: docs/city_rtk_integrity.md",
         "end_h": "検証できる都市RTK",
         "end_n": "建物データ: Project PLATEAU (国土交通省), CC BY 4.0 · docs/city_rtk_integrity.md",
     },
