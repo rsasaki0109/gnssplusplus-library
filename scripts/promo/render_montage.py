@@ -20,7 +20,9 @@ or is computed here from the solution CSV, so the video stays reproducible:
         --fgo-solution tokyo_run1_hybrid.csv \\
         --fgo-reference PPC-Dataset/tokyo/run1/reference.csv
 
-Needs Pillow, NumPy and an ffmpeg executable with libx264.
+Needs Pillow, NumPy and an ffmpeg executable with libx264. The FGO track is
+drawn over OpenStreetMap tiles (fetched once, cached in output/promo/osm_tiles,
+"© OpenStreetMap contributors" shown); --no-map draws it on a plain background.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageSequence
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageSequence
 
 REPO = Path(__file__).resolve().parents[2]
 W, H = 1920, 1080
@@ -175,19 +177,12 @@ def teaser_scene(solution: Path, reference: Path) -> Scene:
     gui = [f.crop((0, 0, f.width, f.height - 40)) for f in gui]  # drop the caption strip
 
     tows, xyz, err, ref_xyz = read_fgo(solution, reference)
-    origin = ref_xyz[0]
-    ref_en = ecef_to_enu(ref_xyz, origin)[:, :2]
-    sol_en = ecef_to_enu(xyz, origin)[:, :2]
     within = err < 0.5
-    lo, hi = ref_en.min(axis=0), ref_en.max(axis=0)
-    box = (160, 60, W - 160, 660)
-    sc = min((box[2] - box[0]) / (hi - lo)[0], (box[3] - box[1]) / (hi - lo)[1])
-    mid = (lo + hi) / 2
-    cxp, cyp = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    sol_px = np.column_stack([cxp + (sol_en[:, 0] - mid[0]) * sc, cyp - (sol_en[:, 1] - mid[1]) * sc])
-    ref_px = np.column_stack([cxp + (ref_en[:, 0] - mid[0]) * sc, cyp - (ref_en[:, 1] - mid[1]) * sc])
-    fgo_base = blank()
-    ImageDraw.Draw(fgo_base).line([tuple(p) for p in ref_px], fill=(52, 58, 66), width=12, joint="curve")
+    ref_lat, ref_lon = ecef_to_lla(ref_xyz)
+    sol_lat, sol_lon = ecef_to_lla(xyz)
+    fgo_base, to_px, _ = track_map(ref_lat, ref_lon, (0, 0, W, H), (160, 60, W - 160, 660))
+    ref_px, sol_px = to_px(ref_lat, ref_lon), to_px(sol_lat, sol_lon)
+    ImageDraw.Draw(fgo_base).line([tuple(p) for p in ref_px], fill=(70, 78, 88), width=12, joint="curve")
     fgo_layer, fgo_drawn = fgo_base.copy(), 0
     n = len(sol_px)
 
@@ -228,6 +223,9 @@ def teaser_scene(solution: Path, reference: Path) -> Scene:
             lower_third(img, f"{pct:.1f}%", GOOD, "within 50 cm, GNSS/IMU factor graph",
                         "gnss_fgo_tc on PPC-Dataset Tokyo run1  ·  3D error vs reference",
                         ease((lt - 0.1) / 0.3))
+            if USE_MAP:
+                ImageDraw.Draw(img).text((W - 24, H - 20), OSM_CREDIT, font=font("regular", 22),
+                                         fill=MUTED, anchor="rd")
         elif k == 2:
             src = 15.0 + lt * 3.2  # map overlay, then the skyplot
             img = cover(pick(gui, gui_t, src), punch + 0.03 * lt)
@@ -309,45 +307,118 @@ def read_fgo(solution: Path, reference: Path):
     return np.array(tows), np.array(xyz), np.array(err), ref_xyz
 
 
-def ecef_to_enu(points: np.ndarray, origin: np.ndarray) -> np.ndarray:
-    x, y, z = origin
-    lon = math.atan2(y, x)
-    lat = math.atan2(z, math.hypot(x, y))  # geocentric is fine for a picture
-    sl, cl, so, co = math.sin(lat), math.cos(lat), math.sin(lon), math.cos(lon)
-    rot = np.array([[-so, co, 0.0], [-sl * co, -sl * so, cl], [cl * co, cl * so, sl]])
-    return (points - origin) @ rot.T
+OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+OSM_CACHE = REPO / "output/promo/osm_tiles"
+OSM_CREDIT = "© OpenStreetMap contributors"
+USE_MAP = True  # --no-map turns the OSM background off (e.g. offline)
+
+
+def ecef_to_lla(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """WGS84 ECEF -> geodetic latitude/longitude in degrees (Bowring)."""
+    a, f = 6378137.0, 1 / 298.257223563
+    b, e2 = a * (1 - f), f * (2 - f)
+    ep2 = (a * a - b * b) / (b * b)
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    p = np.hypot(x, y)
+    th = np.arctan2(z * a, p * b)
+    lat = np.arctan2(z + ep2 * b * np.sin(th) ** 3, p - e2 * a * np.cos(th) ** 3)
+    return np.degrees(lat), np.degrees(np.arctan2(y, x))
+
+
+def merc(lat: np.ndarray, lon: np.ndarray, z: int) -> np.ndarray:
+    """Web Mercator world pixels at zoom z (256 px tiles)."""
+    n = 256 * 2 ** z
+    la = np.radians(lat)
+    return np.column_stack([(lon + 180.0) / 360.0 * n,
+                            (1 - np.log(np.tan(la) + 1 / np.cos(la)) / math.pi) / 2 * n])
+
+
+def osm_tile(z: int, x: int, y: int) -> Image.Image | None:
+    path = OSM_CACHE / f"{z}/{x}/{y}.png"
+    if not path.exists():
+        import urllib.request
+        req = urllib.request.Request(OSM_TILE_URL.format(z=z, x=x, y=y),
+                                     headers={"User-Agent": "libgnsspp-promo-render/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read()
+        except OSError as exc:
+            print(f"osm tile {z}/{x}/{y}: {exc}")
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return Image.open(path).convert("RGB")
+
+
+def track_map(lat: np.ndarray, lon: np.ndarray, frame_box: tuple[int, int, int, int],
+              fit_box: tuple[int, int, int, int]):
+    """Fit the track into fit_box and return (background for frame_box, to_px, metres per px).
+
+    The background is a darkened OSM map when USE_MAP and the tiles load,
+    else plain BG; to_px maps (lat, lon) arrays to frame pixels.
+    """
+    z = 16
+    world = merc(lat, lon, z)
+    lo, hi = world.min(axis=0), world.max(axis=0)
+    fw, fh = fit_box[2] - fit_box[0], fit_box[3] - fit_box[1]
+    scale = min(fw / (hi - lo)[0], fh / (hi - lo)[1])
+    mid = (lo + hi) / 2
+    fcx, fcy = (fit_box[0] + fit_box[2]) / 2, (fit_box[1] + fit_box[3]) / 2
+
+    def to_px(la: np.ndarray, lo_: np.ndarray) -> np.ndarray:
+        w = merc(la, lo_, z)
+        return np.column_stack([fcx + (w[:, 0] - mid[0]) * scale, fcy + (w[:, 1] - mid[1]) * scale])
+
+    mpp = 2 * math.pi * 6378137.0 * math.cos(math.radians(float(np.mean(lat)))) / (256 * 2 ** z) / scale
+    bw, bh = frame_box[2] - frame_box[0], frame_box[3] - frame_box[1]
+    bg = Image.new("RGB", (bw, bh), BG)
+    if not USE_MAP:
+        return bg, to_px, mpp
+    # world-pixel window that frame_box shows, at zoom z
+    wx0 = mid[0] + (frame_box[0] - fcx) / scale
+    wy0 = mid[1] + (frame_box[1] - fcy) / scale
+    wx1, wy1 = wx0 + bw / scale, wy0 + bh / scale
+    tx0, ty0, tx1, ty1 = int(wx0 // 256), int(wy0 // 256), int(wx1 // 256), int(wy1 // 256)
+    mosaic = Image.new("RGB", ((tx1 - tx0 + 1) * 256, (ty1 - ty0 + 1) * 256), (200, 200, 200))
+    for tx in range(tx0, tx1 + 1):
+        for ty in range(ty0, ty1 + 1):
+            tile = osm_tile(z, tx, ty)
+            if tile is None:
+                return bg, to_px, mpp
+            mosaic.paste(tile, ((tx - tx0) * 256, (ty - ty0) * 256))
+    crop = mosaic.crop((round(wx0 - tx0 * 256), round(wy0 - ty0 * 256),
+                        round(wx1 - tx0 * 256), round(wy1 - ty0 * 256))).resize((bw, bh), Image.LANCZOS)
+    # dark map: grey, inverted, pulled toward the background colour
+    dark = ImageChops.invert(crop.convert("L").convert("RGB"))
+    dark = Image.blend(Image.new("RGB", (bw, bh), BG), dark, 0.42)
+    ImageDraw.Draw(dark).text((bw - 14, bh - 12), OSM_CREDIT, font=font("regular", 20),
+                              fill=MUTED, anchor="rd")
+    return dark, to_px, mpp
 
 
 def fgo_scene(solution: Path, reference: Path, seconds: float = 9.0) -> Scene:
     tows, xyz, err, ref_xyz = read_fgo(solution, reference)
-    origin = ref_xyz[0]
-    ref_en = ecef_to_enu(ref_xyz, origin)[:, :2]
-    sol_en = ecef_to_enu(xyz, origin)[:, :2]
     within = err < 0.5
     pct_final = 100.0 * within.mean()
 
     plot_box = (80, 190, 1220, H - 90)
-    lo = ref_en.min(axis=0)
-    hi = ref_en.max(axis=0)
-    span = hi - lo
-    scale = min((plot_box[2] - plot_box[0]) / span[0], (plot_box[3] - plot_box[1]) / span[1]) * 0.94
-    cx = (plot_box[0] + plot_box[2]) / 2
-    cy = (plot_box[1] + plot_box[3]) / 2
-    mid = (lo + hi) / 2
-
-    def to_px(en: np.ndarray) -> np.ndarray:
-        return np.column_stack([cx + (en[:, 0] - mid[0]) * scale, cy - (en[:, 1] - mid[1]) * scale])
-
-    ref_px = to_px(ref_en)
-    sol_px = to_px(sol_en)
+    inner = (plot_box[0] + 30, plot_box[1] + 30, plot_box[2] - 30, plot_box[3] - 30)
+    ref_lat, ref_lon = ecef_to_lla(ref_xyz)
+    sol_lat, sol_lon = ecef_to_lla(xyz)
+    map_img, to_px, mpp = track_map(ref_lat, ref_lon, plot_box, inner)
+    ref_px, sol_px = to_px(ref_lat, ref_lon), to_px(sol_lat, sol_lon)
 
     base = blank()
+    rmask = Image.new("L", map_img.size, 0)
+    ImageDraw.Draw(rmask).rounded_rectangle((0, 0, map_img.width - 1, map_img.height - 1), radius=18, fill=255)
+    base.paste(map_img, plot_box[:2], rmask)
     d = ImageDraw.Draw(base)
-    d.rounded_rectangle(plot_box, radius=18, fill=(18, 23, 30), outline=GRID, width=2)
+    d.rounded_rectangle(plot_box, radius=18, outline=GRID, width=2)
     d.line([tuple(p) for p in ref_px], fill=(72, 79, 88), width=7, joint="curve")
     caption(base, "New in v0.7.0  ·  gnss_fgo_tc",
             "Tightly coupled GNSS/IMU factor graph",
             "PPC-Dataset Tokyo run1, --hybrid --zupt  ·  3D error vs the PPC reference")
+    scale = 1.0 / mpp  # px per metre
     # scale bar: 500 m
     bar = 500 * scale
     d.line([(plot_box[0] + 40, plot_box[3] - 40), (plot_box[0] + 40 + bar, plot_box[3] - 40)], fill=MUTED, width=4)
@@ -469,7 +540,12 @@ def main() -> None:
     p.add_argument("--gif", type=Path, default=None,
                    help="also write a 960 px GIF preview (default: next to --output)")
     p.add_argument("--no-gif", action="store_true")
+    p.add_argument("--no-map", action="store_true",
+                   help="plain background instead of OpenStreetMap tiles under the FGO track "
+                        "(tiles are cached in output/promo/osm_tiles)")
     args = p.parse_args()
+    global USE_MAP
+    USE_MAP = not args.no_map
 
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
