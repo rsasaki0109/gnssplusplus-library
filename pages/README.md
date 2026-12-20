@@ -19,3 +19,13 @@ page name in `og:image`. Remake them after a visible change to a demo:
 python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out build-wasm/site/app
 node scripts/docs/make_og_cards.mjs build-wasm/site pages/img
 ```
+
+`scripts/docs/make_promo_video.mjs` records a vertical promo video
+(1080×1920, about 27 s, Japanese and English) of the three demos for posting
+on X or Shorts. It steps a paused page clock one frame at a time, so the output
+does not depend on the machine's speed. It needs ffmpeg; the videos are not
+committed.
+
+```bash
+node scripts/docs/make_promo_video.mjs build-wasm/site build-wasm/promo ja en
+```
