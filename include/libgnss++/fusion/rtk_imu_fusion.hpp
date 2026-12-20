@@ -142,6 +142,8 @@ public:
         PositionSolution output;
         GNSSTime attitude_time;
         Eigen::Quaterniond attitude_body_to_enu = Eigen::Quaterniond::Identity();
+        /// Body-frame attitude error covariance (rad^2) of the output filter.
+        Eigen::Matrix3d attitude_error_cov_rad2 = Eigen::Matrix3d::Zero();
     };
 
     /// rtk_config is the caller's RTK tuning; the fields that couple RTK to

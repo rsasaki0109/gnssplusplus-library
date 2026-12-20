@@ -23,6 +23,7 @@ Examples:
 - `gnss spp`
 - `gnss solve` (`--pos-uncertainty` appends per-epoch sigma columns, see below)
 - `gnss uncertainty-eval` (truth-based honesty check of those sigma columns)
+- `gnss attitude-eval` (roll/pitch/heading from `gnss fuse --attitude-csv` against a reference, see below)
 - `gnss ppp` (`--nav`, `--sp3`, `--clk`, `--ionex`, `--dcb`, `--ssr`, `--ssr-rtcm`)
 - `gnss clas-ppp`
 - `gnss qzss-l6-info` (`--compact-flush-policy <lag-tolerant-union|orbit-or-clock-only|orbit-and-clock-only>`, `--compact-atmos-merge-policy <stec-coeff-carry|no-carry|network-locked-stec-coeff-carry>`, `--compact-atmos-subtype-merge-policy <union|gridded-priority|combined-priority>`, `--compact-phase-bias-merge-policy <latest-union|message-reset|selected-mask-prune>`, `--compact-phase-bias-source-policy <arrival-order|subtype5-priority|subtype6-priority>`, `--compact-code-bias-composition-policy <direct-values|base-plus-network|base-only-if-present>`, `--compact-code-bias-bank-policy <pending-epoch|same-30s-bank|close-30s-bank|latest-preceding-bank|delayed-15s-bank>`, `--compact-phase-bias-composition-policy <direct-values|base-plus-network|base-only-if-present>`, `--compact-phase-bias-bank-policy <pending-epoch|same-30s-bank|close-30s-bank|latest-preceding-bank>`, `--compact-bias-row-materialization <overlap-only|selected-satellite-base-extend|all-base-satellite-extend>`, `--compact-row-construction-policy <independent|coupled-code-phase|row-first-value-second|network-row-driven>`)
@@ -701,6 +702,38 @@ Gaussian expectation, and Stanford-diagram bin counts of error against a
 the alert limit). `K*sigma` is a diagnostic proxy and is **not** a certified
 protection level. A PNG is written with `--out-png` only when matplotlib is
 installed.
+
+### Attitude CSV (`gnss fuse --attitude-csv`) and `gnss attitude-eval`
+
+`gnss fuse --attitude-csv attitude.csv` writes one row per fused epoch:
+
+| Column | Meaning |
+| --- | --- |
+| `gps_week,tow` | epoch of the output filter state |
+| `roll_deg,pitch_deg,yaw_deg` | aerospace 3-2-1 Euler angles of body FRD in local NED (the Applanix POS LV convention of the PPC / UrbanNav `reference.csv`); heading clockwise from north in [0, 360) |
+| `roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg` | the filter's 1-sigma for each angle: its body-frame attitude-error covariance propagated through the Euler conversion (`attitude::fluEnuToFrdNedRpyCovarianceDeg2`) |
+
+The sigma columns are appended after the existing ones. Before the heading is
+latched from the GNSS course the yaw sigma is about 180 deg (unknown, no
+magnetometer); because the filter's attitude error lives in the body frame,
+that uncertainty also leaks into the roll/pitch sigma in proportion to the
+tilt, so pre-latch roll/pitch sigma is conservative.
+
+`gnss attitude-eval --attitude attitude.csv --reference-csv reference.csv
+[--out-json s.json --out-csv epochs.csv]` pairs each row with the nearest
+reference row (`--match-tolerance-s`, default 0.02 s) and reports per axis the
+error `estimate - reference` (heading and roll wrapped): mean, RMS, standard
+deviation (the RMS once a constant offset such as the IMU-to-reference mounting
+is removed), P50/P95/max of the absolute error and, with the sigma columns,
+the fraction of epochs within 1/2/3 sigma beside the Gaussian 68.3/95.4/99.7 %.
+Heading statistics use only epochs at reference speed `>= --min-speed`
+(default 1 m/s). The heading lock time is the first epoch from which the
+heading error stays below `--heading-lock-deg` (default 5 deg).
+
+`scripts/promo/render_attitude.py` turns the same two files into a video (3D
+chase view with the heading-uncertainty fan, attitude indicator, compass and
+error traces); its docstring has the commands for the repository's 40 s PPC
+Tokyo run1 fixture.
 
 ### Float-fix distance in `.pos` (`--pos-fix-diagnostics`)
 

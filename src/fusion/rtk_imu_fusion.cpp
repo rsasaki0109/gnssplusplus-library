@@ -382,6 +382,8 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             result.output = output_source.toAntennaPositionSolution();
             result.attitude_time = output_source.state().nominal.time;
             result.attitude_body_to_enu = output_source.state().nominal.attitude_body_to_enu;
+            result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
+                fusion_index::ATTITUDE, fusion_index::ATTITUDE);
         }
     }
     result.rtk = std::move(pos_solution);

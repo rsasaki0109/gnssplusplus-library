@@ -45,5 +45,26 @@ Eigen::Vector3d fluEnuToFrdNedRpyDegrees(const Eigen::Quaterniond& q) {
         heading);
 }
 
+Eigen::Matrix3d fluEnuToFrdNedRpyCovarianceDeg2(const Eigen::Quaterniond& q,
+                                                const Eigen::Matrix3d& body_error_cov_rad2) {
+    constexpr double kStep = 1e-6;  // rad
+    const Eigen::Quaterniond qn = q.normalized();
+    Eigen::Matrix3d jacobian;
+    for (int axis = 0; axis < 3; ++axis) {
+        Eigen::Vector3d delta = Eigen::Vector3d::Zero();
+        delta(axis) = kStep;
+        const Eigen::Vector3d plus = fluEnuToFrdNedRpyDegrees(qn * smallAngleQuaternion(delta));
+        const Eigen::Vector3d minus = fluEnuToFrdNedRpyDegrees(qn * smallAngleQuaternion(-delta));
+        Eigen::Vector3d diff = plus - minus;
+        for (int k = 0; k < 3; ++k) {
+            // roll and heading are angles on a circle; pitch never wraps.
+            diff(k) = std::remainder(diff(k), 360.0);
+        }
+        jacobian.col(axis) = diff / (2.0 * kStep);
+    }
+    Eigen::Matrix3d cov = jacobian * body_error_cov_rad2 * jacobian.transpose();
+    return 0.5 * (cov + cov.transpose());
+}
+
 }  // namespace attitude
 }  // namespace libgnss

@@ -16,6 +16,7 @@
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/solution.hpp>
+#include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/fusion_processor.hpp>
 #include <libgnss++/fusion/rtk_imu_fusion.hpp>
 #include <libgnss++/io/imu.hpp>
@@ -389,8 +390,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                                followed by FRD -> FLU conversion\n"
         << "  --out <fused.pos>            Output position file (default: output/fused_solution.pos)\n"
         << "  --kml <fused.kml>            Optional KML trajectory output\n"
-        << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) debug CSV, one row per\n"
-        << "                                fused epoch (validation against reference.csv attitude)\n"
+        << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) CSV with the filter's\n"
+        << "                                1-sigma per angle, one row per fused epoch (score it\n"
+        << "                                with `gnss attitude-eval`)\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -668,18 +670,27 @@ public:
         if (!file_.is_open()) {
             return false;
         }
-        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg\n";
+        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg\n";
         return true;
     }
 
-    void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu) {
+    /// attitude_error_cov_rad2: the filter's body-frame attitude error
+    /// covariance (rad^2); written as 1-sigma roll/pitch/yaw in degrees.
+    void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
+               const Eigen::Matrix3d& attitude_error_cov_rad2) {
         if (!file_.is_open()) {
             return;
         }
         const auto angles = fluEnuQuaternionToNedEulerDeg(attitude_body_to_enu);
+        const Eigen::Matrix3d rpy_cov = libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(
+            attitude_body_to_enu, attitude_error_cov_rad2);
         file_ << time.week << "," << std::fixed << std::setprecision(3) << time.tow << ","
               << std::setprecision(4) << angles.roll_deg << "," << angles.pitch_deg << ","
-              << angles.yaw_deg << "\n";
+              << angles.yaw_deg;
+        for (int k = 0; k < 3; ++k) {
+            file_ << "," << std::sqrt(std::max(rpy_cov(k, k), 0.0));
+        }
+        file_ << "\n";
     }
 
 private:
@@ -1315,7 +1326,10 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         if (fusion_processor.isOriginSet()) {
             fused_solution.addSolution(fusion_processor.toAntennaPositionSolution());
             attitude_writer.write(fusion_processor.state().nominal.time,
-                                  fusion_processor.state().nominal.attitude_body_to_enu);
+                                  fusion_processor.state().nominal.attitude_body_to_enu,
+                                  fusion_processor.state().covariance.block<3, 3>(
+                                      libgnss::fusion_index::ATTITUDE,
+                                      libgnss::fusion_index::ATTITUDE));
         }
         ++processed_epochs;
     }
@@ -1416,7 +1430,9 @@ int runPositionSolutionFusion(
             fused_solution.addSolution(fusion_processor.toAntennaPositionSolution());
             attitude_writer.write(
                 fusion_processor.state().nominal.time,
-                fusion_processor.state().nominal.attitude_body_to_enu);
+                fusion_processor.state().nominal.attitude_body_to_enu,
+                fusion_processor.state().covariance.block<3, 3>(
+                    libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE));
         }
         ++processed_epochs;
     }
@@ -1738,7 +1754,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
 
         if (epoch.has_output) {
             fused_solution.addSolution(epoch.output);
-            attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu);
+            attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu,
+                                  epoch.attitude_error_cov_rad2);
         }
 
         if (options.verbose && (valid_solutions <= 5 || valid_solutions % 200 == 0)) {

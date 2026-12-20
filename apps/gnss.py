@@ -226,6 +226,11 @@ COMMANDS = {
         "target": python_target("gnss_mode_compare.py"),
         "summary": "Run SPP/FGO/RTK on shared RINEX inputs and emit a mode-comparison JSON summary.",
     },
+    "attitude-eval": {
+        "kind": "python",
+        "target": python_target("gnss_attitude_eval.py"),
+        "summary": "Score roll/pitch/heading (gnss fuse --attitude-csv) against a reference.csv: per-axis error, sigma honesty, heading lock time.",
+    },
     "uncertainty-eval": {
         "kind": "python",
         "target": python_target("gnss_uncertainty_eval.py"),
