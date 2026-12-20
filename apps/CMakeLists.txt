@@ -16,6 +16,8 @@ set(GNSS_APP_TARGETS
     gnss_signal_sim
     gnss_signal_rx
     gnss_city_visibility
+    gnss_city_rtk_sim
+    gnss_city_nlos
     gnss_nav_products
     gnss_rinex_info
     gnss_stream
@@ -140,6 +142,12 @@ target_link_libraries(gnss_signal_rx PRIVATE gnss_lib gnss_lib_solvers Threads::
 
 add_executable(gnss_city_visibility ${GNSS_NATIVE_DIR}/gnss_city_visibility.cpp)
 target_link_libraries(gnss_city_visibility PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_city_rtk_sim ${GNSS_NATIVE_DIR}/gnss_city_rtk_sim.cpp)
+target_link_libraries(gnss_city_rtk_sim PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_city_nlos ${GNSS_NATIVE_DIR}/gnss_city_nlos.cpp)
+target_link_libraries(gnss_city_nlos PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
 add_executable(gnss_nav_products ${GNSS_NATIVE_DIR}/gnss_nav_products.cpp)
 target_link_libraries(gnss_nav_products PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)

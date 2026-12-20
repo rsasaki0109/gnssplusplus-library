@@ -222,6 +222,7 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/rtk_road_height.cpp
     src/algorithms/road_height_map.cpp
     src/algorithms/rtk_covariance_consistency.cpp
+    src/algorithms/rtk_fix_consistency.cpp
     src/algorithms/rtk_tdcp_diagnostics.cpp
     src/algorithms/rtk_validation.cpp
     src/algorithms/forward_backward.cpp

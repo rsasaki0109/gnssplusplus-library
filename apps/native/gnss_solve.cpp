@@ -310,6 +310,11 @@ struct SolveConfig {
     int max_consecutive_float_for_reset = 0;
     int max_consecutive_nonfix_for_reset = 0;
     double max_postfix_residual_rms = 0.0;
+    double max_fix_ambiguity_misfit = 0.0;
+    double max_fix_float_position_nis = 0.0;
+    bool report_fixed_covariance = false;
+    double fixed_covariance_floor_m = 0.02;
+    double fixed_covariance_confirm_s = 2.0;
     bool enable_wide_lane_ar = false;
     bool wide_lane_ar_set = false;
     double wide_lane_acceptance_threshold = 0.25;
@@ -1058,7 +1063,8 @@ public:
               << "lambda_shadow_max_z_lock_count,lambda_shadow_pairs_abs_z_gt3,"
               << "postfix_residual_max_abs_m,postfix_residual_max_pair,"
               << "fixed_candidate_doppler_consensus_age_s,hold_fix_phase_fit,"
-              << "road_height_applied,road_height_innovation_m,road_height_sigma_m\n";
+              << "road_height_applied,road_height_innovation_m,road_height_sigma_m,"
+              << "fix_ambiguity_misfit,fix_float_position_nis,fix_ambiguity_count\n";
         return true;
     }
 
@@ -1290,7 +1296,11 @@ public:
         writeNumber(telemetry.road_height_innovation_m);
         file_ << ",";
         writeNumber(telemetry.road_height_sigma_m);
-        file_ << "\n";
+        file_ << ",";
+        writeNumber(telemetry.fix_ambiguity_misfit);
+        file_ << ",";
+        writeNumber(telemetry.fix_float_position_nis);
+        file_ << "," << telemetry.fix_ambiguity_count << "\n";
         file_.flush();
     }
 
@@ -1584,6 +1594,22 @@ void printAdvancedUsage(const char* program_name) {
         << "                             Apply fixed-status demotion only below this baseline length\n"
         << "                             (default: 0, disabled)\n"
         << "  --max-postfix-rms <v>      Max L1 post-fix phase residual RMS in meters\n"
+        << "  --max-fix-misfit <v>       False-fix detection: reject a LAMBDA fix whose float\n"
+        << "                             ambiguities misfit the integers, (a_float - a_fixed)'\n"
+        << "                             Qb^-1 (a_float - a_fixed) / nb above v (about 1 for a\n"
+        << "                             correct fix; default: 0 = off)\n"
+        << "  --max-fix-float-nis <v>    False-fix detection: reject a fix whose float-to-fixed\n"
+        << "                             jump exceeds v as a chi-square(3) statistic against its\n"
+        << "                             own covariance (16.3 = 99.9 %; default: 0 = off)\n"
+        << "  --fixed-covariance         Report a FIX epoch's own covariance (conditional\n"
+        << "                             LAMBDA covariance, scaled by the integer misfit,\n"
+        << "                             plus a suspicious float-to-fixed jump) instead of the\n"
+        << "                             constant 0.1 m sigma (see --pos-uncertainty)\n"
+        << "  --fixed-covariance-floor <m>\n"
+        << "                             Model-error sigma per axis added to it (default: 0.02)\n"
+        << "  --fixed-covariance-confirm <s>\n"
+        << "                             Add the float covariance until a FIX run is this old\n"
+        << "                             (default: 2; 0 = off)\n"
         << "                             (default: 0, disabled)\n"
         << "  --enable-wide-lane-ar      Enable MW wide-lane AR pre-step (default: off)\n"
         << "  --no-wide-lane-ar          Disable MW wide-lane AR, overriding presets\n"
@@ -2746,6 +2772,16 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.max_demote_fixed_status_baseline_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--max-postfix-rms" && i + 1 < argc) {
             config.max_postfix_residual_rms = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-fix-misfit" && i + 1 < argc) {
+            config.max_fix_ambiguity_misfit = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-fix-float-nis" && i + 1 < argc) {
+            config.max_fix_float_position_nis = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--fixed-covariance") {
+            config.report_fixed_covariance = true;
+        } else if (arg == "--fixed-covariance-floor" && i + 1 < argc) {
+            config.fixed_covariance_floor_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--fixed-covariance-confirm" && i + 1 < argc) {
+            config.fixed_covariance_confirm_s = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--enable-wide-lane-ar") {
             config.enable_wide_lane_ar = true;
             config.wide_lane_ar_set = true;
@@ -3749,6 +3785,11 @@ int main(int argc, char* argv[]) {
         rtk_config.max_consecutive_float_for_reset = config.max_consecutive_float_for_reset;
         rtk_config.max_consecutive_nonfix_for_reset = config.max_consecutive_nonfix_for_reset;
         rtk_config.max_postfix_residual_rms = config.max_postfix_residual_rms;
+        rtk_config.max_fix_ambiguity_misfit = config.max_fix_ambiguity_misfit;
+        rtk_config.max_fix_float_position_nis = config.max_fix_float_position_nis;
+        rtk_config.report_fixed_covariance = config.report_fixed_covariance;
+        rtk_config.fixed_covariance_floor_m = config.fixed_covariance_floor_m;
+        rtk_config.fixed_covariance_confirm_s = config.fixed_covariance_confirm_s;
         rtk_config.enable_wide_lane_ar = config.enable_wide_lane_ar;
         rtk_config.wide_lane_acceptance_threshold = config.wide_lane_acceptance_threshold;
         rtk_config.wide_lane_min_arc_samples = config.wide_lane_min_arc_samples;

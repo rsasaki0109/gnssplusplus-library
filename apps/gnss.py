@@ -321,6 +321,16 @@ COMMANDS = {
         "target": "gnss_city_visibility",
         "summary": "Street-level sky forecast: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
     },
+    "city-rtk-sim": {
+        "kind": "binary",
+        "target": "gnss_city_rtk_sim",
+        "summary": "Simulate base/rover RINEX for RTK in a PLATEAU 3D city, every satellite ray-traced (LOS / NLOS reflection / blocked), with truth.",
+    },
+    "city-nlos": {
+        "kind": "binary",
+        "target": "gnss_city_nlos",
+        "summary": "3D-map NLOS detection: per-satellite LOS probability around a solution and its covariance, as a `gnss solve --nlos-weights` CSV.",
+    },
     "visibility-plot": {
         "kind": "python",
         "target": python_target("gnss_visibility_plot.py"),
