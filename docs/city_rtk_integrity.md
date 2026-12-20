@@ -24,6 +24,10 @@ benchmark that scores all three against the truth.
 All solver options are off by default, and with them off the output is
 byte-identical to the solver without them.
 
+On the six real PPC drives ([Real data](#real-data-ppc)) the 3D-map NLOS
+exclusion holds up, the integer-misfit gate does not, and the FIX covariance
+needs a 5 cm floor instead of the simulation's 2 cm.
+
 ## 3D-map NLOS detection (`gnss city-nlos`)
 
 ```bash
@@ -180,15 +184,109 @@ Caveats: the simulator and the detector use the same city model, so the map
 arms show what a correct map buys, not the effect of missing or outdated
 buildings, trees or vehicles. The simulated receiver has no diffraction, no
 multipath on blocked-and-reflected mixtures and no carrier tracking loss in
-the echo. None of this has been run on PPC or UrbanNav yet: the PPC routes
-need the PLATEAU tiles they pass through, and `--max-fix-misfit` /
-`--fixed-covariance` need checking on real drives before they can become
-defaults.
+the echo. The next section repeats the benchmark on real drives; two of the
+three simulated conclusions do not survive it unchanged.
+
+## Real data (PPC)
+
+The six runs of the [PPC dataset](https://github.com/taroz/PPC-Dataset)
+(Tokyo, Nagoya; rover 5 Hz, base 1 Hz, Applanix ground truth) with the arms of
+the simulated benchmark, the settings unchanged (`--preset odaiba
+--pos-uncertainty`, `--max-fix-misfit 12`, exclusion with
+`--nlos-min-los-sats 6`). The only setting picked after seeing this data is
+the 5 cm covariance floor (in-sample).
+
+```bash
+# PLATEAU LOD1 buildings and bridges within 300 m of the drives (range requests
+# into the ward zips; Tokyo: Chuo, Koto, Minato, Chiyoda, Shinagawa, 2023)
+python3 scripts/signal/fetch_plateau_area.py <ward zip URL>... output/ppc_plateau/tokyo.gml \
+    --route PPC-Dataset/tokyo/run*/reference.csv --radius 300 --bridges
+python3 scripts/signal/fetch_plateau_area.py <Nagoya 2022 zip URL> output/ppc_plateau/nagoya.gml \
+    --route PPC-Dataset/nagoya/run*/reference.csv --radius 300 --bridges
+python3 scripts/run_ppc_rtk_integrity_benchmark.py --dataset-root PPC-Dataset \
+    --city-models output/ppc_plateau --out-dir output/ppc_rtk_integrity --jobs 6
+```
+
+The cut-outs hold 12,615 buildings and 278 bridges (Tokyo) and 7,408 buildings
+(Nagoya; the 2022 release has no bridges). PLATEAU heights are Tokyo Bay mean
+sea level. Along the drives the reference antenna is 38.0 m (Tokyo) and
+39.75 m (Nagoya) above the PLATEAU ground in ellipsoidal height (median), so
+`gnss city-nlos` gets `--geoid-height 36.7 --antenna-height 1.3` and
+`--geoid-height 37.9 --antenna-height 1.85`. The first pass is the baseline
+`.pos`.
+
+**The 3D-map labels are real.** No per-satellite truth exists, but the
+receiver's own C/N0 (L1) agrees with the map, which never sees it:
+
+| Run | map-LOS C/N0 median (IQR) | map-NLOS C/N0 median (IQR) |
+|---|---|---|
+| tokyo/run1 | 42.8 (38.4-46.5) dB-Hz | 30.7 (25.2-37.2) dB-Hz |
+| tokyo/run2 | 41.3 (36.2-45.9) | 32.6 (25.8-40.2) |
+| tokyo/run3 | 42.4 (37.8-45.9) | 33.1 (26.2-40.3) |
+| nagoya/run1 | 45.9 (42.0-48.1) | 33.4 (27.2-38.9) |
+| nagoya/run2 | 45.4 (40.8-47.4) | 32.6 (27.0-38.6) |
+| nagoya/run3 | 45.7 (40.8-48.1) | 31.9 (26.8-37.9) |
+
+About 24 % of the tracked signals are labelled NLOS, 9-14 dB-Hz weaker.
+
+**NLOS exclusion** (FIX % / wrong FIX % / correct FIX % of all epochs;
+misleading epochs H/V, error > 5.33 sigma):
+
+| Run | baseline | 3D-map exclusion |
+|---|---|---|
+| tokyo/run1 | 73.6 / 7.14 / 68.3 | 82.9 / 3.08 / 80.4 |
+| tokyo/run2 | 82.6 / 1.17 / 81.6 | 75.6 / 0.35 / 75.3 |
+| tokyo/run3 | 73.8 / 2.73 / 71.8 | 78.3 / 0.67 / 77.8 |
+| nagoya/run1 | 72.4 / 4.72 / 69.0 | 79.3 / 1.14 / 78.4 |
+| nagoya/run2 | 60.5 / 1.59 / 59.5 | 60.7 / 1.30 / 59.9 |
+| nagoya/run3 | 65.1 / 9.75 / 58.7 | **54.1 / 31.34 / 37.2** |
+| six runs | 72.6 / 3.89 / 69.8, misleading 851/1040 | 74.9 / 2.77 / 72.8, misleading 278/849 |
+
+Five runs improve, four of them in both fixes and wrong fixes. nagoya/run3
+fails: in an 80 s stop at a Sakae crossing (TOW 554160-554240, 31-33 m
+buildings 8-12 m away) the map labels 18 of 33 satellites NLOS. The
+remaining satellites lie along the street, and the solver fixes and holds a
+wrong position there that the baseline, using every satellite, never takes.
+The gentler modes do not save it (six-run FIX / wrong / correct: two-tier
+74.8 / 4.26 / 71.6, continuous 75.5 / 5.13 / 71.6, exclusion with at least
+10 LOS satellites 66.7 / 5.60 / 63.0), and exclusion with 6 stays the best
+overall. Excluding NLOS trades bias for geometry. Nothing here detects when
+the geometry left is too weak.
+
+**The integer-misfit gate fails on real data.** Correct fixes misfit far more
+than the simulation's white carrier noise allows (p90 24-57, against about 1
+expected), and wrong fixes often misfit little (median 2.5-33). At `12` the
+FIX rate falls from 72.6 % to 6.5 % and the fixes left are worse (26 %
+wrong). At `30` / `100`: Tokyo FIX 31 % / 62 % (baseline 76 %), Nagoya 10 % /
+36 % (66 %), wrong rate up in both. Do not use `--max-fix-misfit` on real
+data. The misfit values are still logged for analysis.
+
+**The FIX covariance needs a realistic floor.** Correct fixes on PPC are
+typically 1.3-10 cm off horizontally (median), and Nagoya's are 5-8 cm off on average
+in a consistent direction. That is a bias the filter cannot know about (long
+baseline, antenna models, reference definition). With the simulation's 2 cm
+floor the reported sigma is too small and misleading epochs double. With
+5 cm they fall:
+
+| Six runs | median sigma_H | misleading H / V |
+|---|---|---|
+| baseline (constant 0.1 m sigma) | 14.1 cm | 851 / 1040 |
+| `--fixed-covariance` (floor 2 cm) | 3.0 cm | 1749 / 954 |
+| `--fixed-covariance-floor 0.05` | 7.1 cm | 708 / 613 |
+| 3D-map exclusion | 14.1 cm | 278 / 849 |
+| 3D-map exclusion + floor 0.05 | 7.1 cm | **147 / 477** |
+
+The floor dominates the reported sigma (sigma_H about floor x sqrt 2). The gain
+over a constant sigma comes from the misfit, jump and confirmation terms
+widening the suspicious epochs. A 10 cm floor gives Tokyo 348/399 and Nagoya
+302/146 misleading epochs, against 397/450 and 311/163 for 5 cm. Both
+numbers are in-sample.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/algorithms/rtk_fix_consistency.cpp`
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:
-`tests/test_rtk_fix_consistency.cpp`, `tests/test_city_rtk_cli.py`.
+`tests/test_rtk_fix_consistency.cpp`, `tests/test_city_rtk_cli.py`. Real-data
+benchmark: `scripts/run_ppc_rtk_integrity_benchmark.py`.
 
 A 48-second video of these results (3D rays, wrong fixes, covariance) is
 drawn from the benchmark output, so every number on screen comes from

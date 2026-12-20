@@ -390,6 +390,10 @@ if(GTest_FOUND)
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
+        NAME python_plateau_extract_route_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_plateau_extract_route.py
+    )
+    add_test(
         NAME python_urbannav_skymask_nlos_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_skymask_nlos.py
     )
@@ -910,6 +914,7 @@ if(GTest_FOUND)
         python_cli_ux_tests
         python_fisheye_nlos_cli_tests
         python_city_rtk_cli_tests
+        python_plateau_extract_route_tests
         python_urbannav_skymask_nlos_tests
         python_realtime_stress_tests
         python_optional_clas_zd_component_diff_tests

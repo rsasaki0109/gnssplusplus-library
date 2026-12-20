@@ -17,6 +17,12 @@ kept, and libgnss++ uses them to block signals from above.
       --center 35.6812 139.7650 --radius 250
   extract_plateau_lod1.py 53394611_bldg_6697_op.gml 53394621_bldg_6697_op.gml \\
       out.gml --box 35.6800 139.7610 35.6870 139.7760
+  extract_plateau_lod1.py *_bldg_6697_op.gml *_brid_6697_op.gml out.gml \\
+      --route PPC-Dataset/tokyo/run1/reference.csv --radius 300
+
+--route keeps what lies within --radius metres of a drive: a CSV whose third
+and fourth columns are latitude and longitude (PPC reference.csv layout),
+several files allowed.
 
 Source data: Project PLATEAU, MLIT (CC BY 4.0).
 """
@@ -34,6 +40,35 @@ BRIDGE = re.compile(r'<brid:Bridge gml:id="([^"]+)">(.*?)</brid:Bridge>', re.S)
 HEIGHT = re.compile(r'<bldg:measuredHeight uom="m">([^<]+)</bldg:measuredHeight>')
 
 
+def read_route(paths: list[Path]) -> list[tuple[float, float]]:
+    """(lat, lon) of every row of the route CSVs (columns 3 and 4, header skipped)."""
+    points = []
+    for path in paths:
+        for line in path.read_text().splitlines()[1:]:
+            cols = line.split(",")
+            if len(cols) >= 4:
+                points.append((float(cols[2]), float(cols[3])))
+    return points
+
+
+def route_corridor(points: list[tuple[float, float]], radius_m: float):
+    """inside(lat, lon): within radius_m of any route point (bucketed by a radius_m grid)."""
+    lat0 = points[0][0]
+    m_lat = 111_320.0
+    m_lon = 111_320.0 * math.cos(math.radians(lat0))
+    cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for lat, lon in points:
+        n, e = lat * m_lat, lon * m_lon
+        cells.setdefault((int(n // radius_m), int(e // radius_m)), []).append((n, e))
+
+    def inside(lat: float, lon: float) -> bool:
+        n, e = lat * m_lat, lon * m_lon
+        cn, ce = int(n // radius_m), int(e // radius_m)
+        return any(math.hypot(n - pn, e - pe) <= radius_m
+                   for i in (-1, 0, 1) for j in (-1, 0, 1) for pn, pe in cells.get((cn + i, ce + j), ()))
+    return inside
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", type=Path, nargs="+", metavar="SOURCE... OUTPUT",
@@ -41,7 +76,10 @@ def main() -> None:
     where = ap.add_mutually_exclusive_group(required=True)
     where.add_argument("--center", nargs=2, type=float, metavar=("LAT", "LON"))
     where.add_argument("--box", nargs=4, type=float, metavar=("SOUTH", "WEST", "NORTH", "EAST"))
-    ap.add_argument("--radius", type=float, default=250.0, help="metres around --center (default 250)")
+    where.add_argument("--route", type=Path, nargs="+", metavar="CSV",
+                       help="drive(s) to keep a corridor around (lat, lon in columns 3 and 4)")
+    ap.add_argument("--radius", type=float, default=250.0,
+                    help="metres around --center or around the --route (default 250)")
     args = ap.parse_args()
     if len(args.files) < 2:
         ap.error("give at least one source file and the output file")
@@ -55,6 +93,9 @@ def main() -> None:
         def inside(lat: float, lon: float) -> bool:
             return math.hypot((lat - lat0) * m_lat, (lon - lon0) * m_lon) <= args.radius
         selection = f"center {lat0} {lon0}; radius {args.radius} m"
+    elif args.route:
+        inside = route_corridor(read_route(args.route), args.radius)
+        selection = f"route {' '.join(p.name for p in args.route)}; corridor {args.radius} m"
     else:
         south, west, north, east = args.box
 

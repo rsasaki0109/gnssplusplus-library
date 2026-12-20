@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Real-data check of the urban RTK integrity options on the PPC dataset.
+
+docs/city_rtk_integrity.md measures `gnss city-nlos`, `--max-fix-misfit` and
+`--fixed-covariance` on simulated PLATEAU drives. This runs the same arms on
+the six PPC runs (tokyo/run1-3, nagoya/run1-3; rover 5 Hz, base 1 Hz, ground
+truth in reference.csv):
+
+  baseline   gnss solve --preset odaiba --pos-uncertainty
+  fix_float  + --max-fix-misfit 12
+  cov        + --fixed-covariance                  (default 2 cm floor, from the simulation)
+  cov05      + --fixed-covariance --fixed-covariance-floor 0.05
+  map        + gnss city-nlos weights, --nlos-weight-mode exclude --nlos-min-los-sats 6
+  map_cov05  map + --fixed-covariance --fixed-covariance-floor 0.05
+
+All settings are the ones chosen on the simulated drives except the 5 cm floor,
+which was picked after seeing the cov arm here (in-sample).
+
+The map arms run only for cities with a PLATEAU model, <city-models>/<city>.gml
+(fetch with scripts/signal/fetch_plateau_area.py --route, see the docs).
+Heights: PLATEAU is Tokyo Bay mean sea level. The reference antenna height above
+the PLATEAU ground along the routes is 38.0 m (Tokyo) and 39.75 m (Nagoya)
+(median over the drives), split into a geoid height and an antenna height.
+
+  python3 scripts/run_ppc_rtk_integrity_benchmark.py --dataset-root PPC-Dataset \\
+      --city-models output/ppc_plateau --out-dir output/ppc_rtk_integrity --jobs 6
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import math
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+from run_city_rtk_integrity_benchmark import FIX_FLOAT, MAP_GATE, read_reference, run, score  # noqa: E402
+
+RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
+# (geoid height, antenna height above the ground) in metres; their sum is the measured
+# reference-height-above-PLATEAU-ground of the drives (Tokyo 38.0, Nagoya 39.75)
+HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
+ARMS = ["baseline", "fix_float", "cov", "cov05", "map", "map_cov05"]
+FLOOR05 = ["--fixed-covariance", "--fixed-covariance-floor", "0.05"]
+
+
+def route_center(ref: dict[float, tuple[float, ...]]) -> tuple[float, float]:
+    lats = [v[0] for v in ref.values()]
+    lons = [v[1] for v in ref.values()]
+    return (min(lats) + max(lats)) / 2.0, (min(lons) + max(lons)) / 2.0
+
+
+def evaluate(name: str, args: argparse.Namespace) -> dict:
+    apps = args.build_dir / "apps"
+    data = args.dataset_root / name
+    city = name.split("/")[0]
+    out = args.out_dir / name.replace("/", "_")
+    out.mkdir(parents=True, exist_ok=True)
+    ref = read_reference(data / "reference.csv")
+    nav = data / "base.nav"
+
+    def solve(arm: str, extra: list[str]) -> Path:
+        pos = out / f"{arm}.pos"
+        if not pos.exists() or args.force:
+            run([str(apps / "gnss_solve"), "--rover", str(data / "rover.obs"), "--base", str(data / "base.obs"),
+                 "--nav", str(nav), "--out", str(pos), "--no-kml", "--pos-uncertainty", "--preset", "odaiba",
+                 *extra])
+        return pos
+
+    arms: dict[str, dict] = {}
+    arms["baseline"] = score(solve("baseline", []), ref)
+    arms["fix_float"] = score(solve("fix_float", FIX_FLOAT), ref)
+    arms["cov"] = score(solve("cov", ["--fixed-covariance"]), ref)
+    arms["cov05"] = score(solve("cov05", FLOOR05), ref)
+    result: dict = {"arms": arms}
+    gml = args.city_models / f"{city}.gml" if args.city_models else None
+    if gml is not None and gml.exists():
+        weights = out / "map_nlos.csv"
+        lat, lon = route_center(ref)
+        if not weights.exists() or args.force:
+            run([str(apps / "gnss_city_nlos"), "--pos", str(out / "baseline.pos"), "--nav", str(nav),
+                 "--city-model", str(gml), "--center", str(lat), str(lon),
+                 "--geoid-height", str(HEIGHTS[city][0]), "--antenna-height", str(HEIGHTS[city][1]),
+                 "--out", str(weights), "--quiet"])
+        nlos = ["--nlos-weights", str(weights), *MAP_GATE]
+        arms["map"] = score(solve("map", nlos), ref)
+        arms["map_cov05"] = score(solve("map_cov05", nlos + FLOOR05), ref)
+        # city-nlos labels every satellite above the mask, tracked or not
+        probs = [float(line.split(",")[2]) for line in weights.read_text().splitlines()[1:] if line]
+        result["map_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dataset-root", type=Path, required=True)
+    ap.add_argument("--city-models", type=Path, help="directory of <city>_<run>.gml PLATEAU cut-outs")
+    ap.add_argument("--build-dir", type=Path, default=REPO / "build")
+    ap.add_argument("--out-dir", type=Path, default=REPO / "output/ppc_rtk_integrity")
+    ap.add_argument("--run", action="append", choices=RUNS, help="default: all six")
+    ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--force", action="store_true", help="rerun arms whose .pos already exists")
+    args = ap.parse_args()
+    names = args.run or RUNS
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = dict(zip(names, pool.map(lambda n: evaluate(n, args), names)))
+
+    # pooled over the runs: epoch-weighted rates, summed counts
+    pooled: dict[str, dict] = {}
+    for arm in ARMS:
+        rows = [r["arms"][arm] for r in results.values() if arm in r["arms"]]
+        if len(rows) != len(results):
+            continue
+        epochs = sum(m["epochs"] for m in rows)
+        fixed = sum(m["fix_rate"] * m["epochs"] / 100.0 for m in rows)
+        wrong = sum(m["wrong_fix_epochs"] for m in rows)
+        pooled[arm] = {
+            "fix_rate": 100.0 * fixed / epochs,
+            "wrong_fix_rate": 100.0 * wrong / max(fixed, 1.0),
+            "correct_fix_rate": 100.0 * (fixed - wrong) / epochs,
+            "fix_misleading_h": sum(m["fix_misleading_h"] for m in rows),
+            "fix_misleading_v": sum(m["fix_misleading_v"] for m in rows),
+        }
+    summary = {"runs": results, "pooled": pooled}
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    (args.out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+    head = f"  {'arm':10s} {'FIX%':>6s} {'wrong%':>7s} {'correct%':>9s} {'sigH med':>9s} {'P>3sH':>7s} {'mis H/V':>9s}"
+    for name, result in results.items():
+        extra = (f", 3D map: {100 * result['map_nlos_fraction_above_mask']:.1f}% of satellites above the mask NLOS"
+                 if "map_nlos_fraction_above_mask" in result else "")
+        print(f"\n{name}{extra}\n{head}")
+        for arm, m in result["arms"].items():
+            print(f"  {arm:10s} {m['fix_rate']:6.1f} {m['wrong_fix_rate']:7.2f} {m['correct_fix_rate']:9.1f} "
+                  f"{m['fix_sigma_h_median_m']:9.3f} {m['fix_p_over_3sigma_h']:7.4f} "
+                  f"{m['fix_misleading_h']:4d}/{m['fix_misleading_v']:<4d}")
+    print("\npooled")
+    for arm, m in pooled.items():
+        print(f"  {arm:10s} {m['fix_rate']:6.1f} {m['wrong_fix_rate']:7.2f} {m['correct_fix_rate']:9.1f} "
+              f"{'':9s} {'':7s} {m['fix_misleading_h']:4d}/{m['fix_misleading_v']:<4d}")
+    if any(math.isnan(m["fix_sigma_h_median_m"]) for r in results.values() for m in r["arms"].values()):
+        print("note: an arm with no FIX epochs has no sigma median")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
