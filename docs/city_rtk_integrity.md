@@ -406,14 +406,21 @@ python3 scripts/run_ppc_rtk_integrity_benchmark.py --dataset-root PPC-Dataset \
     --city-models output/ppc_plateau --city-models-lod2 output/ppc_plateau_lod2 --out-dir output/ppc_rtk_integrity
 ```
 
-Against the measured code excess (same check as above, six runs; for LOD2
-Tokyo one bounce only: three bounces over the installations there still cost
-about 11 s per epoch, two bounces about 0.3 s):
+Against the measured code excess (same check as above, six runs, up to two
+bounces; three bounces over the LOD2 installations in Tokyo cost about 11 s
+per epoch, two about 0.25 s):
 
-| Model | NLOS labels that are biased > 3 m (precision) | biased signals labelled NLOS (recall) | LOS labels biased > 3 m | single bounce: measured - predicted, median | within 2 m |
-|---|---:|---:|---:|---:|---:|
-| LOD1 | 58.9 % | 83.0 % | 2.8 % | -5.6 m | 17.7 % |
-| LOD2 | **64.8 %** | **84.7 %** | 2.6 % | -2.0 m | 19.5 % |
+| Model | NLOS labels that are biased > 3 m (precision) | biased signals labelled NLOS (recall) | LOS labels biased > 3 m | single bounce: measured - predicted, median | within 2 m | two bounces: measured - predicted, median | within 2 m |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| LOD1 | 58.9 % | 83.0 % | 2.8 % | -5.6 m | 17.7 % | -10.8 m | 25.8 % |
+| LOD2 | **64.8 %** | **84.7 %** | 2.6 % | -2.0 m | 19.5 % | -3.3 m | 27.4 % |
+
+The LOS/NLOS labels do not depend on the bounce count, so the RTK arms below
+are the same at any `--max-bounces`. With LOD2 the two-bounce paths are about
+as frequent as with LOD1 (0.5 % of the signals, 0.6 % with LOD1), but their
+predicted excess is less biased (median -3.3 m against -10.8 m); on
+tokyo/run1, where they are most frequent (1.3 %), 48 % match within 2 m.
+They remain too rare and too loose to correct ranges with.
 
 The gain is mostly in Nagoya (precision 59 to 75 %, LOD1 extrusions there
 are often taller than the building's lower parts); in Tokyo it is 1-4
