@@ -407,7 +407,8 @@ python3 scripts/run_ppc_rtk_integrity_benchmark.py --dataset-root PPC-Dataset \
 ```
 
 Against the measured code excess (same check as above, six runs; for LOD2
-Tokyo one bounce only, since three bounces over the installations are slow):
+Tokyo one bounce only: three bounces over the installations there still cost
+about 11 s per epoch, two bounces about 0.3 s):
 
 | Model | NLOS labels that are biased > 3 m (precision) | biased signals labelled NLOS (recall) | LOS labels biased > 3 m | single bounce: measured - predicted, median | within 2 m |
 |---|---:|---:|---:|---:|---:|

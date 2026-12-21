@@ -6,8 +6,10 @@
 #include <array>
 #include <functional>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -113,9 +115,11 @@ void CityModel::addSurface(const std::vector<Vector3d>& ring, int building, bool
     }
     const bool vertical = std::abs(n.z()) / len < 0.1;
     const Vector3d normal = vertical ? Vector3d(n.x(), n.y(), 0.0).normalized() : Vector3d(n / len);
+    const int face = next_face_++;
     for (const auto& tri : triangulate(ring, n)) {
         Triangle t{ring[tri[0]], ring[tri[1]], ring[tri[2]], normal, building};
         t.reflector = reflector && vertical;
+        t.face = face;
         if ((t.b - t.a).cross(t.c - t.a).norm() < 1e-6) {
             continue;
         }
@@ -310,8 +314,11 @@ CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
             } else if (!lod2_walls && std::abs(n.z()) / len < 0.1) {
                 const Vector3d unit(n.x() / len, n.y() / len, 0.0);
                 const Vector3d horizontal = unit.normalized();
+                const int face = model.next_face_++;
                 for (std::size_t i = 1; i + 1 < ring.size(); ++i) {
-                    model.triangles_.push_back({ring[0], ring[i], ring[i + 1], horizontal, building});
+                    Triangle t{ring[0], ring[i], ring[i + 1], horizontal, building};
+                    t.face = face;
+                    model.triangles_.push_back(t);
                 }
             }
         }
@@ -407,8 +414,12 @@ void CityModel::addBuilding(const std::vector<Vector3d>& footprint_enu, double b
         const Vector3d b_top(b.x(), b.y(), top_up_m);
         const Vector3d edge = b - a;
         const Vector3d normal = Vector3d(edge.y(), -edge.x(), 0.0).normalized();
-        triangles_.push_back({a, b, b_top, normal, building});
-        triangles_.push_back({a, b_top, a_top, normal, building});
+        const int face = next_face_++;
+        Triangle lower{a, b, b_top, normal, building};
+        Triangle upper{a, b_top, a_top, normal, building};
+        lower.face = upper.face = face;
+        triangles_.push_back(lower);
+        triangles_.push_back(upper);
         fp.ring.push_back(a);
         fp.min_x = std::min(fp.min_x, a.x());
         fp.max_x = std::max(fp.max_x, a.x());
@@ -642,6 +653,7 @@ void CityModel::finalize(double cell_size_m) {
             }
         }
     }
+    buildFaces();
 }
 
 bool CityModel::rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
@@ -827,16 +839,102 @@ std::vector<int> CityModel::wallsWithin(const Vector3d& p, double max_distance_m
     const int r = static_cast<int>(std::ceil(max_distance_m / cell_));
     const int cx = static_cast<int>(std::floor((p.x() - min_x_) / cell_));
     const int cy = static_cast<int>(std::floor((p.y() - min_y_) / cell_));
+    // A triangle spans several cells: keep its first sighting (per-thread
+    // stamps instead of sorting what can be 10^5 entries in LOD2), then
+    // restore ascending order, which the callers' tie-breaks rely on.
+    thread_local std::vector<std::uint32_t> stamp;
+    thread_local std::uint32_t epoch = 0;
+    if (stamp.size() < triangles_.size()) {
+        stamp.assign(triangles_.size(), 0);
+        epoch = 0;
+    }
+    if (++epoch == 0) {
+        std::fill(stamp.begin(), stamp.end(), 0);
+        epoch = 1;
+    }
     std::vector<int> candidates;
     for (int iy = std::max(0, cy - r); iy <= std::min(ny_ - 1, cy + r); ++iy) {
         for (int ix = std::max(0, cx - r); ix <= std::min(nx_ - 1, cx + r); ++ix) {
-            const auto& cell = wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))];
-            candidates.insert(candidates.end(), cell.begin(), cell.end());
+            for (int idx : wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))]) {
+                std::uint32_t& seen = stamp[static_cast<std::size_t>(idx)];
+                if (seen != epoch) {
+                    seen = epoch;
+                    candidates.push_back(idx);
+                }
+            }
         }
     }
     std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
     return candidates;
+}
+
+void CityModel::buildFaces() {
+    faces_.clear();
+    face_of_triangle_.assign(triangles_.size(), -1);
+    // One face per source polygon and plane: a LOD2 polygon that is not
+    // quite planar keeps its triangles' own planes (offset to 1 um).
+    std::map<std::pair<int, long long>, int> by_id;
+    for (int i = 0; i < static_cast<int>(triangles_.size()); ++i) {
+        const Triangle& t = triangles_[static_cast<std::size_t>(i)];
+        if (t.overhead || !t.reflector) {
+            continue;
+        }
+        int f = -1;
+        if (t.face >= 0) {
+            const std::pair<int, long long> key{t.face, std::llround(t.a.dot(t.normal) * 1e6)};
+            const auto it = by_id.find(key);
+            if (it != by_id.end()) {
+                f = it->second;
+            } else {
+                f = static_cast<int>(faces_.size());
+                by_id[key] = f;
+            }
+        } else {
+            f = static_cast<int>(faces_.size());
+        }
+        if (f == static_cast<int>(faces_.size())) {
+            Face face;
+            face.a = t.a;
+            face.normal = t.normal;
+            faces_.push_back(face);
+        }
+        Face& face = faces_[static_cast<std::size_t>(f)];
+        face.tris.push_back(i);
+        face.verts.insert(face.verts.end(), {t.a, t.b, t.c});
+        face_of_triangle_[static_cast<std::size_t>(i)] = f;
+    }
+    for (Face& f : faces_) {
+        // Horizontal extent: the extreme vertices along the wall.
+        const Eigen::Vector2d along(-f.normal.y(), f.normal.x());
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = -lo;
+        f.min_x = f.min_y = std::numeric_limits<double>::infinity();
+        f.max_x = f.max_y = -std::numeric_limits<double>::infinity();
+        for (const Vector3d& v : f.verts) {
+            const double s = along.dot(v.head<2>());
+            if (s < lo) {
+                lo = s;
+                f.e0 = v.head<2>();
+            }
+            if (s > hi) {
+                hi = s;
+                f.e1 = v.head<2>();
+            }
+            f.min_x = std::min(f.min_x, v.x());
+            f.max_x = std::max(f.max_x, v.x());
+            f.min_y = std::min(f.min_y, v.y());
+            f.max_y = std::max(f.max_y, v.y());
+        }
+    }
+}
+
+int CityModel::insideFace(const Face& f, const Vector3d& point) const {
+    for (int idx : f.tris) {
+        if (insideTriangle(triangles_[static_cast<std::size_t>(idx)], point)) {
+            return idx;
+        }
+    }
+    return -1;
 }
 
 bool CityModel::insideTriangle(const Triangle& t, const Vector3d& point) {
@@ -929,40 +1027,41 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
     if (n_walls < 2) {
         return;
     }
+    // Candidate walls: whole polygons (faces), not their triangles; a
+    // facade split into many triangles is still one reflector.
     struct Wall {
-        const Triangle* t;
-        int idx;
-        Eigen::Vector2d e0, e1;  // horizontal footprint of the (vertical) triangle
+        const Face* f;
+        Eigen::Vector2d e0, e1;
     };
     std::vector<Wall> w;
-    w.reserve(n_walls);
-    for (int idx : walls) {
-        const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
-        const double dx = std::max({std::min({t.a.x(), t.b.x(), t.c.x()}) - p.x(), 0.0,
-                                    p.x() - std::max({t.a.x(), t.b.x(), t.c.x()})});
-        const double dy = std::max({std::min({t.a.y(), t.b.y(), t.c.y()}) - p.y(), 0.0,
-                                    p.y() - std::max({t.a.y(), t.b.y(), t.c.y()})});
-        if (std::hypot(dx, dy) <= max_distance_m) {
-            const Eigen::Vector2d v[3] = {t.a.head<2>(), t.b.head<2>(), t.c.head<2>()};
-            int i0 = 0, i1 = 1;
-            double best = -1.0;
-            for (int a = 0; a < 3; ++a) {
-                for (int b = a + 1; b < 3; ++b) {
-                    const double len = (v[a] - v[b]).squaredNorm();
-                    if (len > best) {
-                        best = len;
-                        i0 = a;
-                        i1 = b;
-                    }
-                }
-            }
-            if (best > 1e-6) {
-                w.push_back({&t, idx, v[i0], v[i1]});
+    {
+        std::vector<int> ids;
+        ids.reserve(n_walls);
+        for (int idx : walls) {
+            const int f = face_of_triangle_[static_cast<std::size_t>(idx)];
+            if (f >= 0) ids.push_back(f);
+        }
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        w.reserve(ids.size());
+        for (int f : ids) {
+            const Face& face = faces_[static_cast<std::size_t>(f)];
+            const double dx = std::max({face.min_x - p.x(), 0.0, p.x() - face.max_x});
+            const double dy = std::max({face.min_y - p.y(), 0.0, p.y() - face.max_y});
+            if (std::hypot(dx, dy) <= max_distance_m && (face.e1 - face.e0).squaredNorm() > 1e-6) {
+                w.push_back({&face, face.e0, face.e1});
             }
         }
     }
-    const auto front = [](const Triangle& t, const Vector3d& n, const Triangle& other) {
-        return std::max({(other.a - t.a).dot(n), (other.b - t.a).dot(n), (other.c - t.a).dot(n)});
+    if (w.size() < 2) {
+        return;
+    }
+    const auto front = [](const Face& f, const Vector3d& n, const Face& other) {
+        double best = -std::numeric_limits<double>::infinity();
+        for (const Vector3d& v : other.verts) {
+            best = std::max(best, (v - f.a).dot(n));
+        }
+        return best;
     };
     // Horizontal beam: the paths through W_j leave the apex (I_j seen from
     // above) through the window [win0, win1], the part of W_j they can use.
@@ -1019,13 +1118,98 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
         e1 = c1;
         return true;
     };
+    // 2D bounding-volume tree over the candidate walls (their horizontal
+    // segments), so that extending a chain visits only the walls whose box
+    // can meet the beam instead of all of them (LOD2: ~1000 walls in 60 m).
+    struct Node {
+        Eigen::Vector2d lo, hi;
+        int left = -1, right = -1;  // children, or -1 for a leaf
+        int begin = 0, end = 0;     // leaf: order[begin, end)
+    };
+    std::vector<int> order(w.size());
+    for (std::size_t i = 0; i < w.size(); ++i) order[i] = static_cast<int>(i);
+    std::vector<Node> nodes;
+    nodes.reserve(2 * w.size() / 4 + 8);
+    const std::function<int(int, int)> build = [&](int begin, int end) -> int {
+        Node node;
+        node.lo = Eigen::Vector2d::Constant(std::numeric_limits<double>::infinity());
+        node.hi = -node.lo;
+        for (int k = begin; k < end; ++k) {
+            const Wall& x = w[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])];
+            node.lo = node.lo.cwiseMin(x.e0).cwiseMin(x.e1);
+            node.hi = node.hi.cwiseMax(x.e0).cwiseMax(x.e1);
+        }
+        const int id = static_cast<int>(nodes.size());
+        nodes.push_back(node);
+        if (end - begin <= 4) {
+            nodes[static_cast<std::size_t>(id)].begin = begin;
+            nodes[static_cast<std::size_t>(id)].end = end;
+            return id;
+        }
+        const int axis = (node.hi.x() - node.lo.x()) >= (node.hi.y() - node.lo.y()) ? 0 : 1;
+        const int mid = (begin + end) / 2;
+        std::nth_element(order.begin() + begin, order.begin() + mid, order.begin() + end, [&](int a, int b) {
+            const Wall& wa = w[static_cast<std::size_t>(a)];
+            const Wall& wb = w[static_cast<std::size_t>(b)];
+            return wa.e0(axis) + wa.e1(axis) < wb.e0(axis) + wb.e1(axis);
+        });
+        const int left = build(begin, mid);
+        const int right = build(mid, end);
+        nodes[static_cast<std::size_t>(id)].left = left;
+        nodes[static_cast<std::size_t>(id)].right = right;
+        return id;
+    };
+    build(0, static_cast<int>(w.size()));
+    // Walls whose box is not wholly outside one of the beam's half-planes
+    // (the same ones clip() uses, with slack), in ascending index order.
+    const auto query = [&](const Eigen::Vector2d& apex, const Eigen::Vector2d& w0, const Eigen::Vector2d& w1,
+                           std::vector<int>& found) {
+        found.clear();
+        const double orient = cross2(w0 - apex, w1 - apex);
+        if (std::abs(orient) < 1e-9) {
+            return;
+        }
+        const double sg = orient > 0.0 ? 1.0 : -1.0;
+        const Eigen::Vector2d edges[3][2] = {{apex, w0}, {w1, apex}, {w1, w0}};
+        std::vector<int> stack{0};
+        while (!stack.empty()) {
+            const Node& node = nodes[static_cast<std::size_t>(stack.back())];
+            stack.pop_back();
+            bool outside = false;
+            for (const auto& e : edges) {
+                const Eigen::Vector2d edge = e[1] - e[0];
+                const double c[4] = {cross2(edge, Eigen::Vector2d(node.lo.x(), node.lo.y()) - e[0]),
+                                     cross2(edge, Eigen::Vector2d(node.hi.x(), node.lo.y()) - e[0]),
+                                     cross2(edge, Eigen::Vector2d(node.lo.x(), node.hi.y()) - e[0]),
+                                     cross2(edge, Eigen::Vector2d(node.hi.x(), node.hi.y()) - e[0])};
+                // max over the corners of sg * cross < 0: all outside.
+                if (sg > 0.0 ? std::max({c[0], c[1], c[2], c[3]}) < -1e-6
+                             : std::min({c[0], c[1], c[2], c[3]}) > 1e-6) {
+                    outside = true;
+                    break;
+                }
+            }
+            if (outside) {
+                continue;
+            }
+            if (node.left < 0) {
+                for (int k = node.begin; k < node.end; ++k) found.push_back(order[static_cast<std::size_t>(k)]);
+            } else {
+                stack.push_back(node.left);
+                stack.push_back(node.right);
+            }
+        }
+        std::sort(found.begin(), found.end());
+    };
+
     std::vector<Link> chain;
     chain.reserve(static_cast<std::size_t>(max_bounces));
+    std::vector<std::vector<int>> found_at(static_cast<std::size_t>(max_bounces) + 1);
 
     const auto finish = [&]() {
         const std::size_t k = chain.size();
         const Link& last = chain.back();
-        const Triangle& tk = *w[last.wall].t;
+        const Face& tk = *w[last.wall].f;
         const double un = u.dot(last.n);
         if (un <= 1e-6) {
             return;
@@ -1046,9 +1230,11 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
             }
         }
         std::vector<Vector3d> q(k + 1);  // q[j] = Q_j, q[0] = antenna
+        std::vector<int> hit(k + 1, -1);  // triangle of each Q
         q[0] = p;
         q[k] = last.image + s * u;
-        if (!insideTriangle(tk, q[k])) {
+        hit[k] = insideFace(tk, q[k]);
+        if (hit[k] < 0) {
             return;
         }
         for (std::size_t j = k - 1; j >= 1; --j) {
@@ -1058,19 +1244,20 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
             if (std::abs(den) < 1e-12) {
                 return;
             }
-            const double t = (w[l.wall].t->a - q[j + 1]).dot(l.n) / den;
+            const double t = (w[l.wall].f->a - q[j + 1]).dot(l.n) / den;
             if (t <= 1e-6 || t >= 1.0) {
                 return;
             }
             q[j] = q[j + 1] + t * dir;
-            if (!insideTriangle(*w[l.wall].t, q[j])) {
+            hit[j] = insideFace(*w[l.wall].f, q[j]);
+            if (hit[j] < 0) {
                 return;
             }
         }
         // Both neighbours of every wall on its front side.
         for (std::size_t j = 1; j <= k; ++j) {
             const Link& l = chain[j - 1];
-            const Vector3d& a = w[l.wall].t->a;
+            const Vector3d& a = w[l.wall].f->a;
             if ((q[j - 1] - a).dot(l.n) <= 1e-3) {
                 return;
             }
@@ -1084,11 +1271,11 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
             const Vector3d to = q[j + 1] + 1e-3 * chain[j].n;
             const Vector3d d = to - from;
             const double len = d.norm();
-            if (len < 1e-6 || !segmentClear(from, d / len, len, w[chain[j].wall].idx)) {
+            if (len < 1e-6 || !segmentClear(from, d / len, len, hit[j + 1])) {
                 return;
             }
         }
-        if (!segmentClear(q[k] + 1e-3 * last.n, u, std::numeric_limits<double>::infinity(), w[last.wall].idx)) {
+        if (!segmentClear(q[k] + 1e-3 * last.n, u, std::numeric_limits<double>::infinity(), hit[k])) {
             return;
         }
         const double excess = (p - last.image).dot(u);
@@ -1102,12 +1289,21 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
 
     const std::function<void()> extend = [&]() {
         const Link& prev = chain.back();
-        const Triangle& tp = *w[prev.wall].t;
-        for (std::size_t i = 0; i < w.size(); ++i) {
+        const Face& tp = *w[prev.wall].f;
+        std::vector<int>& found = found_at[chain.size()];
+        query(prev.image.head<2>(), prev.win0, prev.win1, found);
+        for (int fi : found) {
+            const std::size_t i = static_cast<std::size_t>(fi);
             if (i == prev.wall) {
                 continue;
             }
-            const Triangle& t = *w[i].t;
+            // The 2D beam first: it is cheap and rejects most walls.
+            Eigen::Vector2d e0 = w[i].e0;
+            Eigen::Vector2d e1 = w[i].e1;
+            if (!clip(prev.image.head<2>(), prev.win0, prev.win1, e0, e1)) {
+                continue;
+            }
+            const Face& t = *w[i].f;
             Vector3d n = t.normal;
             // Orient towards the previous wall; it must face this one too.
             double ahead = front(t, n, tp);
@@ -1121,11 +1317,6 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
             if (front(tp, prev.n, t) <= 1e-3) {
                 continue;
             }
-            Eigen::Vector2d e0 = w[i].e0;
-            Eigen::Vector2d e1 = w[i].e1;
-            if (!clip(prev.image.head<2>(), prev.win0, prev.win1, e0, e1)) {
-                continue;
-            }
             const double d = (prev.image - t.a).dot(n);
             chain.push_back({i, n, prev.image - 2.0 * d * n, e0, e1});
             finish();
@@ -1137,7 +1328,7 @@ void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounce
     };
 
     for (std::size_t i = 0; i < w.size(); ++i) {
-        const Triangle& t = *w[i].t;
+        const Face& t = *w[i].f;
         Vector3d n = t.normal;
         double d = (p - t.a).dot(n);
         if (d < 0.0) {

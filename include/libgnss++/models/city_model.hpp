@@ -148,6 +148,16 @@ private:
         bool overhead = false;  // addOverhead(): blocks from above, no reflection
         bool reflector = true;  // false: blocks only (LOD2 roofs, installations)
         double z_max = 0.0;     // set by finalize()
+        int face = -1;          // source polygon (reflectors), for multiBounce()
+    };
+    // A reflecting wall polygon: its triangles, plane and horizontal extent.
+    struct Face {
+        std::vector<int> tris;
+        std::vector<Vector3d> verts;
+        Vector3d a = Vector3d::Zero();       // a point of the plane
+        Vector3d normal = Vector3d::Zero();  // horizontal, unit
+        Eigen::Vector2d e0 = Eigen::Vector2d::Zero(), e1 = Eigen::Vector2d::Zero();
+        double min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0;
     };
     struct Footprint {
         std::vector<Vector3d> ring;  // ENU, z ignored
@@ -180,6 +190,11 @@ private:
     double max_up_ = 0.0;
     std::size_t overhead_count_ = 0;
     std::size_t lod2_buildings_ = 0;
+    int next_face_ = 0;
+    std::vector<Face> faces_;
+    std::vector<int> face_of_triangle_;  // reflectors -> faces_ index, else -1
+    void buildFaces();
+    int insideFace(const Face& f, const Vector3d& point) const;  // triangle index or -1
     void addSurface(const std::vector<Vector3d>& ring, int building, bool reflector);
     void buildGround();
     std::vector<double> ground_;  // raster nodes, NaN without data
