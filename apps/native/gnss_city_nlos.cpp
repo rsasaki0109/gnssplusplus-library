@@ -71,6 +71,13 @@ struct Options {
     int max_bounces = 1;
     std::string rover_path;
     std::string base_path;
+    // C/N0 fusion (--cn0-obs): the map verdict corrected by the rover's
+    // first-frequency C/N0.
+    std::string cn0_path;
+    double cn0_keep_dbhz = 45.0;
+    double cn0_shallow_deg = 3.0;
+    double cn0_shallow_dbhz = 35.0;
+    double cn0_los_min_dbhz = 30.0;
 };
 
 void printUsage(const char* program) {
@@ -106,6 +113,18 @@ void printUsage(const char* program) {
         << "                             single difference at the solution) to --paths-out;\n"
         << "                             the base position is its RINEX header's\n"
         << "                             APPROX POSITION XYZ\n"
+        << "  --cn0-obs <rover obs>      Correct the map verdict with the rover's first-frequency\n"
+        << "                             C/N0 (satellites not tracked there keep the map's):\n"
+        << "  --cn0-keep <dB-Hz>         a blocked satellite this strong is line of sight\n"
+        << "                             (default: 45)\n"
+        << "  --cn0-shallow <deg> <dB-Hz>\n"
+        << "                             a ray that clears the buildings when raised by <deg>\n"
+        << "                             is line of sight if at least <dB-Hz> (default: 3 35)\n"
+        << "  --cn0-los-min <dB-Hz>      a line-of-sight satellite weaker than this is NLOS\n"
+        << "                             (default: 30; 0 disables)\n"
+        << "                             On PPC with LOD2, the share of signals biased > 3 m:\n"
+        << "                             blocked 45+ dB-Hz 6 %, blocked < 3 deg 35+ dB-Hz 11 %,\n"
+        << "                             line of sight < 30 dB-Hz 44 %\n"
         << "  --quiet                    No summary\n";
 }
 
@@ -172,6 +191,15 @@ Options parseArguments(int argc, char* argv[]) {
             o.rover_path = text();
         } else if (arg == "--base") {
             o.base_path = text();
+        } else if (arg == "--cn0-obs") {
+            o.cn0_path = text();
+        } else if (arg == "--cn0-keep") {
+            o.cn0_keep_dbhz = number(i, arg);
+        } else if (arg == "--cn0-shallow") {
+            o.cn0_shallow_deg = number(i, arg);
+            o.cn0_shallow_dbhz = number(i, arg);
+        } else if (arg == "--cn0-los-min") {
+            o.cn0_los_min_dbhz = number(i, arg);
         } else {
             argumentError("unknown argument " + arg, argv[0]);
         }
@@ -190,6 +218,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.rover_path.empty() && o.paths_out.empty()) {
         argumentError("--rover / --base need --paths-out", argv[0]);
+    }
+    if (!(o.cn0_shallow_deg >= 0.0 && o.cn0_shallow_deg <= 30.0)) {
+        argumentError("--cn0-shallow degrees must be 0..30", argv[0]);
     }
     if (!(o.sigma_floor_m >= 0.0) || !(o.sigma_max_m >= o.sigma_floor_m)) {
         argumentError("need 0 <= --sigma-floor <= --sigma-max", argv[0]);
@@ -346,6 +377,12 @@ int main(int argc, char* argv[]) {
             if (measured) paths_out << ",cn0,sd_code_m";
             paths_out << "\n" << std::fixed;
         }
+        EpochCodes cn0_codes;
+        if (!o.cn0_path.empty() && !readCodes(o.cn0_path, cn0_codes, nullptr)) {
+            std::cerr << "Error: cannot read --cn0-obs " << o.cn0_path << "\n";
+            return 1;
+        }
+        long long cn0_changed = 0;
         long long rows = 0;
         long long nlos_rows = 0;
         long long uncertain_rows = 0;
@@ -402,6 +439,11 @@ int main(int argc, char* argv[]) {
             }
             const std::map<libgnss::SatelliteId, CodeObs>* rover_row = nullptr;
             const std::map<libgnss::SatelliteId, CodeObs>* base_row = nullptr;
+            const std::map<libgnss::SatelliteId, CodeObs>* cn0_row = nullptr;
+            if (!cn0_codes.empty()) {
+                const auto c = cn0_codes.find(towKey(sol.time.tow));
+                if (c != cn0_codes.end()) cn0_row = &c->second;
+            }
             if (measured) {
                 const auto r = rover_codes.find(towKey(sol.time.tow));
                 const auto b = base_codes.find(towKey(sol.time.tow));
@@ -424,14 +466,37 @@ int main(int argc, char* argv[]) {
                 const double raised = std::min(geom.elevation + o.edge_margin_deg * kDeg, 0.5 * kPi - 1e-6);
                 const Vector3d dir_raised(std::sin(geom.azimuth) * std::cos(raised),
                                           std::cos(geom.azimuth) * std::cos(raised), std::sin(raised));
-                double los = 0.0;
+                double cn0 = std::numeric_limits<double>::quiet_NaN();
+                if (cn0_row != nullptr) {
+                    const auto it = cn0_row->find(sat);
+                    if (it != cn0_row->end() && it->second.snr > 0.0) cn0 = it->second.snr;
+                }
+                // A strong signal blocked only just under an edge is let
+                // through (diffraction there costs a few decimetres).
+                const bool shallow_ok = cn0 >= o.cn0_shallow_dbhz && o.cn0_shallow_deg > o.edge_margin_deg;
+                const double up =
+                    std::min(geom.elevation + o.cn0_shallow_deg * kDeg, 0.5 * kPi - 1e-6);
+                const Vector3d dir_shallow(std::sin(geom.azimuth) * std::cos(up),
+                                           std::cos(geom.azimuth) * std::cos(up), std::sin(up));
+                double los = 0.0;       // the map's verdict
+                double los_cn0 = 0.0;   // with the shallow-edge allowance
                 for (const auto& s : samples) {
                     if (city.lineOfSight(s.p, dir) ||
                         (o.edge_margin_deg > 0.0 && city.lineOfSight(s.p, dir_raised))) {
                         los += s.w;
+                        los_cn0 += s.w;
+                    } else if (shallow_ok && city.lineOfSight(s.p, dir_shallow)) {
+                        los_cn0 += s.w;
                     }
                 }
-                const double prob = los / weight_sum;
+                double prob = los / weight_sum;
+                if (std::isfinite(cn0)) {
+                    const double map_prob = prob;
+                    prob = los_cn0 / weight_sum;
+                    if (cn0 >= o.cn0_keep_dbhz) prob = 1.0;
+                    if (cn0 < o.cn0_los_min_dbhz) prob = 0.0;
+                    if ((map_prob < 0.5) != (prob < 0.5)) ++cn0_changed;
+                }
                 out << std::setprecision(3) << sol.time.tow << "," << sat.toString() << ","
                     << std::setprecision(4) << prob << "\n";
                 if (paths_out.is_open()) {
@@ -497,7 +562,11 @@ int main(int argc, char* argv[]) {
             std::cout << "\n";
             std::cout << "Epochs " << epochs << ", satellite-epochs " << rows << ": " << nlos_rows
                       << " NLOS (los_prob < 0.5), " << uncertain_rows
-                      << " uncertain (0.05..0.95)\nWrote " << o.out_path << "\n";
+                      << " uncertain (0.05..0.95)\n";
+            if (!cn0_codes.empty()) {
+                std::cout << "C/N0 changed the verdict of " << cn0_changed << " satellite-epochs\n";
+            }
+            std::cout << "Wrote " << o.out_path << "\n";
         }
         return 0;
     } catch (const std::exception& e) {

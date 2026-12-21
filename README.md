@@ -23,7 +23,7 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
 - Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)) and a street-level sky forecast `gnss city-visibility` ([guide](docs/city_visibility.md))
-- Urban RTK integrity: 3D-map NLOS detection `gnss city-nlos`, false-fix detection `gnss solve --max-fix-misfit` and an honest FIX covariance `--fixed-covariance`, benchmarked on PLATEAU city drives simulated by `gnss city-rtk-sim` and on the six PPC runs (`--min-fix-satellites 5`: wrong FIX 3.89 to 1.43 %; with 3D-map NLOS exclusion on PLATEAU LOD2 walls, correct FIX 71.5 %, wrong 1.57 %, horizontal misleading epochs 851 to 51) ([guide](docs/city_rtk_integrity.md))
+- Urban RTK integrity: 3D-map NLOS detection `gnss city-nlos`, false-fix detection `gnss solve --max-fix-misfit` and an honest FIX covariance `--fixed-covariance`, benchmarked on PLATEAU city drives simulated by `gnss city-rtk-sim` and on the six PPC runs (`--min-fix-satellites 5`: wrong FIX 3.89 to 1.43 %; with 3D-map NLOS exclusion on PLATEAU LOD2 walls corrected by C/N0, correct FIX 75.3 %, wrong 1.66 %, horizontal misleading epochs 851 to 5) ([guide](docs/city_rtk_integrity.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),

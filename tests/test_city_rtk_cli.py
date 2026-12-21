@@ -169,6 +169,41 @@ class CityRtkCliTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("--edge-margin-deg", refused.stderr)
 
+    def test_cn0_corrects_only_tracked_satellites(self) -> None:
+        pos = self.dir / "cn0.pos"
+        run(SOLVE, "--rover", self.dir / "rover.obs", "--base", self.dir / "base.obs", "--nav", NAV,
+            "--out", pos, "--no-kml", "--preset", "odaiba", "--max-epochs", 20)
+        rover = self.dir / "rover.obs"
+        common = ["--pos", pos, "--nav", NAV, *CITY, "--sigma", 0]
+        out = {name: self.dir / f"cn0_{name}.csv" for name in ("plain", "edge", "keep", "drop", "shallow", "default")}
+        paths = self.dir / "cn0_paths.csv"
+        self.assertEqual(run(NLOS, *common, "--out", out["plain"], "--paths-out", paths, "--rover", rover,
+                             "--base", self.dir / "base.obs", "--quiet").returncode, 0)
+        self.assertEqual(run(NLOS, *common, "--out", out["edge"], "--edge-margin-deg", 3, "--quiet").returncode, 0)
+        variants = {"keep": ["--cn0-keep", 0, "--cn0-los-min", 0],
+                    "drop": ["--cn0-keep", 999, "--cn0-los-min", 999],
+                    "shallow": ["--cn0-keep", 999, "--cn0-los-min", 0, "--cn0-shallow", 3, 0],
+                    "default": []}
+        for name, extra in variants.items():
+            result = run(NLOS, *common, "--out", out[name], "--cn0-obs", rover, *extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("C/N0 changed the verdict", result.stdout)
+        with paths.open(newline="") as handle:
+            tracked = {(round(float(r["tow"]), 1), r["sat"]) for r in csv.DictReader(handle)}
+        plain, edge = load_los(out["plain"]), load_los(out["edge"])
+        self.assertTrue(tracked and tracked < plain.keys())
+        for name in variants:
+            got = load_los(out[name])
+            self.assertEqual(got.keys(), plain.keys())
+            # satellites the rover does not track keep the map's verdict
+            self.assertTrue(all(got[k] == plain[k] for k in plain if k not in tracked), name)
+        self.assertTrue(all(load_los(out["keep"])[k] == 1.0 for k in tracked))
+        self.assertTrue(all(load_los(out["drop"])[k] == 0.0 for k in tracked))
+        self.assertTrue(all(load_los(out["shallow"])[k] == edge[k] for k in tracked))
+        refused = run(NLOS, *common, "--out", out["plain"], "--cn0-obs", rover, "--cn0-shallow", -1, 35)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--cn0-shallow", refused.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

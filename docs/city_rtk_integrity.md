@@ -440,6 +440,48 @@ satellites LOD2 keeps let tokyo/run1 and tokyo/run3 into wrong fixes (4.5 %
 each), so the pair is what to use. nagoya/run3 improves (correct FIX 34.0 to
 43.5 %, wrong 26.0 to 20.4 %) and is still not solved.
 
+**Map and C/N0 together.** The map's verdict and the receiver's C/N0 fail on
+different signals. On the six runs with LOD2 (signals tracked at the
+reference, |excess| > 3 m called biased):
+
+| Map says | C/N0 dB-Hz | signals | biased |
+|---|---|---:|---:|
+| blocked | < 35 | 3675 | 69 % |
+| blocked | 35-45 | 763 | 48 % |
+| blocked | 45 + | 48 | 6 % |
+| blocked by < 3 deg | 35 + | 204 | 11 % |
+| line of sight | < 30 | 467 | 44 % |
+| line of sight | 30-35 | 1008 | 9 % |
+| line of sight | 35 + | 18585 | 1.2 % |
+
+`gnss city-nlos --cn0-obs rover.obs` uses that: a blocked satellite at 45
+dB-Hz or more is line of sight (`--cn0-keep`), so is one blocked by less than
+3 deg at 35 dB-Hz or more (`--cn0-shallow 3 35`), and a line-of-sight
+satellite under 30 dB-Hz is NLOS (`--cn0-los-min`). Satellites the rover does
+not track keep the map's verdict. The NLOS labels then catch 89.9 % of the
+biased signals instead of 84.7 %, at a precision of 65.4 %. The thresholds
+come from this table, not from the RTK results. In RTK (arms `lod2_cn0`,
+`lod2_cn0_k5`; `map_cn0` is the same on LOD1):
+
+| Six runs | FIX / wrong / correct | misleading H / V |
+|---|---|---|
+| LOD2 exclusion | 76.6 / 4.12 / 73.4 | 713 / 968 |
+| LOD2 + C/N0 | 79.7 / 2.80 / 77.5 | 306 / 905 |
+| LOD2 + `--min-fix-satellites 5` | 72.7 / 1.57 / 71.5 | 51 / 522 |
+| **LOD2 + C/N0 + `--min-fix-satellites 5`** | **76.6 / 1.66 / 75.3** | **5 / 554** |
+| C/N0 < 35 alone (no map) + `--min-fix-satellites 5` | 75.0 / 0.99 / 74.3 | 142 / 318 |
+| LOD1 + C/N0 + `--min-fix-satellites 5` | 75.8 / 1.66 / 74.5 | 8 / 576 |
+
+With `--min-fix-satellites 5`, C/N0 adds correct fixes on four of the six
+runs (+3.4 to +7.4 points), loses 0.5 and 1.0 on the other two, and cuts the
+horizontal misleading epochs from 51 to 5. C/N0 alone has fewer wrong fixes
+but 142 misleading epochs (124 of them on nagoya/run3); each rule alone does
+less than the three together (`--cn0-los-min` alone: 73.1 % correct;
+`--cn0-keep` alone: 73.3 %). The result moves with the thresholds: `--cn0-keep
+42` gives 77.8 / 0.65 % (correct / wrong), but most of that is nagoya/run3
+avoiding one long wrong-fix stretch (21 to 0.5 %), which `--cn0-keep 48` and
+the defaults do not; we did not tune to it.
+
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:

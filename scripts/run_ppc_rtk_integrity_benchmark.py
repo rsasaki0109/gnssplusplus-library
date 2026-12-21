@@ -21,6 +21,9 @@ truth in reference.csv):
   lod2        map, traced against PLATEAU LOD2 walls, roofs and installations
               (--city-models-lod2 <dir>/<city>.gml, gnss city-nlos --lod2)
   lod2_k5     lod2 + --min-fix-satellites 5
+  map_cn0, lod2_cn0 (+ _k5)
+              the map verdict corrected by the rover C/N0 (gnss city-nlos
+              --cn0-obs rover.obs, default thresholds)
 
 Where the settings come from: --max-fix-misfit 12 and the exclusion settings
 were chosen on the simulated drives. The 5 cm floor was picked after seeing
@@ -57,7 +60,8 @@ RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
 # reference-height-above-PLATEAU-ground of the drives (Tokyo 38.0, Nagoya 39.75)
 HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
 ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov",
-        "edge1.5", "edge3", "edge5", "edge3_k5", "lod2", "lod2_k5"]
+        "edge1.5", "edge3", "edge5", "edge3_k5", "map_cn0", "map_cn0_k5",
+        "lod2", "lod2_k5", "lod2_cn0", "lod2_cn0_k5"]
 EDGE_MARGINS = ["1.5", "3", "5"]
 K5 = ["--min-fix-satellites", "5"]
 
@@ -103,6 +107,15 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
                  "--out", str(weights), "--quiet"])
         nlos = ["--nlos-weights", str(weights), *MAP_GATE]
         arms["map"] = score(solve("map", nlos), ref)
+        weights_cn0 = out / "map_nlos_cn0.csv"
+        if not weights_cn0.exists() or args.force:
+            run([str(apps / "gnss_city_nlos"), "--pos", str(out / "baseline.pos"), "--nav", str(nav),
+                 "--city-model", str(gml), "--center", str(lat), str(lon),
+                 "--geoid-height", str(HEIGHTS[city][0]), "--antenna-height", str(HEIGHTS[city][1]),
+                 "--cn0-obs", str(data / "rover.obs"), "--out", str(weights_cn0), "--quiet"])
+        nlos_cn0 = ["--nlos-weights", str(weights_cn0), *MAP_GATE]
+        arms["map_cn0"] = score(solve("map_cn0", nlos_cn0), ref)
+        arms["map_cn0_k5"] = score(solve("map_cn0_k5", nlos_cn0 + K5), ref)
         arms["map_k5"] = score(solve("map_k5", nlos + K5), ref)
         arms["map_k5_cov"] = score(solve("map_k5_cov", nlos + K5 + ["--fixed-covariance"]), ref)
         for margin in EDGE_MARGINS:
@@ -131,6 +144,15 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
         nlos2 = ["--nlos-weights", str(weights2), *MAP_GATE]
         arms["lod2"] = score(solve("lod2", nlos2), ref)
         arms["lod2_k5"] = score(solve("lod2_k5", nlos2 + K5), ref)
+        weights2_cn0 = out / "map_nlos_lod2_cn0.csv"
+        if not weights2_cn0.exists() or args.force:
+            run([str(apps / "gnss_city_nlos"), "--pos", str(out / "baseline.pos"), "--nav", str(nav),
+                 "--city-model", str(gml2), "--lod2", "--center", str(lat), str(lon),
+                 "--geoid-height", str(HEIGHTS[city][0]), "--antenna-height", str(HEIGHTS[city][1]),
+                 "--cn0-obs", str(data / "rover.obs"), "--out", str(weights2_cn0), "--quiet"])
+        nlos2_cn0 = ["--nlos-weights", str(weights2_cn0), *MAP_GATE]
+        arms["lod2_cn0"] = score(solve("lod2_cn0", nlos2_cn0), ref)
+        arms["lod2_cn0_k5"] = score(solve("lod2_cn0_k5", nlos2_cn0 + K5), ref)
         probs = [float(line.split(",")[2]) for line in weights2.read_text().splitlines()[1:] if line]
         result["lod2_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
     return result
