@@ -572,8 +572,44 @@ It does not remove the 14 m stretch above (`k5` nagoya/run3 stays at 7.2 %
 wrong): in the 91 s since the last FIX the carrier solution is missing for
 15.6 s, so the track has ended. Bridging such a break with Doppler is too
 coarse, about 0.3 m a second at the median and 1-2 m at the 90th percentile.
-The 0.3 m and 0.03 m/s were chosen on these six runs, so other data should
-confirm them.
+The 0.3 m and 0.03 m/s were chosen on these six runs; the holdout below
+checks them on other data.
+
+**Holdout: UrbanNav Tokyo.** Odaiba and Shinjuku, Trimble (10 Hz) and u-blox
+(5 Hz) rovers, every setting unchanged from PPC and the expectation written
+down before the first run (wrong FIX rate down by at least a third on `k5` and
+`k5_nis`, at most 3 points of correct FIX lost):
+
+| Four runs | FIX / wrong / correct | + track 0.3 m | misleading H / V |
+|---|---|---|---|
+| baseline (`--preset odaiba`) | 79.3 / 4.86 / 75.5 | 73.3 / 3.18 / 70.9 | 419 / 659 to 160 / 409 |
+| `k5` | 73.5 / 2.56 / 71.6 | 71.7 / 1.25 / 70.8 | 91 / 350 to 75 / 56 |
+| `k5` + NIS hold | 72.2 / 1.48 / 71.1 | 71.1 / 0.99 / 70.4 | 81 / 152 to 75 / 44 |
+| `--preset urban` | 61.3 / 1.02 / 60.6 | 60.9 / 0.73 / 60.4 | 51 / 31 to 49 / 11 |
+| LOD2 + C/N0 + `k5` + NIS hold | 74.5 / 1.13 / 73.6 | 73.2 / 0.99 / 72.5 | 138 / 67 to 127 / 40 |
+
+The check lowers the wrong FIX rate in every setup. With `k5` it halves it
+(-51 %) for 0.8 points of correct FIX; with the NIS hold check it is -33 %
+(32.8 %, just short of the third expected). With the map it is only -12 %, far
+from the PPC result, and the map setup is not better than `k5` + NIS hold in
+wrong FIX here (the Shinjuku model is PLATEAU 2025, the drive 2018). On the
+baseline it costs 4.6 points, so use it with `--min-fix-satellites 5`.
+
+Part of what is left is probably the reference. At 108 of the 273 wrong FIX
+epochs of `k5` + NIS hold + track (113 of 280 with the map), all in Shinjuku,
+the other receiver has a FIX with the same error vector within 0.1 m. From TOW
+283235 to 283285 both agree within 1-3 cm while their offset from the
+reference grows from 0.41 to 0.8 m, crossing the 0.5 m limit on the way.
+Wrong integers would not do that on two receivers. The rates above still count
+these epochs as wrong; without them the two setups are at 0.60 and 0.59 %. The
+two rovers use the same base, so a shared error is not strictly excluded.
+
+```bash
+python3 scripts/run_urbannav_carrier_track_holdout.py --data-root <Tokyo_Data> \
+    --city-models <dir with Odaiba.gml and Shinjuku.gml>
+```
+
+Record: [JSON](urbannav_carrier_track_holdout.json).
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/carrier_track.cpp`, `src/algorithms/rtk_fix_consistency.cpp`
