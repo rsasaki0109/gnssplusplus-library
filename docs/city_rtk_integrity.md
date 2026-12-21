@@ -515,9 +515,21 @@ The benchmark arm is `lod2_cn0_k5_nis` (`--hold-fix-max-update-nis-per-obs 5
 --hold-fix-update-nis-min-epochs 5`). The 5 and 5 come from the NIS of these
 wrong fixes, so other data should confirm them.
 
-Still not explained: without the map (`k5`), nagoya/run3 has a 24 s FIX
-stretch 14 m off (TOW 554759-554783, ratio up to 65); the map arms do not reach
-it.
+**A wrong float basin, not solved.** Without the map (`k5`), nagoya/run3 has
+a 24 s FIX stretch 14 m off (TOW 554759-554783, 10.6 m south and 9.6 m up,
+ratio up to 65). It is the failure of [the Nagoya 3 root-cause
+note](ppc_nagoya3_wrong_fix_root_cause.md): from TOW 554605 (prefit RMS 16 m)
+the float filter settles 10-12 m south and 7-9 m up, suppresses about as many
+rows as it keeps (prefit RMS 7-9 m, NIS per observation 0.1-0.6 on what is
+left), and LAMBDA then certifies that position with a high ratio. The map
+arms do not fix the float: with LOD2 + C/N0 it is just as far off there
+(-12 to +6 m north), only no ambiguity set passes. The existing wrong-basin
+reset (`--max-fixed-prefit-rms` / `--min-fixed-prefit-outliers`, with or
+without `--fixed-prefit-quarantine-only` or a 5-epoch streak) makes it worse
+on these runs (k5 nagoya/run3 wrong FIX 7.5 to 11-14 %; with the map
+arms it costs 0.5-6 points of correct FIX for no gain). Telling this basin
+from a correct state needs a source the float does not already share, such
+as Doppler or IMU continuity, as that note concludes.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`
