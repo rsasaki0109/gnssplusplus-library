@@ -528,11 +528,55 @@ reset (`--max-fixed-prefit-rms` / `--min-fixed-prefit-outliers`, with or
 without `--fixed-prefit-quarantine-only` or a 5-epoch streak) makes it worse
 on these runs (k5 nagoya/run3 wrong FIX 7.5 to 11-14 %; with the map
 arms it costs 0.5-6 points of correct FIX for no gain). Telling this basin
-from a correct state needs a source the float does not already share, such
-as Doppler or IMU continuity, as that note concludes.
+from a correct state needs a source the float does not already share; the next
+section measures the candidates.
+
+**A carrier-phase motion track checks the FIX.** A FIX can be checked against
+the previous one if the motion in between is known without the RTK float.
+Error of the displacement over 10 s on the six runs (all epochs):
+
+| Motion source (no base station) | median | p99 |
+|---|---|---|
+| `gnss fuse`: IMU + Doppler + SPP | 1.52 m | 22.5 m |
+| Doppler velocity, consensus over satellites | 0.27 m | 5.3 m |
+| time-differenced carrier, primary signals (`CarrierVelocity`), where available | 0.04 m | 2.1 m |
+| time-differenced carrier, all signals, consensus (`CarrierDisplacement`), where available | 0.04 m | 0.36 m |
+
+Coasting the IMU alone from the last FIX drifts by tens of metres within a
+minute (tactical-grade defaults of `gnss fuse`, not tuned further).
+
+`gnss solve --max-fixed-carrier-track <m>` (default 0 = off) uses the last
+row: a FIX farther than `<m>` + 0.03 m/s x age (`--max-fixed-carrier-track-drift`)
+from the last accepted FIX carried forward by that displacement is reported as
+FLOAT. Where the carrier phase breaks, the track ends and the next FIX is
+accepted unchecked.
+
+| Six runs | FIX / wrong / correct | misleading H / V |
+|---|---|---|
+| `--min-fix-satellites 5` (`k5`) | 68.5 / 1.43 / 67.5 | 248 / 267 |
+| `k5` + track 0.3 m (`k5_track`) | 65.4 / 0.84 / 64.9 | 163 / 183 |
+| LOD2 + C/N0 + NIS hold (`lod2_cn0_k5_nis`) | 76.7 / 0.55 / 76.2 | 5 / 140 |
+| **the same + track 0.3 m (`lod2_cn0_k5_nis_track`)** | **75.2 / 0.15 / 75.1** | **0 / 40** |
+| the same + track 0.3 m, drift 0.05 m/s | 75.6 / 0.22 / 75.4 | 0 / 49 |
+
+It costs 1.1 points of correct FIX with the map and 2.6 without, mostly on
+nagoya/run1 (79.3 to 75.6 % with the map): a FIX that starts the track slightly
+off makes the correct ones after it look wrong until the limit grows past the
+difference or the phase breaks. The check runs on the finished output, after
+the other guards. Rejecting the candidate inside the solver also drops the held
+integers and loses whole stretches (correct FIX 71.1 % instead of 75.1 %);
+demoting at the solver's output lets a FIX that a later guard removes anchor
+the track (72.3 %). So `gnss live` does not have it.
+
+It does not remove the 14 m stretch above (`k5` nagoya/run3 stays at 7.2 %
+wrong): in the 91 s since the last FIX the carrier solution is missing for
+15.6 s, so the track has ended. Bridging such a break with Doppler is too
+coarse, about 0.3 m a second at the median and 1-2 m at the 90th percentile.
+The 0.3 m and 0.03 m/s were chosen on these six runs, so other data should
+confirm them.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
-`apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`
+`apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/carrier_track.cpp`, `src/algorithms/rtk_fix_consistency.cpp`
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:
 `tests/test_rtk_fix_consistency.cpp`, `tests/test_city_rtk_cli.py`. Real-data
 benchmark: `scripts/run_ppc_rtk_integrity_benchmark.py`; code-excess check:

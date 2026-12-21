@@ -124,7 +124,6 @@ void RTKProcessor::reset() {
     fixed_anchor_float_history_.clear();
     has_last_doppler_velocity_ = false;
     has_doppler_continuity_position_ = false;
-    carrier_track_.reset();
     current_epoch_nlos_fraction_ = std::numeric_limits<double>::quiet_NaN();
     current_sat_data_.clear();
     gf_l1l2_history_.clear();

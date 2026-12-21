@@ -28,6 +28,10 @@ truth in reference.csv):
               lod2_cn0_k5 + a hold fix ends once the float update NIS per
               observation stays above 5 for 5 epochs
               (--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5)
+  k5_track, lod2_cn0_k5_nis_track
+              k5 / lod2_cn0_k5_nis + a FIX more than 0.3 m (+ 0.03 m/s) off the
+              time-differenced carrier track from the last FIX becomes FLOAT
+              (--max-fixed-carrier-track 0.3)
 
 Where the settings come from: --max-fix-misfit 12 and the exclusion settings
 were chosen on the simulated drives. The 5 cm floor was picked after seeing
@@ -66,10 +70,11 @@ HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
 ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov",
         "edge1.5", "edge3", "edge5", "edge3_k5", "map_cn0", "map_cn0_k5",
         "lod2", "lod2_k5", "lod2_cn0", "lod2_cn0_k5",
-        "lod2_cn0_k5_nis"]
+        "lod2_cn0_k5_nis", "k5_track", "lod2_cn0_k5_nis_track"]
 EDGE_MARGINS = ["1.5", "3", "5"]
 HOLD_NIS = ["--hold-fix-max-update-nis-per-obs", "5", "--hold-fix-update-nis-min-epochs", "5"]
 K5 = ["--min-fix-satellites", "5"]
+CARRIER_TRACK = ["--max-fixed-carrier-track", "0.3"]
 
 
 def route_center(ref: dict[float, tuple[float, ...]]) -> tuple[float, float]:
@@ -101,6 +106,7 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
     arms["cov02"] = score(solve("cov02", ["--fixed-covariance", "--fixed-covariance-floor", "0.02"]), ref)
     arms["cov"] = score(solve("cov", ["--fixed-covariance"]), ref)
     arms["k5"] = score(solve("k5", K5), ref)
+    arms["k5_track"] = score(solve("k5_track", K5 + CARRIER_TRACK), ref)
     result: dict = {"arms": arms}
     gml = args.city_models / f"{city}.gml" if args.city_models else None
     if gml is not None and gml.exists():
@@ -160,6 +166,8 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
         arms["lod2_cn0"] = score(solve("lod2_cn0", nlos2_cn0), ref)
         arms["lod2_cn0_k5"] = score(solve("lod2_cn0_k5", nlos2_cn0 + K5), ref)
         arms["lod2_cn0_k5_nis"] = score(solve("lod2_cn0_k5_nis", nlos2_cn0 + K5 + HOLD_NIS), ref)
+        arms["lod2_cn0_k5_nis_track"] = score(
+            solve("lod2_cn0_k5_nis_track", nlos2_cn0 + K5 + HOLD_NIS + CARRIER_TRACK), ref)
         probs = [float(line.split(",")[2]) for line in weights2.read_text().splitlines()[1:] if line]
         result["lod2_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
     return result

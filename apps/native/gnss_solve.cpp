@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/integrity_consensus.hpp>
 #include <array>
 #include <libgnss++/algorithms/fix_recovery_guard.hpp>
@@ -1510,8 +1511,8 @@ void printAdvancedUsage(const char* program_name) {
         << "  --max-fixed-carrier-track <m>\n"
         << "                             Report as FLOAT a FIX farther than this from the last accepted\n"
         << "                             FIX carried forward by the rover's time-differenced carrier\n"
-        << "                             phase; the solver state is unchanged and the check pauses\n"
-        << "                             where that phase breaks (default: 0, disabled)\n"
+        << "                             phase; the check runs on the finished output and pauses where\n"
+        << "                             that phase breaks (default: 0, disabled)\n"
         << "  --max-fixed-carrier-track-drift <m/s>\n"
         << "                             Growth of that limit with the time since that FIX\n"
         << "                             (default: 0.03)\n"
@@ -3775,8 +3776,6 @@ int main(int argc, char* argv[]) {
         rtk_config.max_fixed_anchor_age_s = config.max_fixed_anchor_age_s;
         rtk_config.max_fixed_doppler_consensus_m = config.max_fixed_doppler_consensus_m;
         rtk_config.max_fixed_doppler_consensus_age_s = config.max_fixed_doppler_consensus_age_s;
-        rtk_config.max_fixed_carrier_track_m = config.max_fixed_carrier_track_m;
-        rtk_config.max_fixed_carrier_track_drift_mps = config.max_fixed_carrier_track_drift_mps;
         rtk_config.max_position_jump_min_m = config.max_position_jump_min_m;
         rtk_config.max_position_jump_rate_mps = config.max_position_jump_rate_mps;
         rtk_config.max_float_spp_divergence_m = config.max_float_spp_divergence_m;
@@ -4163,6 +4162,11 @@ int main(int argc, char* argv[]) {
         int availability_spp_fallback_epochs = 0;
         int availability_propagated_fallback_epochs = 0;
         int availability_postfilter_reinserted_epochs = 0;
+        // --max-fixed-carrier-track
+        libgnss::CarrierDisplacement carrier_displacement;
+        std::vector<libgnss::CarrierDisplacement::Step> carrier_steps;
+        Eigen::Vector3d carrier_track_position = Eigen::Vector3d::Zero();
+        int carrier_track_demoted_epochs = 0;
         libgnss::PositionSolution last_fixed_output;
         bool have_last_fixed_output = false;
         libgnss::PositionSolution last_guard_output;
@@ -4957,6 +4961,13 @@ int main(int argc, char* argv[]) {
                 have_last_fixed_output = false;
             }
 
+            if (config.max_fixed_carrier_track_m > 0.0 && !backward_pass) {
+                if (pos_solution.isValid()) {
+                    carrier_track_position = pos_solution.position_ecef;
+                }
+                carrier_steps.push_back(
+                    carrier_displacement.update(rover_obs, nav_data, carrier_track_position));
+            }
             if (!integrity_gate) {
                 record_output(pos_solution);
             }
@@ -5227,6 +5238,15 @@ int main(int argc, char* argv[]) {
                 });
         }
 
+        if (config.max_fixed_carrier_track_m > 0.0 &&
+            rtk_config.position_mode !=
+                libgnss::RTKProcessor::RTKConfig::PositionMode::MOVING_BASE) {
+            // Last: a FIX the guards above removed must not anchor the track.
+            carrier_track_demoted_epochs = libgnss::demoteFixesOffCarrierTrack(
+                solution.solutions, carrier_steps, config.max_fixed_carrier_track_m,
+                config.max_fixed_carrier_track_drift_mps);
+        }
+
         if (solution.isEmpty()) {
             std::cerr << "Error: no valid solutions were produced" << std::endl;
             return 1;
@@ -5279,6 +5299,10 @@ int main(int argc, char* argv[]) {
                       << " fix_unconfirmed=" << combine_stats.fix_unconfirmed << std::endl;
         }
         std::cout << "  skipped rover epochs: " << skipped_rover_epochs << std::endl;
+        if (config.max_fixed_carrier_track_m > 0.0) {
+            std::cout << "  FIX off the carrier track, reported as FLOAT: "
+                      << carrier_track_demoted_epochs << std::endl;
+        }
         if (config.cmc_aware_reference_selection) {
             const auto cmc_ref_diag = rtk_processor.getCmcReferenceDiagnostics();
             std::cout << "  CMC-aware reference selection: enabled"

@@ -1155,51 +1155,63 @@ TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
     EXPECT_LT(result.sigma_mps, 0.05);
 }
 
-TEST(CarrierTrackTest, CarriesTheAnchorForwardThroughASlipAndEndsAtABreak) {
+TEST(CarrierTrackTest, DisplacementSurvivesASlipAndNotAGap) {
     const MovingReceiver rx;
     const int slip_prn = rx.epochAt(0, 0).observations.front().satellite.prn;
-    const GNSSTime t0 = rx.epochAt(0, 0).time;
-    CarrierTrack track;
-    EXPECT_FALSE(track.advance(rx.epochAt(0, 0), rx.nav).ok);
-    EXPECT_FALSE(track.validAt(t0));
-    // Anchored 10 m off: the displacement does not depend on the position.
-    const Vector3d offset(6.0, 0.0, 8.0);
-    track.anchor(rx.x0 + offset, t0);
-    ASSERT_TRUE(track.validAt(t0));
-    const auto slipped = track.advance(rx.epochAt(1, slip_prn), rx.nav);
-    ASSERT_TRUE(slipped.ok);
-    EXPECT_EQ(slipped.satellites,
-              static_cast<int>(rx.epochAt(1, 0).observations.size()) - 1);
-    for (int k = 2; k <= 10; ++k) {
-        ASSERT_TRUE(track.advance(rx.epochAt(k, slip_prn), rx.nav).ok) << k;
-    }
-    EXPECT_TRUE(track.validAt(t0 + 10.0));
-    EXPECT_FALSE(track.validAt(t0 + 9.0));
-    EXPECT_NEAR(track.age(), 10.0, 1e-9);
-    EXPECT_LT((track.position() - (rx.x0 + offset + rx.v * 10.0)).norm(), 0.1);
-    // A 2 s gap ends the track, and the next epoch does not revive it.
-    EXPECT_FALSE(track.advance(rx.epochAt(12, slip_prn), rx.nav).ok);
-    EXPECT_FALSE(track.validAt(t0 + 12.0));
-    EXPECT_FALSE(track.advance(rx.epochAt(13, slip_prn), rx.nav).ok);
-    // Too few satellites end it too.
-    track.anchor(rx.x0, t0 + 13.0);
-    ObservationData few = rx.epochAt(14, slip_prn);
+    const Vector3d off(30.0, -20.0, 10.0);  // the position need not be exact
+    CarrierDisplacement displacement;
+    EXPECT_FALSE(displacement.update(rx.epochAt(0, 0), rx.nav, rx.x0 + off).ok);
+    const auto step = displacement.update(rx.epochAt(1, slip_prn), rx.nav, rx.x0 + off);
+    ASSERT_TRUE(step.ok);
+    EXPECT_LT((step.ecef - rx.v).norm(), 0.02);
+    EXPECT_EQ(step.satellites, static_cast<int>(rx.epochAt(1, 0).observations.size()) - 1);
+    EXPECT_FALSE(displacement.update(rx.epochAt(3, slip_prn), rx.nav, rx.x0).ok);  // 2 s gap
+    ObservationData few = rx.epochAt(4, slip_prn);
     few.observations.resize(4);
-    EXPECT_FALSE(track.advance(few, rx.nav).ok);
-    EXPECT_FALSE(track.validAt(t0 + 14.0));
+    EXPECT_FALSE(displacement.update(few, rx.nav, rx.x0).ok);
 }
 
-TEST(CarrierTrackTest, RunsBackwardInTime) {
-    const MovingReceiver rx;
-    const GNSSTime t0 = rx.epochAt(0, 0).time;
-    CarrierTrack track;
-    track.advance(rx.epochAt(5, 0), rx.nav);
-    track.anchor(rx.x0 + rx.v * 5.0, t0 + 5.0);
-    for (int k = 4; k >= 0; --k) {
-        ASSERT_TRUE(track.advance(rx.epochAt(k, 0), rx.nav).ok) << k;
+TEST(CarrierTrackTest, DemotesAFixOffTheTrackUntilTheTrackBreaks) {
+    const GNSSTime t0(2324, 1000.0);
+    const Vector3d x0(6378137.0, 0.0, 0.0);
+    const Vector3d move(0.0, 5.0, 0.0);
+    std::vector<CarrierDisplacement::Step> steps;
+    for (int k = 0; k < 8; ++k) {
+        CarrierDisplacement::Step step;
+        step.time = t0 + static_cast<double>(k);
+        step.ok = k != 0 && k != 6;
+        step.ecef = step.ok ? move : Vector3d::Zero();
+        steps.push_back(step);
     }
-    EXPECT_NEAR(track.age(), 5.0, 1e-9);
-    EXPECT_LT((track.position() - rx.x0).norm(), 0.05);
+    const auto epoch = [&](int k, double off_m, SolutionStatus status) {
+        PositionSolution s;
+        s.time = t0 + static_cast<double>(k);
+        s.status = status;
+        s.position_ecef = x0 + move * k + Vector3d(0.0, 0.0, off_m);
+        s.position_covariance = Matrix3d::Identity() * 0.01;
+        return s;
+    };
+    const auto fixed = SolutionStatus::FIXED;
+    const auto floating = SolutionStatus::FLOAT;
+    // Epoch 3 is missing from the output (removed by another guard).
+    std::vector<PositionSolution> out = {
+        epoch(0, 0.0, fixed), epoch(1, 0.2, fixed),  epoch(2, 9.0, floating),
+        epoch(4, 1.0, fixed), epoch(5, 0.25, fixed), epoch(6, 1.0, fixed),
+        epoch(7, 1.1, fixed)};
+    EXPECT_EQ(demoteFixesOffCarrierTrack(out, steps, 0.3, 0.03), 1);
+    const std::vector<SolutionStatus> expected = {fixed, fixed, floating, floating,
+                                                  fixed, fixed, fixed};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        EXPECT_EQ(out[i].status, expected[i]) << i;
+    }
+    // 0.8 m from the track anchored at epoch 1.
+    EXPECT_NEAR(out[3].position_covariance(0, 0), 0.01 + 0.64, 1e-9);
+    // The limit grows with the age: 0.8 m passes 0.3 + 0.2 * 3 s. That FIX then
+    // anchors the track, and the next one is 0.75 m off it.
+    out[3].status = fixed;
+    EXPECT_EQ(demoteFixesOffCarrierTrack(out, steps, 0.3, 0.2), 1);
+    EXPECT_EQ(out[3].status, fixed);
+    EXPECT_EQ(out[4].status, floating);
 }
 
 TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {

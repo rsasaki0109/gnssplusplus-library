@@ -63,8 +63,8 @@ struct Row {
     double delta_m = 0.0;
 };
 
-CarrierTrack::Displacement solve(const std::vector<Row>& rows) {
-    CarrierTrack::Displacement out;
+CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
+    CarrierDisplacement::Step out;
     std::set<SatelliteId> satellites;
     for (const auto& row : rows) {
         satellites.insert(row.satellite);
@@ -143,13 +143,14 @@ CarrierTrack::Displacement solve(const std::vector<Row>& rows) {
 
 }  // namespace
 
-CarrierTrack::Displacement CarrierTrack::advance(const ObservationData& obs,
-                                                 const NavigationData& nav) {
-    std::map<std::pair<SatelliteId, SignalType>, Phase> phases;
+CarrierDisplacement::Step CarrierDisplacement::update(const ObservationData& obs,
+                                                      const NavigationData& nav,
+                                                      const Vector3d& approximate_ecef) {
+    std::map<std::pair<SatelliteId, SignalType>, double> phases;
     std::vector<Row> rows;
     const double dt = has_phases_ ? obs.time - phase_time_ : 0.0;
-    const bool solvable = has_track_ && has_phases_ && std::abs(dt) > 0.0 &&
-                          std::abs(dt) <= max_gap_s_ && validAt(phase_time_);
+    const bool solvable =
+        has_phases_ && dt > 0.0 && dt <= max_gap_s_ && approximate_ecef.norm() > 1e6;
     std::map<SatelliteId, std::pair<SatelliteRange, SatelliteRange>> ranges;
     for (const auto& o : obs.observations) {
         if (!o.has_carrier_phase || o.carrier_phase == 0.0) {
@@ -162,22 +163,18 @@ CarrierTrack::Displacement CarrierTrack::advance(const ObservationData& obs,
         }
         const auto key = std::make_pair(o.satellite, o.signal);
         const double phase_m = o.carrier_phase * constants::SPEED_OF_LIGHT / frequency_hz;
-        phases[key] = {phase_m, o.loss_of_lock};
-        const auto previous = phases_.find(key);
-        if (!solvable || previous == phases_.end()) {
-            continue;
-        }
-        // The loss-of-lock flag covers the interval that ends at its epoch.
-        if (dt > 0.0 ? o.loss_of_lock : previous->second.loss_of_lock) {
+        phases[key] = phase_m;
+        const auto previous = phases_m_.find(key);
+        if (!solvable || o.loss_of_lock || previous == phases_m_.end()) {
             continue;
         }
         auto it = ranges.find(o.satellite);
         if (it == ranges.end()) {
             it = ranges
                      .emplace(o.satellite,
-                              std::make_pair(satelliteRange(nav, o.satellite, obs.time, position_),
-                                             satelliteRange(nav, o.satellite, phase_time_,
-                                                            position_)))
+                              std::make_pair(
+                                  satelliteRange(nav, o.satellite, obs.time, approximate_ecef),
+                                  satelliteRange(nav, o.satellite, phase_time_, approximate_ecef)))
                      .first;
         }
         const auto& [now, before] = it->second;
@@ -187,42 +184,52 @@ CarrierTrack::Displacement CarrierTrack::advance(const ObservationData& obs,
         Row row;
         row.satellite = o.satellite;
         row.design << -now.los.transpose(), 1.0;
-        row.delta_m = (phase_m - previous->second.m) - (now.range_m - before.range_m);
+        row.delta_m = (phase_m - previous->second) - (now.range_m - before.range_m);
         rows.push_back(row);
     }
-    phases_.swap(phases);
+    phases_m_.swap(phases);
     phase_time_ = obs.time;
     has_phases_ = true;
 
-    const Displacement displacement = solvable ? solve(rows) : Displacement{};
-    if (displacement.ok) {
-        position_ += displacement.ecef;
-        time_ = obs.time;
-    } else {
-        has_track_ = false;
+    Step step = solve(rows);
+    step.time = obs.time;
+    return step;
+}
+
+int demoteFixesOffCarrierTrack(std::vector<PositionSolution>& solutions,
+                               const std::vector<CarrierDisplacement::Step>& steps,
+                               double limit_m, double drift_mps) {
+    constexpr double kSameEpochS = 1e-3;
+    int demoted = 0;
+    bool has_track = false;
+    Vector3d track = Vector3d::Zero();
+    GNSSTime anchor_time;
+    std::size_t next = 0;
+    for (auto& solution : solutions) {
+        bool at_epoch = false;
+        for (; next < steps.size() && steps[next].time - solution.time < kSameEpochS; ++next) {
+            has_track = has_track && steps[next].ok;
+            track += steps[next].ecef;
+            at_epoch = std::abs(steps[next].time - solution.time) < kSameEpochS;
+        }
+        if (solution.status != SolutionStatus::FIXED || !solution.position_ecef.allFinite()) {
+            continue;
+        }
+        if (has_track && at_epoch) {
+            const double distance = (solution.position_ecef - track).norm();
+            if (distance > limit_m + drift_mps * (solution.time - anchor_time)) {
+                solution.status = SolutionStatus::FLOAT;
+                solution.position_covariance += Matrix3d::Identity() * distance * distance;
+                ++demoted;
+                continue;
+            }
+        }
+        // Without a step to this epoch the next one would not start here.
+        has_track = at_epoch;
+        track = solution.position_ecef;
+        anchor_time = solution.time;
     }
-    return displacement;
-}
-
-void CarrierTrack::anchor(const Vector3d& position_ecef, const GNSSTime& time) {
-    position_ = position_ecef;
-    time_ = time;
-    anchor_time_ = time;
-    has_track_ = position_ecef.allFinite();
-}
-
-void CarrierTrack::reset() {
-    has_track_ = false;
-    has_phases_ = false;
-    phases_.clear();
-}
-
-bool CarrierTrack::validAt(const GNSSTime& time) const {
-    return has_track_ && std::abs(time - time_) < 1e-6;
-}
-
-double CarrierTrack::age() const {
-    return std::abs(time_ - anchor_time_);
+    return demoted;
 }
 
 }  // namespace libgnss
