@@ -242,6 +242,7 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/canyon_positioning.cpp
     src/algorithms/city_particle_filter.cpp
     src/algorithms/carrier_velocity.cpp
+    src/algorithms/carrier_track.cpp
     src/algorithms/code_differential.cpp
     src/algorithms/raw_p_seed.cpp
     src/algorithms/lambda.cpp

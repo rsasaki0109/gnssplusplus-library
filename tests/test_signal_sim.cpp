@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/carrier_velocity.hpp>
 #include <libgnss++/algorithms/city_particle_filter.hpp>
 #include <libgnss++/algorithms/code_differential.hpp>
@@ -1052,27 +1053,32 @@ TEST(CityParticleFilterTest, PolishedFixTightensTheCloud) {
     EXPECT_LT(spreadAfter(1.0), 0.8 * spreadAfter(0.0));
 }
 
-TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
-    // A receiver moving at (5, -3, 0.2) m/s ENU with a drifting clock: the
-    // time-differenced carrier gives the velocity back; a slipped satellite
-    // fails the Doppler-phase check.
+// A receiver moving at (5, -3, 0.2) m/s ENU with a drifting clock, seen at 1 Hz.
+struct MovingReceiver {
+    static constexpr double kLat = 35.6812 * kPi / 180.0;
+    static constexpr double kLon = 139.7650 * kPi / 180.0;
     const NavigationData nav = loadNav();
-    const double c = constants::SPEED_OF_LIGHT;
-    const double lat = 35.6812 * kPi / 180.0;
-    const double lon = 139.7650 * kPi / 180.0;
-    const Vector3d x0 = geodetic2ecef(lat, lon, 40.0);
-    const Vector3d v_enu(5.0, -3.0, 0.2);
-    const Matrix3d r = [&] {
+    const Matrix3d r = [] {
+        const double lat = kLat;
+        const double lon = kLon;
         Matrix3d m;
         m << -std::sin(lon), -std::sin(lat) * std::cos(lon), std::cos(lat) * std::cos(lon),
             std::cos(lon), -std::sin(lat) * std::sin(lon), std::cos(lat) * std::sin(lon), 0.0,
             std::cos(lat), std::sin(lat);
         return m;
     }();
-    const Vector3d v = r * v_enu;
+    const Vector3d x0 = geodetic2ecef(kLat, kLon, 40.0);
+    const Vector3d v = r * Vector3d(5.0, -3.0, 0.2);
+
+    /// Epoch `k`; from epoch 1 on `slip_prn` (0: none) is slipped by 25 cycles.
+    ObservationData epochAt(int k, int slip_prn) const;
+};
+
+ObservationData MovingReceiver::epochAt(int k, int slip_prn) const {
+    const double c = constants::SPEED_OF_LIGHT;
     const double lambda = c / constants::GPS_L1_FREQ;
     const GNSSTime t0(2324, kStartTow);
-    // Range, satellite clock and range rate as CarrierVelocity models them.
+    // Range, satellite clock and range rate as CarrierVelocity and CarrierTrack model them.
     const auto model = [&](const Ephemeris& eph, const GNSSTime& t, const Vector3d& x,
                            double* range, double* clk) {
         Vector3d pos;
@@ -1091,58 +1097,109 @@ TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
         *range = (rot - x).norm();
         return rho0;
     };
-    const auto epochAt = [&](int k, int slip_prn) {
-        const GNSSTime t = t0 + static_cast<double>(k);
-        const Vector3d x = x0 + v * k;
-        const double receiver_clock_m = 100.0 + 30.0 * k;  // 30 m/s drift
-        ObservationData obs(t);
-        for (int prn = 1; prn <= 32; ++prn) {
-            const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
-            const Ephemeris* eph = nav.getEphemeris(sat, t);
-            if (eph == nullptr) {
-                continue;
-            }
-            double range = 0.0;
-            double clk = 0.0;
-            const double pr = model(*eph, t, x, &range, &clk);
-            const Vector3d up = r.col(2);
-            Vector3d pos;
-            Vector3d vel;
-            double c2 = 0.0;
-            double drift = 0.0;
-            eph->calculateSatelliteState(t, pos, vel, c2, drift);
-            if ((pos - x).normalized().dot(up) < 0.3) {
-                continue;
-            }
-            double range1 = 0.0;
-            double clk1 = 0.0;
-            model(*eph, t + 0.01, x + v * 0.01, &range1, &clk1);
-            const double rate = (range1 - c * clk1 - (range - c * clk)) / 0.01 + 30.0;
-            Observation o(sat, SignalType::GPS_L1CA);
-            o.pseudorange = pr;
-            o.has_pseudorange = true;
-            o.carrier_phase =
-                (range - c * clk + receiver_clock_m) / lambda + 1000.0 * prn +
-                (prn == slip_prn && k > 0 ? 25.0 : 0.0);
-            o.has_carrier_phase = true;
-            o.doppler = -rate / lambda;
-            o.has_doppler = true;
-            o.snr = 45.0;
-            o.valid = true;
-            obs.addObservation(o);
+    const GNSSTime t = t0 + static_cast<double>(k);
+    const Vector3d x = x0 + v * k;
+    const double receiver_clock_m = 100.0 + 30.0 * k;  // 30 m/s drift
+    ObservationData obs(t);
+    for (int prn = 1; prn <= 32; ++prn) {
+        const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
+        const Ephemeris* eph = nav.getEphemeris(sat, t);
+        if (eph == nullptr) {
+            continue;
         }
-        return obs;
-    };
-    const ObservationData first = epochAt(0, 0);
+        double range = 0.0;
+        double clk = 0.0;
+        const double pr = model(*eph, t, x, &range, &clk);
+        const Vector3d up = r.col(2);
+        Vector3d pos;
+        Vector3d vel;
+        double c2 = 0.0;
+        double drift = 0.0;
+        eph->calculateSatelliteState(t, pos, vel, c2, drift);
+        if ((pos - x).normalized().dot(up) < 0.3) {
+            continue;
+        }
+        double range1 = 0.0;
+        double clk1 = 0.0;
+        model(*eph, t + 0.01, x + v * 0.01, &range1, &clk1);
+        const double rate = (range1 - c * clk1 - (range - c * clk)) / 0.01 + 30.0;
+        Observation o(sat, SignalType::GPS_L1CA);
+        o.pseudorange = pr;
+        o.has_pseudorange = true;
+        o.carrier_phase =
+            (range - c * clk + receiver_clock_m) / lambda + 1000.0 * prn +
+            (prn == slip_prn && k > 0 ? 25.0 : 0.0);
+        o.has_carrier_phase = true;
+        o.doppler = -rate / lambda;
+        o.has_doppler = true;
+        o.snr = 45.0;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    return obs;
+}
+
+TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
+    // The time-differenced carrier gives the velocity back; a slipped satellite
+    // fails the Doppler-phase check.
+    const MovingReceiver rx;
+    const ObservationData first = rx.epochAt(0, 0);
     ASSERT_GE(first.observations.size(), 7u);
     const int slip_prn = first.observations.front().satellite.prn;
     CarrierVelocity tdcp;
-    EXPECT_FALSE(tdcp.update(first, nav, x0).ok);  // nothing to difference yet
-    const auto result = tdcp.update(epochAt(1, slip_prn), nav, x0);
+    EXPECT_FALSE(tdcp.update(first, rx.nav, rx.x0).ok);  // nothing to difference yet
+    const auto result = tdcp.update(rx.epochAt(1, slip_prn), rx.nav, rx.x0);
     ASSERT_TRUE(result.ok);
-    EXPECT_LT((result.velocity_ecef - v).norm(), 0.02);
+    EXPECT_LT((result.velocity_ecef - rx.v).norm(), 0.02);
     EXPECT_EQ(result.rows, static_cast<int>(first.observations.size()) - 1);
     EXPECT_LT(result.sigma_mps, 0.05);
+}
+
+TEST(CarrierTrackTest, CarriesTheAnchorForwardThroughASlipAndEndsAtABreak) {
+    const MovingReceiver rx;
+    const int slip_prn = rx.epochAt(0, 0).observations.front().satellite.prn;
+    const GNSSTime t0 = rx.epochAt(0, 0).time;
+    CarrierTrack track;
+    EXPECT_FALSE(track.advance(rx.epochAt(0, 0), rx.nav).ok);
+    EXPECT_FALSE(track.validAt(t0));
+    // Anchored 10 m off: the displacement does not depend on the position.
+    const Vector3d offset(6.0, 0.0, 8.0);
+    track.anchor(rx.x0 + offset, t0);
+    ASSERT_TRUE(track.validAt(t0));
+    const auto slipped = track.advance(rx.epochAt(1, slip_prn), rx.nav);
+    ASSERT_TRUE(slipped.ok);
+    EXPECT_EQ(slipped.satellites,
+              static_cast<int>(rx.epochAt(1, 0).observations.size()) - 1);
+    for (int k = 2; k <= 10; ++k) {
+        ASSERT_TRUE(track.advance(rx.epochAt(k, slip_prn), rx.nav).ok) << k;
+    }
+    EXPECT_TRUE(track.validAt(t0 + 10.0));
+    EXPECT_FALSE(track.validAt(t0 + 9.0));
+    EXPECT_NEAR(track.age(), 10.0, 1e-9);
+    EXPECT_LT((track.position() - (rx.x0 + offset + rx.v * 10.0)).norm(), 0.1);
+    // A 2 s gap ends the track, and the next epoch does not revive it.
+    EXPECT_FALSE(track.advance(rx.epochAt(12, slip_prn), rx.nav).ok);
+    EXPECT_FALSE(track.validAt(t0 + 12.0));
+    EXPECT_FALSE(track.advance(rx.epochAt(13, slip_prn), rx.nav).ok);
+    // Too few satellites end it too.
+    track.anchor(rx.x0, t0 + 13.0);
+    ObservationData few = rx.epochAt(14, slip_prn);
+    few.observations.resize(4);
+    EXPECT_FALSE(track.advance(few, rx.nav).ok);
+    EXPECT_FALSE(track.validAt(t0 + 14.0));
+}
+
+TEST(CarrierTrackTest, RunsBackwardInTime) {
+    const MovingReceiver rx;
+    const GNSSTime t0 = rx.epochAt(0, 0).time;
+    CarrierTrack track;
+    track.advance(rx.epochAt(5, 0), rx.nav);
+    track.anchor(rx.x0 + rx.v * 5.0, t0 + 5.0);
+    for (int k = 4; k >= 0; --k) {
+        ASSERT_TRUE(track.advance(rx.epochAt(k, 0), rx.nav).ok) << k;
+    }
+    EXPECT_NEAR(track.age(), 5.0, 1e-9);
+    EXPECT_LT((track.position() - rx.x0).norm(), 0.05);
 }
 
 TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {

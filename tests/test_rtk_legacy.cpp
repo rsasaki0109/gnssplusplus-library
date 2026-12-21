@@ -59,6 +59,7 @@ struct RTKProcessorTestAccess {
     GNSSPP_RTK_TEST_MEMBER(doppler_continuity_time_)
     GNSSPP_RTK_TEST_MEMBER(doppler_continuity_anchor_time_)
     GNSSPP_RTK_TEST_MEMBER(has_doppler_continuity_position_)
+    GNSSPP_RTK_TEST_MEMBER(carrier_track_)
     GNSSPP_RTK_TEST_MEMBER(consecutive_fix_count_)
     GNSSPP_RTK_TEST_MEMBER(lock_count_l1_)
     GNSSPP_RTK_TEST_MEMBER(last_dd_pairs_)
@@ -572,6 +573,32 @@ TEST(RTKDopplerConsensusTest, DriftedTrackLocksOutUntilItsAnchorExpires) {
                 1e-6);
     // A track re-anchored within the age limit keeps vetoing a disagreeing candidate.
     EXPECT_EQ(validate(2.0), std::make_pair(false, std::string("fixed_doppler_consensus")));
+}
+
+TEST(RTKCarrierTrackTest, RejectsACandidateOffTheCurrentTrackOnly) {
+    EXPECT_EQ(RTKProcessor::RTKConfig{}.max_fixed_carrier_track_m, 0.0);
+    RTKProcessor processor;
+    const Vector3d base(6378137.0, 0.0, 0.0);
+    const GNSSTime time(2324, 1000.0);
+    processor.setBasePosition(base);
+    const auto validate = [&](double offset_m) {
+        Peer::has_fixed_solution_(processor) = true;
+        Peer::fixed_baseline_(processor) = Vector3d(0.0, offset_m, 0.0);
+        const bool ok =
+            Peer::validateFixedSolution(processor, Peer::current_sat_data_(processor), time);
+        return std::make_pair(ok, processor.getLastDebugTelemetry().reject_reason);
+    };
+    Peer::carrier_track_(processor).anchor(base, time);
+    EXPECT_TRUE(validate(0.6).first);  // off by default
+
+    auto config = processor.getRTKConfig();
+    config.max_fixed_carrier_track_m = 0.3;
+    processor.setRTKConfig(config);
+    EXPECT_TRUE(validate(0.2).first);
+    EXPECT_EQ(validate(0.6), std::make_pair(false, std::string("fixed_carrier_track")));
+    // A track not carried to this epoch vetoes nothing.
+    Peer::carrier_track_(processor).anchor(base, time - 0.2);
+    EXPECT_TRUE(validate(0.6).first);
 }
 
 TEST(RTKDopplerConsensusTest, StaleTrackRejectsButDisabledGateAndBootstrapRemainAvailable) {

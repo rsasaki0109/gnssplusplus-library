@@ -245,6 +245,8 @@ struct SolveConfig {
     double max_fixed_anchor_age_s = 0.0;
     double max_fixed_doppler_consensus_m = 0.0;
     double max_fixed_doppler_consensus_age_s = 0.0;
+    double max_fixed_carrier_track_m = 0.0;
+    double max_fixed_carrier_track_drift_mps = 0.03;
     double max_position_jump_min_m = 0.0;
     double max_position_jump_rate_mps = 0.0;
     double max_float_spp_divergence_m = 0.0;
@@ -1505,6 +1507,13 @@ void printAdvancedUsage(const char* program_name) {
         << "  --max-fixed-doppler-consensus-age <s>\n"
         << "                             Stop the Doppler track vetoing s seconds after an\n"
         << "                             accepted FIX last re-anchored it (default: 0, no limit)\n"
+        << "  --max-fixed-carrier-track <m>\n"
+        << "                             Max AR/hold FIX distance from the last accepted FIX carried\n"
+        << "                             forward by the rover's time-differenced carrier phase; the\n"
+        << "                             check pauses where that phase breaks (default: 0, disabled)\n"
+        << "  --max-fixed-carrier-track-drift <m/s>\n"
+        << "                             Growth of that limit with the time since that FIX\n"
+        << "                             (default: 0.03)\n"
         << "  --max-pos-jump-min <v>     Min adaptive AR fix jump in meters (default: 0)\n"
         << "  --max-pos-jump-rate <v>    Max adaptive AR fix jump rate in m/s\n"
         << "                             (default: 0, disabled)\n"
@@ -2215,6 +2224,20 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         if (arg == "--max-fixed-doppler-consensus" && i + 1 < argc) {
             config.max_fixed_doppler_consensus_m = libgnss_apps::optionDouble(arg, argv[++i]);
             config.max_fixed_doppler_consensus_m_set = true;
+            continue;
+        }
+        if (arg == "--max-fixed-carrier-track" && i + 1 < argc) {
+            config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(config.max_fixed_carrier_track_m >= 0.0)) {
+                argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+            }
+            continue;
+        }
+        if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
+            config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(config.max_fixed_carrier_track_drift_mps >= 0.0)) {
+                argumentError("--max-fixed-carrier-track-drift must be >= 0", argv[0]);
+            }
             continue;
         }
         if (arg == "--max-fixed-doppler-consensus-age" && i + 1 < argc) {
@@ -3751,6 +3774,8 @@ int main(int argc, char* argv[]) {
         rtk_config.max_fixed_anchor_age_s = config.max_fixed_anchor_age_s;
         rtk_config.max_fixed_doppler_consensus_m = config.max_fixed_doppler_consensus_m;
         rtk_config.max_fixed_doppler_consensus_age_s = config.max_fixed_doppler_consensus_age_s;
+        rtk_config.max_fixed_carrier_track_m = config.max_fixed_carrier_track_m;
+        rtk_config.max_fixed_carrier_track_drift_mps = config.max_fixed_carrier_track_drift_mps;
         rtk_config.max_position_jump_min_m = config.max_position_jump_min_m;
         rtk_config.max_position_jump_rate_mps = config.max_position_jump_rate_mps;
         rtk_config.max_float_spp_divergence_m = config.max_float_spp_divergence_m;

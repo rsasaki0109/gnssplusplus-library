@@ -12,6 +12,7 @@
 #include "rtk_cn0_mask.hpp"
 #include "rtk_float_stabilizer.hpp"
 #include "rtk_cmc_reference.hpp"
+#include "carrier_track.hpp"
 #include "causal_ambiguity_arc.hpp"
 #include "rtk_measurement.hpp"
 #include "rtk_selection.hpp"
@@ -496,6 +497,17 @@ public:
         /// veto every later candidate. Past this age the gate does not veto.
         /// 0 keeps the track without a limit (legacy behavior).
         double max_fixed_doppler_consensus_age_s = 0.0;
+
+        /// Reject AR and hold-FIX candidates farther than
+        /// max_fixed_carrier_track_m + max_fixed_carrier_track_drift_mps * age
+        /// from the last accepted FIX carried forward by the rover's
+        /// time-differenced carrier phase (CarrierTrack: no base, no code, no
+        /// integers). age is the time since that FIX. The track ends with the
+        /// first epoch it cannot be carried over, and then vetoes nothing. A
+        /// continuity check: it cannot tell that the anchoring FIX was wrong.
+        /// 0 (default) disables the gate. Moving-base mode bypasses it.
+        double max_fixed_carrier_track_m = 0.0;
+        double max_fixed_carrier_track_drift_mps = 0.03;
 
         /// Adaptive max AR fix jump from last fixed position.
         /// When max_position_jump_rate_mps > 0, accepted jump is
@@ -1567,6 +1579,7 @@ private:
     GNSSTime doppler_continuity_time_;
     GNSSTime doppler_continuity_anchor_time_;
     bool has_doppler_continuity_position_ = false;
+    CarrierTrack carrier_track_;  // max_fixed_carrier_track_m
 
     /**
      * @brief The original processRTKEpoch() body (DD-RTK float/fixed solve).
@@ -2293,6 +2306,7 @@ private:
      */
     bool validateFixedSolution(const std::map<SatelliteId, SatelliteData>& sat_data,
                                const GNSSTime& current_time);
+    bool validateFixedCarrierTrack(const Vector3d& position, const GNSSTime& current_time);
     bool validateFixedDopplerConsensus(const Vector3d& position,
                                        const GNSSTime& current_time);
     bool validateCpPrFixedCandidate(const std::map<SatelliteId, SatelliteData>& sat_data,

@@ -47,7 +47,14 @@ PositionSolution RTKProcessor::processRTKEpoch(const ObservationData& rover_obs,
             has_doppler_continuity_position_ = false;
         }
     }
+    if (rtk_config_.max_fixed_carrier_track_m > 0.0) {
+        carrier_track_.advance(rover_obs, nav);
+    }
     PositionSolution solution = processRTKEpochInternal(rover_obs, base_obs, nav);
+    if (rtk_config_.max_fixed_carrier_track_m > 0.0 &&
+        solution.status == SolutionStatus::FIXED) {
+        carrier_track_.anchor(solution.position_ecef, rover_obs.time);
+    }
 
     // Doppler-derived velocity: SPPProcessor now populates has_velocity on
     // its own solutions (spp.cpp), so the fallback-to-SPP paths inside
