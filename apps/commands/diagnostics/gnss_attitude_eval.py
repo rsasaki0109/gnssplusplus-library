@@ -225,6 +225,19 @@ def evaluate(matched: list[dict[str, float]], min_speed: float,
             _percentile(sorted(r["pitch_err"] for r in matched), 0.5),
             _percentile(sorted(r["heading_err"] for r in moving), 0.5),
         ]
+    floor = None
+    if moving and all("heading_sigma" in r for r in matched):
+        # 68th percentile of |error - median| after the heading latch (yaw
+        # sigma < 10 deg): the 1-sigma a constant-offset-corrected run shows,
+        # for `gnss fuse --attitude-sigma-floor-deg` on another drive.
+        latched = [r for r in matched if r["heading_sigma"] < 10.0]
+        latched_moving = [r for r in latched if not (r["speed"] < min_speed)]
+        if latched and latched_moving:
+            floor = []
+            for axis, rows in (("roll", latched), ("pitch", latched), ("heading", latched_moving)):
+                errors = [r[f"{axis}_err"] for r in rows]
+                centre = _percentile(sorted(errors), 0.5)
+                floor.append(_percentile(sorted(abs(e - centre) for e in errors), 0.683))
     return {
         "epochs_matched": len(matched),
         "epochs_moving": len(moving),
@@ -243,6 +256,8 @@ def evaluate(matched: list[dict[str, float]], min_speed: float,
         # takes. Calibrate on one run and apply it to other runs of the same
         # installation; applying it to the run it came from is in-sample.
         "suggested_boresight_rpy_deg": boresight,
+        # Reported-sigma floor (deg) from this run, see above.
+        "suggested_sigma_floor_deg": floor,
     }
 
 
@@ -284,6 +299,10 @@ def format_text(summary: dict[str, Any]) -> str:
     if bore is not None:
         lines.append("median offset (for --imu-boresight-rpy-deg on another run of this vehicle): "
                      + ",".join(f"{v:.3f}" for v in bore))
+    floor = summary.get("suggested_sigma_floor_deg")
+    if floor is not None:
+        lines.append("1-sigma floor (for --attitude-sigma-floor-deg on another run of this vehicle): "
+                     + ",".join(f"{v:.3f}" for v in floor))
     lines.append("degrees; error = estimate - reference, heading/roll wrapped")
     return "\n".join(lines)
 

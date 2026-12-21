@@ -42,6 +42,8 @@ struct FuseOptions {
     Eigen::Matrix3d imu_raw_to_body_flu = Eigen::Matrix3d::Identity();
     /// --imu-boresight-rpy-deg: IMU body FLU -> vehicle body FLU, applied
     /// after the axis convention (identity when unset).
+    /// --attitude-sigma-floor-deg: added in quadrature to the attitude CSV sigma.
+    Eigen::Vector3d attitude_sigma_floor_deg = Eigen::Vector3d::Zero();
     bool imu_boresight_enabled = false;
     Eigen::Matrix3d imu_boresight_flu = Eigen::Matrix3d::Identity();
     std::string out_path = "output/fused_solution.pos";
@@ -424,6 +426,13 @@ void printAdvancedUsage(const char* program_name) {
         << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) CSV with the filter's\n"
         << "                                1-sigma per angle, one row per fused epoch (score it\n"
         << "                                with `gnss attitude-eval`)\n"
+        << "  --attitude-sigma-floor-deg r,p,y\n"
+        << "                                Add these 1-sigma floors (deg) in quadrature to the\n"
+        << "                                --attitude-csv sigma columns only; the filter is\n"
+        << "                                unchanged. The filter's attitude sigma leaves out\n"
+        << "                                slowly varying errors (mounting, vehicle flex); take the\n"
+        << "                                floor from `gnss attitude-eval` on other drives of the\n"
+        << "                                same vehicle (suggested_sigma_floor_deg). Default: 0,0,0\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -693,6 +702,9 @@ EulerAnglesDeg fluEnuQuaternionToNedEulerDeg(const Eigen::Quaterniond& attitude_
 
 class AttitudeCsvWriter {
 public:
+    /// Per-axis floor (deg) added in quadrature to the reported sigma only.
+    Eigen::Vector3d sigma_floor_deg = Eigen::Vector3d::Zero();
+
     bool open(const std::string& path) {
         if (path.empty()) {
             return true;
@@ -719,7 +731,8 @@ public:
               << std::setprecision(4) << angles.roll_deg << "," << angles.pitch_deg << ","
               << angles.yaw_deg;
         for (int k = 0; k < 3; ++k) {
-            file_ << "," << std::sqrt(std::max(rpy_cov(k, k), 0.0));
+            file_ << "," << std::sqrt(std::max(rpy_cov(k, k), 0.0) +
+                                       sigma_floor_deg(k) * sigma_floor_deg(k));
         }
         file_ << "\n";
     }
@@ -764,6 +777,7 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         {
             {"--base-ecef", libgnss_apps::TomlArrayStyle::SEPARATE_ARGUMENTS},
             {"--imu-boresight-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
+            {"--attitude-sigma-floor-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--imu-misalignment-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--lever-arm", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
         },
@@ -857,6 +871,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.write_kml = true;
         } else if (arg == "--attitude-csv") {
             options.attitude_csv_path = requireValue(arg, i, argc, argv);
+        } else if (arg == "--attitude-sigma-floor-deg") {
+            options.attitude_sigma_floor_deg = parseVector3(requireValue(arg, i, argc, argv), arg);
+            if (!options.attitude_sigma_floor_deg.allFinite() ||
+                (options.attitude_sigma_floor_deg.array() < 0.0).any()) {
+                argumentError("--attitude-sigma-floor-deg needs three finite values >= 0", argv[0]);
+            }
         } else if (arg == "--integrity-student-t-front-end") {
             options.integrity_student_t_front_end = true;
         } else if (arg ==
@@ -1328,6 +1348,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::LooseCouplingProcessor fusion_processor(options.fusion_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;
@@ -1420,6 +1441,7 @@ int runPositionSolutionFusion(
     libgnss::LooseCouplingProcessor fusion_processor(options.fusion_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: "
                   << options.attitude_csv_path << "\n";
@@ -1676,6 +1698,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     // comment. Left empty/unused unless options.rtk_pos_out is set.
     libgnss::Solution rtk_solution_log;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;

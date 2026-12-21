@@ -332,6 +332,16 @@ class GnssFuseCliTest(unittest.TestCase):
             tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
             shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked
             self.assertAlmostEqual(sum(shift) / len(shift), -1.0, delta=0.05)
+            # The sigma floor changes the reported sigma only, in quadrature.
+            floored = fuse("floored", "--attitude-sigma-floor-deg", "0.2,0.3,1.5")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "floored.pos").read_bytes())
+            for f, p in zip(floored, plain):
+                self.assertEqual(f[:5], p[:5])
+                for k, floor in zip((5, 6, 7), (0.2, 0.3, 1.5)):
+                    self.assertAlmostEqual(f[k], (p[k] ** 2 + floor ** 2) ** 0.5, delta=2e-4)
+            result = self.run_fuse("--attitude-sigma-floor-deg", "0.1,-1,0")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--attitude-sigma-floor-deg", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

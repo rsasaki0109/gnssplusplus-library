@@ -84,6 +84,46 @@ The option is off by default and the default output is unchanged
 when the attitude must refer to a vehicle or reference frame and the
 mounting angle has been calibrated on other drives of the same installation.
 
+## Reported sigma: process noise does not help, a floor does
+
+**A noisier IMU model is worse.** With `--imu-grade industrial` or
+`consumer` instead of the default `tactical`, attitude gets worse on every
+run (Nagoya run2 heading p95 8.0 → 18.9 → 29.1 deg, Tokyo run1 5.4 → 11.0 →
+14.1 deg) and 3σ coverage barely moves (Tokyo run2 roll/pitch/heading
+14/4/12 → 12/6/23 → 48/21/74 %). The missing error is not white sensor noise
+but slowly varying error (mounting residual, vehicle flex, frame
+differences), which no process-noise setting describes.
+
+**`gnss fuse --attitude-sigma-floor-deg r,p,y`** (default `0,0,0`) adds a
+per-axis floor in quadrature to the `--attitude-csv` sigma columns and
+nothing else: angles and positions are byte-identical. `gnss attitude-eval`
+suggests the floor (`suggested_sigma_floor_deg`: 68th percentile of
+`|error - median|` after the latch, heading while moving). Each run below got
+the average boresight and floor of the **other** runs of its city (Nagoya
+run1 again excluded as a source), through the tools themselves:
+
+| run | floor (deg) | inside 3σ, roll / pitch / heading (%): filter σ → + boresight → + floor |
+| --- | --- | --- |
+| tokyo run1 | 0.10, 0.14, 0.66 | 6/6/18 → 30/56/38 → **84/90/80** |
+| tokyo run2 | 0.13, 0.14, 0.88 | 14/4/12 → 45/69/68 → **99/99/99** |
+| tokyo run3 | 0.13, 0.11, 0.87 | 10/6/17 → 69/54/58 → **92/91/93** |
+| nagoya run2 | 0.13, 0.22, 1.61 | 9/3/25 → 4/37/26 → 13/**97**/**87** |
+| nagoya run3 | 0.28, 0.22, 3.06 | 17/6/50 → 5/24/49 → 71/**97**/**100** |
+
+Whole runs, pre-latch epochs included (a Gaussian puts 99.7 % inside 3σ).
+The errors are heavier-tailed than Gaussian (|error| p95/p68 of 2.5-4
+against 1.96), so a floor fixed at the 1σ level stays short at 3σ on Tokyo
+run1. Nagoya roll stays poor because its offset does not transfer between
+runs; a floor cannot repair a calibration that does not hold.
+
+## Not attempted: reverse starts (Nagoya run1)
+
+Nagoya run1 is the only reverse start among these runs. The direction check
+of `docs/imu_fusion.md` ("Reverse starts") fixed it and then failed its
+frozen holdout, and that section sets the bar for a next version: new rules
+and a holdout on new data. A rule tuned on this one run cannot meet it, so
+none was added here.
+
 ## Rejected: two changes at the heading latch
 
 On the 40 s fixture roll/pitch jump by about 2.5 deg right after the latch,

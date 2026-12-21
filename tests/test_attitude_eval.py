@@ -130,6 +130,17 @@ class EvaluateTest(unittest.TestCase):
         summary = ae.evaluate(ae.match(ae.read_attitude(att)[0], ae.read_reference(ref), 0.02), 1.0, 5.0)
         for got, want in zip(summary["suggested_boresight_rpy_deg"], (0.3, -0.4, -1.2)):
             self.assertAlmostEqual(got, want, places=3)
+        # A pure constant offset leaves nothing for the floor.
+        for got in summary["suggested_sigma_floor_deg"]:
+            self.assertAlmostEqual(got, 0.0, places=3)
+
+    def test_suggested_sigma_floor_is_the_68th_percentile_spread(self) -> None:
+        att, ref = self.scenario()
+        summary = ae.evaluate(ae.match(ae.read_attitude(att)[0], ae.read_reference(ref), 0.02), 1.0, 5.0)
+        roll_floor, pitch_floor, heading_floor = summary["suggested_sigma_floor_deg"]
+        self.assertAlmostEqual(roll_floor, 0.1, delta=0.02)   # N(0, 0.1) roll noise
+        self.assertAlmostEqual(pitch_floor, 0.1, delta=0.02)
+        self.assertAlmostEqual(heading_floor, 0.5, delta=0.08)  # latched epochs only
 
     def test_constant_offset_shows_as_mean_not_std(self) -> None:
         rows = [{"tow": float(i), "speed": 5.0, "pitch_err": 0.4 + (0.1 if i % 2 else -0.1)} for i in range(100)]

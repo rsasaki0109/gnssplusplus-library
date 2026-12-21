@@ -738,6 +738,12 @@ convention, so the attitude refers to the vehicle. Calibrate it on other
 drives of the same installation; the cross-validated PPC results and their
 limits are in [Attitude on the PPC runs](attitude_ppc_validation.md).
 
+`gnss fuse --attitude-sigma-floor-deg r,p,y` (default `0,0,0`) adds a 1-sigma
+floor in quadrature to the attitude CSV sigma columns only (angles and
+positions unchanged); `gnss attitude-eval` suggests it as
+`suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
+than the observed error on the PPC runs (same page).
+
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and
 error traces); its docstring has the commands for the repository's 40 s PPC
