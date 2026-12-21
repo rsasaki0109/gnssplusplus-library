@@ -11,6 +11,14 @@
 // capped), samples that fall inside a building get no weight (a vehicle is
 // on the street), the antenna height is put on the ground under each sample,
 // and los_prob is the weighted fraction of samples with line of sight.
+//
+// --paths-out writes, from the solution point itself, each satellite's
+// shortest specular path per number of wall bounces (1..--max-bounces), and
+// with --rover / --base the measured code excess there: the rover - base
+// single difference of the first-frequency pseudorange minus that of the
+// geometric ranges, with the solution taken as the truth (feed it the
+// reference trajectory). The receiver clock is left in; remove it per
+// system and epoch (the median over line-of-sight satellites).
 // See docs/city_rtk_integrity.md.
 #include "cli_numbers.hpp"
 
@@ -21,11 +29,13 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
 #include <Eigen/Dense>
 
+#include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/solution.hpp>
@@ -55,6 +65,11 @@ struct Options {
     int order = 5;                // Gauss-Hermite points per axis
     std::string systems = "GRECJ";
     bool quiet = false;
+    double edge_margin_deg = 0.0;
+    std::string paths_out;
+    int max_bounces = 1;
+    std::string rover_path;
+    std::string base_path;
 };
 
 void printUsage(const char* program) {
@@ -75,6 +90,19 @@ void printUsage(const char* program) {
         << "  --geoid-height <m>         Geoid height added to the model (default: 36.7)\n"
         << "  --elevation-mask-deg <deg> (default: 10)\n"
         << "  --systems <letters>        Among G R E C J (default: GRECJ)\n"
+        << "  --edge-margin-deg <deg>    Count a ray that clears the buildings when raised by\n"
+        << "                             this much as line of sight (default: 0). On PPC,\n"
+        << "                             signals blocked by < 3 deg carry a median code\n"
+        << "                             excess of 0.3-0.5 m (diffraction), deeper ones 3-5 m\n"
+        << "  --paths-out <csv>          Also write each satellite's shortest wall-reflection\n"
+        << "                             excess per bounce count, and how many degrees a\n"
+        << "                             blocked ray must rise to clear the edge, at the\n"
+        << "                             solution point\n"
+        << "  --max-bounces <n>          Bounces traced for --paths-out, 1-3 (default: 1)\n"
+        << "  --rover <obs> --base <obs> Add C/N0 and the measured code excess (rover - base\n"
+        << "                             single difference at the solution) to --paths-out;\n"
+        << "                             the base position is its RINEX header's\n"
+        << "                             APPROX POSITION XYZ\n"
         << "  --quiet                    No summary\n";
 }
 
@@ -129,6 +157,16 @@ Options parseArguments(int argc, char* argv[]) {
             o.systems = text();
         } else if (arg == "--quiet") {
             o.quiet = true;
+        } else if (arg == "--edge-margin-deg") {
+            o.edge_margin_deg = number(i, arg);
+        } else if (arg == "--paths-out") {
+            o.paths_out = text();
+        } else if (arg == "--max-bounces") {
+            o.max_bounces = static_cast<int>(number(i, arg));
+        } else if (arg == "--rover") {
+            o.rover_path = text();
+        } else if (arg == "--base") {
+            o.base_path = text();
         } else {
             argumentError("unknown argument " + arg, argv[0]);
         }
@@ -138,6 +176,16 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.has_center) argumentError("--center is required", argv[0]);
     if (o.order < 1 || o.order > 7) argumentError("--order must be 1..7", argv[0]);
+    if (!(o.edge_margin_deg >= 0.0 && o.edge_margin_deg <= 30.0)) {
+        argumentError("--edge-margin-deg must be 0..30", argv[0]);
+    }
+    if (o.max_bounces < 1 || o.max_bounces > 3) argumentError("--max-bounces must be 1..3", argv[0]);
+    if (o.rover_path.empty() != o.base_path.empty()) {
+        argumentError("--rover and --base go together", argv[0]);
+    }
+    if (!o.rover_path.empty() && o.paths_out.empty()) {
+        argumentError("--rover / --base need --paths-out", argv[0]);
+    }
     if (!(o.sigma_floor_m >= 0.0) || !(o.sigma_max_m >= o.sigma_floor_m)) {
         argumentError("need 0 <= --sigma-floor <= --sigma-max", argv[0]);
     }
@@ -171,6 +219,63 @@ char systemLetter(libgnss::GNSSSystem s) {
         case libgnss::GNSSSystem::QZSS: return 'J';
         default: return '?';
     }
+}
+
+// First-frequency code and C/N0 of every satellite, per epoch (key: tow in ms).
+struct CodeObs {
+    double pseudorange = 0.0;
+    double snr = 0.0;
+};
+using EpochCodes = std::map<long long, std::map<libgnss::SatelliteId, CodeObs>>;
+
+bool firstFrequency(libgnss::SignalType s) {
+    using libgnss::SignalType;
+    return s == SignalType::GPS_L1CA || s == SignalType::GLO_L1CA || s == SignalType::GAL_E1 ||
+           s == SignalType::BDS_B1I || s == SignalType::QZS_L1CA;
+}
+
+long long towKey(double tow) { return std::llround(tow * 1000.0); }
+
+bool readCodes(const std::string& path, EpochCodes& out, Vector3d* approx) {
+    libgnss::io::RINEXReader reader;
+    if (!reader.open(path)) return false;
+    libgnss::io::RINEXReader::RINEXHeader header;
+    if (!reader.readHeader(header)) return false;
+    if (approx != nullptr) {
+        if (!header.has_approximate_position) return false;
+        *approx = header.approximate_position;
+    }
+    libgnss::ObservationData epoch;
+    while (reader.readObservationEpoch(epoch)) {
+        auto& row = out[towKey(epoch.time.tow)];
+        for (const auto& ob : epoch.observations) {
+            if (!ob.has_pseudorange || !firstFrequency(ob.signal) || row.count(ob.satellite)) continue;
+            row[ob.satellite] = {ob.pseudorange, ob.snr};
+        }
+    }
+    return true;
+}
+
+// Geometric range from a receiver to a satellite at signal transmission,
+// with the Earth's rotation during the flight (Sagnac).
+bool geometricRange(const libgnss::NavigationData& nav, const libgnss::SatelliteId& sat,
+                    const libgnss::GNSSTime& t_rx, const Vector3d& rx, double& range) {
+    range = 0.075 * libgnss::constants::SPEED_OF_LIGHT;
+    for (int it = 0; it < 3; ++it) {
+        Vector3d spos;
+        Vector3d svel;
+        double clk = 0.0;
+        double drift = 0.0;
+        if (!nav.calculateSatelliteState(sat, t_rx - range / libgnss::constants::SPEED_OF_LIGHT, spos, svel,
+                                         clk, drift)) {
+            return false;
+        }
+        const double rot = libgnss::constants::OMEGA_E * range / libgnss::constants::SPEED_OF_LIGHT;
+        const Vector3d s(spos.x() * std::cos(rot) + spos.y() * std::sin(rot),
+                         -spos.x() * std::sin(rot) + spos.y() * std::cos(rot), spos.z());
+        range = (s - rx).norm();
+    }
+    return true;
 }
 
 }  // namespace
@@ -215,6 +320,27 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         out << "tow,sat,los_prob\n" << std::fixed;
+        std::ofstream paths_out;
+        EpochCodes rover_codes;
+        EpochCodes base_codes;
+        Vector3d base_ecef = Vector3d::Zero();
+        const bool measured = !o.rover_path.empty();
+        if (!o.paths_out.empty()) {
+            if (measured && (!readCodes(o.rover_path, rover_codes, nullptr) ||
+                             !readCodes(o.base_path, base_codes, &base_ecef))) {
+                std::cerr << "Error: cannot read --rover / --base (the base needs APPROX POSITION XYZ)\n";
+                return 1;
+            }
+            paths_out.open(o.paths_out);
+            if (!paths_out) {
+                std::cerr << "Error: cannot write " << o.paths_out << "\n";
+                return 1;
+            }
+            paths_out << "tow,sat,el_deg,az_deg,los,clear_deg";
+            for (int k = 1; k <= o.max_bounces; ++k) paths_out << ",excess" << k << "_m";
+            if (measured) paths_out << ",cn0,sd_code_m";
+            paths_out << "\n" << std::fixed;
+        }
         long long rows = 0;
         long long nlos_rows = 0;
         long long uncertain_rows = 0;
@@ -265,6 +391,18 @@ int main(int argc, char* argv[]) {
                 weight_sum = 1.0;
             }
             ++epochs;
+            Vector3d point = enu;
+            if (const double g = city.groundUp(point.x(), point.y()); std::isfinite(g)) {
+                point.z() = g + o.antenna_height_m;
+            }
+            const std::map<libgnss::SatelliteId, CodeObs>* rover_row = nullptr;
+            const std::map<libgnss::SatelliteId, CodeObs>* base_row = nullptr;
+            if (measured) {
+                const auto r = rover_codes.find(towKey(sol.time.tow));
+                const auto b = base_codes.find(towKey(sol.time.tow));
+                if (r != rover_codes.end()) rover_row = &r->second;
+                if (b != base_codes.end()) base_row = &b->second;
+            }
             for (const auto& [sat, ephs] : nav.ephemeris_data) {
                 if (o.systems.find(systemLetter(sat.system)) == std::string::npos || ephs.empty()) continue;
                 Vector3d spos;
@@ -278,13 +416,71 @@ int main(int argc, char* argv[]) {
                 if (geom.elevation < o.mask_deg * kDeg) continue;
                 const Vector3d dir(std::sin(geom.azimuth) * std::cos(geom.elevation),
                                    std::cos(geom.azimuth) * std::cos(geom.elevation), std::sin(geom.elevation));
+                const double raised = std::min(geom.elevation + o.edge_margin_deg * kDeg, 0.5 * kPi - 1e-6);
+                const Vector3d dir_raised(std::sin(geom.azimuth) * std::cos(raised),
+                                          std::cos(geom.azimuth) * std::cos(raised), std::sin(raised));
                 double los = 0.0;
                 for (const auto& s : samples) {
-                    if (city.lineOfSight(s.p, dir)) los += s.w;
+                    if (city.lineOfSight(s.p, dir) ||
+                        (o.edge_margin_deg > 0.0 && city.lineOfSight(s.p, dir_raised))) {
+                        los += s.w;
+                    }
                 }
                 const double prob = los / weight_sum;
                 out << std::setprecision(3) << sol.time.tow << "," << sat.toString() << ","
                     << std::setprecision(4) << prob << "\n";
+                if (paths_out.is_open()) {
+                    const CodeObs* ro = nullptr;
+                    if (rover_row != nullptr) {
+                        const auto it = rover_row->find(sat);
+                        if (it != rover_row->end()) ro = &it->second;
+                    }
+                    if (measured && ro == nullptr) continue;  // not tracked
+                    const auto traced =
+                        city.paths(point, geom.azimuth, geom.elevation, 64, 150.0, true, o.max_bounces);
+                    paths_out << std::setprecision(3) << sol.time.tow << "," << sat.toString() << ","
+                              << std::setprecision(2) << geom.elevation / kDeg << ","
+                              << geom.azimuth / kDeg << "," << (traced.los ? 1 : 0) << ",";
+                    if (!traced.los) {
+                        // How far below the building edge the ray runs: the
+                        // smallest elevation increase (0.25 deg steps, up to
+                        // 15 deg) that clears it.
+                        for (double up = 0.25; up <= 15.0 + 1e-9; up += 0.25) {
+                            const double el = std::min(geom.elevation + up * kDeg, 0.5 * kPi - 1e-6);
+                            const Vector3d d(std::sin(geom.azimuth) * std::cos(el),
+                                             std::cos(geom.azimuth) * std::cos(el), std::sin(el));
+                            if (city.lineOfSight(point, d)) {
+                                paths_out << std::setprecision(2) << up;
+                                break;
+                            }
+                        }
+                    }
+                    for (int k = 1; k <= o.max_bounces; ++k) {
+                        paths_out << ",";
+                        for (const auto& r : traced.reflections) {
+                            if (r.bounces == k) {
+                                paths_out << std::setprecision(3) << r.excess_m;
+                                break;
+                            }
+                        }
+                    }
+                    if (measured) {
+                        paths_out << "," << std::setprecision(1) << ro->snr << ",";
+                        const CodeObs* bo = nullptr;
+                        if (base_row != nullptr) {
+                            const auto it = base_row->find(sat);
+                            if (it != base_row->end()) bo = &it->second;
+                        }
+                        double rr = 0.0;
+                        double rb = 0.0;
+                        if (bo != nullptr && geometricRange(nav, sat, sol.time, sol.position_ecef, rr) &&
+                            geometricRange(nav, sat, sol.time, base_ecef, rb)) {
+                            paths_out << std::setprecision(3)
+                                      << (ro->pseudorange - bo->pseudorange) - (rr - rb);
+                        }
+                    }
+                    paths_out << "\n";
+                }
                 ++rows;
                 if (prob < 0.5) ++nlos_rows;
                 if (prob > 0.05 && prob < 0.95) ++uncertain_rows;

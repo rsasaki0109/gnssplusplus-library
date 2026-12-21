@@ -6,6 +6,7 @@ gnss_city_nlos (3D-map NLOS detection), on the Nishi-Shinjuku PLATEAU fixture.
 from __future__ import annotations
 
 import csv
+import statistics
 import os
 import subprocess
 import tempfile
@@ -113,6 +114,60 @@ class CityRtkCliTest(unittest.TestCase):
                              "--quiet").returncode, 0)
         self.assertTrue(set(load_los(sharp).values()) <= {0.0, 1.0})
         self.assertTrue(any(0.0 < v < 1.0 for v in load_los(spread).values()))
+
+    def test_paths_out_matches_the_simulated_echoes(self) -> None:
+        # The simulated drive's truth as a .pos, at the base's 1 Hz.
+        pos = self.dir / "truth.pos"
+        with (self.dir / "reference.csv").open() as handle, pos.open("w") as out:
+            out.write("% LibGNSS++ Position Solution\n"
+                      "% GPS_Week GPS_TOW X(m) Y(m) Z(m) Lat(deg) Lon(deg) Height(m) Status NumSat PDOP Ratio\n")
+            for r in list(csv.reader(handle))[1:]:
+                if float(r[0]) % 1.0 < 1e-6:
+                    out.write(f"{r[1]} {r[0]} {r[5]} {r[6]} {r[7]} {r[2]} {r[3]} {r[4]} 1 0 0 0\n")
+        paths = self.dir / "paths.csv"
+        result = run(NLOS, "--pos", pos, "--nav", NAV, *CITY, "--out", self.dir / "truth_los.csv",
+                     "--sigma", 0, "--order", 1, "--paths-out", paths, "--max-bounces", 2,
+                     "--rover", self.dir / "rover.obs", "--base", self.dir / "base.obs", "--quiet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with paths.open(newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["tow", "sat", "el_deg", "az_deg", "los", "clear_deg", "excess1_m",
+                                         "excess2_m", "cn0", "sd_code_m"])
+        # Clock difference per epoch: the median over line-of-sight rows.
+        clock: dict[str, list[float]] = {}
+        for r in rows:
+            if r["los"] == "1" and r["sd_code_m"] and r["sat"][0] in "GJ":
+                clock.setdefault(r["tow"], []).append(float(r["sd_code_m"]))
+        echoes = [r for r in rows if r["los"] == "0" and r["excess1_m"] and r["sd_code_m"]
+                  and r["sat"][0] in "GJ" and len(clock.get(r["tow"], [])) >= 3]
+        self.assertGreater(len(echoes), 10)
+        # The echo's measured code excess is the map's shortest single bounce,
+        # up to the simulated code noise of a weak signal.
+        errors = [float(r["sd_code_m"]) - statistics.median(clock[r["tow"]]) - float(r["excess1_m"]) for r in echoes]
+        self.assertGreater(sum(abs(e) < 3.0 for e in errors) / len(errors), 0.8)
+        self.assertLess(abs(statistics.median(errors)), 1.0)
+        # Depth under the edge, empty beyond 15 deg and for line of sight.
+        depths = [float(r["clear_deg"]) for r in rows if r["los"] == "0" and r["clear_deg"]]
+        self.assertGreater(len(depths), 10)
+        self.assertTrue(all(0.0 < v <= 15.0 for v in depths))
+        self.assertTrue(all(not r["clear_deg"] for r in rows if r["los"] == "1"))
+
+    def test_edge_margin_only_adds_line_of_sight(self) -> None:
+        pos = self.dir / "edge.pos"
+        run(SOLVE, "--rover", self.dir / "rover.obs", "--base", self.dir / "base.obs", "--nav", NAV,
+            "--out", pos, "--no-kml", "--preset", "odaiba", "--max-epochs", 20)
+        plain, edge = self.dir / "plain.csv", self.dir / "edge.csv"
+        self.assertEqual(run(NLOS, "--pos", pos, "--nav", NAV, *CITY, "--out", plain, "--sigma", 0,
+                             "--quiet").returncode, 0)
+        self.assertEqual(run(NLOS, "--pos", pos, "--nav", NAV, *CITY, "--out", edge, "--sigma", 0,
+                             "--edge-margin-deg", 3, "--quiet").returncode, 0)
+        a, b = load_los(plain), load_los(edge)
+        self.assertEqual(a.keys(), b.keys())
+        self.assertTrue(all(b[k] >= a[k] for k in a))
+        self.assertGreater(sum(b[k] > a[k] for k in a), 0)
+        refused = run(NLOS, "--pos", pos, "--nav", NAV, *CITY, "--out", edge, "--edge-margin-deg", -1)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--edge-margin-deg", refused.stderr)
 
 
 if __name__ == "__main__":

@@ -1309,6 +1309,49 @@ TEST(CityModelTest, SkylineMatchesTheStreetWalls) {
     EXPECT_THROW(city.skyline(Vector3d::Zero(), 0), std::invalid_argument);
 }
 
+TEST(CityModelTest, MultiBouncePathsBetweenParallelWalls) {
+    // A 20 m street between a 25 m block (east) and an 80 m block (west).
+    // A satellite in the east at 30 deg is blocked, and so is its single
+    // bounce off the west wall (the echo leaves it too low to clear the east
+    // block). West -> east -> antenna and west -> east -> west -> antenna
+    // clear it: excess 40 cos 30 and 60 cos 30 (images at x = -40, -60).
+    using libgnss::models::CityModel;
+    CityModel city;
+    city.addBuilding({Vector3d(10, -100, 0), Vector3d(30, -100, 0), Vector3d(30, 100, 0),
+                      Vector3d(10, 100, 0)},
+                     0.0, 25.0);
+    city.addBuilding({Vector3d(-30, -100, 0), Vector3d(-10, -100, 0), Vector3d(-10, 100, 0),
+                      Vector3d(-30, 100, 0)},
+                     0.0, 80.0);
+    city.finalize();
+    const Vector3d p(0.0, 0.0, 1.5);
+    const double az = 0.5 * M_PI;
+    const double el = M_PI / 6.0;
+
+    const auto single = city.paths(p, az, el, 8, 150.0, true);
+    EXPECT_FALSE(single.los);
+    EXPECT_TRUE(single.reflections.empty());
+
+    const auto two = city.paths(p, az, el, 8, 150.0, true, 2);
+    ASSERT_EQ(two.reflections.size(), 1u);
+    EXPECT_NEAR(two.reflections[0].excess_m, 40.0 * std::cos(el), 1e-6);
+    EXPECT_EQ(two.reflections[0].bounces, 2);
+    // Last wall before the antenna: the east wall, 7.27 m up.
+    EXPECT_NEAR(two.reflections[0].point_enu.x(), 10.0, 1e-6);
+    EXPECT_NEAR(two.reflections[0].point_enu.z(), 1.5 + 10.0 * std::tan(el), 1e-6);
+
+    const auto three = city.paths(p, az, el, 8, 150.0, true, 3);
+    ASSERT_EQ(three.reflections.size(), 2u);
+    EXPECT_NEAR(three.reflections[1].excess_m, 60.0 * std::cos(el), 1e-6);
+    EXPECT_EQ(three.reflections[1].bounces, 3);
+
+    // Default (one bounce) is unchanged by the option existing.
+    const auto low = city.paths(p, az, M_PI / 3.0, 8, 150.0, true);
+    const auto low3 = city.paths(p, az, M_PI / 3.0, 8, 150.0, true, 3);
+    ASSERT_FALSE(low.reflections.empty());
+    EXPECT_NEAR(low3.reflections.front().excess_m, low.reflections.front().excess_m, 1e-9);
+}
+
 TEST(CityModelTest, SkylineAgreesWithRayTracingOnPlateauFixture) {
     const auto city = models::CityModel::loadCityGml(plateauFixture(), 35.6812, 139.7650, 41.5,
                                                      36.7);

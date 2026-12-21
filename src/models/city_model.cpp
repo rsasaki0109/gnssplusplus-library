@@ -3,6 +3,7 @@
 #include <libgnss++/core/coordinates.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -647,17 +648,7 @@ bool CityModel::indoor(const Vector3d& p) const {
     return false;
 }
 
-CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
-                           int max_reflections, double max_distance_m,
-                           bool reflections_when_los) const {
-    CityPaths out;
-    const Vector3d u(std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
-                     std::sin(elevation));
-    out.los = lineOfSight(p, u);
-    if (max_reflections <= 0 || nx_ == 0 || (out.los && !reflections_when_los)) {
-        return out;
-    }
-    // Walls within max_distance_m horizontally.
+std::vector<int> CityModel::wallsWithin(const Vector3d& p, double max_distance_m) const {
     const int r = static_cast<int>(std::ceil(max_distance_m / cell_));
     const int cx = static_cast<int>(std::floor((p.x() - min_x_) / cell_));
     const int cy = static_cast<int>(std::floor((p.y() - min_y_) / cell_));
@@ -670,6 +661,37 @@ CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
     }
     std::sort(candidates.begin(), candidates.end());
     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+    return candidates;
+}
+
+bool CityModel::insideTriangle(const Triangle& t, const Vector3d& point) {
+    const Vector3d v0 = t.c - t.a;
+    const Vector3d v1 = t.b - t.a;
+    const Vector3d v2 = point - t.a;
+    const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1);
+    const double d20 = v2.dot(v0), d21 = v2.dot(v1);
+    const double denom = d00 * d11 - d01 * d01;
+    if (std::abs(denom) < 1e-12) {
+        return false;
+    }
+    const double a = (d11 * d20 - d01 * d21) / denom;
+    const double b = (d00 * d21 - d01 * d20) / denom;
+    return !(a < 0.0 || b < 0.0 || a + b > 1.0);
+}
+
+CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
+                           int max_reflections, double max_distance_m,
+                           bool reflections_when_los, int max_bounces,
+                           double multi_bounce_distance_m) const {
+    CityPaths out;
+    const Vector3d u(std::sin(azimuth) * std::cos(elevation), std::cos(azimuth) * std::cos(elevation),
+                     std::sin(elevation));
+    out.los = lineOfSight(p, u);
+    if (max_reflections <= 0 || nx_ == 0 || (out.los && !reflections_when_los)) {
+        return out;
+    }
+    // Walls within max_distance_m horizontally.
+    const std::vector<int> candidates = wallsWithin(p, max_distance_m);
 
     for (int idx : candidates) {
         const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
@@ -687,19 +709,7 @@ CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
         // wall at P towards the satellite.
         const Vector3d image = p - 2.0 * d * n;
         const Vector3d point = image + (d / un) * u;
-        // Inside the triangle (barycentric)?
-        const Vector3d v0 = t.c - t.a;
-        const Vector3d v1 = t.b - t.a;
-        const Vector3d v2 = point - t.a;
-        const double d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1);
-        const double d20 = v2.dot(v0), d21 = v2.dot(v1);
-        const double denom = d00 * d11 - d01 * d01;
-        if (std::abs(denom) < 1e-12) {
-            continue;
-        }
-        const double a = (d11 * d20 - d01 * d21) / denom;
-        const double b = (d00 * d21 - d01 * d20) / denom;
-        if (a < 0.0 || b < 0.0 || a + b > 1.0) {
+        if (!insideTriangle(t, point)) {
             continue;
         }
         const Vector3d to_point = point - p;
@@ -717,12 +727,255 @@ CityPaths CityModel::paths(const Vector3d& p, double azimuth, double elevation,
             out.reflections.push_back({excess, point});
         }
     }
+    if (max_bounces > 1) {
+        multiBounce(p, u, max_bounces, std::min(max_distance_m, multi_bounce_distance_m),
+                    out.reflections);
+    }
     std::sort(out.reflections.begin(), out.reflections.end(),
               [](const CityReflection& x, const CityReflection& y) { return x.excess_m < y.excess_m; });
     if (static_cast<int>(out.reflections.size()) > max_reflections) {
         out.reflections.resize(static_cast<std::size_t>(max_reflections));
     }
     return out;
+}
+
+void CityModel::multiBounce(const Vector3d& p, const Vector3d& u, int max_bounces,
+                            double max_distance_m, std::vector<CityReflection>& out) const {
+    // Image method. The chain W1..Wk runs from the antenna to the sky: the
+    // antenna's image in W1 is I1, I1's image in W2 is I2, and so on. The
+    // satellite's plane wave meets Wk at Qk = Ik + s u; from there the path
+    // runs straight towards I(k-1) in the unfolded space, crossing W(k-1) at
+    // Q(k-1), ..., W1 at Q1, then to the antenna. Every wall is oriented
+    // towards the previous one (W1 towards the antenna), and a path is
+    // valid when each Q lies in its triangle, both neighbours of each wall
+    // are on its front side, and every leg is clear. Excess = (p - Ik) . u.
+    const std::vector<int> walls = wallsWithin(p, max_distance_m);
+    const std::size_t n_walls = walls.size();
+    if (n_walls < 2) {
+        return;
+    }
+    struct Wall {
+        const Triangle* t;
+        int idx;
+        Eigen::Vector2d e0, e1;  // horizontal footprint of the (vertical) triangle
+    };
+    std::vector<Wall> w;
+    w.reserve(n_walls);
+    for (int idx : walls) {
+        const Triangle& t = triangles_[static_cast<std::size_t>(idx)];
+        const double dx = std::max({std::min({t.a.x(), t.b.x(), t.c.x()}) - p.x(), 0.0,
+                                    p.x() - std::max({t.a.x(), t.b.x(), t.c.x()})});
+        const double dy = std::max({std::min({t.a.y(), t.b.y(), t.c.y()}) - p.y(), 0.0,
+                                    p.y() - std::max({t.a.y(), t.b.y(), t.c.y()})});
+        if (std::hypot(dx, dy) <= max_distance_m) {
+            const Eigen::Vector2d v[3] = {t.a.head<2>(), t.b.head<2>(), t.c.head<2>()};
+            int i0 = 0, i1 = 1;
+            double best = -1.0;
+            for (int a = 0; a < 3; ++a) {
+                for (int b = a + 1; b < 3; ++b) {
+                    const double len = (v[a] - v[b]).squaredNorm();
+                    if (len > best) {
+                        best = len;
+                        i0 = a;
+                        i1 = b;
+                    }
+                }
+            }
+            if (best > 1e-6) {
+                w.push_back({&t, idx, v[i0], v[i1]});
+            }
+        }
+    }
+    const auto front = [](const Triangle& t, const Vector3d& n, const Triangle& other) {
+        return std::max({(other.a - t.a).dot(n), (other.b - t.a).dot(n), (other.c - t.a).dot(n)});
+    };
+    // Horizontal beam: the paths through W_j leave the apex (I_j seen from
+    // above) through the window [win0, win1], the part of W_j they can use.
+    // Walls are vertical, so this 2D wedge is exact: the next wall must cut
+    // it beyond the window, and its cut part is the next window.
+    struct Link {
+        std::size_t wall;
+        Vector3d n;      // oriented towards the previous wall / the antenna
+        Vector3d image;  // I_j
+        Eigen::Vector2d win0, win1;
+    };
+    const auto cross2 = [](const Eigen::Vector2d& a, const Eigen::Vector2d& b) {
+        return a.x() * b.y() - a.y() * b.x();
+    };
+    // Clip segment [e0, e1] to the wedge from `apex` through [w0, w1],
+    // beyond the window. False when nothing is left.
+    const auto clip = [&](const Eigen::Vector2d& apex, const Eigen::Vector2d& w0, const Eigen::Vector2d& w1,
+                          Eigen::Vector2d& e0, Eigen::Vector2d& e1) {
+        const double orient = cross2(w0 - apex, w1 - apex);
+        if (std::abs(orient) < 1e-9) {
+            return false;
+        }
+        double t0 = 0.0, t1 = 1.0;
+        const Eigen::Vector2d d = e1 - e0;
+        // Half-planes f(x) = c . x + k >= 0.
+        const auto half = [&](const Eigen::Vector2d& from, const Eigen::Vector2d& to, double sign) {
+            // Points x with sign * cross(to - from, x - from) >= 0.
+            const Eigen::Vector2d edge = to - from;
+            const double f0 = sign * cross2(edge, e0 - from);
+            const double fd = sign * cross2(edge, d);
+            if (std::abs(fd) < 1e-12) {
+                return f0 >= -1e-9;
+            }
+            const double t = -f0 / fd;
+            if (fd > 0.0) {
+                t0 = std::max(t0, t);
+            } else {
+                t1 = std::min(t1, t);
+            }
+            return t0 < t1;
+        };
+        const double sg = orient > 0.0 ? 1.0 : -1.0;
+        // Inside the wedge: left of apex->w0 and right of apex->w1 (for
+        // orient > 0); beyond the window: on the far side from the apex.
+        if (!half(apex, w0, sg) || !half(w1, apex, sg) || !half(w1, w0, sg)) {
+            return false;
+        }
+        if ((t1 - t0) * d.norm() < 1e-6) {
+            return false;
+        }
+        const Eigen::Vector2d c0 = e0 + t0 * d;
+        const Eigen::Vector2d c1 = e0 + t1 * d;
+        e0 = c0;
+        e1 = c1;
+        return true;
+    };
+    std::vector<Link> chain;
+    chain.reserve(static_cast<std::size_t>(max_bounces));
+
+    const auto finish = [&]() {
+        const std::size_t k = chain.size();
+        const Link& last = chain.back();
+        const Triangle& tk = *w[last.wall].t;
+        const double un = u.dot(last.n);
+        if (un <= 1e-6) {
+            return;
+        }
+        const double s = (tk.a - last.image).dot(last.n) / un;
+        if (s <= 1e-6) {
+            return;
+        }
+        {
+            // The sky ray from the apex must pass through the last window.
+            const Eigen::Vector2d hit = (last.image + s * u).head<2>();
+            const Eigen::Vector2d a = last.win0;
+            const Eigen::Vector2d b = last.win1;
+            const Eigen::Vector2d ab = b - a;
+            const double f = (hit - a).dot(ab) / ab.squaredNorm();
+            if (f < -1e-9 || f > 1.0 + 1e-9) {
+                return;
+            }
+        }
+        std::vector<Vector3d> q(k + 1);  // q[j] = Q_j, q[0] = antenna
+        q[0] = p;
+        q[k] = last.image + s * u;
+        if (!insideTriangle(tk, q[k])) {
+            return;
+        }
+        for (std::size_t j = k - 1; j >= 1; --j) {
+            const Link& l = chain[j - 1];
+            const Vector3d dir = l.image - q[j + 1];
+            const double den = dir.dot(l.n);
+            if (std::abs(den) < 1e-12) {
+                return;
+            }
+            const double t = (w[l.wall].t->a - q[j + 1]).dot(l.n) / den;
+            if (t <= 1e-6 || t >= 1.0) {
+                return;
+            }
+            q[j] = q[j + 1] + t * dir;
+            if (!insideTriangle(*w[l.wall].t, q[j])) {
+                return;
+            }
+        }
+        // Both neighbours of every wall on its front side.
+        for (std::size_t j = 1; j <= k; ++j) {
+            const Link& l = chain[j - 1];
+            const Vector3d& a = w[l.wall].t->a;
+            if ((q[j - 1] - a).dot(l.n) <= 1e-3) {
+                return;
+            }
+            if (j < k && (q[j + 1] - a).dot(l.n) <= 1e-3) {
+                return;
+            }
+        }
+        // Legs clear: antenna -> Q1, Q_j -> Q_j+1, Q_k -> sky.
+        for (std::size_t j = 0; j < k; ++j) {
+            const Vector3d from = j == 0 ? q[0] : Vector3d(q[j] + 1e-3 * chain[j - 1].n);
+            const Vector3d to = q[j + 1] + 1e-3 * chain[j].n;
+            const Vector3d d = to - from;
+            const double len = d.norm();
+            if (len < 1e-6 || !segmentClear(from, d / len, len, w[chain[j].wall].idx)) {
+                return;
+            }
+        }
+        if (!segmentClear(q[k] + 1e-3 * last.n, u, std::numeric_limits<double>::infinity(), w[last.wall].idx)) {
+            return;
+        }
+        const double excess = (p - last.image).dot(u);
+        for (const auto& e : out) {
+            if (std::abs(e.excess_m - excess) < 1e-3) {
+                return;
+            }
+        }
+        out.push_back({excess, q[1], static_cast<int>(k)});
+    };
+
+    const std::function<void()> extend = [&]() {
+        const Link& prev = chain.back();
+        const Triangle& tp = *w[prev.wall].t;
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (i == prev.wall) {
+                continue;
+            }
+            const Triangle& t = *w[i].t;
+            Vector3d n = t.normal;
+            // Orient towards the previous wall; it must face this one too.
+            double ahead = front(t, n, tp);
+            if (ahead <= 1e-3) {
+                n = -n;
+                ahead = front(t, n, tp);
+                if (ahead <= 1e-3) {
+                    continue;  // coplanar
+                }
+            }
+            if (front(tp, prev.n, t) <= 1e-3) {
+                continue;
+            }
+            Eigen::Vector2d e0 = w[i].e0;
+            Eigen::Vector2d e1 = w[i].e1;
+            if (!clip(prev.image.head<2>(), prev.win0, prev.win1, e0, e1)) {
+                continue;
+            }
+            const double d = (prev.image - t.a).dot(n);
+            chain.push_back({i, n, prev.image - 2.0 * d * n, e0, e1});
+            finish();
+            if (static_cast<int>(chain.size()) < max_bounces) {
+                extend();
+            }
+            chain.pop_back();
+        }
+    };
+
+    for (std::size_t i = 0; i < w.size(); ++i) {
+        const Triangle& t = *w[i].t;
+        Vector3d n = t.normal;
+        double d = (p - t.a).dot(n);
+        if (d < 0.0) {
+            n = -n;
+            d = -d;
+        }
+        if (d < 1e-3) {
+            continue;
+        }
+        chain.clear();
+        chain.push_back({i, n, p - 2.0 * d * n, w[i].e0, w[i].e1});
+        extend();
+    }
 }
 
 std::vector<double> CityModel::skyline(const Vector3d& p, int bins, double max_distance_m) const {

@@ -28,7 +28,10 @@ On the six real PPC drives ([Real data](#real-data-ppc)) the 3D-map NLOS
 exclusion mostly holds up, the integer-misfit gate does not, and the FIX
 covariance needed a 5 cm floor (now the default). The wrong-fix gate that
 does work on real data is the existing `--min-fix-satellites 5`: wrong FIX
-3.89 % to 1.43 % over six runs, misleading epochs 851/1040 to 248/267.
+3.89 % to 1.43 % over six runs, misleading epochs 851/1040 to 248/267. Tracing up to three wall
+bounces against the measured code excess shows that multi-bounce paths are
+real but rare in an LOD1 model; most NLOS signals fit no specular path at
+all, and their bias grows with the depth under the building edge.
 
 ## 3D-map NLOS detection (`gnss city-nlos`)
 
@@ -321,11 +324,75 @@ longer pays: the floor is isotropic, the constant sigma it replaces is not,
 and vertical misleading epochs rise (tokyo/run1 32 to 197). A larger
 vertical floor is the obvious next step, not done here.
 
+**What the NLOS signals actually carry: reflections, multi-bounce and
+diffraction.** `CityModel::paths` traces specular paths off up to three walls
+in a row (image method with 2D beam clipping, walls within 60 m), and
+`gnss city-nlos --paths-out` writes, at each point of a trajectory, every
+satellite's shortest path per bounce count and how far the ray runs under the
+building edge (`clear_deg`, the elevation increase that clears it). With
+`--rover` / `--base` it adds the measured code excess: the rover - base single
+difference of the first-frequency pseudorange minus that of the geometric
+ranges. Traced from the PPC reference trajectory every 5 s:
+
+```bash
+python3 apps/gnss.py city-nlos --pos reference.pos --nav base.nav --city-model tokyo.gml --center <lat> <lon> \
+    --geoid-height 36.7 --antenna-height 1.3 --sigma 0 --order 1 --out los.csv \
+    --paths-out paths.csv --max-bounces 3 --rover rover.obs --base base.obs
+python3 scripts/signal/reflection_excess_check.py paths/*_paths.csv
+```
+
+After the receiver clock is removed (per epoch and system, the median over
+map-LOS satellites above 30 deg with C/N0 >= 40 dB-Hz), map-LOS GPS / Galileo /
+QZSS signals scatter by 0.22-0.33 m (IQR), so the excess is measured to well
+under a metre. Six runs pooled, 23,777 tracked signals, 18.8 % map-NLOS:
+
+| Shortest map path | share of map-NLOS | C/N0 | measured excess, median (IQR) | measured - predicted, median | within 2 m |
+|---|---:|---:|---|---:|---:|
+| 1 bounce | 25 % | 31.3 | 9.6 m (1.3-26.0) | -5.6 m | 18 % |
+| 2 bounces (no single) | 3.2 % | 31.0 | 26.9 m (9.1-42.9) | -10.8 m | 26 % |
+| 3 bounces (no 1, 2) | 0.5 % | 24.9 | 8.2 m (3.2-52.4) | -33.7 m | 0 % |
+| none within 3 bounces | 72 % | 28.9 | 3.5 m (0.3-18.5) | - | - |
+
+By depth under the edge:
+
+| Ray below the edge by | signals | measured excess, median (IQR) | > 3 m |
+|---|---:|---|---:|
+| 0-1 deg | 234 | 0.3 m (-0.5-2.6) | 22 % |
+| 1-3 deg | 460 | 0.5 m (-0.2-3.0) | 25 % |
+| 3-6 deg | 499 | 0.9 m (-0.2-5.6) | 34 % |
+| 6-10 deg | 631 | 3.2 m (0.3-13.2) | 51 % |
+| 10-15 deg | 562 | 4.9 m (0.6-18.0) | 58 % |
+
+* Multi-bounce paths are real but rare in an LOD1 model: only 3.7 % of the
+  NLOS signals have nothing shorter. Where a 2-bounce path is the only one,
+  the measured excess is large (27 m median), as the path predicts, and it
+  matches within 2 m more often than single bounces do.
+* Most NLOS signals (72 %) have no specular path within three walls. Their
+  excess is mostly small, and it grows with the depth under the edge. That is
+  diffraction over the roof edge, or walls that are not where LOD1 puts them
+  (balconies, signs, trees, vehicles, a flat roof for a stepped building).
+  A better wall state (LOD2 facades, roughness, edges) is what is missing,
+  not more bounces.
+* The specular prediction is not good enough to correct a range: even for
+  single bounces, only 18 % fall within 2 m. Excluding stays the right use
+  of the map.
+* Shallow NLOS is close to unbiased in the median, but a quarter of it is
+  more than 3 m off. Treating it as line of sight (`gnss city-nlos
+  --edge-margin-deg`, a ray that clears 1.5 / 3 / 5 deg higher counts as
+  LOS) makes RTK worse: six-run wrong FIX 6.07 / 4.96 / 4.95 % against 2.77 %
+  for plain exclusion, misleading 1361 / 1068 / 715 horizontal against 278.
+  Runs flip either way (nagoya/run3 9.06 % wrong at 5 deg, from 31.34 %;
+  nagoya/run2 17.36 % at 3 deg, from 1.30 %). It is not recommended. With
+  `--min-fix-satellites 5` the 3 deg margin gives 70.5 / 1.79 / 69.2 and 12 / 573
+  misleading epochs, against 70.8 / 1.66 / 69.7 and 53 / 524 without it: no
+  clear gain.
+
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
-`apps/native/gnss_city_nlos.cpp`, `src/algorithms/rtk_fix_consistency.cpp`
+`apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:
 `tests/test_rtk_fix_consistency.cpp`, `tests/test_city_rtk_cli.py`. Real-data
-benchmark: `scripts/run_ppc_rtk_integrity_benchmark.py`.
+benchmark: `scripts/run_ppc_rtk_integrity_benchmark.py`; code-excess check:
+`scripts/signal/reflection_excess_check.py`.
 
 A 48-second video of these results (3D rays, wrong fixes, covariance) is
 drawn from the benchmark output, so every number on screen comes from

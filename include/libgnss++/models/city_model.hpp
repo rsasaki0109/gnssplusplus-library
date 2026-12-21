@@ -13,7 +13,8 @@ namespace models {
 /// A specular reflection of one satellite's signal off a building wall.
 struct CityReflection {
     double excess_m = 0.0;            ///< extra path length over the direct ray
-    Vector3d point_enu = Vector3d::Zero();
+    Vector3d point_enu = Vector3d::Zero();  ///< last wall point before the antenna
+    int bounces = 1;                  ///< walls on the path
 };
 
 /// What reaches an antenna from one satellite through a city model.
@@ -102,9 +103,14 @@ public:
     /// considering walls within `max_distance_m` horizontally.
     /// With `reflections_when_los` false, reflections are only searched for
     /// a satellite without line of sight (what a receiver would track).
+    /// `max_bounces` > 1 adds specular paths off 2..max_bounces walls in a
+    /// row (image method), the walls of the chain within
+    /// `multi_bounce_distance_m` horizontally of the antenna. In a street
+    /// canyon these are the wall-to-wall paths a single bounce misses.
     CityPaths paths(const Vector3d& p_enu, double azimuth, double elevation,
                     int max_reflections = 2, double max_distance_m = 150.0,
-                    bool reflections_when_los = true) const;
+                    bool reflections_when_los = true, int max_bounces = 1,
+                    double multi_bounce_distance_m = 60.0) const;
 
     /// Skyline of the buildings seen from `p_enu`: element i is the highest
     /// elevation (radians) of a building top in the azimuth `i * 360 / bins`
@@ -139,6 +145,10 @@ private:
     bool rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
                          double max_t, double* hit_t = nullptr) const;
     bool segmentClear(const Vector3d& p, const Vector3d& d, double max_t, int skip) const;
+    static bool insideTriangle(const Triangle& t, const Vector3d& point);
+    void multiBounce(const Vector3d& p, const Vector3d& u, int max_bounces, double max_distance_m,
+                     std::vector<CityReflection>& out) const;
+    std::vector<int> wallsWithin(const Vector3d& p, double max_distance_m) const;
     template <typename Fn>
     void forCellsAlong(double x0, double y0, double dx, double dy, double length, Fn&& fn) const;
     int cellIndex(int ix, int iy) const { return iy * nx_ + ix; }

@@ -14,11 +14,18 @@ truth in reference.csv):
   map         + gnss city-nlos weights, --nlos-weight-mode exclude --nlos-min-los-sats 6
   map_k5      map + --min-fix-satellites 5
   map_k5_cov  map_k5 + --fixed-covariance
+  edge3       map with gnss city-nlos --edge-margin-deg 3 (a ray that clears the
+              buildings 3 deg higher counts as line of sight)
+  edge3_k5    edge3 + --min-fix-satellites 5
+  edge1.5, edge5  the margin's neighbours, for sensitivity
 
 Where the settings come from: --max-fix-misfit 12 and the exclusion settings
 were chosen on the simulated drives. The 5 cm floor was picked after seeing
 cov02 on all six runs (in-sample). --min-fix-satellites 5 was picked on the
-three Tokyo runs, from 5-8, so the Nagoya runs check it.
+three Tokyo runs, from 5-8, so the Nagoya runs check it. The 3 deg edge
+margin was fixed before these arms ran, from the code excess of map-NLOS
+signals against their depth under the edge on all six runs
+(scripts/signal/reflection_excess_check.py: < 3 deg, median 0.3-0.5 m).
 
 The map arms run only for cities with a PLATEAU model, <city-models>/<city>.gml
 (fetch with scripts/signal/fetch_plateau_area.py --route, see the docs).
@@ -46,7 +53,9 @@ RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
 # (geoid height, antenna height above the ground) in metres; their sum is the measured
 # reference-height-above-PLATEAU-ground of the drives (Tokyo 38.0, Nagoya 39.75)
 HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
-ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov"]
+ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov",
+        "edge1.5", "edge3", "edge5", "edge3_k5"]
+EDGE_MARGINS = ["1.5", "3", "5"]
 K5 = ["--min-fix-satellites", "5"]
 
 
@@ -93,6 +102,17 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
         arms["map"] = score(solve("map", nlos), ref)
         arms["map_k5"] = score(solve("map_k5", nlos + K5), ref)
         arms["map_k5_cov"] = score(solve("map_k5_cov", nlos + K5 + ["--fixed-covariance"]), ref)
+        for margin in EDGE_MARGINS:
+            edge_weights = out / f"map_nlos_edge{margin}.csv"
+            if not edge_weights.exists() or args.force:
+                run([str(apps / "gnss_city_nlos"), "--pos", str(out / "baseline.pos"), "--nav", str(nav),
+                     "--city-model", str(gml), "--center", str(lat), str(lon),
+                     "--geoid-height", str(HEIGHTS[city][0]), "--antenna-height", str(HEIGHTS[city][1]),
+                     "--edge-margin-deg", margin, "--out", str(edge_weights), "--quiet"])
+            edge = ["--nlos-weights", str(edge_weights), *MAP_GATE]
+            arms[f"edge{margin}"] = score(solve(f"edge{margin}", edge), ref)
+            if margin == "3":
+                arms["edge3_k5"] = score(solve("edge3_k5", edge + K5), ref)
         # city-nlos labels every satellite above the mask, tracked or not
         probs = [float(line.split(",")[2]) for line in weights.read_text().splitlines()[1:] if line]
         result["map_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
