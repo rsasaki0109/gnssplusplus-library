@@ -88,6 +88,7 @@ struct RTKProcessorTestAccess {
     GNSSPP_RTK_TEST_METHOD(solveLAMBDA)
     GNSSPP_RTK_TEST_METHOD(validateAmbiguityResolution)
     GNSSPP_RTK_TEST_METHOD(validateFixedSolution)
+    GNSSPP_RTK_TEST_METHOD(applyCarrierTrackCheck)
     GNSSPP_RTK_TEST_METHOD(rememberSolution)
     GNSSPP_RTK_TEST_METHOD(varerr)
     GNSSPP_RTK_TEST_METHOD(tryHoldFix)
@@ -575,30 +576,48 @@ TEST(RTKDopplerConsensusTest, DriftedTrackLocksOutUntilItsAnchorExpires) {
     EXPECT_EQ(validate(2.0), std::make_pair(false, std::string("fixed_doppler_consensus")));
 }
 
-TEST(RTKCarrierTrackTest, RejectsACandidateOffTheCurrentTrackOnly) {
+TEST(RTKCarrierTrackTest, ReportsAFixOffTheTrackAsFloatAndKeepsTheHold) {
     EXPECT_EQ(RTKProcessor::RTKConfig{}.max_fixed_carrier_track_m, 0.0);
     RTKProcessor processor;
     const Vector3d base(6378137.0, 0.0, 0.0);
     const GNSSTime time(2324, 1000.0);
     processor.setBasePosition(base);
-    const auto validate = [&](double offset_m) {
-        Peer::has_fixed_solution_(processor) = true;
-        Peer::fixed_baseline_(processor) = Vector3d(0.0, offset_m, 0.0);
-        const bool ok =
-            Peer::validateFixedSolution(processor, Peer::current_sat_data_(processor), time);
-        return std::make_pair(ok, processor.getLastDebugTelemetry().reject_reason);
+    Peer::filter_state_(processor).state = Eigen::VectorXd::Zero(3);
+    Peer::filter_state_(processor).state(2) = 2.0;  // the float
+    Peer::consecutive_fix_count_(processor) = 10;
+    const auto check = [&](double offset_m) {
+        PositionSolution fix;
+        fix.time = time;
+        fix.status = SolutionStatus::FIXED;
+        fix.position_ecef = base + Vector3d(0.0, offset_m, 0.0);
+        fix.has_velocity = true;
+        fix.velocity_ecef = Vector3d(1.0, 2.0, 3.0);
+        Peer::applyCarrierTrackCheck(processor, fix);
+        return fix;
     };
-    Peer::carrier_track_(processor).anchor(base, time);
-    EXPECT_TRUE(validate(0.6).first);  // off by default
+    auto& track = Peer::carrier_track_(processor);
+    track.anchor(base, time);
+    EXPECT_EQ(check(0.6).status, SolutionStatus::FIXED);  // off by default
+    EXPECT_EQ(track.position(), base);
 
     auto config = processor.getRTKConfig();
     config.max_fixed_carrier_track_m = 0.3;
     processor.setRTKConfig(config);
-    EXPECT_TRUE(validate(0.2).first);
-    EXPECT_EQ(validate(0.6), std::make_pair(false, std::string("fixed_carrier_track")));
-    // A track not carried to this epoch vetoes nothing.
-    Peer::carrier_track_(processor).anchor(base, time - 0.2);
-    EXPECT_TRUE(validate(0.6).first);
+    const PositionSolution demoted = check(0.6);
+    EXPECT_EQ(demoted.status, SolutionStatus::FLOAT);
+    EXPECT_EQ(demoted.position_ecef, Vector3d(base + Vector3d(0.0, 0.0, 2.0)));
+    EXPECT_TRUE(demoted.has_velocity);
+    EXPECT_EQ(demoted.velocity_ecef, Vector3d(1.0, 2.0, 3.0));
+    EXPECT_EQ(processor.getLastDebugTelemetry().reject_reason, "fixed_carrier_track");
+    EXPECT_EQ(Peer::consecutive_fix_count_(processor), 10);
+    EXPECT_EQ(track.position(), base);  // a demoted FIX does not move the track
+
+    // An accepted FIX re-anchors it; without a track at this epoch any FIX does.
+    EXPECT_EQ(check(0.2).status, SolutionStatus::FIXED);
+    EXPECT_NEAR(track.position().y(), 0.2, 1e-9);
+    track.anchor(base, time - 0.2);
+    EXPECT_EQ(check(0.6).status, SolutionStatus::FIXED);
+    EXPECT_NEAR(track.position().y(), 0.6, 1e-9);
 }
 
 TEST(RTKDopplerConsensusTest, StaleTrackRejectsButDisabledGateAndBootstrapRemainAvailable) {

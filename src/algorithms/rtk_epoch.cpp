@@ -51,10 +51,6 @@ PositionSolution RTKProcessor::processRTKEpoch(const ObservationData& rover_obs,
         carrier_track_.advance(rover_obs, nav);
     }
     PositionSolution solution = processRTKEpochInternal(rover_obs, base_obs, nav);
-    if (rtk_config_.max_fixed_carrier_track_m > 0.0 &&
-        solution.status == SolutionStatus::FIXED) {
-        carrier_track_.anchor(solution.position_ecef, rover_obs.time);
-    }
 
     // Doppler-derived velocity: SPPProcessor now populates has_velocity on
     // its own solutions (spp.cpp), so the fallback-to-SPP paths inside
@@ -115,7 +111,32 @@ PositionSolution RTKProcessor::processRTKEpoch(const ObservationData& rover_obs,
             return continuity;
         }
     }
+    applyCarrierTrackCheck(solution);
     return solution;
+}
+
+void RTKProcessor::applyCarrierTrackCheck(PositionSolution& solution) {
+    if (!(rtk_config_.max_fixed_carrier_track_m > 0.0) || isMovingBasePositionMode(rtk_config_) ||
+        solution.status != SolutionStatus::FIXED) {
+        return;
+    }
+    const double limit = rtk_config_.max_fixed_carrier_track_m +
+                         rtk_config_.max_fixed_carrier_track_drift_mps * carrier_track_.age();
+    if (!carrier_track_.validAt(solution.time) ||
+        (solution.position_ecef - carrier_track_.position()).norm() <= limit) {
+        carrier_track_.anchor(solution.position_ecef, solution.time);
+        return;
+    }
+    // Report the epoch's float instead; the filter, the held integers and the
+    // fix history stay as they are.
+    debug_telemetry_.reject_reason = "fixed_carrier_track";
+    PositionSolution demoted =
+        generateSolution(solution.time, SolutionStatus::FLOAT, solution.num_satellites);
+    demoted.has_velocity = solution.has_velocity;
+    demoted.velocity_ecef = solution.velocity_ecef;
+    demoted.velocity_covariance = solution.velocity_covariance;
+    demoted.receiver_clock_drift = solution.receiver_clock_drift;
+    solution = demoted;
 }
 
 PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& rover_obs,

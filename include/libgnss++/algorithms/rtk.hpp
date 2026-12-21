@@ -498,11 +498,13 @@ public:
         /// 0 keeps the track without a limit (legacy behavior).
         double max_fixed_doppler_consensus_age_s = 0.0;
 
-        /// Reject AR and hold-FIX candidates farther than
+        /// Report a FIX as FLOAT (the epoch's float position) when it is farther than
         /// max_fixed_carrier_track_m + max_fixed_carrier_track_drift_mps * age
         /// from the last accepted FIX carried forward by the rover's
         /// time-differenced carrier phase (CarrierTrack: no base, no code, no
-        /// integers). age is the time since that FIX. The track ends with the
+        /// integers). age is the time since that FIX. Only the reported solution
+        /// changes: rejecting the candidate inside the solver would also drop the
+        /// held integers and lose long stretches of correct FIX. The track ends with the
         /// first epoch it cannot be carried over, and then vetoes nothing. A
         /// continuity check: it cannot tell that the anchoring FIX was wrong.
         /// 0 (default) disables the gate. Moving-base mode bypasses it.
@@ -2306,7 +2308,8 @@ private:
      */
     bool validateFixedSolution(const std::map<SatelliteId, SatelliteData>& sat_data,
                                const GNSSTime& current_time);
-    bool validateFixedCarrierTrack(const Vector3d& position, const GNSSTime& current_time);
+    /// max_fixed_carrier_track_m: demote a FIX off the track, else re-anchor it.
+    void applyCarrierTrackCheck(PositionSolution& solution);
     bool validateFixedDopplerConsensus(const Vector3d& position,
                                        const GNSSTime& current_time);
     bool validateCpPrFixedCandidate(const std::map<SatelliteId, SatelliteData>& sat_data,

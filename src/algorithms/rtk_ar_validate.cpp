@@ -190,22 +190,6 @@ void RTKProcessor::restoreHoldState(const HoldStateSnapshot& snapshot) {
     last_num_fixed_ambiguities_ = snapshot.num_fixed_ambiguities;
 }
 
-bool RTKProcessor::validateFixedCarrierTrack(const Vector3d& position,
-                                            const GNSSTime& current_time) {
-    if (isMovingBasePositionMode(rtk_config_) ||
-        !(rtk_config_.max_fixed_carrier_track_m > 0.0) ||
-        !carrier_track_.validAt(current_time)) {
-        return true;
-    }
-    const double limit = rtk_config_.max_fixed_carrier_track_m +
-                         rtk_config_.max_fixed_carrier_track_drift_mps * carrier_track_.age();
-    if (!((position - carrier_track_.position()).norm() <= limit)) {
-        debug_telemetry_.reject_reason = "fixed_carrier_track";
-        return false;
-    }
-    return true;
-}
-
 bool RTKProcessor::validateFixedDopplerConsensus(const Vector3d& position,
                                                 const GNSSTime& current_time) {
     if (isMovingBasePositionMode(rtk_config_) ||
@@ -429,8 +413,7 @@ bool RTKProcessor::validateFixedSolution(const std::map<SatelliteId, SatelliteDa
         has_last_fixed_time_,
         fixed_jump_dt,
         rtk_config_.max_fixed_anchor_age_s);
-    if (!validateFixedDopplerConsensus(new_pos, current_time) ||
-        !validateFixedCarrierTrack(new_pos, current_time)) {
+    if (!validateFixedDopplerConsensus(new_pos, current_time)) {
         return false;
     }
     const bool use_adaptive_position_jump =
@@ -999,8 +982,7 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
         }
     }
 
-    if (!validateFixedDopplerConsensus(test_pos, time) ||
-        !validateFixedCarrierTrack(test_pos, time)) {
+    if (!validateFixedDopplerConsensus(test_pos, time)) {
         return reject_hold(debug_telemetry_.reject_reason.c_str());
     }
     const double max_update_nis = rtk_config_.hold_fix_max_update_nis_per_observation;
