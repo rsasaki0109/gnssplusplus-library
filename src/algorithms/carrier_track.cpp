@@ -21,6 +21,7 @@ constexpr double kMinSinElevation = 0.17;
 constexpr int kSamples = 150;
 constexpr std::size_t kMinSatellites = 5;
 constexpr double kMaxAxisDop2 = 4.0;
+constexpr double kSameEpochS = 1e-3;
 
 struct SatelliteRange {
     bool ok = false;
@@ -196,38 +197,44 @@ CarrierDisplacement::Step CarrierDisplacement::update(const ObservationData& obs
     return step;
 }
 
+void CarrierTrackCheck::advance(const CarrierDisplacement::Step& step) {
+    has_track_ = has_track_ && step.ok;
+    track_ += step.ecef;
+    has_step_ = true;
+    step_time_ = step.time;
+}
+
+bool CarrierTrackCheck::demote(PositionSolution& solution) {
+    if (solution.status != SolutionStatus::FIXED || !solution.position_ecef.allFinite()) {
+        return false;
+    }
+    const bool at_epoch = has_step_ && std::abs(step_time_ - solution.time) < kSameEpochS;
+    if (has_track_ && at_epoch) {
+        const double distance = (solution.position_ecef - track_).norm();
+        if (distance > limit_m_ + drift_mps_ * (solution.time - anchor_time_)) {
+            solution.status = SolutionStatus::FLOAT;
+            solution.position_covariance += Matrix3d::Identity() * distance * distance;
+            return true;
+        }
+    }
+    // Without a step to this epoch the next one would not start here.
+    has_track_ = at_epoch;
+    track_ = solution.position_ecef;
+    anchor_time_ = solution.time;
+    return false;
+}
+
 int demoteFixesOffCarrierTrack(std::vector<PositionSolution>& solutions,
                                const std::vector<CarrierDisplacement::Step>& steps,
                                double limit_m, double drift_mps) {
-    constexpr double kSameEpochS = 1e-3;
+    CarrierTrackCheck check(limit_m, drift_mps);
     int demoted = 0;
-    bool has_track = false;
-    Vector3d track = Vector3d::Zero();
-    GNSSTime anchor_time;
     std::size_t next = 0;
     for (auto& solution : solutions) {
-        bool at_epoch = false;
         for (; next < steps.size() && steps[next].time - solution.time < kSameEpochS; ++next) {
-            has_track = has_track && steps[next].ok;
-            track += steps[next].ecef;
-            at_epoch = std::abs(steps[next].time - solution.time) < kSameEpochS;
+            check.advance(steps[next]);
         }
-        if (solution.status != SolutionStatus::FIXED || !solution.position_ecef.allFinite()) {
-            continue;
-        }
-        if (has_track && at_epoch) {
-            const double distance = (solution.position_ecef - track).norm();
-            if (distance > limit_m + drift_mps * (solution.time - anchor_time)) {
-                solution.status = SolutionStatus::FLOAT;
-                solution.position_covariance += Matrix3d::Identity() * distance * distance;
-                ++demoted;
-                continue;
-            }
-        }
-        // Without a step to this epoch the next one would not start here.
-        has_track = at_epoch;
-        track = solution.position_ecef;
-        anchor_time = solution.time;
+        demoted += check.demote(solution);
     }
     return demoted;
 }

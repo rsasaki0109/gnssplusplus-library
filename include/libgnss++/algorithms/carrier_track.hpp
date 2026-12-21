@@ -44,13 +44,40 @@ private:
     std::map<std::pair<SatelliteId, SignalType>, double> phases_m_;
 };
 
-/// Change to FLOAT each FIX farther than `limit_m` + `drift_mps` * age from the
-/// last accepted FIX carried forward by `steps` (age: time since that FIX).
-/// Both inputs are in time order. The track ends at the first step that is not
-/// ok; the next FIX is then accepted and starts a new one, so neither a wrong
-/// FIX after such a break nor a wrong first FIX is caught. The position of a
-/// demoted epoch stays, and its covariance grows by the squared distance.
-/// Returns the number of demoted epochs.
+/// Changes to FLOAT a FIX farther than `limit_m` + `drift_mps` * age from the
+/// last accepted FIX carried forward by CarrierDisplacement steps (age: time
+/// since that FIX). Causal: the verdict uses only the steps and solutions
+/// passed so far.
+///
+/// The track ends at the first step that is not ok; the next FIX is then
+/// accepted and starts a new one, so neither a wrong FIX after such a break nor
+/// a wrong first FIX is caught. Pass only solutions that are really reported: a
+/// FIX another guard removes must not anchor the track.
+class CarrierTrackCheck {
+public:
+    explicit CarrierTrackCheck(double limit_m, double drift_mps = 0.03)
+        : limit_m_(limit_m), drift_mps_(drift_mps) {}
+
+    /// Move the track by the next step (every rover epoch, in time order).
+    void advance(const CarrierDisplacement::Step& step);
+
+    /// Check the solution of the last step's epoch. A FIX on the track (or
+    /// without one) re-anchors it. A FIX off it becomes FLOAT: the position
+    /// stays, the covariance grows by the squared distance. True if demoted.
+    bool demote(PositionSolution& solution);
+
+private:
+    double limit_m_;
+    double drift_mps_;
+    bool has_track_ = false;
+    Vector3d track_ = Vector3d::Zero();
+    GNSSTime anchor_time_;
+    bool has_step_ = false;
+    GNSSTime step_time_;
+};
+
+/// CarrierTrackCheck over a finished time-ordered output. Returns the number of
+/// demoted epochs.
 int demoteFixesOffCarrierTrack(std::vector<PositionSolution>& solutions,
                                const std::vector<CarrierDisplacement::Step>& steps,
                                double limit_m, double drift_mps);

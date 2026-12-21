@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/rtk_validation.hpp>
 #include <libgnss++/algorithms/spp.hpp>
@@ -141,6 +142,8 @@ struct LiveConfig {
     GlonassARChoice glonass_ar = GlonassARChoice::OFF;
     // Opt-in causal output guard (default off; see printUsage).
     bool kinematic_post_filter = false;
+    double max_fixed_carrier_track_m = 0.0;
+    double max_fixed_carrier_track_drift_mps = 0.03;
     ModeChoice mode = ModeChoice::KINEMATIC;
     int rover_ubx_baud = 115200;
     RTKTuningPreset preset = RTKTuningPreset::NONE;
@@ -780,6 +783,13 @@ void printUsage(const char* argv0) {
         << "                            write an epoch whose height differs from the last written epoch by more\n"
         << "                            than max(1 m, 4 m/s * dt); a dropped epoch does not move the anchor.\n"
         << "                            Same rule as gnss_solve's kinematic post-filter (shared implementation)\n"
+        << "  --max-fixed-carrier-track <m>\n"
+        << "                            Causal output guard (default: 0, off): write as FLOAT a FIX farther than\n"
+        << "                            this from the last accepted FIX carried forward by the rover's\n"
+        << "                            time-differenced carrier phase; pauses where that phase breaks. Same\n"
+        << "                            rule as gnss_solve (shared implementation)\n"
+        << "  --max-fixed-carrier-track-drift <m/s>\n"
+        << "                            Growth of that limit with the time since that FIX (default: 0.03)\n"
         << "  --quiet                    Suppress per-epoch prints\n"
         << "  --verbose                  Print per-epoch solve details\n"
         << "  -h, --help                 Show this help\n";
@@ -1018,6 +1028,10 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.enable_beidou = false;
         } else if (arg == "--glonass-ar" && i + 1 < argc) {
             config.glonass_ar = parseGlonassARChoice(argv[++i], argv[0]);
+        } else if (arg == "--max-fixed-carrier-track" && i + 1 < argc) {
+            config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
+            config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--kinematic-post-filter") {
             config.kinematic_post_filter = true;
         } else if (arg == "--quiet") {
@@ -1074,6 +1088,12 @@ LiveConfig parseArguments(int argc, char** argv) {
     }
     if (config.max_fixed_doppler_consensus_m < 0.0) {
         argumentError("--max-fixed-doppler-consensus must be >= 0", argv[0]);
+    }
+    if (!(config.max_fixed_carrier_track_m >= 0.0)) {
+        argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+    }
+    if (!(config.max_fixed_carrier_track_drift_mps >= 0.0)) {
+        argumentError("--max-fixed-carrier-track-drift must be >= 0", argv[0]);
     }
     if (config.max_fixed_doppler_consensus_age_s < 0.0) {
         argumentError("--max-fixed-doppler-consensus-age must be >= 0", argv[0]);
@@ -1754,6 +1774,13 @@ int main(int argc, char** argv) {
         size_t fixed_solutions = 0;
         size_t post_filter_dropped_epochs = 0;
         libgnss::rtk_validation::KinematicPostFilter kinematic_post_filter;
+        // --max-fixed-carrier-track: the rover's own motion, so it also runs over epochs without a base.
+        const bool carrier_track_enabled =
+            config.max_fixed_carrier_track_m > 0.0 && config.mode != ModeChoice::MOVING_BASE;
+        libgnss::CarrierDisplacement carrier_displacement;
+        libgnss::CarrierTrackCheck carrier_track_check(config.max_fixed_carrier_track_m,
+                                                       config.max_fixed_carrier_track_drift_mps);
+        size_t carrier_track_demoted_epochs = 0;
         size_t nav_event_updates = 0;
         size_t station_position_updates = 0;
         Eigen::Vector3d rover_seed = Eigen::Vector3d::Zero();
@@ -1969,6 +1996,10 @@ int main(int argc, char** argv) {
                               << "\n";
                 }
                 ++skipped_rover_epochs;
+                if (carrier_track_enabled) {
+                    carrier_track_check.advance(
+                        carrier_displacement.update(rover_obs, nav_data, rover_seed));
+                }
                 if (fallback_enabled) {
                     // No usable base for this rover epoch: a single-point solution, never FLOAT/FIXED.
                     // The RTK processor, the output guards and the rover seed are not touched.
@@ -2021,7 +2052,7 @@ int main(int argc, char** argv) {
                 continue;
             }
 
-            const auto solution = rtk.processRTKEpoch(rover_obs, aligned_base_obs, nav_data);
+            auto solution = rtk.processRTKEpoch(rover_obs, aligned_base_obs, nav_data);
             bool write_epoch = solution.isValid();
             if (write_epoch && config.kinematic_post_filter) {
                 if (kinematic_post_filter.exceedsHeightStep(solution)) {
@@ -2029,6 +2060,13 @@ int main(int argc, char** argv) {
                     ++post_filter_dropped_epochs;
                 } else {
                     kinematic_post_filter.accept(solution);
+                }
+            }
+            if (carrier_track_enabled) {
+                carrier_track_check.advance(carrier_displacement.update(
+                    rover_obs, nav_data, solution.isValid() ? solution.position_ecef : rover_seed));
+                if (write_epoch && carrier_track_check.demote(solution)) {
+                    ++carrier_track_demoted_epochs;
                 }
             }
             if (write_epoch) {
@@ -2173,6 +2211,9 @@ int main(int argc, char** argv) {
                   << " format=" << outputFormatString(config.output_format);
         if (config.kinematic_post_filter) {
             std::cout << " post_filter_dropped_epochs=" << post_filter_dropped_epochs;
+        }
+        if (carrier_track_enabled) {
+            std::cout << " carrier_track_demoted_epochs=" << carrier_track_demoted_epochs;
         }
         if (config.reconnect) {
             std::cout << " rover_reconnects=" << rover_reconnects

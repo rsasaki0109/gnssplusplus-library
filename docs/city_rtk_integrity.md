@@ -611,6 +611,9 @@ python3 scripts/run_urbannav_carrier_track_holdout.py --data-root <Tokyo_Data> \
 
 Record: [JSON](urbannav_carrier_track_holdout.json).
 
+`gnss live` has the same option; its results on RTCM replays are in
+[Interfaces](interfaces.md#carrier-track-fix-check-for-gnss-live-max-fixed-carrier-track).
+
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/carrier_track.cpp`, `src/algorithms/rtk_fix_consistency.cpp`
 (`include/libgnss++/algorithms/rtk_fix_consistency.hpp`). Tests:

@@ -267,6 +267,14 @@ withholding 19 to 33 % of the solutions
 ([Wrong FIX on the real-time path](../realtime_stress.md#wrong-fix-on-the-real-time-path)).
 It does not remove wrong fixes.
 
+`--max-fixed-carrier-track 0.3` is opt-in too and also adds no delay. It writes a
+FIX as FLOAT when the rover's own carrier phase says the antenna did not move
+there. With `--preset low-cost --min-fix-satellites 5` it cut the wrong FIX
+epochs from 291 to 116 on the six PPC runs and from 352 to 256 on the four
+UrbanNav Tokyo runs, for 3.3 % and 1.7 % of the correct ones. Avoid it with the
+preset alone, where it cost 14 % of the correct PPC FIX epochs
+([details](../interfaces.md#carrier-track-fix-check-for-gnss-live-max-fixed-carrier-track)).
+
 ## Replay before you deploy
 
 Before a field run, replay a recording through the same options with

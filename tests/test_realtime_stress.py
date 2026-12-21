@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -299,6 +300,45 @@ class EncoderEphSystemsOptionTests(unittest.TestCase):
 
         done = subprocess.run([self.encode, "--help"], capture_output=True, text=True, timeout=30)
         self.assertIn("--eph-systems", done.stdout + done.stderr)
+
+
+@unittest.skipUnless(live_has_flag("--max-fixed-carrier-track"), "gnss_live is not built")
+class CarrierTrackTests(unittest.TestCase):
+    """--max-fixed-carrier-track changes the status of a FIX, never the solver or the positions."""
+
+    def run_live(self, out: Path, *extra: str) -> tuple[list[list[str]], str]:
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", str(FIXTURE / "rover.rtcm"),
+             "--base-rtcm", str(FIXTURE / "base.rtcm"), "--out", str(out), "--preset", "low-cost",
+             "--quiet", *extra],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rows = [line.split() for line in out.read_text().splitlines() if not line.startswith("%")]
+        return rows, done.stdout
+
+    def test_demotes_only_the_status_and_counts_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, text = self.run_live(Path(tmp) / "plain.pos")
+            self.assertNotIn("carrier_track_demoted_epochs", text)
+            self.assertGreater(sum(row[8] == "4" for row in plain), 150)
+            # The recorded fixes follow the carrier track at the documented limit.
+            checked, text = self.run_live(Path(tmp) / "checked.pos", "--max-fixed-carrier-track", "0.3")
+            self.assertIn("carrier_track_demoted_epochs=0", text)
+            self.assertEqual(checked, plain)
+            # No fix follows it to 0.01 mm: the check has a current track and demotes.
+            strict, text = self.run_live(Path(tmp) / "strict.pos", "--max-fixed-carrier-track", "0.00001",
+                                         "--max-fixed-carrier-track-drift", "0")
+            demoted = sum(a[8] == "4" and b[8] == "3" for a, b in zip(plain, strict))
+            self.assertGreater(demoted, 100)
+            self.assertIn(f"carrier_track_demoted_epochs={demoted}", text)
+            self.assertEqual([row[:8] for row in strict], [row[:8] for row in plain])
+
+    def test_rejects_a_negative_limit(self) -> None:
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", "a", "--base-rtcm", "b", "--out", "c",
+             "--max-fixed-carrier-track", "-1"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--max-fixed-carrier-track must be >= 0", done.stderr)
 
 
 class SmokeSuiteTests(unittest.TestCase):
