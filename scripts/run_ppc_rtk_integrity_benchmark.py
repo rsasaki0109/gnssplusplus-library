@@ -18,6 +18,9 @@ truth in reference.csv):
               buildings 3 deg higher counts as line of sight)
   edge3_k5    edge3 + --min-fix-satellites 5
   edge1.5, edge5  the margin's neighbours, for sensitivity
+  lod2        map, traced against PLATEAU LOD2 walls, roofs and installations
+              (--city-models-lod2 <dir>/<city>.gml, gnss city-nlos --lod2)
+  lod2_k5     lod2 + --min-fix-satellites 5
 
 Where the settings come from: --max-fix-misfit 12 and the exclusion settings
 were chosen on the simulated drives. The 5 cm floor was picked after seeing
@@ -54,7 +57,7 @@ RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
 # reference-height-above-PLATEAU-ground of the drives (Tokyo 38.0, Nagoya 39.75)
 HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
 ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov",
-        "edge1.5", "edge3", "edge5", "edge3_k5"]
+        "edge1.5", "edge3", "edge5", "edge3_k5", "lod2", "lod2_k5"]
 EDGE_MARGINS = ["1.5", "3", "5"]
 K5 = ["--min-fix-satellites", "5"]
 
@@ -116,6 +119,20 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
         # city-nlos labels every satellite above the mask, tracked or not
         probs = [float(line.split(",")[2]) for line in weights.read_text().splitlines()[1:] if line]
         result["map_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
+    gml2 = args.city_models_lod2 / f"{city}.gml" if args.city_models_lod2 else None
+    if gml2 is not None and gml2.exists():
+        weights2 = out / "map_nlos_lod2.csv"
+        lat, lon = route_center(ref)
+        if not weights2.exists() or args.force:
+            run([str(apps / "gnss_city_nlos"), "--pos", str(out / "baseline.pos"), "--nav", str(nav),
+                 "--city-model", str(gml2), "--lod2", "--center", str(lat), str(lon),
+                 "--geoid-height", str(HEIGHTS[city][0]), "--antenna-height", str(HEIGHTS[city][1]),
+                 "--out", str(weights2), "--quiet"])
+        nlos2 = ["--nlos-weights", str(weights2), *MAP_GATE]
+        arms["lod2"] = score(solve("lod2", nlos2), ref)
+        arms["lod2_k5"] = score(solve("lod2_k5", nlos2 + K5), ref)
+        probs = [float(line.split(",")[2]) for line in weights2.read_text().splitlines()[1:] if line]
+        result["lod2_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
     return result
 
 
@@ -123,6 +140,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset-root", type=Path, required=True)
     ap.add_argument("--city-models", type=Path, help="directory of <city>.gml PLATEAU cut-outs (tokyo.gml, nagoya.gml)")
+    ap.add_argument("--city-models-lod2", type=Path,
+                    help="directory of <city>.gml cut-outs with LOD2 surfaces (fetch_plateau_area.py --lod2)")
     ap.add_argument("--build-dir", type=Path, default=REPO / "build")
     ap.add_argument("--out-dir", type=Path, default=REPO / "output/ppc_rtk_integrity")
     ap.add_argument("--run", action="append", choices=RUNS, help="default: all six")

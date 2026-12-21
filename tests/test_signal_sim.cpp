@@ -18,6 +18,7 @@
 #include <complex>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1350,6 +1351,88 @@ TEST(CityModelTest, MultiBouncePathsBetweenParallelWalls) {
     const auto low3 = city.paths(p, az, M_PI / 3.0, 8, 150.0, true, 3);
     ASSERT_FALSE(low.reflections.empty());
     EXPECT_NEAR(low3.reflections.front().excess_m, low.reflections.front().excess_m, 1e-9);
+}
+
+TEST(CityModelTest, Lod2WallsReplaceTheLod1Box) {
+    // One building: a LOD1 box 10 m wide (east), 1 m deep (north), 10 m
+    // tall, whose LOD2 south wall is a U with a 4 m wide gap above 4 m
+    // (x 3..7), plus a flat roof (left out), a sloped roof over x 20..30
+    // (blocks, does not reflect) and a vertical sign (reflects).
+    using libgnss::models::CityModel;
+    const double lat0 = 35.68;
+    const double lon0 = 139.76;
+    const double m_lat = 111320.0;
+    const double m_lon = 111320.0 * std::cos(lat0 * M_PI / 180.0);
+    const auto ring = [&](const std::vector<Vector3d>& pts) {
+        std::string out;
+        for (std::size_t i = 0; i <= pts.size(); ++i) {
+            const Vector3d& v = pts[i % pts.size()];
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "%.10f %.10f %.3f ", lat0 + v.y() / m_lat, lon0 + v.x() / m_lon,
+                          v.z());
+            out += buf;
+        }
+        return "<gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>" + out +
+               "</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>";
+    };
+    const auto box = [&](double x0, double x1, double y0, double y1, double h) {
+        return ring({{x0, y0, 0}, {x0, y1, 0}, {x1, y1, 0}, {x1, y0, 0}}) +
+               ring({{x0, y0, 0}, {x1, y0, 0}, {x1, y0, h}, {x0, y0, h}}) +
+               ring({{x1, y0, 0}, {x1, y1, 0}, {x1, y1, h}, {x1, y0, h}}) +
+               ring({{x1, y1, 0}, {x0, y1, 0}, {x0, y1, h}, {x1, y1, h}}) +
+               ring({{x0, y1, 0}, {x0, y0, 0}, {x0, y0, h}, {x0, y1, h}}) +
+               ring({{x0, y0, h}, {x1, y0, h}, {x1, y1, h}, {x0, y1, h}});
+    };
+    std::string gml =
+        "<core:CityModel>\n<core:cityObjectMember><bldg:Building gml:id=\"a\">"
+        "<bldg:lod1Solid><gml:Solid><gml:exterior><gml:CompositeSurface>" +
+        box(0, 10, 0, 1, 10) +
+        "</gml:CompositeSurface></gml:exterior></gml:Solid></bldg:lod1Solid>"
+        "<bldg:boundedBy><bldg:WallSurface><bldg:lod2MultiSurface><gml:MultiSurface>" +
+        ring({{0, 0, 0}, {10, 0, 0}, {10, 0, 10}, {7, 0, 10}, {7, 0, 4}, {3, 0, 4}, {3, 0, 10}, {0, 0, 10}}) +
+        "</gml:MultiSurface></bldg:lod2MultiSurface></bldg:WallSurface></bldg:boundedBy>"
+        "<bldg:boundedBy><bldg:RoofSurface><bldg:lod2MultiSurface><gml:MultiSurface>" +
+        ring({{0, 0, 10}, {3, 0, 10}, {3, 1, 10}, {0, 1, 10}}) +
+        ring({{20, 0, 10}, {30, 0, 10}, {30, 5, 14}, {20, 5, 14}}) +
+        "</gml:MultiSurface></bldg:lod2MultiSurface></bldg:RoofSurface></bldg:boundedBy>"
+        "<bldg:outerBuildingInstallation><bldg:BuildingInstallation><bldg:lod2Geometry><gml:MultiSurface>" +
+        ring({{40, 0, 2}, {44, 0, 2}, {44, 0, 5}, {40, 0, 5}}) +
+        "</gml:MultiSurface></bldg:lod2Geometry></bldg:BuildingInstallation></bldg:outerBuildingInstallation>"
+        "</bldg:Building></core:cityObjectMember>\n</core:CityModel>\n";
+    const auto path = std::filesystem::temp_directory_path() / "libgnss_lod2_test.gml";
+    {
+        std::ofstream out(path);
+        out << gml;
+    }
+    const auto lod1 = CityModel::loadCityGml(path.string(), lat0, lon0, 0.0, 0.0);
+    const auto lod2 = CityModel::loadCityGml(path.string(), lat0, lon0, 0.0, 0.0, 0.0, true);
+    std::filesystem::remove(path);
+    EXPECT_EQ(lod1.lod2BuildingCount(), 0u);
+    EXPECT_EQ(lod2.lod2BuildingCount(), 1u);
+    EXPECT_EQ(lod1.reflectorTriangleCount(), 8u);  // 4 walls x 2
+    // U wall: 6 triangles (ear clipping; a fan would cover the gap), sign: 2.
+    EXPECT_EQ(lod2.reflectorTriangleCount(), 8u);
+    EXPECT_EQ(lod2.wallTriangleCount(), 10u);     // + the sloped roof, 2
+
+    // Through the gap (x = 5, 7 m up at the wall): blocked by the LOD1 box only.
+    const Vector3d p(5.0, -20.0, 1.5);
+    const Vector3d through = Vector3d(0.0, 20.0, 5.5).normalized();
+    EXPECT_FALSE(lod1.lineOfSight(p, through));
+    EXPECT_TRUE(lod2.lineOfSight(p, through));
+    // Beside the gap (x = 1.5): the wall blocks in both.
+    const Vector3d beside(1.5, -20.0, 1.5);
+    EXPECT_FALSE(lod1.lineOfSight(beside, through));
+    EXPECT_FALSE(lod2.lineOfSight(beside, through));
+    // Under the sloped roof (x = 25): crosses it 2.5 m north, ~12 m up.
+    EXPECT_FALSE(lod2.lineOfSight(Vector3d(25.0, -20.0, 1.5), Vector3d(0.0, 22.5, 10.5).normalized()));
+    EXPECT_TRUE(lod1.lineOfSight(Vector3d(25.0, -20.0, 1.5), Vector3d(0.0, 22.5, 10.5).normalized()));
+    // The sign (2-5 m up) reflects a satellite behind the receiver (south,
+    // 15 deg): the echo leaves it 1.5 + 10 tan 15 = 4.2 m up.
+    const double el = 15.0 * M_PI / 180.0;
+    const auto echo = lod2.paths(Vector3d(42.0, -10.0, 1.5), M_PI, el, 4, 150.0, true);
+    ASSERT_EQ(echo.reflections.size(), 1u);
+    EXPECT_NEAR(echo.reflections[0].excess_m, 2.0 * 10.0 * std::cos(el), 1e-3);  // lat/lon round trip
+    EXPECT_TRUE(lod1.paths(Vector3d(42.0, -10.0, 1.5), M_PI, el, 4, 150.0, true).reflections.empty());
 }
 
 TEST(CityModelTest, SkylineAgreesWithRayTracingOnPlateauFixture) {

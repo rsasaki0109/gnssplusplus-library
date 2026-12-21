@@ -44,9 +44,18 @@ public:
     /// Tokyo). The ENU origin is `origin_lat_deg`, `origin_lon_deg`,
     /// `origin_height_m` (ellipsoidal). Buildings with no vertex within
     /// `radius_m` of the origin are skipped (<= 0: keep all).
+    ///
+    /// With `lod2`, a building that also has LOD2 WallSurface polygons is
+    /// traced against those instead of its LOD1 walls: the vertical LOD2
+    /// walls and the vertical faces of its outer installations (balconies,
+    /// signs) reflect; sloped roofs, non-vertical wall parts and the other
+    /// installation faces only block. Flat roofs are left out (a ray from the
+    /// street meets a wall first). The footprint (indoor(), groundUp(),
+    /// skyline()) still comes from the LOD1 solid.
     static CityModel loadCityGml(const std::string& path, double origin_lat_deg,
                                  double origin_lon_deg, double origin_height_m,
-                                 double geoid_height_m, double radius_m = 0.0);
+                                 double geoid_height_m, double radius_m = 0.0,
+                                 bool lod2 = false);
 
     /// Add a vertical-walled building from its footprint (ENU, counter- or
     /// clockwise, not closed) between two heights. For tests and synthetic
@@ -74,6 +83,10 @@ public:
     void finalize(double cell_size_m = 10.0);
 
     std::size_t wallTriangleCount() const { return triangles_.size() - overhead_count_; }
+    /// Wall triangles that reflect (LOD1 walls, LOD2 vertical walls).
+    std::size_t reflectorTriangleCount() const;
+    /// Buildings traced against LOD2 surfaces (loadCityGml with `lod2`).
+    std::size_t lod2BuildingCount() const { return lod2_buildings_; }
     std::size_t buildingCount() const { return footprints_.size(); }
     const Vector3d& originEcef() const { return origin_ecef_; }
     double originLat() const { return lat0_; }
@@ -133,6 +146,7 @@ private:
         Vector3d normal;  // unit, horizontal for walls
         int building = -1;
         bool overhead = false;  // addOverhead(): blocks from above, no reflection
+        bool reflector = true;  // false: blocks only (LOD2 roofs, installations)
         double z_max = 0.0;     // set by finalize()
     };
     struct Footprint {
@@ -165,6 +179,8 @@ private:
     int nx_ = 0, ny_ = 0;
     double max_up_ = 0.0;
     std::size_t overhead_count_ = 0;
+    std::size_t lod2_buildings_ = 0;
+    void addSurface(const std::vector<Vector3d>& ring, int building, bool reflector);
     void buildGround();
     std::vector<double> ground_;  // raster nodes, NaN without data
     double ground_x0_ = 0.0, ground_y0_ = 0.0;

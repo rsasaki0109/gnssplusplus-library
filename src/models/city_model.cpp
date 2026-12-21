@@ -3,6 +3,7 @@
 #include <libgnss++/core/coordinates.hpp>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <cmath>
 #include <fstream>
@@ -30,7 +31,97 @@ Vector3d polygonNormal(const std::vector<Vector3d>& ring) {
     return n;
 }
 
+// Ear-clipping triangulation of a planar polygon (any orientation, simple,
+// possibly non-convex): index triples into `ring`. Falls back to a fan for
+// what it cannot clip (degenerate input).
+std::vector<std::array<std::size_t, 3>> triangulate(const std::vector<Vector3d>& ring, const Vector3d& normal) {
+    std::vector<std::array<std::size_t, 3>> out;
+    const std::size_t n = ring.size();
+    if (n < 3) {
+        return out;
+    }
+    // Project on the plane of the two axes the normal is least along.
+    int drop = 0;
+    if (std::abs(normal.y()) > std::abs(normal(drop))) drop = 1;
+    if (std::abs(normal.z()) > std::abs(normal(drop))) drop = 2;
+    const int ax = drop == 0 ? 1 : 0;
+    const int ay = drop == 2 ? 1 : 2;
+    std::vector<double> x(n), y(n);
+    double area = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        x[i] = ring[i](ax);
+        y[i] = ring[i](ay);
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t j = (i + 1) % n;
+        area += x[i] * y[j] - x[j] * y[i];
+    }
+    const double sign = area >= 0.0 ? 1.0 : -1.0;
+    const auto cross = [&](std::size_t a, std::size_t b, std::size_t c) {
+        return sign * ((x[b] - x[a]) * (y[c] - y[a]) - (y[b] - y[a]) * (x[c] - x[a]));
+    };
+    std::vector<std::size_t> idx(n);
+    for (std::size_t i = 0; i < n; ++i) idx[i] = i;
+    while (idx.size() > 3) {
+        bool clipped = false;
+        for (std::size_t k = 0; k < idx.size(); ++k) {
+            const std::size_t a = idx[(k + idx.size() - 1) % idx.size()];
+            const std::size_t b = idx[k];
+            const std::size_t c = idx[(k + 1) % idx.size()];
+            if (cross(a, b, c) <= 1e-12) {
+                continue;  // reflex or flat
+            }
+            bool empty = true;
+            for (std::size_t m : idx) {
+                if (m == a || m == b || m == c) continue;
+                if (cross(a, b, m) >= 0.0 && cross(b, c, m) >= 0.0 && cross(c, a, m) >= 0.0) {
+                    empty = false;
+                    break;
+                }
+            }
+            if (!empty) continue;
+            out.push_back({a, b, c});
+            idx.erase(idx.begin() + static_cast<std::ptrdiff_t>(k));
+            clipped = true;
+            break;
+        }
+        if (!clipped) {
+            break;
+        }
+    }
+    for (std::size_t i = 1; i + 1 < idx.size(); ++i) {
+        out.push_back({idx[0], idx[i], idx[i + 1]});
+    }
+    return out;
+}
+
 }  // namespace
+
+std::size_t CityModel::reflectorTriangleCount() const {
+    std::size_t n = 0;
+    for (const auto& t : triangles_) {
+        n += (!t.overhead && t.reflector) ? 1 : 0;
+    }
+    return n;
+}
+
+void CityModel::addSurface(const std::vector<Vector3d>& ring, int building, bool reflector) {
+    const Vector3d n = polygonNormal(ring);
+    const double len = n.norm();
+    if (len < kEps) {
+        return;
+    }
+    const bool vertical = std::abs(n.z()) / len < 0.1;
+    const Vector3d normal = vertical ? Vector3d(n.x(), n.y(), 0.0).normalized() : Vector3d(n / len);
+    for (const auto& tri : triangulate(ring, n)) {
+        Triangle t{ring[tri[0]], ring[tri[1]], ring[tri[2]], normal, building};
+        t.reflector = reflector && vertical;
+        if ((t.b - t.a).cross(t.c - t.a).norm() < 1e-6) {
+            continue;
+        }
+        triangles_.push_back(t);
+    }
+}
 
 void CityModel::setOrigin(double lat_rad, double lon_rad, double height_m) {
     lat0_ = lat_rad;
@@ -49,7 +140,7 @@ Vector3d CityModel::toEcef(const Vector3d& enu) const {
 
 CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
                                  double origin_lon_deg, double origin_height_m,
-                                 double geoid_height_m, double radius_m) {
+                                 double geoid_height_m, double radius_m, bool lod2) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         throw std::runtime_error("cannot open city model: " + path);
@@ -65,6 +156,60 @@ CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
     const std::string solid_close = "</bldg:lod1Solid>";
     const std::string pos_open = "<gml:posList";
     const std::string pos_close = "</gml:posList>";
+    // Exterior rings (posLists right after <gml:exterior>) in [from, to).
+    const auto exteriorRings = [&](std::size_t from, std::size_t to) {
+        std::vector<std::vector<Vector3d>> rings;
+        std::size_t p = from;
+        while ((p = text.find("<gml:exterior>", p)) != std::string::npos && p < to) {
+            const std::size_t list = text.find(pos_open, p);
+            if (list == std::string::npos || list >= to) {
+                break;
+            }
+            const std::size_t start = text.find('>', list) + 1;
+            const std::size_t stop = text.find(pos_close, start);
+            std::istringstream values(text.substr(start, stop - start));
+            std::vector<Vector3d> ring;
+            double lat = 0.0;
+            double lon = 0.0;
+            double h = 0.0;
+            while (values >> lat >> lon >> h) {
+                const Vector3d v = model.toEnu(geodetic2ecef(lat * kPi / 180.0, lon * kPi / 180.0,
+                                                             h + geoid_height_m));
+                if (ring.empty() || (v - ring.back()).norm() > 1e-6) {
+                    ring.push_back(v);
+                }
+            }
+            if (ring.size() >= 2 && (ring.front() - ring.back()).norm() < 1e-6) {
+                ring.pop_back();
+            }
+            if (ring.size() >= 3) {
+                rings.push_back(std::move(ring));
+            }
+            p = stop;
+        }
+        return rings;
+    };
+    // Surfaces of one LOD2 kind (element `tag`) of the building in [from, to).
+    const auto lod2Rings = [&](std::size_t from, std::size_t to, const std::string& tag) {
+        std::vector<std::vector<Vector3d>> rings;
+        const std::string open = "<bldg:" + tag;
+        const std::string close = "</bldg:" + tag + ">";
+        std::size_t p = from;
+        while ((p = text.find(open, p)) != std::string::npos && p < to) {
+            const char next = text[p + open.size()];
+            const std::size_t stop = text.find(close, p);
+            if (stop == std::string::npos || stop > to) {
+                break;
+            }
+            if (next == ' ' || next == '>') {
+                for (auto& r : exteriorRings(p, stop)) {
+                    rings.push_back(std::move(r));
+                }
+            }
+            p = stop + close.size();
+        }
+        return rings;
+    };
     std::size_t at = 0;
     while ((at = text.find(solid_open, at)) != std::string::npos) {
         const std::size_t end = text.find(solid_close, at);
@@ -114,6 +259,36 @@ CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
         Footprint fp;
         fp.bottom = bottom;
         fp.top = top;
+        bool lod2_walls = false;
+        if (lod2) {
+            // The building's LOD2 surfaces follow its LOD1 solid.
+            const std::size_t solid_end = at;
+            std::size_t building_end = text.find("</bldg:Building>", solid_end);
+            if (building_end == std::string::npos) {
+                building_end = text.size();
+            }
+            const std::size_t next_solid = text.find(solid_open, solid_end);
+            if (next_solid != std::string::npos) {
+                building_end = std::min(building_end, next_solid);
+            }
+            const auto walls = lod2Rings(solid_end, building_end, "WallSurface");
+            if (!walls.empty()) {
+                lod2_walls = true;
+                ++model.lod2_buildings_;
+                for (const auto& r : walls) {
+                    model.addSurface(r, building, true);
+                }
+                for (const auto& r : lod2Rings(solid_end, building_end, "RoofSurface")) {
+                    const Vector3d n = polygonNormal(r);
+                    if (n.norm() > kEps && std::abs(n.z()) / n.norm() < 0.95) {
+                        model.addSurface(r, building, false);  // sloped roofs only
+                    }
+                }
+                for (const auto& r : lod2Rings(solid_end, building_end, "BuildingInstallation")) {
+                    model.addSurface(r, building, true);
+                }
+            }
+        }
         double best_mean = std::numeric_limits<double>::infinity();
         for (const auto& ring : rings) {
             const Vector3d n = polygonNormal(ring);
@@ -132,7 +307,7 @@ CityModel CityModel::loadCityGml(const std::string& path, double origin_lat_deg,
                     best_mean = mean;
                     fp.ring = ring;
                 }
-            } else if (std::abs(n.z()) / len < 0.1) {
+            } else if (!lod2_walls && std::abs(n.z()) / len < 0.1) {
                 const Vector3d unit(n.x() / len, n.y() / len, 0.0);
                 const Vector3d horizontal = unit.normalized();
                 for (std::size_t i = 1; i + 1 < ring.size(); ++i) {
@@ -461,7 +636,7 @@ void CityModel::finalize(double cell_size_m) {
         for (int iy = iy0; iy <= iy1; ++iy) {
             for (int ix = ix0; ix <= ix1; ++ix) {
                 cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
-                if (!t.overhead) {
+                if (!t.overhead && t.reflector) {
                     wall_cells_[static_cast<std::size_t>(cellIndex(ix, iy))].push_back(i);
                 }
             }

@@ -18,6 +18,8 @@ and 4, e.g. a PPC reference.csv) and the buildings are cut to that corridor;
   fetch_plateau_area.py <chuo-ku zip> <koto-ku zip> tokyo.gml \\
       --route PPC-Dataset/tokyo/run*/reference.csv --radius 300 --bridges
 
+--lod2 keeps the LOD2 building surfaces as well (several times larger).
+
 Each mesh is cut down as soon as it is read, so only one raw mesh is on disk
 at a time.
 
@@ -111,6 +113,8 @@ def main() -> None:
     ap.add_argument("--radius", type=float, default=250.0,
                     help="metres around --center or around the --route (default 250)")
     ap.add_argument("--bridges", action="store_true", help="also read the bridge (udx/brid) meshes")
+    ap.add_argument("--lod2", action="store_true",
+                    help="also keep the LOD2 wall, roof and installation surfaces (see extract_plateau_lod1.py)")
     ap.add_argument("--keep", type=Path, help="directory to keep the downloaded mesh files in")
     args = ap.parse_args()
     if len(args.paths) < 2:
@@ -162,14 +166,14 @@ def main() -> None:
                     print(f"fetched {url.rsplit('/', 1)[-1]}:{members[(code, kind)]} ({raw.stat().st_size / 1e6:.1f} MB)")
                     cut = Path(tmp) / f"cut_{k}_{code}_{kind}.gml"
                     subprocess.run([sys.executable, str(extractor), str(raw), str(cut), *where_args,
-                                    "--radius", str(args.radius)], check=True)
+                                    "--radius", str(args.radius), *(["--lod2"] if args.lod2 else [])], check=True)
                     cuts.append(cut)
                     if not args.keep:
                         raw.unlink()
         if not cuts:
             sys.exit("no building mesh there")
         subprocess.run([sys.executable, str(extractor), *map(str, cuts), str(output), *where_args,
-                        "--radius", str(args.radius)], check=True)
+                        "--radius", str(args.radius), *(["--lod2"] if args.lod2 else [])], check=True)
 
 
 if __name__ == "__main__":

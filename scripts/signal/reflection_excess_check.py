@@ -86,6 +86,20 @@ def report(name: str, rows: list[tuple[str, float, float, float | None]]) -> dic
     print(f"  {'group':10s} {'share':>6s} {'C/N0':>5s}  {'measured excess m, median (IQR)':32s} "
           f"{'measured - predicted m':28s} {'|err|<2m':>8s}")
     summary = {}
+    # How well the map's LOS / NLOS label separates the biased signals
+    # (measured excess beyond 3 m either way).
+    biased = [abs(r[2]) > 3.0 for r in rows]
+    nlos_label = [r[0] != "LOS" for r in rows]
+    n_biased = sum(biased)
+    n_nlos = sum(nlos_label)
+    caught = sum(b and n for b, n in zip(biased, nlos_label))
+    missed = n_biased - caught
+    if n_biased and n_nlos:
+        print(f"  biased (|excess| > 3 m): {n_biased / len(rows):.1%} of signals; labelled NLOS: "
+              f"{caught / n_biased:.1%} of them (recall); NLOS labels that are biased: {caught / n_nlos:.1%} "
+              f"(precision); LOS labels that are biased: {missed / max(len(rows) - n_nlos, 1):.1%}")
+        summary["label"] = {"biased_share": n_biased / len(rows), "recall": caught / n_biased,
+                            "precision": caught / n_nlos, "biased_among_los": missed / max(len(rows) - n_nlos, 1)}
     for g in GROUPS:
         sel = [r for r in rows if r[0] == g]
         if not sel:

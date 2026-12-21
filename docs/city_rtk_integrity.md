@@ -31,7 +31,10 @@ does work on real data is the existing `--min-fix-satellites 5`: wrong FIX
 3.89 % to 1.43 % over six runs, misleading epochs 851/1040 to 248/267. Tracing up to three wall
 bounces against the measured code excess shows that multi-bounce paths are
 real but rare in an LOD1 model; most NLOS signals fit no specular path at
-all, and their bias grows with the depth under the building edge.
+all, and their bias grows with the depth under the building edge. PLATEAU
+LOD2 walls (`--lod2`) make the NLOS labels more precise, and with
+`--min-fix-satellites 5` give the best RTK result here (wrong FIX 1.57 %,
+correct FIX 71.5 % over six runs).
 
 ## 3D-map NLOS detection (`gnss city-nlos`)
 
@@ -386,6 +389,48 @@ By depth under the edge:
   `--min-fix-satellites 5` the 3 deg margin gives 70.5 / 1.79 / 69.2 and 12 / 573
   misleading epochs, against 70.8 / 1.66 / 69.7 and 53 / 524 without it: no
   clear gain.
+
+**LOD2 walls.** PLATEAU also has LOD2 for most of these buildings: the real
+wall polygons (stepped facades, setbacks), sloped roofs and outer
+installations (balconies, eaves, signs). `fetch_plateau_area.py --lod2` keeps
+them (Tokyo: 10,471 of 12,615 buildings have LOD2 walls; Nagoya 2022: 3,734 of
+7,408), and `gnss city-nlos --lod2` traces against them where they exist:
+vertical walls and installation faces reflect, sloped roofs and the other
+installation faces block, and the LOD1 solid still gives the footprint.
+Non-convex wall polygons are ear-clipped.
+
+```bash
+python3 scripts/signal/fetch_plateau_area.py <ward zip URL>... output/ppc_plateau_lod2/tokyo.gml \
+    --route PPC-Dataset/tokyo/run*/reference.csv --radius 300 --bridges --lod2
+python3 scripts/run_ppc_rtk_integrity_benchmark.py --dataset-root PPC-Dataset \
+    --city-models output/ppc_plateau --city-models-lod2 output/ppc_plateau_lod2 --out-dir output/ppc_rtk_integrity
+```
+
+Against the measured code excess (same check as above, six runs; for LOD2
+Tokyo one bounce only, since three bounces over the installations are slow):
+
+| Model | NLOS labels that are biased > 3 m (precision) | biased signals labelled NLOS (recall) | LOS labels biased > 3 m | single bounce: measured - predicted, median | within 2 m |
+|---|---:|---:|---:|---:|---:|
+| LOD1 | 58.9 % | 83.0 % | 2.8 % | -5.6 m | 17.7 % |
+| LOD2 | **64.8 %** | **84.7 %** | 2.6 % | -2.0 m | 19.5 % |
+
+The gain is mostly in Nagoya (precision 59 to 75 %, LOD1 extrusions there
+are often taller than the building's lower parts); in Tokyo it is 1-4
+points per run. In the RTK benchmark, with the settings unchanged (nothing
+was tuned for LOD2):
+
+| Six runs | FIX / wrong / correct | misleading H / V |
+|---|---|---|
+| LOD1 exclusion | 74.9 / 2.77 / 72.8 | 278 / 849 |
+| LOD2 exclusion | 76.6 / 4.12 / 73.4 | 713 / 968 |
+| LOD1 + `--min-fix-satellites 5` | 70.8 / 1.66 / 69.7 | 53 / 524 |
+| **LOD2 + `--min-fix-satellites 5`** | **72.7 / 1.57 / 71.5** | **51 / 522** |
+
+With `--min-fix-satellites 5`, LOD2 has more correct fixes than LOD1 on five
+of the six runs and fewer wrong fixes on five. Without it, the extra
+satellites LOD2 keeps let tokyo/run1 and tokyo/run3 into wrong fixes (4.5 %
+each), so the pair is what to use. nagoya/run3 improves (correct FIX 34.0 to
+43.5 %, wrong 26.0 to 20.4 %) and is still not solved.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`

@@ -66,6 +66,7 @@ struct Options {
     std::string systems = "GRECJ";
     bool quiet = false;
     double edge_margin_deg = 0.0;
+    bool lod2 = false;
     std::string paths_out;
     int max_bounces = 1;
     std::string rover_path;
@@ -90,6 +91,8 @@ void printUsage(const char* program) {
         << "  --geoid-height <m>         Geoid height added to the model (default: 36.7)\n"
         << "  --elevation-mask-deg <deg> (default: 10)\n"
         << "  --systems <letters>        Among G R E C J (default: GRECJ)\n"
+        << "  --lod2                     Trace against the LOD2 walls, roofs and installations\n"
+        << "                             of buildings that have them (extract with --lod2)\n"
         << "  --edge-margin-deg <deg>    Count a ray that clears the buildings when raised by\n"
         << "                             this much as line of sight (default: 0). On PPC,\n"
         << "                             signals blocked by < 3 deg carry a median code\n"
@@ -157,6 +160,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.systems = text();
         } else if (arg == "--quiet") {
             o.quiet = true;
+        } else if (arg == "--lod2") {
+            o.lod2 = true;
         } else if (arg == "--edge-margin-deg") {
             o.edge_margin_deg = number(i, arg);
         } else if (arg == "--paths-out") {
@@ -295,7 +300,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         const auto city =
-            libgnss::models::CityModel::loadCityGml(o.city_path, o.lat, o.lon, 0.0, o.geoid_height_m, 0.0);
+            libgnss::models::CityModel::loadCityGml(o.city_path, o.lat, o.lon, 0.0, o.geoid_height_m, 0.0, o.lod2);
         if (city.buildingCount() == 0) {
             std::cerr << "Error: no LOD1 building in " << o.city_path << "\n";
             return 1;
@@ -487,6 +492,9 @@ int main(int argc, char* argv[]) {
             }
         }
         if (!o.quiet) {
+            std::cout << "City model: " << city.buildingCount() << " buildings";
+            if (o.lod2) std::cout << ", " << city.lod2BuildingCount() << " traced in LOD2";
+            std::cout << "\n";
             std::cout << "Epochs " << epochs << ", satellite-epochs " << rows << ": " << nlos_rows
                       << " NLOS (los_prob < 0.5), " << uncertain_rows
                       << " uncertain (0.05..0.95)\nWrote " << o.out_path << "\n";
