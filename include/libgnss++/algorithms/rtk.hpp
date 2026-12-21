@@ -443,6 +443,14 @@ public:
         /// (default): the rejected epoch is FLOAT and resets the run as before.
         bool hold_fix_update_nis_keeps_hold_run = false;
 
+        /// Apply hold_fix_max_update_nis_per_observation only once the float
+        /// update NIS per observation has exceeded it on this many consecutive
+        /// epochs (this one included). A single spike from bad measurements
+        /// leaves a correct hold standing; a wrong hold keeps the update
+        /// inconsistent epoch after epoch. 1 (default) rejects on the first
+        /// epoch, unchanged bit-for-bit.
+        int hold_fix_update_nis_min_epochs = 1;
+
         /// Apply hold_fix_max_update_nis_per_observation only to a hold whose
         /// position also misfits the epoch's carrier phases: the integer-free DD
         /// phase fit (mean cos of the DD phase residual over the hold pairs, its
@@ -1761,6 +1769,9 @@ private:
     // Fix run kept for the hold-fix fallback after a hold fix rejected only by
     // hold_fix_max_update_nis_per_observation (hold_fix_update_nis_keeps_hold_run).
     int nis_suspended_hold_run_ = 0;
+    // Consecutive epochs whose float update NIS per observation exceeded
+    // hold_fix_max_update_nis_per_observation (hold_fix_update_nis_min_epochs).
+    int hold_nis_exceeded_epochs_ = 0;
     int holdEligibleFixCount() const {
         return std::max(consecutive_fix_count_, nis_suspended_hold_run_);
     }

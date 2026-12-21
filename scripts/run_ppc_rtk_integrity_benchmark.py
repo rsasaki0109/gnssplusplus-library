@@ -24,6 +24,10 @@ truth in reference.csv):
   map_cn0, lod2_cn0 (+ _k5)
               the map verdict corrected by the rover C/N0 (gnss city-nlos
               --cn0-obs rover.obs, default thresholds)
+  lod2_cn0_k5_nis
+              lod2_cn0_k5 + a hold fix ends once the float update NIS per
+              observation stays above 5 for 5 epochs
+              (--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5)
 
 Where the settings come from: --max-fix-misfit 12 and the exclusion settings
 were chosen on the simulated drives. The 5 cm floor was picked after seeing
@@ -61,8 +65,10 @@ RUNS = [f"{city}/run{i}" for city in ("tokyo", "nagoya") for i in (1, 2, 3)]
 HEIGHTS = {"tokyo": (36.7, 1.3), "nagoya": (37.9, 1.85)}
 ARMS = ["baseline", "fix_float", "cov02", "cov", "k5", "map", "map_k5", "map_k5_cov",
         "edge1.5", "edge3", "edge5", "edge3_k5", "map_cn0", "map_cn0_k5",
-        "lod2", "lod2_k5", "lod2_cn0", "lod2_cn0_k5"]
+        "lod2", "lod2_k5", "lod2_cn0", "lod2_cn0_k5",
+        "lod2_cn0_k5_nis"]
 EDGE_MARGINS = ["1.5", "3", "5"]
+HOLD_NIS = ["--hold-fix-max-update-nis-per-obs", "5", "--hold-fix-update-nis-min-epochs", "5"]
 K5 = ["--min-fix-satellites", "5"]
 
 
@@ -153,6 +159,7 @@ def evaluate(name: str, args: argparse.Namespace) -> dict:
         nlos2_cn0 = ["--nlos-weights", str(weights2_cn0), *MAP_GATE]
         arms["lod2_cn0"] = score(solve("lod2_cn0", nlos2_cn0), ref)
         arms["lod2_cn0_k5"] = score(solve("lod2_cn0_k5", nlos2_cn0 + K5), ref)
+        arms["lod2_cn0_k5_nis"] = score(solve("lod2_cn0_k5_nis", nlos2_cn0 + K5 + HOLD_NIS), ref)
         probs = [float(line.split(",")[2]) for line in weights2.read_text().splitlines()[1:] if line]
         result["lod2_nlos_fraction_above_mask"] = sum(p < 0.5 for p in probs) / max(len(probs), 1)
     return result

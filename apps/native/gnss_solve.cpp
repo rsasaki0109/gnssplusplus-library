@@ -160,6 +160,7 @@ struct SolveConfig {
     int hold_fix_min_matched_pairs = 4;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_update_nis_keeps_hold_run = false;
+    int hold_fix_update_nis_min_epochs = 1;
     double hold_fix_update_nis_max_phase_fit = 0.0;
     int min_fix_satellites = 0;
     double elevation_mask_deg = 15.0;
@@ -1424,6 +1425,9 @@ void printAdvancedUsage(const char* program_name) {
         << "  --hold-fix-update-nis-keeps-hold-run\n"
         << "                             After such a rejection keep the hold-fix fallback available\n"
         << "                             instead of restarting the fix run (default: off)\n"
+        << "  --hold-fix-update-nis-min-epochs <n>\n"
+        << "                             Apply that NIS limit only after n consecutive epochs over it\n"
+        << "                             (default: 1 = from the first)\n"
         << "  --hold-fix-update-nis-max-phase-fit <af>\n"
         << "                             Apply that NIS limit only when the hold position's DD phase\n"
         << "                             fit (0..1, from 10 pairs) is below af (default: 0 = NIS alone)\n"
@@ -2528,6 +2532,13 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         }
         if (arg == "--hold-fix-update-nis-keeps-hold-run") {
             config.hold_fix_update_nis_keeps_hold_run = true;
+            continue;
+        }
+        if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
+            config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            if (config.hold_fix_update_nis_min_epochs < 1) {
+                argumentError("--hold-fix-update-nis-min-epochs must be >= 1", argv[0]);
+            }
             continue;
         }
         if (arg == "--hold-fix-update-nis-max-phase-fit" && i + 1 < argc) {
@@ -3682,6 +3693,7 @@ int main(int argc, char* argv[]) {
         rtk_config.hold_fix_max_update_nis_per_observation =
             config.hold_fix_max_update_nis_per_observation;
         rtk_config.hold_fix_update_nis_keeps_hold_run = config.hold_fix_update_nis_keeps_hold_run;
+        rtk_config.hold_fix_update_nis_min_epochs = config.hold_fix_update_nis_min_epochs;
         rtk_config.hold_fix_update_nis_max_phase_fit = config.hold_fix_update_nis_max_phase_fit;
         rtk_config.min_fix_satellites = config.min_fix_satellites;
         rtk_config.elevation_mask = config.elevation_mask_deg * M_PI / 180.0;

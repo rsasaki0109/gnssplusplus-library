@@ -75,6 +75,7 @@ struct RTKProcessorTestAccess {
     GNSSPP_RTK_TEST_MEMBER(has_doppler_history_base_time_)
     GNSSPP_RTK_TEST_MEMBER(current_update_diagnostics_)
     GNSSPP_RTK_TEST_MEMBER(nis_suspended_hold_run_)
+    GNSSPP_RTK_TEST_MEMBER(hold_nis_exceeded_epochs_)
     GNSSPP_RTK_TEST_METHOD(formDoubleDifferences)
     GNSSPP_RTK_TEST_METHOD(calculateBaseline)
     GNSSPP_RTK_TEST_METHOD(calculateResiduals)
@@ -1865,6 +1866,28 @@ TEST_F(RTKHoldFixDefaultTest, NisRejectedHoldKeepsTheHoldPathOpenOnlyWhenAsked) 
     }
 }
 
+TEST_F(RTKHoldFixDefaultTest, NisRejectsTheHoldOnlyAfterTheRequestedRunOfEpochs) {
+    // A single NIS spike (bad measurements) must not end a correct hold; a wrong
+    // hold keeps the float update inconsistent epoch after epoch.
+    RTKProcessor processor;
+    buildScene(processor, false);
+    dropSatellites(processor, {6, 7, 8, 9});
+    auto config = processor.getRTKConfig();
+    config.hold_fix_max_update_nis_per_observation = 5.0;
+    config.hold_fix_update_nis_min_epochs = 3;
+    processor.setRTKConfig(config);
+    Peer::current_update_diagnostics_(processor).normalized_innovation_squared_per_observation = 20.0;
+    for (const int run : {1, 2}) {
+        Peer::hold_nis_exceeded_epochs_(processor) = run;
+        PositionSolution held;
+        EXPECT_TRUE(Peer::tryHoldFix(processor, Peer::current_sat_data_(processor), time_, 5, held)) << run;
+    }
+    Peer::hold_nis_exceeded_epochs_(processor) = 3;
+    PositionSolution rejected;
+    EXPECT_FALSE(Peer::tryHoldFix(processor, Peer::current_sat_data_(processor), time_, 5, rejected));
+    EXPECT_EQ(processor.getLastDebugTelemetry().hold_fix_reject_reason, "hold_fix_update_nis");
+}
+
 // Hold scene with ten held GPS L1 pairs (G02..G05 of the scene plus G11..G16) and
 // satellite positions and carrier phases. The phases are consistent with a rover
 // at phase_rover_offset from the hold position (base + the float baseline).
@@ -2831,6 +2854,7 @@ TEST(RTKLegacyCompatibilityStandaloneTest, HoldFixUpdateNisLimitDefaultsOff) {
     EXPECT_EQ(RTKProcessor::RTKConfig{}.hold_fix_max_update_nis_per_observation, 0.0);
     EXPECT_FALSE(RTKProcessor::RTKConfig{}.hold_fix_update_nis_keeps_hold_run);
     EXPECT_EQ(RTKProcessor::RTKConfig{}.hold_fix_update_nis_max_phase_fit, 0.0);
+    EXPECT_EQ(RTKProcessor::RTKConfig{}.hold_fix_update_nis_min_epochs, 1);
 }
 
 TEST(RTKLegacyCompatibilityStandaloneTest, HoldFixMinMatchedPairsDefaultsToTheLegacyFloorAndIsConfigurable) {

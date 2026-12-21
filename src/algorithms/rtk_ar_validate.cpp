@@ -996,7 +996,10 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
                debug_telemetry_.hold_fix_phase_fit >= max_phase_fit;
     };
     if (std::isfinite(max_update_nis) && max_update_nis > 0.0 &&
-        std::isfinite(update_nis) && update_nis > max_update_nis && !hold_fits_phases()) {
+        std::isfinite(update_nis) && update_nis > max_update_nis &&
+        (rtk_config_.hold_fix_update_nis_min_epochs <= 1 ||
+         hold_nis_exceeded_epochs_ >= rtk_config_.hold_fix_update_nis_min_epochs) &&
+        !hold_fits_phases()) {
         const int run = holdEligibleFixCount();
         reject_hold("hold_fix_update_nis");
         if (rtk_config_.hold_fix_update_nis_keeps_hold_run) {

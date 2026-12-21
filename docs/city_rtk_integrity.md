@@ -468,7 +468,7 @@ come from this table, not from the RTK results. In RTK (arms `lod2_cn0`,
 | LOD2 exclusion | 76.6 / 4.12 / 73.4 | 713 / 968 |
 | LOD2 + C/N0 | 79.7 / 2.80 / 77.5 | 306 / 905 |
 | LOD2 + `--min-fix-satellites 5` | 72.7 / 1.57 / 71.5 | 51 / 522 |
-| **LOD2 + C/N0 + `--min-fix-satellites 5`** | **76.6 / 1.66 / 75.3** | **5 / 554** |
+| LOD2 + C/N0 + `--min-fix-satellites 5` | 76.6 / 1.66 / 75.3 | 5 / 554 |
 | C/N0 < 35 alone (no map) + `--min-fix-satellites 5` | 75.0 / 0.99 / 74.3 | 142 / 318 |
 | LOD1 + C/N0 + `--min-fix-satellites 5` | 75.8 / 1.66 / 74.5 | 8 / 576 |
 
@@ -481,6 +481,43 @@ less than the three together (`--cn0-los-min` alone: 73.1 % correct;
 42` gives 77.8 / 0.65 % (correct / wrong), but most of that is nagoya/run3
 avoiding one long wrong-fix stretch (21 to 0.5 %), which `--cn0-keep 48` and
 the defaults do not; we did not tune to it.
+
+**The nagoya/run3 wrong fixes are one held fix.** With LOD2 + C/N0 +
+`--min-fix-satellites 5`, 365 of its 370 wrong FIX epochs are one 74 s stretch
+(TOW 554158.6-554232.4, about 0.2 m east and 0.6 m down). It starts from a
+correct fix at 554154.8: 0.6 s later the float update's NIS per observation
+jumps (3, 19, 6, 10, ...) and then stays at 5-7, while the hold-fix fallback
+keeps the ambiguities (ratio pinned at the 3.0 threshold) and the position
+slides to the wrong one. Over the six runs, NIS per observation above 5 marks
+69 % of the wrong FIX epochs and 1.6 % of the correct ones.
+
+`gnss solve --hold-fix-max-update-nis-per-obs` (see [the hold-fix NIS
+note](rtk_hold_fix_nis.md)) rejects such a hold, but alone it also ends correct
+holds on a single spike: on tokyo/run2 one epoch at NIS 5.07 drops a correct
+hold, and the float stays 0.3 m off for 30 s. `--hold-fix-update-nis-min-epochs
+<n>` (new, default 1 = unchanged) waits until the NIS has stayed above the
+limit for n consecutive epochs:
+
+| LOD2 + C/N0 + `--min-fix-satellites 5`, and | FIX / wrong / correct | misleading H / V | nagoya/run3 correct / wrong |
+|---|---|---|---|
+| nothing | 76.6 / 1.66 / 75.3 | 5 / 554 | 42.5 / 21.30 |
+| NIS 5 on the first epoch | 75.2 / 0.44 / 74.9 | 6 / 101 | 57.1 / 0.44 |
+| **NIS 5 for 5 epochs (1 s)** | **76.7 / 0.55 / 76.2** | **5 / 140** | **58.9 / 0.42** |
+| NIS 5 for 3 / 10 epochs | 76.5 / 0.39 / 76.2, 76.9 / 0.54 / 76.4 | 11 / 85, 7 / 143 | 57.6 / 0.43, 58.9 / 0.42 |
+| NIS 10 for 5 epochs | 76.9 / 0.70 / 76.4 | 5 / 197 | 59.0 / 0.42 |
+
+Every limit from 3 to 10 and every run length from 1 to 10 epochs removes the
+nagoya/run3 stretch, so this is not a threshold that happens to flip it; the run
+length is what gives the correct fixes back (tokyo/run2 80.0 % correct, 77.0 %
+with the first-epoch rule). Do not add `--hold-fix-update-nis-keeps-hold-run`:
+with the run length it lets the wrong hold back (nagoya/run3 21.4 % wrong).
+The benchmark arm is `lod2_cn0_k5_nis` (`--hold-fix-max-update-nis-per-obs 5
+--hold-fix-update-nis-min-epochs 5`). The 5 and 5 come from the NIS of these
+wrong fixes, so other data should confirm them.
+
+Still not explained: without the map (`k5`), nagoya/run3 has a 24 s FIX
+stretch 14 m off (TOW 554759-554783, ratio up to 65); the map arms do not reach
+it.
 
 Implementation: `apps/native/gnss_city_rtk_sim.cpp`,
 `apps/native/gnss_city_nlos.cpp`, `src/models/city_model.cpp` (`CityModel::paths`), `src/algorithms/rtk_fix_consistency.cpp`
