@@ -55,7 +55,7 @@ class GiciConversionTests(unittest.TestCase):
         self.assertEqual(lines[0], "> 2023 03 27 07 45 16.9000000  0  4")
         self.assertEqual([line[:3] for line in lines[1:5]], ["G03", "G05", "J02", "R14"])
         self.assertEqual(lines[1], "G03  21219990.100   111512270.8581       -100.500          45.000")
-        self.assertEqual(lines[2], "G05  23000000.000" + " " * 34 + " " * 11 + "30.000")
+        self.assertEqual(lines[2], "G05  23000000.000" + " " * 42 + "30.000")
         self.assertEqual(lines[6][19:34], " 111512270.8583"[-15:])
         self.assertEqual(lines[8][33], " ")
 
