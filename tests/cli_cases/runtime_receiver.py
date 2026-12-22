@@ -488,6 +488,26 @@ class RuntimeReceiverCases:
             )
             self.assertEqual(replay.returncode, 0, msg=replay.stderr)
             self.assertIn("written_solutions=", replay.stdout)
+    def test_hold_fix_new_pair_tolerance_is_checked_by_solve_live_and_replay(self) -> None:
+        flag = "--hold-fix-new-pair-tolerance"
+        for command, help_option, inputs in (
+            ("solve", "--help-advanced", ("--rover", "rover.obs", "--base", "base.obs", "--nav", "base.nav")),
+            ("live", "--help", ("--rover-rtcm", "rover.rtcm", "--base-rtcm", "base.rtcm")),
+            ("replay", "--help", ("--rover-rinex", "rover.obs", "--base-rtcm", "base.rtcm")),
+        ):
+            helped = self.run_gnss(command, help_option)
+            self.assertIn(flag, helped.stdout, msg=command)
+            for value in ("0.5", "-0.1"):
+                rejected = self.run_gnss(command, *inputs, flag, value)
+                self.assertNotEqual(rejected.returncode, 0, msg=command)
+                self.assertIn(f"{flag} must be in [0, 0.5)", rejected.stderr, msg=command)
+        fixture = ROOT_DIR / "tests" / "fixtures" / "realtime_stress"
+        with tempfile.TemporaryDirectory(prefix="gnss_hold_fix_new_pair_") as temp_dir:
+            live = self.run_gnss("live", "--rover-rtcm", str(fixture / "rover.rtcm"), "--base-rtcm",
+                                 str(fixture / "base.rtcm"), flag, "0.15", "--out",
+                                 str(Path(temp_dir) / "live.pos"), "--quiet")
+            self.assertEqual(live.returncode, 0, msg=live.stderr)
+            self.assertIn("written_solutions=", live.stdout)
     def test_hold_fix_min_matched_pairs_flag_is_accepted_by_solve_live_and_replay(self) -> None:
         # Opt-in hold-fix rule (RTKConfig::hold_fix_min_matched_pairs): an integer option, listed next to the other
         # hold options by every RTK tool and parsed by each of them. 4 is the legacy floor, so a smaller value is an

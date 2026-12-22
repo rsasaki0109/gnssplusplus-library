@@ -1164,6 +1164,43 @@ Until the default changes:
 - Without either option, treat a FIXED row whose ratio equals the ratio threshold
   as held, not validated.
 
+### New DD pairs in the RTK hold fix (`--hold-fix-new-pair-tolerance`)
+
+Opt-in in `gnss solve`, `gnss live` and `gnss replay`
+(`RTKConfig::hold_fix_new_pair_tolerance_cycles`, default `0` = off, output
+byte-identical). The fallback above rounds the float of every pair that has no held
+integer, however far from an integer it is, and then holds the result. Many wrong
+hold fixes start that way: on UrbanNav Shinjuku (Trimble, TOW 282352.8) 4 of 8 pairs
+were rounded, and the next 19 s were 0.7-1.1 m off.
+
+With `--hold-fix-new-pair-tolerance 0.15` the float of a new pair is first
+conditioned on the held integers. The pair joins only if it is then within 0.15
+cycles of an integer, with a sigma of at most 0.10 (2/3 of the option). Otherwise it
+is left out; the epoch is still fixed with the held pairs.
+
+6 PPC, 4 UrbanNav Tokyo and 11 urban SmartPNT-POS runs, all with
+`--min-fix-satellites 5 --max-fixed-carrier-track 0.3`; wrong = 3D error > 0.5 m:
+
+| Setup | wrong FIX epochs | correct FIX epochs |
+|---|---|---|
+| `gnss solve --preset odaiba` + NIS hold check, 21 runs | 736 to 631 | 103868 to 109290 (+5.2 %) |
+| the same without the NIS hold check, 21 runs | 709 to 756 | 105101 to 109582 (+4.3 %) |
+| the same with it and LOD2 map weights, PPC and UrbanNav | 286 to 330 | 64363 to 65368 (+1.6 %) |
+| `gnss live --preset low-cost`, 21 runs | 560 to 570 | 102542 to 104404 (+1.8 %) |
+
+NIS hold check: `--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5`
+(`gnss solve` only). The second row is an offline replay of the carrier-track check.
+
+- **It is a gain in correct FIX, not in integrity.** They rise in each data
+  set of every row. Wrong FIX fall clearly only in the first row, and about 90 of
+  those 105 epochs are one stretch of nagoya/run1; with the map they rise by 44,
+  mostly 0.5-0.75 m off.
+- Single runs can lose: in the first row 15 of 21 gain correct FIX and 5 lose some,
+  Odaiba Trimble most (-2.7 %).
+- The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
+  wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
+- All these runs had been looked at before, so this is not a holdout result.
+
 ### RTK fixes from few satellites
 
 An ambiguity-resolution FIX can rest on very few double differences.

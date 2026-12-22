@@ -159,6 +159,7 @@ struct SolveConfig {
     bool fix_history_motion_compensation = false;
     bool max_position_jump_motion_compensation = false;
     int hold_fix_min_matched_pairs = 4;
+    double hold_fix_new_pair_tolerance_cycles = 0.0;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_update_nis_keeps_hold_run = false;
     int hold_fix_update_nis_min_epochs = 1;
@@ -1405,6 +1406,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                             (default: 0, disabled)\n"
         << "  --min-hold-count <n>       Consecutive fixes before hold ambiguity is allowed (default: 5)\n"
         << "  --hold-ratio-threshold <v> Ratio threshold used while hold ambiguity is active (default: 2.0)\n"
+        << "  --hold-fix-new-pair-tolerance <cycles>\n"
+        << "                             Hold fix: use a DD pair without a held integer only if its float,\n"
+        << "                             given the held integers, is within this of an integer, instead of\n"
+        << "                             rounding any float (e.g. 0.15; default: 0 = round)\n"
         << "  --hold-fix-unchanged-set   Reject the hold-fix fallback when a DD pair has no held integer (default: off)\n"
         << "  --kf-relinearize-from-prior\n"
         << "                             Apply relinearized KF passes to the epoch prior instead\n"
@@ -2551,6 +2556,11 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.hold_fix_min_matched_pairs = libgnss_apps::optionInt(arg, argv[++i]);
             continue;
         }
+        if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
+            config.hold_fix_new_pair_tolerance_cycles =
+                libgnss_apps::optionDouble(arg, argv[++i]);
+            continue;
+        }
         if (arg == "--hold-fix-max-update-nis-per-obs" && i + 1 < argc) {
             config.hold_fix_max_update_nis_per_observation = libgnss_apps::optionDouble(arg, argv[++i]);
             continue;
@@ -3091,6 +3101,10 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (config.hold_ratio_threshold <= 0.0) {
         argumentError("--hold-ratio-threshold must be > 0", argv[0]);
+    }
+    if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
+          config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
+        argumentError("--hold-fix-new-pair-tolerance must be in [0, 0.5)", argv[0]);
     }
     if (config.hold_fix_min_matched_pairs < 4) {
         argumentError("--hold-fix-min-matched-pairs must be >= 4", argv[0]);
@@ -3715,6 +3729,8 @@ int main(int argc, char* argv[]) {
         rtk_config.max_position_jump_motion_compensation =
             config.max_position_jump_motion_compensation;
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
+        rtk_config.hold_fix_new_pair_tolerance_cycles =
+            config.hold_fix_new_pair_tolerance_cycles;
         rtk_config.hold_fix_max_update_nis_per_observation =
             config.hold_fix_max_update_nis_per_observation;
         rtk_config.hold_fix_update_nis_keeps_hold_run = config.hold_fix_update_nis_keeps_hold_run;

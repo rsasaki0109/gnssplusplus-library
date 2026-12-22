@@ -1781,6 +1781,52 @@ TEST_F(RTKHoldFixDefaultTest, UnmatchedPairsAreRoundedAndTheHeldSetGrowsAsToday)
     }
 }
 
+TEST_F(RTKHoldFixDefaultTest, NewPairToleranceKeepsOnlyThePairsTheHeldIntegersConfirm) {
+    // Ten times tighter than the scene, so the conditional sigma (0.07 cycles)
+    // is not what decides. The held integers move the shared reference satellite
+    // by -0.21 cycles: G06 7.21 -> 7.00, but G07 -3.30 -> -3.51 although its own
+    // float rounds to -3. G08 and G09 end near x.3.
+    auto& fs = Peer::filter_state_(processor_);
+    fs.covariance *= 0.1;
+    const double ref = fs.state(Peer::ambiguityIndex(gps(1), 0));
+    fs.state(Peer::ambiguityIndex(gps(6), 0)) = ref - 7.21;
+    fs.state(Peer::ambiguityIndex(gps(7), 0)) = ref + 3.30;
+    auto config = processor_.getRTKConfig();
+    EXPECT_EQ(config.hold_fix_new_pair_tolerance_cycles, 0.0);
+    config.hold_fix_new_pair_tolerance_cycles = 0.15;
+    processor_.setRTKConfig(config);
+
+    PositionSolution solution;
+    ASSERT_TRUE(Peer::tryHoldFix(processor_, Peer::current_sat_data_(processor_), time_, 9, solution));
+
+    EXPECT_EQ(processor_.getLastDebugTelemetry().hold_fix_candidate_pairs, 8);
+    EXPECT_EQ(processor_.getLastDebugTelemetry().hold_fix_matched_pairs, 4);
+    const auto& pairs = Peer::last_dd_pairs_(processor_);
+    const VectorXd& fixed = Peer::last_dd_fixed_(processor_);
+    ASSERT_EQ(pairs.size(), 5u);
+    ASSERT_EQ(fixed.size(), 5);
+    std::map<int, double> integer_by_prn;
+    for (int i = 0; i < 5; ++i) {
+        integer_by_prn[pairs[i].sat.prn] = fixed(i);
+    }
+    const std::map<int, double> expected = {{2, 12.0}, {3, -7.0}, {4, 25.0}, {5, 3.0}, {6, 7.0}};
+    EXPECT_EQ(integer_by_prn, expected);
+}
+
+TEST_F(RTKHoldFixDefaultTest, NewPairToleranceLeavesOutAnUncertainPair) {
+    // The scene's covariance: G06 is on an integer given the held ones, but with
+    // a conditional sigma of 0.22 cycles that says nothing.
+    auto& fs = Peer::filter_state_(processor_);
+    fs.state(Peer::ambiguityIndex(gps(6), 0)) =
+        fs.state(Peer::ambiguityIndex(gps(1), 0)) - 7.21;
+    auto config = processor_.getRTKConfig();
+    config.hold_fix_new_pair_tolerance_cycles = 0.15;
+    processor_.setRTKConfig(config);
+    PositionSolution solution;
+    ASSERT_TRUE(Peer::tryHoldFix(processor_, Peer::current_sat_data_(processor_), time_, 9, solution));
+    EXPECT_EQ(Peer::last_dd_pairs_(processor_).size(), 4u);
+}
+
 TEST_F(RTKHoldFixDefaultTest, FewerThanFourMatchedPairsRejectsAsToday) {
     dropSatellites(processor_, {4, 5});
     const auto pairs_before = Peer::last_dd_pairs_(processor_).size();

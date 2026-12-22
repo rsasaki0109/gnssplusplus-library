@@ -427,6 +427,15 @@ public:
         /// unchanged bit-for-bit; a smaller value has no effect.
         int hold_fix_min_matched_pairs = 4;
 
+        /// What the hold-fix fallback does with a DD pair that has no held
+        /// integer. 0 (default) keeps the legacy behavior bit-for-bit: its float
+        /// is rounded, however far from an integer, and enters the held set.
+        /// > 0: the float is first conditioned on the held integers; the pair
+        /// joins with the nearest integer only if it is then within this many
+        /// cycles of it with a sigma of at most 2/3 of this. Otherwise it is
+        /// left out of the epoch's fix and of the held set.
+        double hold_fix_new_pair_tolerance_cycles = 0.0;
+
         /// Reject a hold-fix candidate ("hold_fix_update_nis") when the float
         /// update of the same epoch has a normalized innovation squared per
         /// observation above this limit. max_fixed_update_nis_per_observation

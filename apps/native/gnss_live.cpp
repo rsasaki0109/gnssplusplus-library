@@ -122,6 +122,7 @@ struct LiveConfig {
     double hold_ratio_threshold = 2.0;
     bool hold_fix_unchanged_set = false;
     int hold_fix_min_matched_pairs = 4;
+    double hold_fix_new_pair_tolerance_cycles = 0.0;
     int min_fix_satellites = 0;
     double min_full_ratio_for_subset_ar = 0.0;
     double max_fixed_anchor_age_s = 0.0;
@@ -759,6 +760,10 @@ void printUsage(const char* argv0) {
         << "  --min-ar-sats <n>          Minimum satellites for AR (default: 5)\n"
         << "  --min-hold-count <n>       Consecutive fixes before hold ambiguity is allowed (default: 5)\n"
         << "  --hold-ratio-threshold <v> Ratio threshold used while hold ambiguity is active (default: 2.0)\n"
+        << "  --hold-fix-new-pair-tolerance <cycles>\n"
+        << "                            Hold fix: use a DD pair without a held integer only if its float,\n"
+        << "                            given the held integers, is within this of an integer, instead of\n"
+        << "                            rounding any float (e.g. 0.15; default: 0 = round)\n"
         << "  --hold-fix-unchanged-set   Reject the hold-fix fallback when a DD pair has no held integer (default: off)\n"
         << "  --hold-fix-min-matched-pairs <n> Min held DD pairs for the hold-fix fallback (default: 4)\n"
         << "  --min-fix-satellites <k>   Min non-reference satellites in an ambiguity-resolution FIX (default: 0 = off)\n"
@@ -982,6 +987,9 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.hold_fix_unchanged_set = true;
         } else if (arg == "--hold-fix-min-matched-pairs" && i + 1 < argc) {
             config.hold_fix_min_matched_pairs = libgnss_apps::optionInt(arg, argv[++i]);
+        } else if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
+            config.hold_fix_new_pair_tolerance_cycles =
+                libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--min-fix-satellites" && i + 1 < argc) {
             config.min_fix_satellites = libgnss_apps::optionInt(arg, argv[++i]);
         } else if (arg == "--min-full-ratio-for-subset-ar" && i + 1 < argc) {
@@ -1071,6 +1079,10 @@ LiveConfig parseArguments(int argc, char** argv) {
     }
     if (config.hold_ratio_threshold <= 0.0) {
         argumentError("--hold-ratio-threshold must be > 0", argv[0]);
+    }
+    if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
+          config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
+        argumentError("--hold-fix-new-pair-tolerance must be in [0, 0.5)", argv[0]);
     }
     if (config.hold_fix_min_matched_pairs < 4) {
         argumentError("--hold-fix-min-matched-pairs must be >= 4", argv[0]);
@@ -1616,6 +1628,8 @@ int main(int argc, char** argv) {
         rtk_config.min_hold_count = config.min_hold_count;
         rtk_config.hold_fix_unchanged_set_only = config.hold_fix_unchanged_set;
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
+        rtk_config.hold_fix_new_pair_tolerance_cycles =
+            config.hold_fix_new_pair_tolerance_cycles;
         rtk_config.min_fix_satellites = config.min_fix_satellites;
         rtk_config.min_full_ratio_for_subset_ar = config.min_full_ratio_for_subset_ar;
         rtk_config.max_fixed_anchor_age_s = config.max_fixed_anchor_age_s;
