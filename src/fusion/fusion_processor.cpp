@@ -567,7 +567,9 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         ++zupt_updates_;
     }
     if (config_.nhc_enable && (!config_.nhc_require_heading_alignment || heading_aligned_) &&
-        nhcTiltConverged()) {
+        nhcTiltConverged() && nhcIntervalElapsed(sample_body_flu.time)) {
+        nhc_applied_ = true;
+        nhc_last_update_ = sample_body_flu.time;
         const auto system = fusion_measurement::buildNhcUpdate(
             state_, config_.lever_arm_body, angular_rate_body, config_.nhc_sigma_lateral_mps,
             config_.nhc_sigma_vertical_mps);
@@ -582,6 +584,12 @@ bool LooseCouplingProcessor::nhcTiltConverged() const {
     constexpr int ATTITUDE = fusion_index::ATTITUDE;
     return state_.covariance(ATTITUDE, ATTITUDE) <= limit &&
            state_.covariance(ATTITUDE + 1, ATTITUDE + 1) <= limit;
+}
+
+bool LooseCouplingProcessor::nhcIntervalElapsed(const GNSSTime& time) const {
+    if (config_.nhc_min_interval_s <= 0.0 || !nhc_applied_) return true;
+    constexpr double kTimeToleranceS = 1e-6;  // a sample due on the interval counts
+    return time - nhc_last_update_ >= config_.nhc_min_interval_s - kTimeToleranceS;
 }
 
 void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solution) {

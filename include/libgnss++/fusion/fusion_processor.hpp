@@ -60,6 +60,10 @@ public:
         // degrees, where the linearized update throws the attitude away.
         // <= 0 disables the gate and preserves existing users.
         double nhc_max_tilt_sigma_rad = 0.0;
+        // Least time between two NHC updates. The model error (slip, mounting
+        // angle) lasts longer than an IMU sample, so an update per sample
+        // counts the same evidence many times. <= 0 updates at every sample.
+        double nhc_min_interval_s = 0.0;
         double nhc_sigma_lateral_mps = 0.3;
         double nhc_sigma_vertical_mps = 0.2;
 
@@ -535,6 +539,10 @@ private:
     bool gnssSpeedGateAllowsZupt() const;
     /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
     bool nhcTiltConverged() const;
+    /// True if config_.nhc_min_interval_s has passed since the last NHC update.
+    bool nhcIntervalElapsed(const GNSSTime& time) const;
+    bool nhc_applied_ = false;
+    GNSSTime nhc_last_update_;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
         int& consecutive_gate_rejections);
