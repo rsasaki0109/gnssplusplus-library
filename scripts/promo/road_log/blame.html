@@ -56,9 +56,9 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
  <div class="grid" id="grid"></div><div class="leg" id="leg"></div>
  <p style="margin-top:80px;font-size:42px;color:#fff">「ズレている」という指摘は<br><span class="m" style="font-size:92px;font-weight:900;line-height:1.3" id="hit"></span> が正解と一致</p></div>
 <div class="s" id="f" style="top:480px"><h1>そのズレ、<br>どっちのせい？</h1>
- <p style="margin-top:52px;font-size:46px">走行ログから切り分けます</p>
- <div class="btn">DM で「ログ」と送ってください</div>
- <p style="margin-top:44px;font-size:38px">見本レポートをお返しします</p></div>
+ <p style="margin-top:52px;font-size:46px">走行ログから切り分ける<br>概念実証です</p>
+ <div class="btn">コードは GitHub で公開中</div>
+ <p style="margin-top:44px;font-size:38px">rsasaki0109/gnssplusplus-library</p></div>
 <div id="foot"></div>
 <script type="module">
 import * as THREE from 'three';
@@ -85,10 +85,7 @@ async function world(name){
  const C=S.clips[name];sc=new THREE.Scene();sc.background=new THREE.Color('#060a13');sc.fog=new THREE.Fog('#060a13',150,560);
  sc.add(new THREE.HemisphereLight('#9fc0ff','#1a2a4a',2.2));const sun=new THREE.DirectionalLight('#cfe0ff',1.6);sun.position.set(-1,.6,1.3);sc.add(sun);
  const im=new Image();im.src='/blame/'+name+'.png';await im.decode();
- const cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;const g=cv.getContext('2d');g.drawImage(im,0,0);
- const px=g.getImageData(0,0,cv.width,cv.height);
- for(let i=0;i<px.data.length;i+=4){const l=(px.data[i]*.3+px.data[i+1]*.59+px.data[i+2]*.11)/255,k=cl((1-l)*1.6);px.data[i]=20+k*20;px.data[i+1]=30+k*28;px.data[i+2]=52+k*44}
- g.putImageData(px,0,0);const tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=16;
+ const tx=new THREE.Texture(im);tx.needsUpdate=true;tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=16;
  const [sw,se,nw,ne]=C.basemap,gg=new THREE.BufferGeometry();
  gg.setAttribute('position',new THREE.Float32BufferAttribute([...sw,0,...se,0,...nw,0,...ne,0],3));
  gg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));gg.setIndex([0,1,2,2,1,3]);sc.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({map:tx})));
@@ -152,8 +149,8 @@ window.renderAt=t=>{
  tag($('tagL'),l,t<seg.c[0]?cl(t/.4):second?vis(t,[seg.d[0],seg.d[0]+2.2]):0,3.4);
  tag($('tagT'),p,t>=1.8&&t<seg.c[0]?cl((t-1.8)/.4):0,3.4);tag($('tagG'),g,second?vis(t,[seg.d[0]+2.3,seg.d[0]+3.7]):0,3.4);
  $('full').style.opacity=t<seg.f[0]?cl((t-seg.e[0]+.3)/.4):1-.12*ease((t-seg.f[0])/.8);
- $('foot').innerHTML=t<seg.e[0]-.15?'自社ソフト = 見本用に作った一般的な構成（RTK + 車速 + ジャイロ）<br>'+(t>=seg.c[0]&&!second?'青い点: GNSS の出力 ／ ':'')+'UrbanNav Tokyo Shinjuku ／ 地図: 国土地理院 ／ 建物: PLATEAU'
-  :t<seg.f[0]?`1 m 超と指摘した ${S.check.off.toLocaleString()} 点のうち ${S.check.off_true.toLocaleString()} 点。判定できない時間もあり、<br>実際のズレの ${Math.round(100*(1-S.check.off_true/S.check.all_true_off))}% は指摘できていません`:'地図: 国土地理院（加工） ／ 建物: PLATEAU（国土交通省）';
+ $('foot').innerHTML=t<seg.e[0]-.15?(t>=seg.c[0]&&!second?'青い点 = GNSS の出力、赤 = 自社ソフト（見本用に作ったもの）、白 = 実際の位置':'自社ソフト = 見本用に作った一般的な構成（RTK + 車速 + ジャイロ）')+'<br>UrbanNav Tokyo Shinjuku ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.f[0]?`1 m 超と指摘した ${S.check.off.toLocaleString()} 点のうち ${S.check.off_true.toLocaleString()} 点。判定できない時間もあり、<br>実際のズレの ${Math.round(100*(1-S.check.off_true/S.check.all_true_off))}% は指摘できていません`:'地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成<br>走行データ: UrbanNav Dataset（Tokyo Shinjuku）';
 };
 window.READY=true;
 </script></body></html>

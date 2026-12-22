@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Render log_diagnosis.py output as a three-page Japanese report (HTML).
 
-    render_log_report.py --dir report --title "..." [--sample-note "..."] \\
+    render_log_report.py --dir report --osm osm.json --title "..." [--sample-note "..."] \\
         [--font-dir <@fontsource/noto-sans-jp/files>]
     node scripts/report/print_pdf.mjs report/report.html report/report.pdf
 
 Pages: 1 conclusion and map, 2 stretches not to use, 3 check against the
-reference (only when the diagnosis has one) and method. The map background is
-the GSI pale map (tiles cached in <dir>/tiles).
+reference (only when the diagnosis has one) and method. The map is drawn
+from OpenStreetMap data cut out with osm_map.py.
 """
 
 import argparse
@@ -17,10 +17,9 @@ import html
 import io
 import json
 import math
-import urllib.request
 from pathlib import Path
 
-from PIL import Image
+from osm_map import draw
 
 COLOR = {"A": "#1f6fd6", "B": "#d99400", "C": "#d03b3b"}
 NAME = {"A": "信用できる", "B": "要注意", "C": "使わない"}
@@ -38,31 +37,17 @@ def world(lat, lon):
     return (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
 
 
-def basemap(cache, box):
+def basemap(osm, box):
+    """osm = (path of osm_map.py's output, label font or None)."""
     x0, y0, x1, y1 = box
-    tx0, ty0, tx1, ty1 = int(x0 // 256), int(y0 // 256), int(x1 // 256), int(y1 // 256)
-    img = Image.new("RGB", ((tx1 - tx0 + 1) * 256, (ty1 - ty0 + 1) * 256), "#eef1f4")
-    cache.mkdir(exist_ok=True)
-    for tx in range(tx0, tx1 + 1):
-        for ty in range(ty0, ty1 + 1):
-            path = cache / f"{ZOOM}_{tx}_{ty}.png"
-            if not path.exists():
-                url = f"https://cyberjapandata.gsi.go.jp/xyz/pale/{ZOOM}/{tx}/{ty}.png"
-                try:
-                    path.write_bytes(urllib.request.urlopen(url, timeout=30).read())
-                except urllib.error.HTTPError as e:
-                    if e.code != 404:  # no tile over open sea
-                        raise
-                    continue
-            img.paste(Image.open(path).convert("RGB"), ((tx - tx0) * 256, (ty - ty0) * 256))
-    img = img.crop((int(x0 - tx0 * 256), int(y0 - ty0 * 256), int(x1 - tx0 * 256), int(y1 - ty0 * 256)))
-    img = Image.blend(img, Image.new("RGB", img.size, "white"), 0.35)
+    size = (1800, round(1800 * (y1 - y0) / (x1 - x0)))
+    img = draw(json.loads(Path(osm[0]).read_text()), box, ZOOM, "light", size, osm[1])
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def track_map(rows, bad, cache, aspect):
+def track_map(rows, bad, osm, aspect):
     pts = [(*world(float(r["lat_deg"]), float(r["lon_deg"])), r["grade"], float(r["elapsed_s"]))
            for r in rows if r["lat_deg"]]
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -71,7 +56,7 @@ def track_map(rows, bad, cache, aspect):
     h = w / aspect
     x0, y0 = cx - w / 2, cy - h / 2
     u = w / 1000  # one unit = 1/1000 of the width
-    img = basemap(cache, (x0, y0, x0 + w, y0 + h))
+    img = basemap(osm, (x0, y0, x0 + w, y0 + h))
     out = [f'<svg viewBox="0 0 1000 {1000 / aspect:.0f}" class="map">'
            f'<image href="data:image/jpeg;base64,{img}" width="1000" height="{1000 / aspect:.0f}" preserveAspectRatio="none"/>']
     lines, prev = [], None
@@ -176,6 +161,7 @@ ul{padding-left:5mm}li{margin-bottom:1mm}.foot{position:absolute;left:16mm;right
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dir", type=Path, required=True)
+    ap.add_argument("--osm", type=Path, required=True, help="map data from osm_map.py")
     ap.add_argument("--title", required=True)
     ap.add_argument("--sample-note", default="")
     ap.add_argument("--credit", default="")
@@ -202,9 +188,9 @@ def main():
     p1 = (f'<section>{head}<h1>この走行で位置の基準に使えるのは、<br>全体の {pct["A"]:.0f}% です</h1>'
           f'<p class="lead">{mmss(dur)} の走行を解き直し、時刻ごとに 3 段階で判定しました。使わないほうがよい時間は合計 {mmss(pct["C"] / 100 * dur)} です。'
           f'その約 {share:.0f}% は、長い 3 区間（{"、".join(str(bad.index(s) + 1) for s in sorted(longest, key=lambda s: s["start_s"]))} 番）に集まっています。</p>'
-          f'<div class="tiles">{tiles}</div>{track_map(rows, bad, a.dir / "tiles", 1.22)}'
+          f'<div class="tiles">{tiles}</div>{track_map(rows, bad, (a.osm, a.font_dir and a.font_dir / "noto-sans-jp-japanese-500-normal.woff"), 1.22)}'
           f'<p class="note">番号は 2 ページの表に対応します。途切れた線は位置を出せなかった区間です。C の線は、位置そのものがずれている可能性があります。'
-          f'割合は四捨五入のため、合計が 100% にならないことがあります。地図: 国土地理院 淡色地図（加工）。{esc(a.sample_note)}</p>{foot(1)}</section>')
+          f'割合は四捨五入のため、合計が 100% にならないことがあります。地図: © OpenStreetMap contributors（openstreetmap.org/copyright）。{esc(a.sample_note)}</p>{foot(1)}</section>')
 
     def why(s):
         t = "、".join(CAUSE[c] for c in s["causes"])

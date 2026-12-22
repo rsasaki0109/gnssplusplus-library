@@ -2,7 +2,7 @@
 """Render score_localizer.py output as a three-page Japanese report (HTML).
 
     render_localizer_report.py --score base.json [--after recovered.json] \\
-        --dir report --title "..." [--font-dir ...]
+        --dir report --osm osm.json --title "..." [--font-dir ...]
     node scripts/report/print_pdf.mjs report/localizer_report.html out.pdf
 
 Pages: 1 what is off and what to fix first, 2 every deviation with the evidence
@@ -23,7 +23,7 @@ COLOR = {"within": "#1f6fd6", "software": "#d03b3b", "gnss": "#d99400", "unclear
 CAUSE = {"software": "ソフト側", "gnss": "GNSS 側", "unclear": "切り分けできず"}
 
 
-def fmap(series, devs, cache, aspect):
+def fmap(series, devs, osm, aspect):
     def kind(r):
         if r.get("verdict") == "off":
             return next((d["cause"] for d in devs if d["start_s"] - .01 <= r["t"] <= d["end_s"] + .01), "none")
@@ -35,7 +35,7 @@ def fmap(series, devs, cache, aspect):
     h = w / aspect
     x0, y0, u = (min(xs) + max(xs) - w) / 2, (min(ys) + max(ys) - h) / 2, w / 1000
     H = 1000 / aspect
-    out = [f'<svg viewBox="0 0 1000 {H:.0f}" class="map"><image href="data:image/jpeg;base64,{basemap(cache, (x0, y0, x0 + w, y0 + h))}" '
+    out = [f'<svg viewBox="0 0 1000 {H:.0f}" class="map"><image href="data:image/jpeg;base64,{basemap(osm, (x0, y0, x0 + w, y0 + h))}" '
            f'width="1000" height="{H:.0f}" preserveAspectRatio="none"/>']
     for g, width in (("none", 4), ("within", 5), ("gnss", 8), ("unclear", 8), ("software", 8)):
         lines, last = [], None
@@ -97,6 +97,7 @@ def main():
     ap.add_argument("--score", type=Path, required=True)
     ap.add_argument("--after", type=Path)
     ap.add_argument("--dir", type=Path, required=True)
+    ap.add_argument("--osm", type=Path, required=True, help="map data from osm_map.py")
     ap.add_argument("--title", required=True)
     ap.add_argument("--sample-note", default="")
     ap.add_argument("--credit", default="")
@@ -134,7 +135,7 @@ def main():
           f'<div class="do"><b>すぐ直せるところ: GNSS が回復しても、ずれたまま戻らない</b><p>{num(long_sw)} 番では、正しい GNSS が届いているのに、停車をはさんで 1 分近く、出力がずれたままでした。'
           f'GNSS を外れ値として捨て続けているときの典型的な動きです。2 秒続けて捨てたら GNSS の位置に戻す処理を入れてください。{dt}</p></div>'
           f'<div class="tiles">{tile("software", "GNSS は正しいのに出力がずれた。直せる")}{tile("gnss", "GNSS が途切れたか、ずれていた")}{tile("unclear", "どちらとも言えない")}</div>'
-          f'{key}{fmap(series, devs, a.dir / "tiles", 1.55)}<p class="note">番号は 2 ページの表に対応します。計は、ずれたまま走った距離です。地図: 国土地理院 淡色地図（加工）。{esc(a.sample_note)}</p>{foot(1)}</section>')
+          f'{key}{fmap(series, devs, (a.osm, a.font_dir and a.font_dir / "noto-sans-jp-japanese-500-normal.woff"), 1.55)}<p class="note">番号は 2 ページの表に対応します。計は、ずれたまま走った距離です。地図: © OpenStreetMap contributors（openstreetmap.org/copyright）。{esc(a.sample_note)}</p>{foot(1)}</section>')
 
     def state(x):
         if x["input_median_m"] is None:

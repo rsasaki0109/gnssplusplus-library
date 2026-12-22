@@ -2,26 +2,28 @@
 """Build the data of blame.html from the sample localizer report.
 
     prepare_blame.py --score base.json --graded track_bridged.csv \\
-        --gnss-input receiver.pos --out <work>/blame
+        --gnss-input receiver.pos --osm osm.json --out <work>/blame
 
 Two excerpts of the UrbanNav Shinjuku drive, each in its own ENU frame: the
 localizer, its GNSS input and our track, unmodified, plus the PLATEAU LOD2
-buildings and the GSI map around them. Needs numpy, trimesh, scipy, DracoPy
+buildings and a map drawn from
+OpenStreetMap data (scripts/report/osm_map.py) around them. Needs numpy, trimesh, scipy, DracoPy
 and Pillow.
 """
 
 import argparse
 import csv
-import io
 import json
 import math
-import urllib.request
+import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from prepare_scene import buildings, ecef
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "report"))
+from osm_map import draw  # noqa: E402
 
 TILESET = ("https://assets.cms.plateau.reearth.io/assets/60/2ddca9-285f-422c-b8e6-70661dfc6d49/13104_shinjuku-ku_pref_"
            "2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2_no_texture/tileset.json")
@@ -34,10 +36,12 @@ def main():
     ap.add_argument("--score", type=Path, required=True)
     ap.add_argument("--graded", type=Path, required=True)
     ap.add_argument("--gnss-input", type=Path, required=True)
+    ap.add_argument("--osm", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     cache = a.out / "cache"
     cache.mkdir(parents=True, exist_ok=True)
+    osm = json.loads(a.osm.read_text())
     score = json.loads(a.score.read_text())
     graded = list(csv.DictReader(open(a.graded)))
     t0 = float(graded[0]["gps_tow"])
@@ -66,17 +70,9 @@ def main():
         n = 256 * 2 ** ZOOM
         x, y = (lon0 + 180) / 360 * n, (1 - math.asinh(math.tan(la)) / math.pi) / 2 * n
         half = HALF_M / (40075016.7 * math.cos(la) / n)
-        tx, ty = range(int((x - half) // 256), int((x + half) // 256) + 1), range(int((y - half) // 256), int((y + half) // 256) + 1)
-        img = Image.new("RGB", (len(tx) * 256, len(ty) * 256))
-        for i in tx:
-            for j in ty:
-                path = cache / f"gsi_{ZOOM}_{i}_{j}.png"
-                if not path.exists():
-                    path.write_bytes(urllib.request.urlopen(f"https://cyberjapandata.gsi.go.jp/xyz/pale/{ZOOM}/{i}/{j}.png", timeout=30).read())
-                img.paste(Image.open(io.BytesIO(path.read_bytes())).convert("RGB"), ((i - tx[0]) * 256, (j - ty[0]) * 256))
-        img.save(a.out / f"{name}.png")
+        x0, x1, y0, y1 = x - half, x + half, y - half, y + half
+        draw(osm, (x0, y0, x1, y1), ZOOM, "night", (4096, 4096), buildings=False).save(a.out / f"{name}.png")
         geo = lambda px, py: (math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * py / n)))), px / n * 360 - 180)
-        x0, x1, y0, y1 = tx[0] * 256, (tx[-1] + 1) * 256, ty[0] * 256, (ty[-1] + 1) * 256
         buildings(TILESET, lat0, lon0, origin, rot, cache, a.out / f"{name}.bin")
         out["clips"][name] = {"track": track, "localizer": loc, "gnss": [[round(r[0], 2), *q] for r, q in zip(g, enu([(r[1], r[2]) for r in g]))],
                               "basemap": enu([geo(x0, y1), geo(x1, y1), geo(x0, y0), geo(x1, y0)])}
