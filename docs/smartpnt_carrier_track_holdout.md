@@ -55,3 +55,49 @@ too, for description only.
 ```bash
 python3 scripts/run_smartpnt_carrier_track_holdout.py --raw-root <raw> --converted-root <converted>
 ```
+
+## Result (2026-12-22): not passed
+
+Contract committed in `789de35`; one run of the script, nothing changed after it.
+All three setups fail G1 and pass G0, G2 and G3.
+
+| Setup | wrong FIX epochs (rate) | + track 0.3 m | rate change (gate: -33 %) | correct FIX | lowest share kept |
+|---|---|---|---|---|---|
+| 1. `gnss solve`, 5 satellites | 347 (0.75 %) | 272 (0.59 %) | -21 % | 59.3 to 59.2 % | 98.9 % |
+| 2. 1 + NIS hold | 325 (0.72 %) | 272 (0.61 %) | -16 % | 57.6 to 57.5 % | 98.9 % |
+| 3. `gnss live`, 5 satellites | 356 (0.85 %) | 291 (0.70 %) | -18 % | 50.7 to 50.7 % | 99.4 % |
+
+Misleading epochs H / V: 20 / 232 to 13 / 165, 20 / 210 to 13 / 165 and
+89 / 246 to 42 / 189. No run has more wrong FIX with the check than without.
+So the check costs almost nothing here, and removes less than a quarter of the
+wrong FIX, against 34-87 % on the runs it was chosen on.
+
+**The first version of the rule did as well or better.** It left 280, 280 and 264
+wrong FIX epochs. The revision gains 8 epochs in `gnss solve` and loses 27 in
+`gnss live`, on Data12: a FIX 5.6 m off held from TOW 288109 to 288136 and took
+the track over (the 20 s rule). `gnss live` FIX epochs more than 2 m off: 71
+without the check, 6 with the first version, 33 with this one.
+
+### After the result: what is left
+
+This part was not in the contract and does not change the verdict.
+
+More than half of the wrong FIX epochs left in setup 1 (151 of 272) are four
+stretches. In each, the carrier phase is unbroken, so the rover's motion is known
+without a base station or any integers (`CarrierDisplacement`). It agrees with
+the FIX and not with the reference:
+
+| Stretch (TOW) | FIX epochs | FIX moved off the carrier by | reference moved off it by |
+|---|---|---|---|
+| Data13 367085-367116 | 32 | 0.07 m | 0.26 m |
+| Data13 367123-367149 | 26 | 0.03 m | 0.36 m |
+| Data14 440675-440718 | 44 | 0.06 m | 0.25 m |
+| Data18 373325-373373 | 49 | 0.12 m | 0.92 m |
+
+So the reference drifts there by more than its stated sigma (0.03-0.09 m). This
+shows an error of the reference, not that the FIX is right: a constant offset of
+the FIX would not show. No check of the motion can remove these epochs. Without
+the four stretches the rates are 0.42 to 0.26 % (-39 %), 0.39 to 0.27 % (-30 %)
+and 0.50 to 0.34 % (-32 %).
+
+Record: [JSON](smartpnt_carrier_track_holdout.json).

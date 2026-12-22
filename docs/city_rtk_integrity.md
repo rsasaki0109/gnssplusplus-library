@@ -600,8 +600,12 @@ these runs were a holdout for them, with the expectation written down before
 the first run (wrong FIX rate down by at least a third on `k5` and `k5_nis`, at
 most 3 points of correct FIX lost). It gave 1.25 % on `k5` (-51 %, 0.8 points)
 and 0.99 % on `k5` + NIS hold (-33 %: 32.8 %, just short). The mean, the bridge
-and the takeover were then chosen with both data sets in view, so for the
-numbers in the table no untouched data is left.
+and the takeover were then chosen with both data sets in view.
+
+**A frozen holdout on 11 other urban runs did not pass**
+([SmartPNT-POS, 1 Hz](smartpnt_carrier_track_holdout.md)): the wrong FIX rate
+falls by 16-21 %, not by a third, for 0.1 points of correct FIX. More than half
+of what is left there is in stretches where the reference itself drifts.
 
 With the map the wrong FIX rate falls by only 15 %, far from the PPC result,
 and the map setup is not better than `k5` + NIS hold in wrong FIX here (the

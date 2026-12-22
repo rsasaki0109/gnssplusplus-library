@@ -615,7 +615,9 @@ RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong 
 | + track 0.3 m | 313 (0.99 %) | 31310 | 197 (0.82 %) | 23836 |
 
 The rule was chosen on recordings of these same ten runs, so expect less on
-other data. Many of the wrong FIX left on UrbanNav are probably errors of the
+other data: on 11 urban SmartPNT-POS runs at 1 Hz, wrong FIX went from 356
+(0.85 %) to 291 (0.70 %) and correct FIX from 41383 to 41339
+([frozen holdout, not passed](smartpnt_carrier_track_holdout.md)). Many of the wrong FIX left on UrbanNav are probably errors of the
 reference; see [City RTK integrity](city_rtk_integrity.md).
 
 ### Stall watchdog for `gnss live` (`--stall-timeout-ms`)

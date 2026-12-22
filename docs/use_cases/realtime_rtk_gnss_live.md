@@ -272,7 +272,9 @@ FIX as FLOAT when the rover's own carrier phase says the antenna did not move
 there. With `--preset low-cost --min-fix-satellites 5` it cut the wrong FIX
 epochs from 291 to 38 on the six PPC runs and from 352 to 232 on the four
 UrbanNav Tokyo runs, for 0.7 % and 0.5 % of the correct ones. With the preset
-alone it cost 4 % of the correct PPC FIX epochs
+alone it cost 4 % of the correct PPC FIX epochs. On 11 other urban runs at 1 Hz,
+which the rule was not chosen on, it removed only 18 % of the wrong FIX, for 0.1 %
+of the correct ones
 ([details](../interfaces.md#carrier-track-fix-check-for-gnss-live-max-fixed-carrier-track)).
 
 ## Replay before you deploy
