@@ -596,8 +596,8 @@ has no effect in `--mode moving-base`.
 
 It cannot see a wrong first FIX: that one starts the track, and correct FIX
 that disagree with it are written as FLOAT until they have agreed with each
-other for 20 s (2 s after a bridged break). A wrong FIX that holds that long
-takes the track over in the same way. Use it with `--min-fix-satellites 5`,
+other for 20 s (2 s after a bridged break, or while the FIX behind the track span
+less than 2 s). A wrong FIX that holds that long takes the track over in the same way. Use it with `--min-fix-satellites 5`,
 which removes many of those.
 
 RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong =
@@ -618,7 +618,15 @@ The rule was chosen on recordings of these same ten runs, so expect less on
 other data: on 11 urban SmartPNT-POS runs at 1 Hz, wrong FIX went from 356
 (0.85 %) to 291 (0.70 %) and correct FIX from 41383 to 41339 (290 and 41308 with
 the 0.2 m cap, added later)
-([frozen holdout, not passed](smartpnt_carrier_track_holdout.md)). Many of the wrong FIX left on UrbanNav are probably errors of the
+([frozen holdout, not passed](smartpnt_carrier_track_holdout.md)).
+
+All these figures are from before the 2 s for a track with few FIX. Without it one wrong FIX
+after a break kept the right ones out for up to 20 s, for example 15 s on GICI 4.2 and 18 s on
+UrbanNav Shinjuku. On 29 urban runs with all options of `--preset low-cost-urban` it adds 90
+correct and 16 wrong FIX epochs in `gnss live`, and 498 and 19 in `gnss solve --preset odaiba`.
+The 16 are a hold 5.6 m off that used to be accepted 15 s later.
+
+Many of the wrong FIX left on UrbanNav are probably errors of the
 reference; see [City RTK integrity](city_rtk_integrity.md).
 
 ### Stall watchdog for `gnss live` (`--stall-timeout-ms`)

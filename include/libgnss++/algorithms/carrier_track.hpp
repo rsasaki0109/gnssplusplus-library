@@ -56,7 +56,9 @@ private:
 /// - The track is a running mean of the accepted FIX (3 s), not the last one:
 ///   small steps in one direction then add up against the limit.
 /// - FIX off the track that agree with each other the same way take it over
-///   after 20 s, or 2 s when the track has been bridged since its last FIX.
+///   after 20 s, or 2 s when the track has been bridged since its last FIX or
+///   its own FIX span less than 2 s (one FIX after a bridge would otherwise
+///   lock the right ones out).
 /// - The age term is capped: without that, a wrong FIX demoted for 20 s is let
 ///   in by the limit that has grown meanwhile.
 /// - The track ends at a step with neither carrier nor Doppler; the next FIX

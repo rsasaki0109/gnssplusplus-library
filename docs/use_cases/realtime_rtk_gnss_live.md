@@ -285,8 +285,8 @@ of the correct ones
 | Data, against `low-cost --min-fix-satellites 5` | wrong FIX epochs | correct FIX epochs |
 |---|---|---|
 | GICI, Shanghai, 10 Hz, 8 runs | 1604 to 986 | +4.7 % |
-| PPC (5 Hz) and UrbanNav Tokyo (5 and 10 Hz), 10 runs the options were chosen on | 643 to 243 | +2.9 % |
-| SmartPNT-POS, 1 Hz, 11 runs | 356 to 288 | +0.1 % |
+| PPC (5 Hz) and UrbanNav Tokyo (5 and 10 Hz), 10 runs the options were chosen on | 643 to 243 | +3.0 % |
+| SmartPNT-POS, 1 Hz, 11 runs | 356 to 304 | +0.1 % |
 
 Without the last option the preset passed a [frozen holdout](../gici_hold_fix_holdout.md)
 on GICI, after three runs had to be repeated (1604 to 985, +3.2 %). That option was added

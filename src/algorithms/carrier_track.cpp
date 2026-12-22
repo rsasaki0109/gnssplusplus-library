@@ -326,7 +326,11 @@ bool CarrierTrackCheck::demote(PositionSolution& solution) {
     } else {
         candidate_ = startAt(solution);
     }
-    const double takeover_s = track_.bridged_s > 0.0 ? kBridgedTakeoverS : kTakeoverS;
+    // A track that few FIX back so far, such as the first one after a bridge,
+    // is no better known than its challenger.
+    const bool settled = track_.bridged_s <= 0.0 &&
+                         track_.last_fix - track_.start >= kBridgedTakeoverS - kSameEpochS;
+    const double takeover_s = settled ? kTakeoverS : kBridgedTakeoverS;
     if (solution.time - candidate_.start >= takeover_s - kSameEpochS) {
         track_ = candidate_;
         candidate_.valid = false;
