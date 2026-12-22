@@ -50,6 +50,7 @@ nav:
       - Fisheye camera NLOS exclusion: use_cases/fisheye_nlos_rtk.md
       - "Urban RTK integrity: 3D-map NLOS, false fixes, covariance": city_rtk_integrity.md
       - "Holdout: carrier-track FIX check on SmartPNT-POS": smartpnt_carrier_track_holdout.md
+      - "Holdout: hold-fix and carrier-track options on GICI": gici_hold_fix_holdout.md
       - Signal simulation and map-aided ranging: signal_simulation.md
       - Street-level GNSS sky forecast: city_visibility.md
       - GNSS radio propagation in the city: city_propagation.md
