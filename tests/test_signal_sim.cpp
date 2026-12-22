@@ -1300,12 +1300,32 @@ TEST(CarrierTrackTest, DopplerBridgeChecksTheFirstFixAfterABreak) {
 }
 
 TEST(CarrierTrackTest, LongAgreementOffAnUnbrokenTrackTakesItOver) {
+    // A wrong first FIX held for 2 s has settled the track; for less it has not.
+    for (const auto& [wrong, demoted] : {std::pair{11, 100}, std::pair{10, 10}}) {
+        TrackScene scene;
+        scene.addMany(wrong, 2.0);
+        scene.addMany(120, 0.0);
+        EXPECT_EQ(scene.check(), demoted) << wrong;  // 20 s or 2 s
+        EXPECT_EQ(scene.out[wrong + demoted - 1].status, SolutionStatus::FLOAT);
+        EXPECT_EQ(scene.out[wrong + demoted].status, SolutionStatus::FIXED);
+    }
+}
+
+TEST(CarrierTrackTest, OneWrongFixAfterABridgeDoesNotLockTheRightOnesOut) {
+    // GICI 4.2, TOW 115758-115778: within the limit that the bridge had widened,
+    // one FIX 1.4 m off became the track and kept 15 s of right FIX out.
     TrackScene scene;
-    scene.addMany(10, 2.0);  // a wrong first FIX
-    scene.addMany(120, 0.0);
-    EXPECT_EQ(scene.check(), 100);  // 20 s
-    EXPECT_EQ(scene.out[109].status, SolutionStatus::FLOAT);
-    EXPECT_EQ(scene.out[110].status, SolutionStatus::FIXED);
+    scene.addMany(20, 0.0);
+    for (int i = 0; i < 15; ++i) {
+        scene.add(0.0, SolutionStatus::FLOAT);
+        scene.breakLastStep(true);
+    }
+    scene.add(1.4);  // the limit is 0.3 + 0.1 + 0.5 * 3 m
+    scene.addMany(75, 0.0);
+    EXPECT_EQ(scene.check(), 10);
+    EXPECT_EQ(scene.out[35].status, SolutionStatus::FIXED);
+    EXPECT_EQ(scene.out[36 + 9].status, SolutionStatus::FLOAT);
+    EXPECT_EQ(scene.out[36 + 10].status, SolutionStatus::FIXED);
 }
 
 TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {

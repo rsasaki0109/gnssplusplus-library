@@ -559,7 +559,8 @@ FLOAT.
   median); 90 % of the breaks are within about 0.3-0.6 m per second. The limit
   grows by 0.5 m per bridged second until the next accepted FIX.
 * **FIX that agree with each other but not with the track take it over** after
-  20 s, or after 2 s when the track was bridged since its last FIX.
+  20 s, or after 2 s when the track was bridged since its last FIX or (added later)
+  has less than 2 s of FIX behind it.
 * **The age term stops at 0.2 m.** Without that cap the limit let wrong FIX in
   that it had already refused: 0.9 m off for 19 s on Shinjuku (Trimble, TOW
   282353 to 282372), then written as FIX.

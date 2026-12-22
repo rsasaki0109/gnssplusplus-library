@@ -146,6 +146,8 @@ With 0.55 or 0.65 instead of 0.60 the rates with all options are 0.49 and 0.22 %
 **It does not explain the gate that `gnss solve` missed.** 4.2 still keeps only 85 % of its
 correct FIX: 150 of the epochs lost are one stretch of 15 s (TOW 115763-115778), right
 after a gap with hardly any signals. One FIX in it, at 115761.9 and 1.38 m off, becomes the
-track of the carrier track check, which then rejects the right ones, 0.02 m off.
+track of the carrier track check, which then rejects the right ones, 0.02 m off. The check now
+lets agreeing FIX replace such a track after 2 s, and 4.2 has 825 correct FIX epochs, 823
+without the options. That was fixed on this very run, so it does not turn the verdict.
 
 Record: [JSON](gici_hold_fix_holdout.json).
