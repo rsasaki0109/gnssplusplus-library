@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Carry the usable track through the stretches GNSS could not solve.
+
+A forward filter and backward smoother over wheel speed and yaw rate, tied to
+the epochs graded A by log_diagnosis.py on both sides of each stretch. States:
+east, north, heading, gyro bias, wheel scale, antenna offset ahead of the axle.
+Epochs whose 95 % radius is at most 1 m become grade D (bridged) with that
+radius; the others keep their grade.
+
+The radius is calibrated without a reference: 40 s windows of A are hidden, the
+bridge is compared with them, and the noise is scaled until 95 % are inside.
+
+    bridge_track.py --graded track_graded.csv --imu imu.csv --out track_bridged.csv
+"""
+
+import argparse
+import csv
+import math
+
+import numpy as np
+
+SPEED_SIGMA, GYRO_SIGMA, BIAS_WALK, SCALE_WALK = 0.05, 0.002, 2e-5, 1e-5
+A_SIGMA, MAX_RADIUS_M, HIDE_S = 0.05, 1.0, 40.0
+RADIUS95 = 2.4477  # of a circular 2D Gaussian; applied to the larger axis
+
+
+def smooth(imu, fixes, e_n, scale=1.0):
+    """fixes: {imu index: (east, north)}. Returns antenna positions and sigma."""
+    keys = sorted(fixes)
+    k0 = keys[0]
+    k1 = next(k for k in keys if math.dist(fixes[k], fixes[k0]) > 5)
+    d = np.subtract(fixes[k1], fixes[k0])
+    # Start where the vehicle has moved, with the heading of that first move.
+    n = len(imu)
+    x = np.array([*fixes[k0], math.atan2(d[0], d[1]), 0, 1, 1.0])
+    P = np.diag([0.5, 0.5, 0.3, 1e-4, 1e-3, 1.0]) ** 1.0
+    xs, Ps, xp, Pp, Fs = [None] * n, [None] * n, [None] * n, [None] * n, [None] * n
+    for k in range(k0, n):
+        t, rate, speed = imu[k]
+        F = np.eye(6)
+        if k > k0:
+            dt = min(t - imu[k - 1][0], 0.5)
+            moving = speed > 0
+            h = x[2] + 0.5 * (rate - x[3]) * dt
+            s, c, v = math.sin(h), math.cos(h), speed * x[4]
+            F[0, 2], F[1, 2], F[2, 3] = v * c * dt, -v * s * dt, -dt
+            F[0, 4], F[1, 4] = speed * s * dt, speed * c * dt
+            x = x + np.array([v * s * dt, v * c * dt, (rate - x[3]) * dt, 0, 0, 0])
+            g = np.array([s, c, 0, 0, 0, 0]) * SPEED_SIGMA * moving
+            Q = np.outer(g, g) + np.diag([1e-8, 1e-8, GYRO_SIGMA ** 2, BIAS_WALK ** 2, SCALE_WALK ** 2, 0])
+            P = F @ P @ F.T + Q * dt * scale ** 2
+        xp[k], Pp[k], Fs[k] = x, P, F
+        if k in fixes:
+            s, c = math.sin(x[2]), math.cos(x[2])
+            H = np.zeros((2, 6))
+            H[0] = [1, 0, x[5] * c, 0, 0, s]
+            H[1] = [0, 1, -x[5] * s, 0, 0, c]
+            y = np.array(fixes[k]) - (x[:2] + x[5] * np.array([s, c]))
+            S = H @ P @ H.T + np.eye(2) * A_SIGMA ** 2
+            K = np.linalg.solve(S, H @ P).T
+            x = x + K @ y
+            P = (np.eye(6) - K @ H) @ P
+            P = (P + P.T) / 2
+        xs[k], Ps[k] = x, P
+    pos, sig = np.full((n, 2), np.nan), np.full(n, np.nan)
+    X, C = xs[-1], Ps[-1]
+    for k in range(n - 1, k0 - 1, -1):
+        if k < n - 1:
+            G = np.linalg.solve(Pp[k + 1], Fs[k + 1] @ Ps[k]).T
+            X = xs[k] + G @ (X - xp[k + 1])
+            C = Ps[k] + G @ (C - Pp[k + 1]) @ G.T
+        s, c = math.sin(X[2]), math.cos(X[2])
+        H = np.array([[1, 0, X[5] * c, 0, 0, s], [0, 1, -X[5] * s, 0, 0, c]])
+        pos[k] = X[:2] + X[5] * np.array([s, c])
+        sig[k] = math.sqrt(max(np.linalg.eigvalsh(H @ C @ H.T)[-1], 0))
+    return pos, sig
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--graded", required=True)
+    ap.add_argument("--imu", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    rows = list(csv.DictReader(open(a.graded)))
+    imu = [(float(r[0]), float(r[7]), float(r[8])) for r in list(csv.reader(open(a.imu)))[1:]]
+    it = np.array([r[0] for r in imu])
+    first = next(r for r in rows if r["grade"] == "A")
+    lat0, lon0 = float(first["lat_deg"]), float(first["lon_deg"])
+    m = math.radians(1) * 6378137
+    e, n = m * math.cos(math.radians(lat0)) * 1.0011, m * 0.9975
+    fixes, times = {}, {}
+    for r in rows:
+        if r["grade"] == "A":
+            t = float(r["gps_tow"])
+            k = int(np.argmin(abs(it - t)))
+            if abs(it[k] - t) <= 0.011:
+                fixes[k] = ((float(r["lon_deg"]) - lon0) * e, (float(r["lat_deg"]) - lat0) * n)
+                times[k] = t
+
+    # Calibration: hide 40 s windows whose epochs are all A, three quarters of
+    # a window apart from each other, and see how far the bridge is off there.
+    keys, windows, i = sorted(fixes), [], 0
+    while i < len(keys):
+        t, j = times[keys[i]], i
+        while j + 1 < len(keys) and times[keys[j + 1]] - times[keys[j]] < 0.35 and times[keys[j]] - t < HIDE_S:
+            j += 1
+        if times[keys[j]] - t >= HIDE_S and i > 0:
+            windows.append(keys[i:j])
+            while j < len(keys) and times[keys[j]] - t < 1.75 * HIDE_S:
+                j += 1
+        i = max(j, i + 1)
+    hidden = {k for w in windows for k in w}
+    pos, sig = smooth(imu, {k: v for k, v in fixes.items() if k not in hidden}, (e, n))
+    moved = [k for k in sorted(hidden) if imu[k][2] > 0.5]
+    err = np.array([math.dist(pos[k], fixes[k]) for k in moved])
+    scale = float(max(1.0, np.percentile(err / (RADIUS95 * np.sqrt(sig[moved] ** 2 + A_SIGMA ** 2)), 95)))
+    print(f"calibration: {len(windows)} hidden windows of {HIDE_S:.0f} s, {len(moved)} moving epochs, "
+          f"error median {np.median(err):.2f} / p95 {np.percentile(err, 95):.2f} / max {err.max():.2f} m, noise scale {scale:.2f}")
+
+    pos, sig = smooth(imu, fixes, (e, n), scale)
+    count = {}
+    for r in rows:
+        t = float(r["gps_tow"])
+        k = int(np.argmin(abs(it - t)))
+        r["radius_m"] = "0" if r["grade"] == "A" else ""
+        if r["grade"] != "A" and abs(it[k] - t) <= 0.03 and np.isfinite(sig[k]):
+            dt = t - it[k]
+            j = min(k + 1, len(it) - 1) if dt > 0 else max(k - 1, 0)
+            f = dt / (it[j] - it[k]) if j != k else 0
+            q = pos[k] + (pos[j] - pos[k]) * f if np.isfinite(sig[j]) else pos[k]
+            radius = RADIUS95 * sig[k]
+            if radius <= MAX_RADIUS_M:
+                r |= {"grade": "D", "lat_deg": f"{lat0 + q[1] / n:.9f}", "lon_deg": f"{lon0 + q[0] / e:.9f}", "radius_m": f"{radius:.3f}"}
+        count[r["grade"]] = count.get(r["grade"], 0) + 1
+    with open(a.out, "w", newline="") as handle:
+        w = csv.DictWriter(handle, list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    print("epochs by grade:", count)
+
+
+if __name__ == "__main__":
+    main()

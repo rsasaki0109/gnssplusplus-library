@@ -34,6 +34,7 @@ test_rinex_read.cpp
 !pages/**/*.html
 !apps/commands/visualization/gnss_web.html
 !scripts/readme_hero/viewer.html
+!scripts/promo/**/*.html
 *.kml
 *.pos
 !tests/fixtures/**/*.pos
