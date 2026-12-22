@@ -1,4 +1,4 @@
-// Street-level sky forecast views (docs/city_visibility.md): the
+// Street-level visibility map views (docs/city_visibility.md): the
 // `gnss city-visibility` grid as a heat map over the buildings, the skyline
 // and satellites of one point, and the day's hour-by-hour bar chart.
 
@@ -65,16 +65,16 @@ export function timeIndexForHour(grid, hour, offsetHours = 9) {
 }
 
 /**
- * Visibility classes for line-of-sight satellite counts, the "weather":
+ * Visibility classes for line-of-sight satellite counts:
  * fewer than 4 satellites give no fix at all.
  */
 export const LOS_CLASSES = Object.freeze([
   { min: 0, color: '#4c0519', ja: '測位不能', en: 'no fix' },
-  { min: 4, color: '#be123c', ja: '大荒れ', en: 'stormy' },
-  { min: 8, color: '#f97316', ja: '雨', en: 'rainy' },
-  { min: 12, color: '#facc15', ja: 'くもり', en: 'cloudy' },
-  { min: 18, color: '#84cc16', ja: '晴れ', en: 'fair' },
-  { min: 26, color: '#06b6d4', ja: '快晴', en: 'clear' },
+  { min: 4, color: '#be123c', ja: 'かなり少ない', en: 'very few' },
+  { min: 8, color: '#f97316', ja: '少ない', en: 'few' },
+  { min: 12, color: '#facc15', ja: 'ふつう', en: 'moderate' },
+  { min: 18, color: '#84cc16', ja: '多い', en: 'many' },
+  { min: 26, color: '#06b6d4', ja: 'とても多い', en: 'very many' },
 ]);
 export const PDOP_CLASSES = Object.freeze([
   { max: 1.5, color: '#06b6d4', ja: '〜1.5', en: '≤ 1.5' },

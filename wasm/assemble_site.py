@@ -65,8 +65,8 @@ the Canyon and Spoofing demos simulate signals from
 (tests/fixtures/signal_sim/base.nav).
 
 sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
-(thinned; tests/fixtures/sky_forecast/README.md), the satellites of the sky
-forecast.
+(thinned; tests/fixtures/sky_forecast/README.md), the satellites of the
+visibility map.
 
 city_marunouchi/shibuya/nishishinjuku/umeda.gml: LOD1 buildings within 250 m of Tokyo Station (Marunouchi),
 Shibuya Crossing, Nishi-Shinjuku and Osaka Umeda, from Project PLATEAU

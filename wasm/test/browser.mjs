@@ -6,7 +6,7 @@
 // <site dir>/app/; with scripts/docs/assemble_pages_root.py also the landing
 // page at its root). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the urban canyon demo, the sky forecast, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the visibility map, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -364,7 +364,7 @@ try {
   assert.match(await text('#tool-post [data-reason]'), /failed to read navigation data/);
   log(`failed run: ${await text('#tool-post [data-reason]')}`);
 
-  // Sky forecast page: Shibuya at 14:00 JST with a street point from the hash,
+  // Visibility map page: Shibuya at 14:00 JST with a street point from the hash,
   // no tile request until a map background is chosen, then a PNG share card.
   const ts = Date.now();
   const tilesBefore = tiles;

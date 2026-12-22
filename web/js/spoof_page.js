@@ -25,7 +25,7 @@ const COMPASS = {
 const I18N = {
   ja: {
     pageTitle: 'GPSスプーフィング：攻撃と検知をブラウザで | libgnss++',
-    navSky: 'ビル街のGNSS天気予報',
+    navSky: 'ビル街の衛星見え方マップ',
     navProp: '電波伝搬シミュレーター',
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
@@ -124,7 +124,7 @@ const I18N = {
   },
   en: {
     pageTitle: 'GPS spoofing: attack and detection in your browser | libgnss++',
-    navSky: 'GNSS sky forecast',
+    navSky: 'GNSS visibility map',
     navProp: 'Radio propagation',
     navGui: 'Full GUI',
     navDocs: 'How it works',

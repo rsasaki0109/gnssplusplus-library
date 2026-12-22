@@ -319,7 +319,7 @@ COMMANDS = {
     "city-visibility": {
         "kind": "binary",
         "target": "gnss_city_visibility",
-        "summary": "Street-level sky forecast: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
+        "summary": "Street-level visibility map: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
     },
     "city-rtk-sim": {
         "kind": "binary",

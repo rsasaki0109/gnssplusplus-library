@@ -525,8 +525,8 @@ export function parseCanyonSummary(text) {
   }));
 }
 
-// ---------------------------------------------------------------- sky forecast
-// Street-level GNSS sky forecast (docs/city_visibility.md): line-of-sight
+// ---------------------------------------------------------------- visibility map
+// Street-level GNSS visibility map (docs/city_visibility.md): line-of-sight
 // satellites and PDOP over a grid around a place, past its LOD1 buildings,
 // hour by hour. The places are the bundled city models (PLATEAU in Japan,
 // tests/fixtures/plateau; OpenStreetMap elsewhere, tests/fixtures/osm), the

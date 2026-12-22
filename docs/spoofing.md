@@ -46,7 +46,7 @@ those overlap the real sky so little that the fix often does not converge.
 ### In a city street
 
 *Place* also offers a street of each bundled city of the
-[sky forecast](city_visibility.md) (PLATEAU in Tokyo and Osaka,
+[visibility map](city_visibility.md) (PLATEAU in Tokyo and Osaka,
 OpenStreetMap buildings in New York, London, Hong Kong and Singapore), at
 13:00 local time on 2024-07-23. The page first ray-traces the street
 (`gnss city-visibility --point ... --paths`, as on the

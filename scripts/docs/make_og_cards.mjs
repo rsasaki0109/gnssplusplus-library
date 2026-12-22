@@ -47,9 +47,9 @@ const CARDS = [
     url: 'sky.html#spot=shibuya&h=14&p=35.659550,139.700600&lang=ja',
     ready: () => /機/.test(document.querySelector('#point-headline').textContent),
     shot: '#map',
-    title: 'ビル街の<br>GNSS 天気予報',
+    title: 'ビル街の<br>衛星見え方<br>マップ',
     sub: '渋谷・丸の内・NY・ロンドンの路上で、ビルに遮られずに見える衛星は？',
-    en: 'Street-level GNSS sky forecast',
+    en: 'Street-level GNSS visibility map',
   },
   {
     name: 'prop',
