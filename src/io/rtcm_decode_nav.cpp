@@ -371,14 +371,14 @@ bool RTCMProcessor::decodeEphemerisMessage(const RTCMMessage& message, Navigatio
         }
         Ephemeris eph;
         eph.satellite = SatelliteId(GNSSSystem::BeiDou, prn);
-        const int bdt_week = static_cast<int>(u(13));
+        int bdt_week = static_cast<int>(u(13));
         const uint8_t sva = static_cast<uint8_t>(u(4));
         eph.ura = sva;
         eph.sv_accuracy = uraMetersFromIndex(sva);
         eph.idot = s(14) * kPow2Neg43 * kSemiCircleToRadians;
         eph.i_dot = eph.idot;
         eph.iode = static_cast<uint16_t>(u(5));  // AODE
-        const double toc = static_cast<double>(u(17)) * 8.0;
+        double toc = static_cast<double>(u(17)) * 8.0;
         eph.af2 = s(11) * kPow2Neg66;
         eph.af1 = s(22) * kPow2Neg50;
         eph.af0 = s(24) * kPow2Neg33;
@@ -391,6 +391,14 @@ bool RTCMProcessor::decodeEphemerisMessage(const RTCMMessage& message, Navigatio
         eph.cus = s(18) * kPow2Neg31;
         eph.sqrt_a = static_cast<double>(u(32)) * kPow2Neg19;
         eph.toes = static_cast<double>(u(17)) * 8.0;
+        // Some casters count the toe of a Sunday morning on from the week before
+        // (up to 1048568 s fit in the field). The orbit model takes toes as
+        // seconds of the week: left as sent, the satellite is 6.9 degrees off.
+        if (eph.toes >= 604800.0) {
+            eph.toes -= 604800.0;
+            ++bdt_week;
+            toc -= 604800.0;
+        }
         eph.cic = s(18) * kPow2Neg31;
         eph.omega0 = s(32) * kPow2Neg31 * kSemiCircleToRadians;
         eph.cis = s(18) * kPow2Neg31;

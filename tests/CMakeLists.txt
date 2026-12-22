@@ -171,6 +171,7 @@ if(GTest_FOUND)
         test_rtk.cpp
         test_rtk_ins_prior.cpp
         test_rtk_smoke.cpp
+        test_rtk_fix_consistency.cpp
         test_ntrip.cpp
         test_rtcm.cpp
         test_rtcm_stream.cpp
@@ -301,6 +302,7 @@ if(GTest_FOUND)
     add_test(NAME python_urbannav_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_conversion.py)
     add_test(NAME python_urbannav_hk_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_hk_conversion.py)
     add_test(NAME python_smartpnt_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_smartpnt_conversion.py)
+    add_test(NAME python_gici_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_conversion.py)
     set_tests_properties(online_rtk_imu_tests PROPERTIES LABELS core)
 
     add_executable(gnss_rtcm_context_tests test_rtcm_time_context.cpp)
@@ -379,6 +381,18 @@ if(GTest_FOUND)
     set_tests_properties(
         python_fisheye_nlos_cli_tests
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_city_rtk_cli_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_city_rtk_cli.py
+    )
+    set_tests_properties(
+        python_city_rtk_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_plateau_extract_route_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_plateau_extract_route.py
     )
     add_test(
         NAME python_urbannav_skymask_nlos_tests
@@ -900,6 +914,8 @@ if(GTest_FOUND)
         python_cli_json_contract_validator_tests
         python_cli_ux_tests
         python_fisheye_nlos_cli_tests
+        python_city_rtk_cli_tests
+        python_plateau_extract_route_tests
         python_urbannav_skymask_nlos_tests
         python_realtime_stress_tests
         python_optional_clas_zd_component_diff_tests

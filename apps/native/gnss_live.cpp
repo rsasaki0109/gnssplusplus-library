@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/rtk_validation.hpp>
 #include <libgnss++/algorithms/spp.hpp>
@@ -71,6 +72,7 @@ enum class RTKTuningPreset {
     NONE,
     SURVEY,
     LOW_COST,
+    LOW_COST_URBAN,
     MOVING_BASE,
     URBAN
 };
@@ -121,7 +123,14 @@ struct LiveConfig {
     double hold_ratio_threshold = 2.0;
     bool hold_fix_unchanged_set = false;
     int hold_fix_min_matched_pairs = 4;
+    double hold_fix_new_pair_tolerance_cycles = 0.0;
+    bool hold_fix_new_pair_tolerance_cycles_set = false;
+    double hold_fix_max_update_nis_per_observation = 0.0;
+    bool hold_fix_max_update_nis_per_observation_set = false;
+    int hold_fix_update_nis_min_epochs = 1;
+    bool hold_fix_update_nis_min_epochs_set = false;
     int min_fix_satellites = 0;
+    bool min_fix_satellites_set = false;
     double min_full_ratio_for_subset_ar = 0.0;
     double max_fixed_anchor_age_s = 0.0;
     double max_fixed_doppler_consensus_m = 0.0;
@@ -141,6 +150,9 @@ struct LiveConfig {
     GlonassARChoice glonass_ar = GlonassARChoice::OFF;
     // Opt-in causal output guard (default off; see printUsage).
     bool kinematic_post_filter = false;
+    double max_fixed_carrier_track_m = 0.0;
+    bool max_fixed_carrier_track_m_set = false;
+    double max_fixed_carrier_track_drift_mps = 0.03;
     ModeChoice mode = ModeChoice::KINEMATIC;
     int rover_ubx_baud = 115200;
     RTKTuningPreset preset = RTKTuningPreset::NONE;
@@ -748,14 +760,25 @@ void printUsage(const char* argv0) {
         << "  --mode <kinematic|moving-base>\n"
         << "                            RTK mode (default: kinematic)\n"
         << "  --ratio <value>            Ambiguity ratio threshold (default: 3.0)\n"
-        << "  --preset <survey|low-cost|moving-base|urban>\n"
-        << "                            Apply a named RTK tuning preset\n"
+        << "  --preset <survey|low-cost|low-cost-urban|moving-base|urban>\n"
+        << "                            Apply a named RTK tuning preset (low-cost-urban: low-cost plus\n"
+        << "                            wrong-fix checks for a car in a city, rover at 5 Hz or more)\n"
         << "  --arfilter                 Require extra ratio margin for subset AR fixes\n"
         << "  --no-arfilter              Disable subset AR filter margin even if a preset enables it\n"
         << "  --arfilter-margin <v>      Extra ratio margin for --arfilter (default: 0.25)\n"
         << "  --min-ar-sats <n>          Minimum satellites for AR (default: 5)\n"
         << "  --min-hold-count <n>       Consecutive fixes before hold ambiguity is allowed (default: 5)\n"
         << "  --hold-ratio-threshold <v> Ratio threshold used while hold ambiguity is active (default: 2.0)\n"
+        << "  --hold-fix-max-update-nis-per-obs <v>\n"
+        << "                            Reject a hold fix when the float update NIS per observation\n"
+        << "                            exceeds v (default: 0 = off)\n"
+        << "  --hold-fix-update-nis-min-epochs <n>\n"
+        << "                            Apply that limit only after n consecutive epochs over it\n"
+        << "                            (default: 1 = from the first)\n"
+        << "  --hold-fix-new-pair-tolerance <cycles>\n"
+        << "                            Hold fix: use a DD pair without a held integer only if its float,\n"
+        << "                            given the held integers, is within this of an integer, instead of\n"
+        << "                            rounding any float (e.g. 0.15; default: 0 = round)\n"
         << "  --hold-fix-unchanged-set   Reject the hold-fix fallback when a DD pair has no held integer (default: off)\n"
         << "  --hold-fix-min-matched-pairs <n> Min held DD pairs for the hold-fix fallback (default: 4)\n"
         << "  --min-fix-satellites <k>   Min non-reference satellites in an ambiguity-resolution FIX (default: 0 = off)\n"
@@ -780,6 +803,14 @@ void printUsage(const char* argv0) {
         << "                            write an epoch whose height differs from the last written epoch by more\n"
         << "                            than max(1 m, 4 m/s * dt); a dropped epoch does not move the anchor.\n"
         << "                            Same rule as gnss_solve's kinematic post-filter (shared implementation)\n"
+        << "  --max-fixed-carrier-track <m>\n"
+        << "                            Causal output guard (default: 0, off): write as FLOAT a FIX farther than\n"
+        << "                            this from the track of the accepted FIX carried forward by the rover's\n"
+        << "                            time-differenced carrier phase, bridged by Doppler where that breaks.\n"
+        << "                            Same rule as gnss_solve (shared implementation)\n"
+        << "  --max-fixed-carrier-track-drift <m/s>\n"
+        << "                            Growth of that limit with the time since that FIX, up to 0.2 m\n"
+        << "                            (default: 0.03)\n"
         << "  --quiet                    Suppress per-epoch prints\n"
         << "  --verbose                  Print per-epoch solve details\n"
         << "  -h, --help                 Show this help\n";
@@ -801,6 +832,7 @@ GlonassARChoice parseGlonassARChoice(const std::string& value, const char* argv0
 RTKTuningPreset parseRTKTuningPreset(const std::string& value, const char* argv0) {
     if (value == "survey") return RTKTuningPreset::SURVEY;
     if (value == "low-cost") return RTKTuningPreset::LOW_COST;
+    if (value == "low-cost-urban") return RTKTuningPreset::LOW_COST_URBAN;
     if (value == "moving-base") return RTKTuningPreset::MOVING_BASE;
     if (value == "urban") return RTKTuningPreset::URBAN;
     argumentError("unsupported --preset value: " + value, argv0);
@@ -818,6 +850,14 @@ void applyRTKTuningPreset(LiveConfig& config) {
             if (!config.min_hold_count_set) config.min_hold_count = 5;
             if (!config.hold_ratio_threshold_set) config.hold_ratio_threshold = 2.0;
             return;
+        case RTKTuningPreset::LOW_COST_URBAN:
+            // low-cost plus the setup that passed docs/gici_hold_fix_holdout.md; keep the values as tested.
+            if (!config.min_fix_satellites_set) config.min_fix_satellites = 5;
+            if (!config.max_fixed_carrier_track_m_set) config.max_fixed_carrier_track_m = 0.3;
+            if (!config.hold_fix_new_pair_tolerance_cycles_set) config.hold_fix_new_pair_tolerance_cycles = 0.15;
+            if (!config.hold_fix_max_update_nis_per_observation_set) config.hold_fix_max_update_nis_per_observation = 5.0;
+            if (!config.hold_fix_update_nis_min_epochs_set) config.hold_fix_update_nis_min_epochs = 5;
+            [[fallthrough]];
         case RTKTuningPreset::LOW_COST:
             if (!config.ratio_threshold_set) config.ratio_threshold = 3.0;
             if (!config.has_ar_filter_override) config.enable_ar_filter = true;
@@ -971,8 +1011,20 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.hold_fix_unchanged_set = true;
         } else if (arg == "--hold-fix-min-matched-pairs" && i + 1 < argc) {
             config.hold_fix_min_matched_pairs = libgnss_apps::optionInt(arg, argv[++i]);
+        } else if (arg == "--hold-fix-max-update-nis-per-obs" && i + 1 < argc) {
+            config.hold_fix_max_update_nis_per_observation =
+                libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_max_update_nis_per_observation_set = true;
+        } else if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
+            config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            config.hold_fix_update_nis_min_epochs_set = true;
+        } else if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
+            config.hold_fix_new_pair_tolerance_cycles =
+                libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_new_pair_tolerance_cycles_set = true;
         } else if (arg == "--min-fix-satellites" && i + 1 < argc) {
             config.min_fix_satellites = libgnss_apps::optionInt(arg, argv[++i]);
+            config.min_fix_satellites_set = true;
         } else if (arg == "--min-full-ratio-for-subset-ar" && i + 1 < argc) {
             config.min_full_ratio_for_subset_ar = libgnss_apps::optionDouble(arg, argv[++i]);
             config.min_full_ratio_for_subset_ar_set = true;
@@ -1018,6 +1070,11 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.enable_beidou = false;
         } else if (arg == "--glonass-ar" && i + 1 < argc) {
             config.glonass_ar = parseGlonassARChoice(argv[++i], argv[0]);
+        } else if (arg == "--max-fixed-carrier-track" && i + 1 < argc) {
+            config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.max_fixed_carrier_track_m_set = true;
+        } else if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
+            config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--kinematic-post-filter") {
             config.kinematic_post_filter = true;
         } else if (arg == "--quiet") {
@@ -1057,6 +1114,16 @@ LiveConfig parseArguments(int argc, char** argv) {
     if (config.hold_ratio_threshold <= 0.0) {
         argumentError("--hold-ratio-threshold must be > 0", argv[0]);
     }
+    if (!(config.hold_fix_max_update_nis_per_observation >= 0.0)) {
+        argumentError("--hold-fix-max-update-nis-per-obs must be >= 0", argv[0]);
+    }
+    if (config.hold_fix_update_nis_min_epochs < 1) {
+        argumentError("--hold-fix-update-nis-min-epochs must be >= 1", argv[0]);
+    }
+    if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
+          config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
+        argumentError("--hold-fix-new-pair-tolerance must be in [0, 0.5)", argv[0]);
+    }
     if (config.hold_fix_min_matched_pairs < 4) {
         argumentError("--hold-fix-min-matched-pairs must be >= 4", argv[0]);
     }
@@ -1074,6 +1141,12 @@ LiveConfig parseArguments(int argc, char** argv) {
     }
     if (config.max_fixed_doppler_consensus_m < 0.0) {
         argumentError("--max-fixed-doppler-consensus must be >= 0", argv[0]);
+    }
+    if (!(config.max_fixed_carrier_track_m >= 0.0)) {
+        argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+    }
+    if (!(config.max_fixed_carrier_track_drift_mps >= 0.0)) {
+        argumentError("--max-fixed-carrier-track-drift must be >= 0", argv[0]);
     }
     if (config.max_fixed_doppler_consensus_age_s < 0.0) {
         argumentError("--max-fixed-doppler-consensus-age must be >= 0", argv[0]);
@@ -1595,6 +1668,11 @@ int main(int argc, char** argv) {
         rtk_config.min_hold_count = config.min_hold_count;
         rtk_config.hold_fix_unchanged_set_only = config.hold_fix_unchanged_set;
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
+        rtk_config.hold_fix_new_pair_tolerance_cycles =
+            config.hold_fix_new_pair_tolerance_cycles;
+        rtk_config.hold_fix_max_update_nis_per_observation =
+            config.hold_fix_max_update_nis_per_observation;
+        rtk_config.hold_fix_update_nis_min_epochs = config.hold_fix_update_nis_min_epochs;
         rtk_config.min_fix_satellites = config.min_fix_satellites;
         rtk_config.min_full_ratio_for_subset_ar = config.min_full_ratio_for_subset_ar;
         rtk_config.max_fixed_anchor_age_s = config.max_fixed_anchor_age_s;
@@ -1754,6 +1832,13 @@ int main(int argc, char** argv) {
         size_t fixed_solutions = 0;
         size_t post_filter_dropped_epochs = 0;
         libgnss::rtk_validation::KinematicPostFilter kinematic_post_filter;
+        // --max-fixed-carrier-track: the rover's own motion, so it also runs over epochs without a base.
+        const bool carrier_track_enabled =
+            config.max_fixed_carrier_track_m > 0.0 && config.mode != ModeChoice::MOVING_BASE;
+        libgnss::CarrierDisplacement carrier_displacement;
+        libgnss::CarrierTrackCheck carrier_track_check(config.max_fixed_carrier_track_m,
+                                                       config.max_fixed_carrier_track_drift_mps);
+        size_t carrier_track_demoted_epochs = 0;
         size_t nav_event_updates = 0;
         size_t station_position_updates = 0;
         Eigen::Vector3d rover_seed = Eigen::Vector3d::Zero();
@@ -1969,6 +2054,10 @@ int main(int argc, char** argv) {
                               << "\n";
                 }
                 ++skipped_rover_epochs;
+                if (carrier_track_enabled) {
+                    carrier_track_check.advance(
+                        carrier_displacement.update(rover_obs, nav_data, rover_seed));
+                }
                 if (fallback_enabled) {
                     // No usable base for this rover epoch: a single-point solution, never FLOAT/FIXED.
                     // The RTK processor, the output guards and the rover seed are not touched.
@@ -2021,7 +2110,7 @@ int main(int argc, char** argv) {
                 continue;
             }
 
-            const auto solution = rtk.processRTKEpoch(rover_obs, aligned_base_obs, nav_data);
+            auto solution = rtk.processRTKEpoch(rover_obs, aligned_base_obs, nav_data);
             bool write_epoch = solution.isValid();
             if (write_epoch && config.kinematic_post_filter) {
                 if (kinematic_post_filter.exceedsHeightStep(solution)) {
@@ -2029,6 +2118,13 @@ int main(int argc, char** argv) {
                     ++post_filter_dropped_epochs;
                 } else {
                     kinematic_post_filter.accept(solution);
+                }
+            }
+            if (carrier_track_enabled) {
+                carrier_track_check.advance(carrier_displacement.update(
+                    rover_obs, nav_data, solution.isValid() ? solution.position_ecef : rover_seed));
+                if (write_epoch && carrier_track_check.demote(solution)) {
+                    ++carrier_track_demoted_epochs;
                 }
             }
             if (write_epoch) {
@@ -2173,6 +2269,9 @@ int main(int argc, char** argv) {
                   << " format=" << outputFormatString(config.output_format);
         if (config.kinematic_post_filter) {
             std::cout << " post_filter_dropped_epochs=" << post_filter_dropped_epochs;
+        }
+        if (carrier_track_enabled) {
+            std::cout << " carrier_track_demoted_epochs=" << carrier_track_demoted_epochs;
         }
         if (config.reconnect) {
             std::cout << " rover_reconnects=" << rover_reconnects

@@ -516,5 +516,51 @@ std::vector<std::vector<int>> buildSatelliteQualityDiverseDropSubsets(
     return result;
 }
 
+std::vector<int> selectPairsGivenHeldIntegers(const Eigen::VectorXd& dd_float,
+                                              const Eigen::MatrixXd& covariance,
+                                              const std::vector<char>& held,
+                                              double tolerance_cycles,
+                                              Eigen::VectorXd& dd_fixed) {
+    std::vector<int> anchors;
+    for (int i = 0; i < static_cast<int>(held.size()); ++i) {
+        if (held[i]) anchors.push_back(i);
+    }
+    const int na = static_cast<int>(anchors.size());
+    Eigen::MatrixXd anchor_covariance(na, na);
+    Eigen::VectorXd correction(na);
+    for (int i = 0; i < na; ++i) {
+        correction(i) = dd_float(anchors[i]) - dd_fixed(anchors[i]);
+        for (int j = 0; j < na; ++j) {
+            anchor_covariance(i, j) = covariance(anchors[i], anchors[j]);
+        }
+        anchor_covariance(i, i) = std::max(anchor_covariance(i, i), 1e-6);
+    }
+    const Eigen::LDLT<Eigen::MatrixXd> solver(anchor_covariance);
+    if (na == 0 || solver.info() != Eigen::Success) return {};
+
+    const double max_sigma = tolerance_cycles * 2.0 / 3.0;
+    std::vector<int> kept;
+    for (int i = 0; i < static_cast<int>(held.size()); ++i) {
+        if (held[i]) {
+            kept.push_back(i);
+            continue;
+        }
+        Eigen::VectorXd cross(na);
+        for (int j = 0; j < na; ++j) {
+            cross(j) = covariance(i, anchors[j]);
+        }
+        const Eigen::VectorXd gain = solver.solve(cross);
+        const double conditional = dd_float(i) - gain.dot(correction);
+        const double variance = covariance(i, i) - gain.dot(cross);
+        const double nearest = std::round(conditional);
+        if (std::abs(conditional - nearest) <= tolerance_cycles &&
+            variance <= max_sigma * max_sigma) {
+            dd_fixed(i) = nearest;
+            kept.push_back(i);
+        }
+    }
+    return kept;
+}
+
 }  // namespace rtk_ar_selection
 }  // namespace libgnss

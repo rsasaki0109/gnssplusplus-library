@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/integrity_consensus.hpp>
 #include <array>
 #include <libgnss++/algorithms/fix_recovery_guard.hpp>
@@ -158,8 +159,10 @@ struct SolveConfig {
     bool fix_history_motion_compensation = false;
     bool max_position_jump_motion_compensation = false;
     int hold_fix_min_matched_pairs = 4;
+    double hold_fix_new_pair_tolerance_cycles = 0.0;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_update_nis_keeps_hold_run = false;
+    int hold_fix_update_nis_min_epochs = 1;
     double hold_fix_update_nis_max_phase_fit = 0.0;
     int min_fix_satellites = 0;
     double elevation_mask_deg = 15.0;
@@ -244,6 +247,8 @@ struct SolveConfig {
     double max_fixed_anchor_age_s = 0.0;
     double max_fixed_doppler_consensus_m = 0.0;
     double max_fixed_doppler_consensus_age_s = 0.0;
+    double max_fixed_carrier_track_m = 0.0;
+    double max_fixed_carrier_track_drift_mps = 0.03;
     double max_position_jump_min_m = 0.0;
     double max_position_jump_rate_mps = 0.0;
     double max_float_spp_divergence_m = 0.0;
@@ -310,6 +315,11 @@ struct SolveConfig {
     int max_consecutive_float_for_reset = 0;
     int max_consecutive_nonfix_for_reset = 0;
     double max_postfix_residual_rms = 0.0;
+    double max_fix_ambiguity_misfit = 0.0;
+    double max_fix_float_position_nis = 0.0;
+    bool report_fixed_covariance = false;
+    double fixed_covariance_floor_m = 0.05;
+    double fixed_covariance_confirm_s = 2.0;
     bool enable_wide_lane_ar = false;
     bool wide_lane_ar_set = false;
     double wide_lane_acceptance_threshold = 0.25;
@@ -1058,7 +1068,8 @@ public:
               << "lambda_shadow_max_z_lock_count,lambda_shadow_pairs_abs_z_gt3,"
               << "postfix_residual_max_abs_m,postfix_residual_max_pair,"
               << "fixed_candidate_doppler_consensus_age_s,hold_fix_phase_fit,"
-              << "road_height_applied,road_height_innovation_m,road_height_sigma_m\n";
+              << "road_height_applied,road_height_innovation_m,road_height_sigma_m,"
+              << "fix_ambiguity_misfit,fix_float_position_nis,fix_ambiguity_count\n";
         return true;
     }
 
@@ -1290,7 +1301,11 @@ public:
         writeNumber(telemetry.road_height_innovation_m);
         file_ << ",";
         writeNumber(telemetry.road_height_sigma_m);
-        file_ << "\n";
+        file_ << ",";
+        writeNumber(telemetry.fix_ambiguity_misfit);
+        file_ << ",";
+        writeNumber(telemetry.fix_float_position_nis);
+        file_ << "," << telemetry.fix_ambiguity_count << "\n";
         file_.flush();
     }
 
@@ -1391,6 +1406,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                             (default: 0, disabled)\n"
         << "  --min-hold-count <n>       Consecutive fixes before hold ambiguity is allowed (default: 5)\n"
         << "  --hold-ratio-threshold <v> Ratio threshold used while hold ambiguity is active (default: 2.0)\n"
+        << "  --hold-fix-new-pair-tolerance <cycles>\n"
+        << "                             Hold fix: use a DD pair without a held integer only if its float,\n"
+        << "                             given the held integers, is within this of an integer, instead of\n"
+        << "                             rounding any float (e.g. 0.15; default: 0 = round)\n"
         << "  --hold-fix-unchanged-set   Reject the hold-fix fallback when a DD pair has no held integer (default: off)\n"
         << "  --kf-relinearize-from-prior\n"
         << "                             Apply relinearized KF passes to the epoch prior instead\n"
@@ -1414,6 +1433,9 @@ void printAdvancedUsage(const char* program_name) {
         << "  --hold-fix-update-nis-keeps-hold-run\n"
         << "                             After such a rejection keep the hold-fix fallback available\n"
         << "                             instead of restarting the fix run (default: off)\n"
+        << "  --hold-fix-update-nis-min-epochs <n>\n"
+        << "                             Apply that NIS limit only after n consecutive epochs over it\n"
+        << "                             (default: 1 = from the first)\n"
         << "  --hold-fix-update-nis-max-phase-fit <af>\n"
         << "                             Apply that NIS limit only when the hold position's DD phase\n"
         << "                             fit (0..1, from 10 pairs) is below af (default: 0 = NIS alone)\n"
@@ -1491,6 +1513,14 @@ void printAdvancedUsage(const char* program_name) {
         << "  --max-fixed-doppler-consensus-age <s>\n"
         << "                             Stop the Doppler track vetoing s seconds after an\n"
         << "                             accepted FIX last re-anchored it (default: 0, no limit)\n"
+        << "  --max-fixed-carrier-track <m>\n"
+        << "                             Report as FLOAT a FIX farther than this from the track of the\n"
+        << "                             accepted FIX carried forward by the rover's time-differenced\n"
+        << "                             carrier phase, bridged by Doppler where that breaks; the check\n"
+        << "                             runs on the finished output (default: 0, disabled)\n"
+        << "  --max-fixed-carrier-track-drift <m/s>\n"
+        << "                             Growth of that limit with the time since that FIX,\n"
+        << "                             up to 0.2 m (default: 0.03)\n"
         << "  --max-pos-jump-min <v>     Min adaptive AR fix jump in meters (default: 0)\n"
         << "  --max-pos-jump-rate <v>    Max adaptive AR fix jump rate in m/s\n"
         << "                             (default: 0, disabled)\n"
@@ -1584,6 +1614,23 @@ void printAdvancedUsage(const char* program_name) {
         << "                             Apply fixed-status demotion only below this baseline length\n"
         << "                             (default: 0, disabled)\n"
         << "  --max-postfix-rms <v>      Max L1 post-fix phase residual RMS in meters\n"
+        << "  --max-fix-misfit <v>       False-fix detection: reject a LAMBDA fix whose float\n"
+        << "                             ambiguities misfit the integers, (a_float - a_fixed)'\n"
+        << "                             Qb^-1 (a_float - a_fixed) / nb above v (about 1 for a\n"
+        << "                             correct fix; default: 0 = off). Simulation only: on\n"
+        << "                             real PPC drives it costs most fixes at any threshold\n"
+        << "  --max-fix-float-nis <v>    False-fix detection: reject a fix whose float-to-fixed\n"
+        << "                             jump exceeds v as a chi-square(3) statistic against its\n"
+        << "                             own covariance (16.3 = 99.9 %; default: 0 = off)\n"
+        << "  --fixed-covariance         Report a FIX epoch's own covariance (conditional\n"
+        << "                             LAMBDA covariance, scaled by the integer misfit,\n"
+        << "                             plus a suspicious float-to-fixed jump) instead of the\n"
+        << "                             constant 0.1 m sigma (see --pos-uncertainty)\n"
+        << "  --fixed-covariance-floor <m>\n"
+        << "                             Model-error sigma per axis added to it (default: 0.05)\n"
+        << "  --fixed-covariance-confirm <s>\n"
+        << "                             Add the float covariance until a FIX run is this old\n"
+        << "                             (default: 2; 0 = off)\n"
         << "                             (default: 0, disabled)\n"
         << "  --enable-wide-lane-ar      Enable MW wide-lane AR pre-step (default: off)\n"
         << "  --no-wide-lane-ar          Disable MW wide-lane AR, overriding presets\n"
@@ -2186,6 +2233,20 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.max_fixed_doppler_consensus_m_set = true;
             continue;
         }
+        if (arg == "--max-fixed-carrier-track" && i + 1 < argc) {
+            config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(config.max_fixed_carrier_track_m >= 0.0)) {
+                argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+            }
+            continue;
+        }
+        if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
+            config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(config.max_fixed_carrier_track_drift_mps >= 0.0)) {
+                argumentError("--max-fixed-carrier-track-drift must be >= 0", argv[0]);
+            }
+            continue;
+        }
         if (arg == "--max-fixed-doppler-consensus-age" && i + 1 < argc) {
             config.max_fixed_doppler_consensus_age_s = libgnss_apps::optionDouble(arg, argv[++i]);
             config.max_fixed_doppler_consensus_age_s_set = true;
@@ -2495,12 +2556,24 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.hold_fix_min_matched_pairs = libgnss_apps::optionInt(arg, argv[++i]);
             continue;
         }
+        if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
+            config.hold_fix_new_pair_tolerance_cycles =
+                libgnss_apps::optionDouble(arg, argv[++i]);
+            continue;
+        }
         if (arg == "--hold-fix-max-update-nis-per-obs" && i + 1 < argc) {
             config.hold_fix_max_update_nis_per_observation = libgnss_apps::optionDouble(arg, argv[++i]);
             continue;
         }
         if (arg == "--hold-fix-update-nis-keeps-hold-run") {
             config.hold_fix_update_nis_keeps_hold_run = true;
+            continue;
+        }
+        if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
+            config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            if (config.hold_fix_update_nis_min_epochs < 1) {
+                argumentError("--hold-fix-update-nis-min-epochs must be >= 1", argv[0]);
+            }
             continue;
         }
         if (arg == "--hold-fix-update-nis-max-phase-fit" && i + 1 < argc) {
@@ -2746,6 +2819,16 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.max_demote_fixed_status_baseline_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--max-postfix-rms" && i + 1 < argc) {
             config.max_postfix_residual_rms = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-fix-misfit" && i + 1 < argc) {
+            config.max_fix_ambiguity_misfit = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--max-fix-float-nis" && i + 1 < argc) {
+            config.max_fix_float_position_nis = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--fixed-covariance") {
+            config.report_fixed_covariance = true;
+        } else if (arg == "--fixed-covariance-floor" && i + 1 < argc) {
+            config.fixed_covariance_floor_m = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--fixed-covariance-confirm" && i + 1 < argc) {
+            config.fixed_covariance_confirm_s = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--enable-wide-lane-ar") {
             config.enable_wide_lane_ar = true;
             config.wide_lane_ar_set = true;
@@ -3018,6 +3101,10 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (config.hold_ratio_threshold <= 0.0) {
         argumentError("--hold-ratio-threshold must be > 0", argv[0]);
+    }
+    if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
+          config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
+        argumentError("--hold-fix-new-pair-tolerance must be in [0, 0.5)", argv[0]);
     }
     if (config.hold_fix_min_matched_pairs < 4) {
         argumentError("--hold-fix-min-matched-pairs must be >= 4", argv[0]);
@@ -3642,9 +3729,12 @@ int main(int argc, char* argv[]) {
         rtk_config.max_position_jump_motion_compensation =
             config.max_position_jump_motion_compensation;
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
+        rtk_config.hold_fix_new_pair_tolerance_cycles =
+            config.hold_fix_new_pair_tolerance_cycles;
         rtk_config.hold_fix_max_update_nis_per_observation =
             config.hold_fix_max_update_nis_per_observation;
         rtk_config.hold_fix_update_nis_keeps_hold_run = config.hold_fix_update_nis_keeps_hold_run;
+        rtk_config.hold_fix_update_nis_min_epochs = config.hold_fix_update_nis_min_epochs;
         rtk_config.hold_fix_update_nis_max_phase_fit = config.hold_fix_update_nis_max_phase_fit;
         rtk_config.min_fix_satellites = config.min_fix_satellites;
         rtk_config.elevation_mask = config.elevation_mask_deg * M_PI / 180.0;
@@ -3749,6 +3839,11 @@ int main(int argc, char* argv[]) {
         rtk_config.max_consecutive_float_for_reset = config.max_consecutive_float_for_reset;
         rtk_config.max_consecutive_nonfix_for_reset = config.max_consecutive_nonfix_for_reset;
         rtk_config.max_postfix_residual_rms = config.max_postfix_residual_rms;
+        rtk_config.max_fix_ambiguity_misfit = config.max_fix_ambiguity_misfit;
+        rtk_config.max_fix_float_position_nis = config.max_fix_float_position_nis;
+        rtk_config.report_fixed_covariance = config.report_fixed_covariance;
+        rtk_config.fixed_covariance_floor_m = config.fixed_covariance_floor_m;
+        rtk_config.fixed_covariance_confirm_s = config.fixed_covariance_confirm_s;
         rtk_config.enable_wide_lane_ar = config.enable_wide_lane_ar;
         rtk_config.wide_lane_acceptance_threshold = config.wide_lane_acceptance_threshold;
         rtk_config.wide_lane_min_arc_samples = config.wide_lane_min_arc_samples;
@@ -4083,6 +4178,11 @@ int main(int argc, char* argv[]) {
         int availability_spp_fallback_epochs = 0;
         int availability_propagated_fallback_epochs = 0;
         int availability_postfilter_reinserted_epochs = 0;
+        // --max-fixed-carrier-track
+        libgnss::CarrierDisplacement carrier_displacement;
+        std::vector<libgnss::CarrierDisplacement::Step> carrier_steps;
+        Eigen::Vector3d carrier_track_position = Eigen::Vector3d::Zero();
+        int carrier_track_demoted_epochs = 0;
         libgnss::PositionSolution last_fixed_output;
         bool have_last_fixed_output = false;
         libgnss::PositionSolution last_guard_output;
@@ -4877,6 +4977,13 @@ int main(int argc, char* argv[]) {
                 have_last_fixed_output = false;
             }
 
+            if (config.max_fixed_carrier_track_m > 0.0 && !backward_pass) {
+                if (pos_solution.isValid()) {
+                    carrier_track_position = pos_solution.position_ecef;
+                }
+                carrier_steps.push_back(
+                    carrier_displacement.update(rover_obs, nav_data, carrier_track_position));
+            }
             if (!integrity_gate) {
                 record_output(pos_solution);
             }
@@ -5147,6 +5254,15 @@ int main(int argc, char* argv[]) {
                 });
         }
 
+        if (config.max_fixed_carrier_track_m > 0.0 &&
+            rtk_config.position_mode !=
+                libgnss::RTKProcessor::RTKConfig::PositionMode::MOVING_BASE) {
+            // Last: a FIX the guards above removed must not anchor the track.
+            carrier_track_demoted_epochs = libgnss::demoteFixesOffCarrierTrack(
+                solution.solutions, carrier_steps, config.max_fixed_carrier_track_m,
+                config.max_fixed_carrier_track_drift_mps);
+        }
+
         if (solution.isEmpty()) {
             std::cerr << "Error: no valid solutions were produced" << std::endl;
             return 1;
@@ -5199,6 +5315,10 @@ int main(int argc, char* argv[]) {
                       << " fix_unconfirmed=" << combine_stats.fix_unconfirmed << std::endl;
         }
         std::cout << "  skipped rover epochs: " << skipped_rover_epochs << std::endl;
+        if (config.max_fixed_carrier_track_m > 0.0) {
+            std::cout << "  FIX off the carrier track, reported as FLOAT: "
+                      << carrier_track_demoted_epochs << std::endl;
+        }
         if (config.cmc_aware_reference_selection) {
             const auto cmc_ref_diag = rtk_processor.getCmcReferenceDiagnostics();
             std::cout << "  CMC-aware reference selection: enabled"

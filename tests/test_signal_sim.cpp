@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <libgnss++/algorithms/canyon_positioning.hpp>
+#include <libgnss++/algorithms/carrier_track.hpp>
 #include <libgnss++/algorithms/carrier_velocity.hpp>
 #include <libgnss++/algorithms/city_particle_filter.hpp>
 #include <libgnss++/algorithms/code_differential.hpp>
@@ -18,6 +19,7 @@
 #include <complex>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1051,27 +1053,32 @@ TEST(CityParticleFilterTest, PolishedFixTightensTheCloud) {
     EXPECT_LT(spreadAfter(1.0), 0.8 * spreadAfter(0.0));
 }
 
-TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
-    // A receiver moving at (5, -3, 0.2) m/s ENU with a drifting clock: the
-    // time-differenced carrier gives the velocity back; a slipped satellite
-    // fails the Doppler-phase check.
+// A receiver moving at (5, -3, 0.2) m/s ENU with a drifting clock, seen at 1 Hz.
+struct MovingReceiver {
+    static constexpr double kLat = 35.6812 * kPi / 180.0;
+    static constexpr double kLon = 139.7650 * kPi / 180.0;
     const NavigationData nav = loadNav();
-    const double c = constants::SPEED_OF_LIGHT;
-    const double lat = 35.6812 * kPi / 180.0;
-    const double lon = 139.7650 * kPi / 180.0;
-    const Vector3d x0 = geodetic2ecef(lat, lon, 40.0);
-    const Vector3d v_enu(5.0, -3.0, 0.2);
-    const Matrix3d r = [&] {
+    const Matrix3d r = [] {
+        const double lat = kLat;
+        const double lon = kLon;
         Matrix3d m;
         m << -std::sin(lon), -std::sin(lat) * std::cos(lon), std::cos(lat) * std::cos(lon),
             std::cos(lon), -std::sin(lat) * std::sin(lon), std::cos(lat) * std::sin(lon), 0.0,
             std::cos(lat), std::sin(lat);
         return m;
     }();
-    const Vector3d v = r * v_enu;
+    const Vector3d x0 = geodetic2ecef(kLat, kLon, 40.0);
+    const Vector3d v = r * Vector3d(5.0, -3.0, 0.2);
+
+    /// Epoch `k`; from epoch 1 on `slip_prn` (0: none) is slipped by 25 cycles.
+    ObservationData epochAt(int k, int slip_prn) const;
+};
+
+ObservationData MovingReceiver::epochAt(int k, int slip_prn) const {
+    const double c = constants::SPEED_OF_LIGHT;
     const double lambda = c / constants::GPS_L1_FREQ;
     const GNSSTime t0(2324, kStartTow);
-    // Range, satellite clock and range rate as CarrierVelocity models them.
+    // Range, satellite clock and range rate as CarrierVelocity and CarrierTrack model them.
     const auto model = [&](const Ephemeris& eph, const GNSSTime& t, const Vector3d& x,
                            double* range, double* clk) {
         Vector3d pos;
@@ -1090,58 +1097,215 @@ TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
         *range = (rot - x).norm();
         return rho0;
     };
-    const auto epochAt = [&](int k, int slip_prn) {
-        const GNSSTime t = t0 + static_cast<double>(k);
-        const Vector3d x = x0 + v * k;
-        const double receiver_clock_m = 100.0 + 30.0 * k;  // 30 m/s drift
-        ObservationData obs(t);
-        for (int prn = 1; prn <= 32; ++prn) {
-            const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
-            const Ephemeris* eph = nav.getEphemeris(sat, t);
-            if (eph == nullptr) {
-                continue;
-            }
-            double range = 0.0;
-            double clk = 0.0;
-            const double pr = model(*eph, t, x, &range, &clk);
-            const Vector3d up = r.col(2);
-            Vector3d pos;
-            Vector3d vel;
-            double c2 = 0.0;
-            double drift = 0.0;
-            eph->calculateSatelliteState(t, pos, vel, c2, drift);
-            if ((pos - x).normalized().dot(up) < 0.3) {
-                continue;
-            }
-            double range1 = 0.0;
-            double clk1 = 0.0;
-            model(*eph, t + 0.01, x + v * 0.01, &range1, &clk1);
-            const double rate = (range1 - c * clk1 - (range - c * clk)) / 0.01 + 30.0;
-            Observation o(sat, SignalType::GPS_L1CA);
-            o.pseudorange = pr;
-            o.has_pseudorange = true;
-            o.carrier_phase =
-                (range - c * clk + receiver_clock_m) / lambda + 1000.0 * prn +
-                (prn == slip_prn && k > 0 ? 25.0 : 0.0);
-            o.has_carrier_phase = true;
-            o.doppler = -rate / lambda;
-            o.has_doppler = true;
-            o.snr = 45.0;
-            o.valid = true;
-            obs.addObservation(o);
+    const GNSSTime t = t0 + static_cast<double>(k);
+    const Vector3d x = x0 + v * k;
+    const double receiver_clock_m = 100.0 + 30.0 * k;  // 30 m/s drift
+    ObservationData obs(t);
+    for (int prn = 1; prn <= 32; ++prn) {
+        const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
+        const Ephemeris* eph = nav.getEphemeris(sat, t);
+        if (eph == nullptr) {
+            continue;
         }
-        return obs;
-    };
-    const ObservationData first = epochAt(0, 0);
+        double range = 0.0;
+        double clk = 0.0;
+        const double pr = model(*eph, t, x, &range, &clk);
+        const Vector3d up = r.col(2);
+        Vector3d pos;
+        Vector3d vel;
+        double c2 = 0.0;
+        double drift = 0.0;
+        eph->calculateSatelliteState(t, pos, vel, c2, drift);
+        if ((pos - x).normalized().dot(up) < 0.3) {
+            continue;
+        }
+        double range1 = 0.0;
+        double clk1 = 0.0;
+        model(*eph, t + 0.01, x + v * 0.01, &range1, &clk1);
+        const double rate = (range1 - c * clk1 - (range - c * clk)) / 0.01 + 30.0;
+        Observation o(sat, SignalType::GPS_L1CA);
+        o.pseudorange = pr;
+        o.has_pseudorange = true;
+        o.carrier_phase =
+            (range - c * clk + receiver_clock_m) / lambda + 1000.0 * prn +
+            (prn == slip_prn && k > 0 ? 25.0 : 0.0);
+        o.has_carrier_phase = true;
+        o.doppler = -rate / lambda;
+        o.has_doppler = true;
+        o.snr = 45.0;
+        o.valid = true;
+        obs.addObservation(o);
+    }
+    return obs;
+}
+
+TEST(CarrierVelocityTest, RecoversTheVelocityAndDropsASlip) {
+    // The time-differenced carrier gives the velocity back; a slipped satellite
+    // fails the Doppler-phase check.
+    const MovingReceiver rx;
+    const ObservationData first = rx.epochAt(0, 0);
     ASSERT_GE(first.observations.size(), 7u);
     const int slip_prn = first.observations.front().satellite.prn;
     CarrierVelocity tdcp;
-    EXPECT_FALSE(tdcp.update(first, nav, x0).ok);  // nothing to difference yet
-    const auto result = tdcp.update(epochAt(1, slip_prn), nav, x0);
+    EXPECT_FALSE(tdcp.update(first, rx.nav, rx.x0).ok);  // nothing to difference yet
+    const auto result = tdcp.update(rx.epochAt(1, slip_prn), rx.nav, rx.x0);
     ASSERT_TRUE(result.ok);
-    EXPECT_LT((result.velocity_ecef - v).norm(), 0.02);
+    EXPECT_LT((result.velocity_ecef - rx.v).norm(), 0.02);
     EXPECT_EQ(result.rows, static_cast<int>(first.observations.size()) - 1);
     EXPECT_LT(result.sigma_mps, 0.05);
+}
+
+TEST(CarrierTrackTest, DisplacementSurvivesASlipAndNotAGap) {
+    const MovingReceiver rx;
+    const int slip_prn = rx.epochAt(0, 0).observations.front().satellite.prn;
+    const Vector3d off(30.0, -20.0, 10.0);  // the position need not be exact
+    CarrierDisplacement displacement;
+    EXPECT_FALSE(displacement.update(rx.epochAt(0, 0), rx.nav, rx.x0 + off).ok);
+    const auto step = displacement.update(rx.epochAt(1, slip_prn), rx.nav, rx.x0 + off);
+    ASSERT_TRUE(step.ok);
+    EXPECT_EQ(step.doppler_s, 0.0);
+    EXPECT_LT((step.ecef - rx.v).norm(), 0.02);
+    EXPECT_EQ(step.satellites, static_cast<int>(rx.epochAt(1, 0).observations.size()) - 1);
+    const auto gap = displacement.update(rx.epochAt(3, slip_prn), rx.nav, rx.x0);  // 2 s
+    EXPECT_FALSE(gap.ok);
+    EXPECT_EQ(gap.doppler_s, 0.0);
+    ObservationData few = rx.epochAt(4, slip_prn);
+    few.observations.resize(4);
+    EXPECT_FALSE(displacement.update(few, rx.nav, rx.x0).ok);
+}
+
+TEST(CarrierTrackTest, DopplerBridgesACarrierBreak) {
+    const MovingReceiver rx;
+    CarrierDisplacement displacement;
+    displacement.update(rx.epochAt(0, 0), rx.nav, rx.x0);
+    ObservationData broken = rx.epochAt(1, 0);
+    for (auto& o : broken.observations) {
+        o.loss_of_lock = true;
+    }
+    broken.observations.front().doppler += 50.0;  // an outlier
+    const auto step = displacement.update(broken, rx.nav, rx.x0);
+    EXPECT_FALSE(step.ok);
+    EXPECT_NEAR(step.doppler_s, 1.0, 1e-9);
+    EXPECT_LT((step.ecef - rx.v).norm(), 0.05);
+}
+
+/// Steps and solutions of a rover moving 5 m/s along y at 5 Hz.
+struct TrackScene {
+    static constexpr double kDt = 0.2;
+    const GNSSTime t0{2324, 1000.0};
+    const Vector3d move{0.0, 1.0, 0.0};
+    std::vector<CarrierDisplacement::Step> steps;
+    std::vector<PositionSolution> out;
+
+    /// One epoch whose position is `off_m` off the truth.
+    void add(double off_m, SolutionStatus status = SolutionStatus::FIXED) {
+        const int k = static_cast<int>(steps.size());
+        CarrierDisplacement::Step step;
+        step.time = t0 + kDt * k;
+        step.ok = k != 0;
+        step.ecef = step.ok ? move : Vector3d::Zero();
+        steps.push_back(step);
+        PositionSolution s;
+        s.time = step.time;
+        s.status = status;
+        s.position_ecef = Vector3d(6378137.0, 0.0, 0.0) + move * k + Vector3d(0.0, 0.0, off_m);
+        s.position_covariance = Matrix3d::Identity() * 0.01;
+        out.push_back(s);
+    }
+    void addMany(int count, double off_m, SolutionStatus status = SolutionStatus::FIXED) {
+        for (int i = 0; i < count; ++i) {
+            add(off_m, status);
+        }
+    }
+    /// The last step has no carrier solution; Doppler bridges it or not.
+    void breakLastStep(bool doppler) {
+        steps.back().ok = false;
+        steps.back().doppler_s = doppler ? kDt : 0.0;
+        if (!doppler) {
+            steps.back().ecef.setZero();
+        }
+    }
+    int check(double limit_m = 0.3, double drift_mps = 0.03) {
+        return demoteFixesOffCarrierTrack(out, steps, limit_m, drift_mps);
+    }
+};
+
+TEST(CarrierTrackTest, DemotesAFixOffTheTrackUntilTheTrackBreaks) {
+    TrackScene scene;
+    scene.addMany(20, 0.0);
+    scene.add(1.0);                          // 20: off the track
+    scene.add(9.0, SolutionStatus::FLOAT);   // 21: not a FIX, not checked
+    scene.add(0.1);                          // 22: back on it
+    scene.add(1.0);
+    scene.breakLastStep(false);              // 23: the track ends, nothing to check against
+    scene.add(1.1);                          // 24: on the new one
+    scene.out.erase(scene.out.begin() + 10);  // removed by another guard
+    EXPECT_EQ(scene.check(), 1);
+    EXPECT_EQ(scene.out[19].status, SolutionStatus::FLOAT);
+    EXPECT_NEAR(scene.out[19].position_covariance(0, 0), 0.01 + 1.0, 1e-6);
+    EXPECT_EQ(scene.out[20].status, SolutionStatus::FLOAT);
+    EXPECT_NEAR(scene.out[20].position_covariance(0, 0), 0.01, 1e-9);
+    for (std::size_t i = 21; i < scene.out.size(); ++i) {
+        EXPECT_EQ(scene.out[i].status, SolutionStatus::FIXED) << i;
+    }
+}
+
+TEST(CarrierTrackTest, LimitGrowsWithTheAgeOfTheLastFix) {
+    TrackScene scene;
+    scene.addMany(10, 0.0);
+    scene.addMany(10, 9.0, SolutionStatus::FLOAT);
+    scene.add(0.45);  // 2.2 s after the last FIX
+    TrackScene wide = scene;
+    EXPECT_EQ(scene.check(0.3, 0.03), 1);
+    EXPECT_EQ(wide.check(0.3, 0.3), 0);
+}
+
+TEST(CarrierTrackTest, LimitStopsGrowing) {
+    for (const double off_m : {0.45, 0.6}) {  // the limit ends at 0.3 + 0.2 m
+        TrackScene scene;
+        scene.addMany(10, 0.0);
+        scene.addMany(100, 9.0, SolutionStatus::FLOAT);  // 20 s: 0.03 m/s would allow 0.9 m
+        scene.add(off_m);
+        EXPECT_EQ(scene.check(), off_m > 0.5 ? 1 : 0) << off_m;
+    }
+}
+
+TEST(CarrierTrackTest, SmallStepsInOneDirectionAddUp) {
+    TrackScene scene;
+    scene.addMany(25, 0.0);
+    for (int i = 1; i <= 10; ++i) {
+        scene.add(0.15 * i);  // each within 0.3 m of the one before
+    }
+    EXPECT_GE(scene.check(), 7);
+    EXPECT_EQ(scene.out.back().status, SolutionStatus::FLOAT);
+}
+
+TEST(CarrierTrackTest, DopplerBridgeChecksTheFirstFixAfterABreak) {
+    for (const double off_m : {0.35, 2.0}) {
+        TrackScene scene;
+        scene.addMany(10, 0.0);
+        scene.add(off_m);
+        scene.breakLastStep(true);  // the limit is 0.3 + 0.03 * 0.2 + 0.5 * 0.2 m
+        scene.addMany(20, off_m);
+        scene.check();
+        const auto& first = scene.out[10];
+        if (off_m < 0.4) {
+            EXPECT_EQ(first.status, SolutionStatus::FIXED);
+            continue;
+        }
+        EXPECT_EQ(first.status, SolutionStatus::FLOAT);
+        EXPECT_EQ(scene.out[19].status, SolutionStatus::FLOAT);  // 1.8 s of agreement
+        EXPECT_EQ(scene.out[20].status, SolutionStatus::FIXED);  // 2 s take the track over
+    }
+}
+
+TEST(CarrierTrackTest, LongAgreementOffAnUnbrokenTrackTakesItOver) {
+    TrackScene scene;
+    scene.addMany(10, 2.0);  // a wrong first FIX
+    scene.addMany(120, 0.0);
+    EXPECT_EQ(scene.check(), 100);  // 20 s
+    EXPECT_EQ(scene.out[109].status, SolutionStatus::FLOAT);
+    EXPECT_EQ(scene.out[110].status, SolutionStatus::FIXED);
 }
 
 TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {
@@ -1307,6 +1471,131 @@ TEST(CityModelTest, SkylineMatchesTheStreetWalls) {
         EXPECT_EQ(v, 0.0);
     }
     EXPECT_THROW(city.skyline(Vector3d::Zero(), 0), std::invalid_argument);
+}
+
+TEST(CityModelTest, MultiBouncePathsBetweenParallelWalls) {
+    // A 20 m street between a 25 m block (east) and an 80 m block (west).
+    // A satellite in the east at 30 deg is blocked, and so is its single
+    // bounce off the west wall (the echo leaves it too low to clear the east
+    // block). West -> east -> antenna and west -> east -> west -> antenna
+    // clear it: excess 40 cos 30 and 60 cos 30 (images at x = -40, -60).
+    using libgnss::models::CityModel;
+    CityModel city;
+    city.addBuilding({Vector3d(10, -100, 0), Vector3d(30, -100, 0), Vector3d(30, 100, 0),
+                      Vector3d(10, 100, 0)},
+                     0.0, 25.0);
+    city.addBuilding({Vector3d(-30, -100, 0), Vector3d(-10, -100, 0), Vector3d(-10, 100, 0),
+                      Vector3d(-30, 100, 0)},
+                     0.0, 80.0);
+    city.finalize();
+    const Vector3d p(0.0, 0.0, 1.5);
+    const double az = 0.5 * M_PI;
+    const double el = M_PI / 6.0;
+
+    const auto single = city.paths(p, az, el, 8, 150.0, true);
+    EXPECT_FALSE(single.los);
+    EXPECT_TRUE(single.reflections.empty());
+
+    const auto two = city.paths(p, az, el, 8, 150.0, true, 2);
+    ASSERT_EQ(two.reflections.size(), 1u);
+    EXPECT_NEAR(two.reflections[0].excess_m, 40.0 * std::cos(el), 1e-6);
+    EXPECT_EQ(two.reflections[0].bounces, 2);
+    // Last wall before the antenna: the east wall, 7.27 m up.
+    EXPECT_NEAR(two.reflections[0].point_enu.x(), 10.0, 1e-6);
+    EXPECT_NEAR(two.reflections[0].point_enu.z(), 1.5 + 10.0 * std::tan(el), 1e-6);
+
+    const auto three = city.paths(p, az, el, 8, 150.0, true, 3);
+    ASSERT_EQ(three.reflections.size(), 2u);
+    EXPECT_NEAR(three.reflections[1].excess_m, 60.0 * std::cos(el), 1e-6);
+    EXPECT_EQ(three.reflections[1].bounces, 3);
+
+    // Default (one bounce) is unchanged by the option existing.
+    const auto low = city.paths(p, az, M_PI / 3.0, 8, 150.0, true);
+    const auto low3 = city.paths(p, az, M_PI / 3.0, 8, 150.0, true, 3);
+    ASSERT_FALSE(low.reflections.empty());
+    EXPECT_NEAR(low3.reflections.front().excess_m, low.reflections.front().excess_m, 1e-9);
+}
+
+TEST(CityModelTest, Lod2WallsReplaceTheLod1Box) {
+    // One building: a LOD1 box 10 m wide (east), 1 m deep (north), 10 m
+    // tall, whose LOD2 south wall is a U with a 4 m wide gap above 4 m
+    // (x 3..7), plus a flat roof (left out), a sloped roof over x 20..30
+    // (blocks, does not reflect) and a vertical sign (reflects).
+    using libgnss::models::CityModel;
+    const double lat0 = 35.68;
+    const double lon0 = 139.76;
+    const double m_lat = 111320.0;
+    const double m_lon = 111320.0 * std::cos(lat0 * M_PI / 180.0);
+    const auto ring = [&](const std::vector<Vector3d>& pts) {
+        std::string out;
+        for (std::size_t i = 0; i <= pts.size(); ++i) {
+            const Vector3d& v = pts[i % pts.size()];
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "%.10f %.10f %.3f ", lat0 + v.y() / m_lat, lon0 + v.x() / m_lon,
+                          v.z());
+            out += buf;
+        }
+        return "<gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>" + out +
+               "</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>";
+    };
+    const auto box = [&](double x0, double x1, double y0, double y1, double h) {
+        return ring({{x0, y0, 0}, {x0, y1, 0}, {x1, y1, 0}, {x1, y0, 0}}) +
+               ring({{x0, y0, 0}, {x1, y0, 0}, {x1, y0, h}, {x0, y0, h}}) +
+               ring({{x1, y0, 0}, {x1, y1, 0}, {x1, y1, h}, {x1, y0, h}}) +
+               ring({{x1, y1, 0}, {x0, y1, 0}, {x0, y1, h}, {x1, y1, h}}) +
+               ring({{x0, y1, 0}, {x0, y0, 0}, {x0, y0, h}, {x0, y1, h}}) +
+               ring({{x0, y0, h}, {x1, y0, h}, {x1, y1, h}, {x0, y1, h}});
+    };
+    std::string gml =
+        "<core:CityModel>\n<core:cityObjectMember><bldg:Building gml:id=\"a\">"
+        "<bldg:lod1Solid><gml:Solid><gml:exterior><gml:CompositeSurface>" +
+        box(0, 10, 0, 1, 10) +
+        "</gml:CompositeSurface></gml:exterior></gml:Solid></bldg:lod1Solid>"
+        "<bldg:boundedBy><bldg:WallSurface><bldg:lod2MultiSurface><gml:MultiSurface>" +
+        ring({{0, 0, 0}, {10, 0, 0}, {10, 0, 10}, {7, 0, 10}, {7, 0, 4}, {3, 0, 4}, {3, 0, 10}, {0, 0, 10}}) +
+        "</gml:MultiSurface></bldg:lod2MultiSurface></bldg:WallSurface></bldg:boundedBy>"
+        "<bldg:boundedBy><bldg:RoofSurface><bldg:lod2MultiSurface><gml:MultiSurface>" +
+        ring({{0, 0, 10}, {3, 0, 10}, {3, 1, 10}, {0, 1, 10}}) +
+        ring({{20, 0, 10}, {30, 0, 10}, {30, 5, 14}, {20, 5, 14}}) +
+        "</gml:MultiSurface></bldg:lod2MultiSurface></bldg:RoofSurface></bldg:boundedBy>"
+        "<bldg:outerBuildingInstallation><bldg:BuildingInstallation><bldg:lod2Geometry><gml:MultiSurface>" +
+        ring({{40, 0, 2}, {44, 0, 2}, {44, 0, 5}, {40, 0, 5}}) +
+        "</gml:MultiSurface></bldg:lod2Geometry></bldg:BuildingInstallation></bldg:outerBuildingInstallation>"
+        "</bldg:Building></core:cityObjectMember>\n</core:CityModel>\n";
+    const auto path = std::filesystem::temp_directory_path() / "libgnss_lod2_test.gml";
+    {
+        std::ofstream out(path);
+        out << gml;
+    }
+    const auto lod1 = CityModel::loadCityGml(path.string(), lat0, lon0, 0.0, 0.0);
+    const auto lod2 = CityModel::loadCityGml(path.string(), lat0, lon0, 0.0, 0.0, 0.0, true);
+    std::filesystem::remove(path);
+    EXPECT_EQ(lod1.lod2BuildingCount(), 0u);
+    EXPECT_EQ(lod2.lod2BuildingCount(), 1u);
+    EXPECT_EQ(lod1.reflectorTriangleCount(), 8u);  // 4 walls x 2
+    // U wall: 6 triangles (ear clipping; a fan would cover the gap), sign: 2.
+    EXPECT_EQ(lod2.reflectorTriangleCount(), 8u);
+    EXPECT_EQ(lod2.wallTriangleCount(), 10u);     // + the sloped roof, 2
+
+    // Through the gap (x = 5, 7 m up at the wall): blocked by the LOD1 box only.
+    const Vector3d p(5.0, -20.0, 1.5);
+    const Vector3d through = Vector3d(0.0, 20.0, 5.5).normalized();
+    EXPECT_FALSE(lod1.lineOfSight(p, through));
+    EXPECT_TRUE(lod2.lineOfSight(p, through));
+    // Beside the gap (x = 1.5): the wall blocks in both.
+    const Vector3d beside(1.5, -20.0, 1.5);
+    EXPECT_FALSE(lod1.lineOfSight(beside, through));
+    EXPECT_FALSE(lod2.lineOfSight(beside, through));
+    // Under the sloped roof (x = 25): crosses it 2.5 m north, ~12 m up.
+    EXPECT_FALSE(lod2.lineOfSight(Vector3d(25.0, -20.0, 1.5), Vector3d(0.0, 22.5, 10.5).normalized()));
+    EXPECT_TRUE(lod1.lineOfSight(Vector3d(25.0, -20.0, 1.5), Vector3d(0.0, 22.5, 10.5).normalized()));
+    // The sign (2-5 m up) reflects a satellite behind the receiver (south,
+    // 15 deg): the echo leaves it 1.5 + 10 tan 15 = 4.2 m up.
+    const double el = 15.0 * M_PI / 180.0;
+    const auto echo = lod2.paths(Vector3d(42.0, -10.0, 1.5), M_PI, el, 4, 150.0, true);
+    ASSERT_EQ(echo.reflections.size(), 1u);
+    EXPECT_NEAR(echo.reflections[0].excess_m, 2.0 * 10.0 * std::cos(el), 1e-3);  // lat/lon round trip
+    EXPECT_TRUE(lod1.paths(Vector3d(42.0, -10.0, 1.5), M_PI, el, 4, 150.0, true).reflections.empty());
 }
 
 TEST(CityModelTest, SkylineAgreesWithRayTracingOnPlateauFixture) {

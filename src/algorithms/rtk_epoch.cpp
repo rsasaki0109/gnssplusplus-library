@@ -360,6 +360,15 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
         if (rtk_config_.enable_canyon_carrier_prior) {
             finishCarrierPriorEpoch(filter_ok);
         }
+        {
+            const double limit = rtk_config_.hold_fix_max_update_nis_per_observation;
+            const double nis =
+                current_update_diagnostics_.normalized_innovation_squared_per_observation;
+            hold_nis_exceeded_epochs_ =
+                (filter_ok && std::isfinite(limit) && limit > 0.0 && std::isfinite(nis) && nis > limit)
+                    ? hold_nis_exceeded_epochs_ + 1
+                    : 0;
+        }
 
         if (filter_ok) {
             incrementLockCounts(sat_data);

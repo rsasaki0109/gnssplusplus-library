@@ -267,6 +267,31 @@ withholding 19 to 33 % of the solutions
 ([Wrong FIX on the real-time path](../realtime_stress.md#wrong-fix-on-the-real-time-path)).
 It does not remove wrong fixes.
 
+`--max-fixed-carrier-track 0.3` is opt-in too and also adds no delay. It writes a
+FIX as FLOAT when the rover's own carrier phase says the antenna did not move
+there. With `--preset low-cost --min-fix-satellites 5` it cut the wrong FIX
+epochs from 291 to 38 on the six PPC runs and from 352 to 232 on the four
+UrbanNav Tokyo runs, for 0.7 % and 0.5 % of the correct ones. With the preset
+alone it cost 4 % of the correct PPC FIX epochs. On 11 other urban runs at 1 Hz,
+which the rule was not chosen on, it removed only 18 % of the wrong FIX, for 0.2 %
+of the correct ones
+([details](../interfaces.md#carrier-track-fix-check-for-gnss-live-max-fixed-carrier-track)).
+
+**`--preset low-cost-urban`: for a car in a city, rover at 5 Hz or more.** It is
+`low-cost` with that check, `--min-fix-satellites 5`, `--hold-fix-new-pair-tolerance
+0.15`, `--hold-fix-max-update-nis-per-obs 5` and `--hold-fix-update-nis-min-epochs 5`.
+An option you give yourself wins.
+
+| Data, against `low-cost --min-fix-satellites 5` | wrong FIX epochs | correct FIX epochs |
+|---|---|---|
+| GICI, Shanghai, 10 Hz, 8 runs, unused before ([frozen holdout](../gici_hold_fix_holdout.md), passed after three runs had to be repeated) | 1604 to 985 | +3.2 % |
+| PPC (5 Hz) and UrbanNav Tokyo (5 and 10 Hz), 10 runs the options were chosen on | 643 to 243 | +2.7 % |
+| SmartPNT-POS, 1 Hz, 11 runs | 356 to 288 | -1.1 % |
+
+At 1 Hz one run lost 22 % of its correct FIX, so stay with `low-cost` there. The preset
+does not remove all wrong FIX, and `gnss solve` does not have it: there the same setup
+missed one gate.
+
 ## Replay before you deploy
 
 Before a field run, replay a recording through the same options with

@@ -13,7 +13,8 @@ namespace models {
 /// A specular reflection of one satellite's signal off a building wall.
 struct CityReflection {
     double excess_m = 0.0;            ///< extra path length over the direct ray
-    Vector3d point_enu = Vector3d::Zero();
+    Vector3d point_enu = Vector3d::Zero();  ///< last wall point before the antenna
+    int bounces = 1;                  ///< walls on the path
 };
 
 /// What reaches an antenna from one satellite through a city model.
@@ -43,9 +44,18 @@ public:
     /// Tokyo). The ENU origin is `origin_lat_deg`, `origin_lon_deg`,
     /// `origin_height_m` (ellipsoidal). Buildings with no vertex within
     /// `radius_m` of the origin are skipped (<= 0: keep all).
+    ///
+    /// With `lod2`, a building that also has LOD2 WallSurface polygons is
+    /// traced against those instead of its LOD1 walls: the vertical LOD2
+    /// walls and the vertical faces of its outer installations (balconies,
+    /// signs) reflect; sloped roofs, non-vertical wall parts and the other
+    /// installation faces only block. Flat roofs are left out (a ray from the
+    /// street meets a wall first). The footprint (indoor(), groundUp(),
+    /// skyline()) still comes from the LOD1 solid.
     static CityModel loadCityGml(const std::string& path, double origin_lat_deg,
                                  double origin_lon_deg, double origin_height_m,
-                                 double geoid_height_m, double radius_m = 0.0);
+                                 double geoid_height_m, double radius_m = 0.0,
+                                 bool lod2 = false);
 
     /// Add a vertical-walled building from its footprint (ENU, counter- or
     /// clockwise, not closed) between two heights. For tests and synthetic
@@ -73,6 +83,10 @@ public:
     void finalize(double cell_size_m = 10.0);
 
     std::size_t wallTriangleCount() const { return triangles_.size() - overhead_count_; }
+    /// Wall triangles that reflect (LOD1 walls, LOD2 vertical walls).
+    std::size_t reflectorTriangleCount() const;
+    /// Buildings traced against LOD2 surfaces (loadCityGml with `lod2`).
+    std::size_t lod2BuildingCount() const { return lod2_buildings_; }
     std::size_t buildingCount() const { return footprints_.size(); }
     const Vector3d& originEcef() const { return origin_ecef_; }
     double originLat() const { return lat0_; }
@@ -102,9 +116,14 @@ public:
     /// considering walls within `max_distance_m` horizontally.
     /// With `reflections_when_los` false, reflections are only searched for
     /// a satellite without line of sight (what a receiver would track).
+    /// `max_bounces` > 1 adds specular paths off 2..max_bounces walls in a
+    /// row (image method), the walls of the chain within
+    /// `multi_bounce_distance_m` horizontally of the antenna. In a street
+    /// canyon these are the wall-to-wall paths a single bounce misses.
     CityPaths paths(const Vector3d& p_enu, double azimuth, double elevation,
                     int max_reflections = 2, double max_distance_m = 150.0,
-                    bool reflections_when_los = true) const;
+                    bool reflections_when_los = true, int max_bounces = 1,
+                    double multi_bounce_distance_m = 60.0) const;
 
     /// Skyline of the buildings seen from `p_enu`: element i is the highest
     /// elevation (radians) of a building top in the azimuth `i * 360 / bins`
@@ -127,7 +146,18 @@ private:
         Vector3d normal;  // unit, horizontal for walls
         int building = -1;
         bool overhead = false;  // addOverhead(): blocks from above, no reflection
+        bool reflector = true;  // false: blocks only (LOD2 roofs, installations)
         double z_max = 0.0;     // set by finalize()
+        int face = -1;          // source polygon (reflectors), for multiBounce()
+    };
+    // A reflecting wall polygon: its triangles, plane and horizontal extent.
+    struct Face {
+        std::vector<int> tris;
+        std::vector<Vector3d> verts;
+        Vector3d a = Vector3d::Zero();       // a point of the plane
+        Vector3d normal = Vector3d::Zero();  // horizontal, unit
+        Eigen::Vector2d e0 = Eigen::Vector2d::Zero(), e1 = Eigen::Vector2d::Zero();
+        double min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0;
     };
     struct Footprint {
         std::vector<Vector3d> ring;  // ENU, z ignored
@@ -139,6 +169,10 @@ private:
     bool rayHitsTriangle(const Triangle& t, const Vector3d& p, const Vector3d& d,
                          double max_t, double* hit_t = nullptr) const;
     bool segmentClear(const Vector3d& p, const Vector3d& d, double max_t, int skip) const;
+    static bool insideTriangle(const Triangle& t, const Vector3d& point);
+    void multiBounce(const Vector3d& p, const Vector3d& u, int max_bounces, double max_distance_m,
+                     std::vector<CityReflection>& out) const;
+    std::vector<int> wallsWithin(const Vector3d& p, double max_distance_m) const;
     template <typename Fn>
     void forCellsAlong(double x0, double y0, double dx, double dy, double length, Fn&& fn) const;
     int cellIndex(int ix, int iy) const { return iy * nx_ + ix; }
@@ -155,6 +189,13 @@ private:
     int nx_ = 0, ny_ = 0;
     double max_up_ = 0.0;
     std::size_t overhead_count_ = 0;
+    std::size_t lod2_buildings_ = 0;
+    int next_face_ = 0;
+    std::vector<Face> faces_;
+    std::vector<int> face_of_triangle_;  // reflectors -> faces_ index, else -1
+    void buildFaces();
+    int insideFace(const Face& f, const Vector3d& point) const;  // triangle index or -1
+    void addSurface(const std::vector<Vector3d>& ring, int building, bool reflector);
     void buildGround();
     std::vector<double> ground_;  // raster nodes, NaN without data
     double ground_x0_ = 0.0, ground_y0_ = 0.0;

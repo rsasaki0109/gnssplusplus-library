@@ -160,6 +160,7 @@ void RTKProcessor::reset() {
     current_epoch_slips_l5_.clear();
     consecutive_fix_count_ = 0;
     nis_suspended_hold_run_ = 0;
+    hold_nis_exceeded_epochs_ = 0;
     consecutive_float_count_ = 0;
     consecutive_nonfix_count_ = 0;
     consecutive_high_float_residual_count_ = 0;
@@ -257,6 +258,31 @@ PositionSolution RTKProcessor::generateSolution(const GNSSTime& time, SolutionSt
             solution.position_covariance = reported;
             solution.rtk_reported_covariance_replaced = true;
         }
+    }
+    if (status == SolutionStatus::FIXED && rtk_config_.report_fixed_covariance &&
+        fixed_position_covariance_.allFinite()) {
+        // RTKConfig::report_fixed_covariance: the LAMBDA fix's own covariance
+        // (rtk_fix_consistency::reportedFixedCovariance); hold-fix epochs
+        // carry the last AR fix's. Until the FIX run is confirmed
+        // (fixed_covariance_confirm_s), the float covariance is added.
+        const double gap = has_fixed_run_ ? time - fixed_run_last_time_ : -1.0;
+        if (!has_fixed_run_ || gap < 0.0 || gap > 1.5) {
+            fixed_run_start_time_ = time;
+        }
+        if (!has_fixed_run_ || gap >= 0.0) {
+            fixed_run_last_time_ = time;
+        }
+        has_fixed_run_ = true;
+        Matrix3d reported = fixed_position_covariance_;
+        const double confirm_s = rtk_config_.fixed_covariance_confirm_s;
+        if (std::isfinite(confirm_s) && confirm_s > 0.0 && time - fixed_run_start_time_ < confirm_s &&
+            fixed_float_position_covariance_.allFinite()) {
+            reported += 0.5 * (fixed_float_position_covariance_ + fixed_float_position_covariance_.transpose());
+        }
+        solution.position_covariance = reported;
+        solution.rtk_reported_covariance_replaced = true;
+    } else if (status != SolutionStatus::FIXED) {
+        has_fixed_run_ = false;
     }
     solution.pdop = 2.0; solution.hdop = 1.5; solution.vdop = 2.5;
     if (filter_state_.state.size() >= 3) solution.baseline_length = filter_state_.state.head<3>().norm();
