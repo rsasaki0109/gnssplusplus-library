@@ -629,6 +629,43 @@ The 16 are a hold 5.6 m off that used to be accepted 15 s later.
 Many of the wrong FIX left on UrbanNav are probably errors of the
 reference; see [City RTK integrity](city_rtk_integrity.md).
 
+### Satellites that agree with a FIX (`--min-fix-agreement`)
+
+Opt-in in `gnss solve` and `gnss live` (default `0` = off, output unchanged). A filter that
+drops observations as outliers can hold a FIX metres off with the few satellites that are
+left. `--min-fix-agreement 0.4` writes a FIX as FLOAT when less than 40 % of the satellites
+in view, the dropped ones included, agree with it. A satellite agrees if, on more than half
+of its signals, the rover - base phase is within 0.15 cycles of the mean of the signal and
+the code within 3 m of the median (above 15 degrees, without GLONASS). The check runs before
+`--max-fixed-carrier-track` and never touches the filter. The position and its covariance
+stay, so a FLOAT made this way can still claim a sigma of 0.1 m. It has no effect in
+moving-base mode and cannot be used with `gnss solve --combined`. `gnss live` adds
+`fix_agreement_demoted_epochs=` to the `summary:` line.
+
+The case behind it: on PPC Nagoya run 3 (TOW 554761-554782) the car stood where only the
+southern sky was open. The FLOAT solution settled 14 m towards those satellites, an error
+that looks much like a receiver clock error, and was fixed there with a ratio of up to 105.
+Only 4-6 of 16 satellites agreed.
+
+29 urban runs (SmartPNT-POS, PPC, UrbanNav Tokyo, GICI) with all options of
+`--preset low-cost-urban` (`gnss solve`: on `--preset odaiba`). Wrong = 3D error > 0.5 m,
+without the epochs that errors of the reference explain
+([`gnss phase-check`](reference_phase_check.md); not checked on SmartPNT):
+
+| | correct FIX epochs | wrong | more than 2 m off |
+|---|---|---|---|
+| `gnss solve` | 157698 | 655 | 178 |
+| + 0.4 | 157094 (-0.4 %) | 524 | 72 |
+| + 0.5 | 156611 (-0.7 %) | 503 | 66 |
+| `gnss live` | 155224 | 575 | 64 |
+| + 0.4 | 154963 (-0.2 %) | 563 | 64 |
+| + 0.5 | 154484 (-0.5 %) | 546 | 61 |
+
+110 of the wrong epochs it removes in `gnss solve` are that one case, and Nagoya run 1 loses
+8 % of its correct FIX. In `gnss live` it costs about 20 correct epochs for each wrong one.
+It is therefore in no preset. Use it in `gnss solve` where a FIX metres off is worse than a
+missing one.
+
 ### Stall watchdog for `gnss live` (`--stall-timeout-ms`)
 
 Opt-in (default `0` = off: reads block as before and the output, including the

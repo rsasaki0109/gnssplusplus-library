@@ -11,6 +11,7 @@
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
+#include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
@@ -1187,6 +1188,41 @@ TEST(CarrierTrackTest, DopplerBridgesACarrierBreak) {
     EXPECT_FALSE(step.ok);
     EXPECT_NEAR(step.doppler_s, 1.0, 1e-9);
     EXPECT_LT((step.ecef - rx.v).norm(), 0.05);
+}
+
+TEST(SatelliteAgreementTest, CountsTheSatellitesThatAgreeInPhaseAndCode) {
+    const MovingReceiver rx;
+    const ObservationData rover = rx.epochAt(10, 0);
+    const ObservationData base = rx.epochAt(9, 0);  // 1 s older, as a held base epoch
+    const Vector3d base_ecef = rx.x0 + rx.v * 9;
+    const Vector3d truth = rx.x0 + rx.v * 10;
+    const auto share = [&](const ObservationData& obs, const Vector3d& position) {
+        return satelliteAgreement(obs, base, rx.nav, base_ecef, position);
+    };
+    EXPECT_DOUBLE_EQ(share(rover, truth), 1.0);
+    EXPECT_LT(share(rover, truth + rx.r * Vector3d(0.6, -10.6, 9.6)), 0.5);
+
+    // Reflections: two satellites 8 m long in code, one off by 0.4 cycles in phase.
+    ObservationData echoes = rover;
+    ASSERT_GE(echoes.observations.size(), 7U);
+    echoes.observations[0].pseudorange += 8.0;
+    echoes.observations[1].pseudorange += 8.0;
+    echoes.observations[2].carrier_phase += 0.4;
+    int in_view = 0;
+    int bad = 0;
+    for (std::size_t i = 0; i < rover.observations.size(); ++i) {
+        ObservationData one = rover;  // a single wrong satellite tells whether it is counted
+        one.observations[i].pseudorange += 8.0;
+        const bool counted = share(one, truth) < 1.0;
+        in_view += counted ? 1 : 0;
+        bad += counted && i < 3 ? 1 : 0;
+    }
+    ASSERT_GT(in_view, bad);
+    EXPECT_NEAR(share(echoes, truth), 1.0 - static_cast<double>(bad) / in_view, 1e-9);
+
+    ObservationData few = rover;
+    few.observations.resize(2);
+    EXPECT_TRUE(std::isnan(share(few, truth)));
 }
 
 /// Steps and solutions of a rover moving 5 m/s along y at 5 Hz.

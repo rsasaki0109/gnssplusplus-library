@@ -50,4 +50,17 @@ private:
     Vector3d near_;
 };
 
+/// Share of the satellites in view (tracked by both receivers above the mask, not
+/// GLONASS) whose carrier phase and code both agree with a FIX at `position`:
+/// phase within 0.15 cycles of the mean of its signal, code within 3 m of the
+/// median, each on more than half of the satellite's signals. NaN when no signal
+/// has three satellites.
+///
+/// A filter that drops observations as outliers can hold a FIX metres off with the
+/// few satellites that are left; this counts the dropped ones too. `base` may be
+/// up to about a second older than `rover` if its time says so.
+double satelliteAgreement(const ObservationData& rover, const ObservationData& base,
+                          const NavigationData& nav, const Vector3d& base_ecef,
+                          const Vector3d& position, double elevation_mask_deg = 15.0);
+
 }  // namespace libgnss

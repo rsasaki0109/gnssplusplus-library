@@ -340,6 +340,25 @@ class CarrierTrackTests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--max-fixed-carrier-track must be >= 0", done.stderr)
 
+    @unittest.skipUnless(live_has_flag("--min-fix-agreement"), "gnss_live is older")
+    def test_min_fix_agreement_demotes_only_the_status_and_counts_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, text = self.run_live(Path(tmp) / "plain.pos")
+            self.assertNotIn("fix_agreement_demoted_epochs", text)
+            counts = []
+            for share in ("0.5", "1"):  # half of the satellites, all of them
+                rows, text = self.run_live(Path(tmp) / "checked.pos", "--min-fix-agreement", share)
+                demoted = sum(a[8] == "4" and b[8] == "3" for a, b in zip(plain, rows))
+                self.assertIn(f"fix_agreement_demoted_epochs={demoted}", text)
+                self.assertEqual([row[:8] for row in rows], [row[:8] for row in plain])
+                counts.append(demoted)
+            self.assertLess(counts[0], counts[1])
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", "a", "--base-rtcm", "b", "--out", "c",
+             "--min-fix-agreement", "1.5"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--min-fix-agreement must be 0..1", done.stderr)
+
 
 class SmokeSuiteTests(unittest.TestCase):
     """Runs the smoke preset (every fault kind) against the real gnss_live at 20x on the fixture."""
