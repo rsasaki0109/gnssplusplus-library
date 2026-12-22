@@ -331,6 +331,11 @@ COMMANDS = {
         "target": "gnss_city_nlos",
         "summary": "3D-map NLOS detection: per-satellite LOS probability around a solution and its covariance, as a `gnss solve --nlos-weights` CSV.",
     },
+    "phase-check": {
+        "kind": "binary",
+        "target": "gnss_phase_check",
+        "summary": "Is a wrong FIX wrong, or the reference? Checks both against the carrier phases, without integers or a solver.",
+    },
     "visibility-plot": {
         "kind": "python",
         "target": python_target("gnss_visibility_plot.py"),

@@ -18,6 +18,7 @@ set(GNSS_APP_TARGETS
     gnss_city_visibility
     gnss_city_rtk_sim
     gnss_city_nlos
+    gnss_phase_check
     gnss_nav_products
     gnss_rinex_info
     gnss_stream
@@ -148,6 +149,9 @@ target_link_libraries(gnss_city_rtk_sim PRIVATE gnss_lib gnss_lib_solvers Thread
 
 add_executable(gnss_city_nlos ${GNSS_NATIVE_DIR}/gnss_city_nlos.cpp)
 target_link_libraries(gnss_city_nlos PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_phase_check ${GNSS_NATIVE_DIR}/gnss_phase_check.cpp)
+target_link_libraries(gnss_phase_check PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
 add_executable(gnss_nav_products ${GNSS_NATIVE_DIR}/gnss_nav_products.cpp)
 target_link_libraries(gnss_nav_products PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)

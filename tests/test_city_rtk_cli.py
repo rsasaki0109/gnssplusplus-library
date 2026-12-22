@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CLI tests for gnss_city_rtk_sim (urban RTK data simulator) and
-gnss_city_nlos (3D-map NLOS detection), on the Nishi-Shinjuku PLATEAU fixture.
+gnss_city_nlos (3D-map NLOS detection), on the Nishi-Shinjuku PLATEAU fixture,
+and gnss_phase_check (is the FIX wrong or the reference?) on a simulated drive.
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import csv
 import statistics
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -33,6 +35,7 @@ def find_binary(name: str) -> Path | None:
 SIM = find_binary("gnss_city_rtk_sim")
 NLOS = find_binary("gnss_city_nlos")
 SOLVE = find_binary("gnss_solve")
+PHASE = find_binary("gnss_phase_check")
 
 
 def run(*cmd: object) -> subprocess.CompletedProcess:
@@ -203,6 +206,75 @@ class CityRtkCliTest(unittest.TestCase):
         refused = run(NLOS, *common, "--out", out["plain"], "--cn0-obs", rover, "--cn0-shallow", -1, 35)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("--cn0-shallow", refused.stderr)
+
+
+@unittest.skipIf(SIM is None or PHASE is None, "gnss_phase_check not built")
+class PhaseCheckCliTest(unittest.TestCase):
+    """A FIX track and a reference 1.4 m apart for 20 s: which one is moved decides."""
+
+    SHIFT = (0.9, -0.7, 0.8)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.tmp.name)
+        result = run(SIM, "--nav", NAV, *CITY, "--route", "95,-100;95,90", "--start", 2324, 187200,
+                     "--duration", 40, "--out-dir", cls.dir)
+        assert result.returncode == 0, result.stderr
+        with (cls.dir / "reference.csv").open() as handle:
+            cls.rows = list(csv.reader(handle))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    @classmethod
+    def moved(cls, row: list[str], move: bool) -> list[float]:
+        shift = cls.SHIFT if move and 187210 <= float(row[0]) <= 187230 else (0.0, 0.0, 0.0)
+        return [float(v) + d for v, d in zip(row[5:8], shift)]
+
+    def check(self, move: str, *options: object) -> tuple[str, list[dict[str, str]]]:
+        """Run on the simulated drive with the FIX or the reference moved."""
+        reference, pos, out = (self.dir / f"{move}.{end}" for end in ("ref.csv", "pos", "out.csv"))
+        with reference.open("w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(self.rows[0])
+            for row in self.rows[1:]:
+                writer.writerow(row[:5] + [f"{v:.4f}" for v in self.moved(row, move == "reference")] + row[8:])
+        with pos.open("w") as handle:
+            for row in self.rows[1:]:
+                xyz = " ".join(f"{v:.4f}" for v in self.moved(row, move == "fix"))
+                handle.write(f"{row[1]} {row[0]} {xyz} {row[2]} {row[3]} {row[4]} 4 12 1.5\n")
+        result = run(PHASE, "--rover", self.dir / "rover.obs", "--base", self.dir / "base.obs", "--nav", NAV,
+                     "--reference", reference, "--pos", pos, "--out", out, "--min-phases", 6, *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with out.open(newline="") as handle:
+            return result.stdout, list(csv.DictReader(handle))
+
+    def test_tells_a_wrong_reference_from_a_wrong_fix(self) -> None:
+        for moved in ("reference", "fix"):
+            with self.subTest(moved=moved):
+                stdout, rows = self.check(moved)
+                stretches = [line for line in stdout.splitlines() if line.startswith("stretch:")]
+                self.assertTrue(stretches, stdout)
+                self.assertTrue(all(line.endswith(f"wrong={moved}") for line in stretches), stdout)
+                correct, wrong, left = (int(v) for v in re.search(
+                    r"correct=(\d+) wrong=(\d+) .*reference: (\d+) ", stdout).groups())
+                self.assertEqual((correct, wrong), (100, 101))
+                self.assertEqual(left == 0, moved == "reference", stdout)
+                self.assertEqual(len(rows), 41)
+
+    def test_without_search_there_is_no_verdict(self) -> None:
+        stdout, rows = self.check("reference", "--search-radius", 0)
+        self.assertNotIn("stretch:", stdout)
+        self.assertIn("wrong=101 ", stdout)
+        self.assertTrue(all(not row["peak_coherence"] for row in rows))
+
+    def test_rejects_bad_arguments(self) -> None:
+        self.assertNotEqual(run(PHASE, "--rover", "x").returncode, 0)
+        files = [v for name in ("rover", "base", "nav", "reference", "pos") for v in (f"--{name}", "missing")]
+        self.assertIn("--search-radius", run(PHASE, *files, "--search-radius", 9).stderr)
+        self.assertIn("missing", run(PHASE, *files).stderr)
 
 
 if __name__ == "__main__":

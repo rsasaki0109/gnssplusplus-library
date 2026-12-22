@@ -259,6 +259,7 @@ set(GNSS_SOLVER_SOURCES
     src/algorithms/fgo_ddpr_gnc.cpp
     src/algorithms/fgo.cpp
     src/algorithms/fgo_problems.cpp
+    src/algorithms/phase_coherence.cpp
     src/algorithms/base_pseudorange_compensation.cpp
     src/algorithms/phase126_raw_base_compound.cpp
     src/algorithms/phase127_glonass_channel_provenance.cpp
