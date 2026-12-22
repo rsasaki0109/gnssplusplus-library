@@ -1,4 +1,4 @@
-// Street-level GNSS sky forecast page (sky.html, docs/city_visibility.md).
+// Street-level GNSS visibility map page (sky.html, docs/city_visibility.md).
 
 import { buildCityVisibilityCommand, SKY_NAV, SKY_SPOTS } from './commands.js';
 import {
@@ -12,12 +12,12 @@ import {
 
 const I18N = {
   ja: {
-    pageTitle: 'ビル街のGNSS天気予報 | libgnss++',
+    pageTitle: 'ビル街の衛星見え方マップ | libgnss++',
     navProp: '電波伝搬シミュレーター',
     navSpoof: 'GPSスプーフィング実験',
     navGui: 'フル機能GUI',
     navDocs: '仕組み',
-    title: 'ビル街のGNSS天気予報',
+    title: 'ビル街の衛星見え方マップ',
     lead: '渋谷・西新宿・丸の内・梅田、そしてニューヨーク・ロンドン・香港・シンガポールの路上で、ビルに遮られずに見える測位衛星はいくつ？ 3D都市モデル PLATEAU（日本）と OpenStreetMap（海外）の建物と実際の衛星軌道から、現地時刻で1時間ごとに計算します。計算はすべてこのブラウザの中（WebAssembly）で行います。',
     place: '場所',
     metric: '表示',
@@ -48,7 +48,7 @@ const I18N = {
     pointIndoor: 'そこは建物の中です',
     pointLine: '見える衛星 {los} / {sats} 機',
     statPdop: 'PDOP',
-    statWeather: '天気',
+    statClass: '見え方',
     statPlace: '地点',
     dayBest: 'いちばん見える時刻',
     dayWorst: 'いちばん見えない時刻',
@@ -57,7 +57,7 @@ const I18N = {
     meanLine: '{n} 機（{pct}%）',
     pdopNone: '計算不可',
     method: 'このブラウザで計算しています：C++ のツール gnss city-visibility を WebAssembly にしたもので、建物の輪郭と高さ（PLATEAU LOD1、または OpenStreetMap の輪郭を高さ・階数で立ち上げたもの）から路上 5 m 間隔の各地点でスカイライン（各方位で建物が空を隠す仰角）を求め、GPS・GLONASS・Galileo・BeiDou・みちびきの衛星がそれより上にあるかを判定します。PDOP は見えている衛星だけで、衛星システムごとの受信機時計を推定する前提で計算しています。',
-    caveat: '予報の前提：衛星の配置は同梱した 2024-07-23 の放送暦です（GPS は約1恒星日で同じ空に戻り、毎日約4分ずつ早まります。別の日は「自分のRINEX NAVを使う」で読み込めます）。建物は LOD1 の箱形で、看板・樹木・高架は含みません。ビルの反射で届く NLOS 信号は「見えない」として数えています。アンテナは地面から 1.5 m です。',
+    caveat: '計算の前提：衛星の配置は同梱した 2024-07-23 の放送暦です（GPS は約1恒星日で同じ空に戻り、毎日約4分ずつ早まります。別の日は「自分のRINEX NAVを使う」で読み込めます）。建物は LOD1 の箱形で、看板・樹木・高架は含みません。ビルの反射で届く NLOS 信号は「見えない」として数えています。アンテナは地面から 1.5 m です。',
     credits: '建物：国土交通省 Project PLATEAU（3D都市モデル 千代田区・渋谷区・新宿区・大阪市、CC BY 4.0）を加工して作成（日本）、© OpenStreetMap contributors（ODbL、ニューヨーク・ロンドン・香港・シンガポール）。衛星軌道：IGS 放送暦。計算：libgnss++。',
     creditsPlateau: '出典：国土交通省 Project PLATEAU（3D都市モデル、CC BY 4.0）を加工して作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
     creditsOsm: '建物：© OpenStreetMap contributors（ODbL）の輪郭と高さから作成。衛星軌道：IGS 放送暦。計算：libgnss++。',
@@ -65,21 +65,21 @@ const I18N = {
     modelOsm: 'OpenStreetMap の建物',
 
     cardSub: '{date} {clock}（{tz}）・{model} × 実際の衛星軌道',
-    cardTitle: '{place} のGNSS天気',
+    cardTitle: '{place} の衛星の見え方',
     cardLine1: '路上の平均：見える衛星 {n} 機',
     cardLine2: '測位できない路上：{pct}%',
     cardLine3: 'いちばん見える {best} / 見えない {worst}',
     cardPoint: '●地点：{los}/{sats} 機・PDOP {pdop}',
-    postText: '{place} の {clock}、ビルに遮られずに見える測位衛星は路上の平均で {n} 機。{model}で計算する「ビル街のGNSS天気予報」 #GNSS{tag}',
+    postText: '{place} の {clock}、ビルに遮られずに見える測位衛星は路上の平均で {n} 機。{model}で計算する「ビル街の衛星見え方マップ」 #GNSS{tag}',
     navName: '衛星：{name}',
   },
   en: {
-    pageTitle: 'GNSS sky forecast for the street | libgnss++',
+    pageTitle: 'GNSS visibility map for the street | libgnss++',
     navProp: 'Radio propagation',
     navSpoof: 'GPS spoofing demo',
     navGui: 'Full GUI',
     navDocs: 'How it works',
-    title: 'Street-level GNSS sky forecast',
+    title: 'Street-level GNSS visibility map',
     lead: 'How many navigation satellites can you see from the street in Shibuya, Shinjuku, Marunouchi, Umeda, New York, London, Hong Kong or Singapore, past the buildings, hour by hour in local time? Real satellite orbits against the buildings of the PLATEAU 3D city model (Japan) and OpenStreetMap (elsewhere), computed right here in your browser (WebAssembly).',
     place: 'Place',
     metric: 'Show',
@@ -110,7 +110,7 @@ const I18N = {
     pointIndoor: 'That is inside a building',
     pointLine: '{los} of {sats} satellites in view',
     statPdop: 'PDOP',
-    statWeather: 'Weather',
+    statClass: 'Visibility',
     statPlace: 'Spot',
     dayBest: 'Best hour',
     dayWorst: 'Worst hour',
@@ -127,12 +127,12 @@ const I18N = {
     modelOsm: 'OpenStreetMap buildings',
 
     cardSub: '{date} {clock} {tz} · {model} × real satellite orbits',
-    cardTitle: 'GNSS weather at {place}',
+    cardTitle: 'Satellites in view at {place}',
     cardLine1: 'Street average: {n} satellites in view',
     cardLine2: 'Street with no fix: {pct}%',
     cardLine3: 'Best {best} / worst {worst}',
     cardPoint: '● spot: {los}/{sats} · PDOP {pdop}',
-    postText: 'At {clock} in {place}, a phone on the street sees {n} navigation satellites past the buildings on average. GNSS sky forecast on the {model} #GNSS{tag}',
+    postText: 'At {clock} in {place}, a phone on the street sees {n} navigation satellites past the buildings on average. GNSS visibility map from the {model} #GNSS{tag}',
     navName: 'Satellites: {name}',
   },
 };
@@ -235,7 +235,7 @@ function draw() {
     } else {
       $('#point-headline').textContent = t('pointLine', { los: e.los, sats: e.satellites.length });
       const cls = losClass(e.los);
-      $('#point-stats').innerHTML = row(t('statWeather'), `<span style="color:${cls.color}">■</span> ${cls[currentLang()]}`)
+      $('#point-stats').innerHTML = row(t('statClass'), `<span style="color:${cls.color}">■</span> ${cls[currentLang()]}`)
         + row(t('statPdop'), e.pdop > 0 ? e.pdop.toFixed(1) : t('pdopNone'))
         + row(t('statPlace'), `${pointData.lat.toFixed(5)}, ${pointData.lon.toFixed(5)}`);
     }

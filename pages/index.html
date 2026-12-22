@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>libgnss++ | GNSS in your browser</title>
-  <meta name="description" content="libgnss++: a modern C++ GNSS toolkit (SPP, RTK, PPP, CLAS, FGO, signal simulation). Try it in your browser: street-level GNSS sky forecast, radio propagation through PLATEAU 3D buildings, a GPS spoofing demo and an RTKLIB-style GUI, all in WebAssembly.">
+  <meta name="description" content="libgnss++: a modern C++ GNSS toolkit (SPP, RTK, PPP, CLAS, FGO, signal simulation). Try it in your browser: street-level GNSS visibility map, radio propagation through PLATEAU 3D buildings, a GPS spoofing demo and an RTKLIB-style GUI, all in WebAssembly.">
   <meta property="og:title" content="libgnss++ | GNSS in your browser">
-  <meta property="og:description" content="Street-level GNSS sky forecast, radio propagation through 3D buildings, GPS spoofing and an RTKLIB-style GUI, running in your browser (WebAssembly).">
+  <meta property="og:description" content="Street-level GNSS visibility map, radio propagation through 3D buildings, GPS spoofing and an RTKLIB-style GUI, running in your browser (WebAssembly).">
   <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-prop.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -81,7 +81,7 @@
     <a class="demo" href="app/sky.html">
       <img src="img/sky.jpg" alt="" loading="lazy">
       <div>
-        <h2 data-i18n="skyTitle">Street-level GNSS sky forecast</h2>
+        <h2 data-i18n="skyTitle">Street-level GNSS visibility map</h2>
         <p data-i18n="skyText">How many satellites can a phone on the street see past the buildings of Shibuya, Shinjuku, Marunouchi or Umeda, hour by hour?</p>
         <span class="go" data-i18n="open">Open →</span>
       </div>
@@ -140,7 +140,7 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         title: 'GNSS を、電波から測位まで、ブラウザで。',
         lead: 'libgnss++ は C++ の GNSS ツールキットです。単独測位・RTK・PPP・CLAS・MADOCA、ファクターグラフ最適化、GPS 信号シミュレーターとソフトウェア受信機まで。コマンドラインツールはそのまま WebAssembly でブラウザでも動きます。下のデモはインストール不要、データの送信もありません。',
         ctaTry: '3D 電波伝搬デモを試す', ctaGui: 'ブラウザGUIを開く', ctaDocs: 'ドキュメントを読む',
-        skyTitle: 'ビル街の GNSS 天気予報',
+        skyTitle: 'ビル街の衛星見え方マップ',
         skyText: '渋谷・新宿・丸の内・梅田の路上で、ビルに遮られずに見える衛星はいくつ？ 1時間ごとに地図で。',
         propTitle: 'ビル街の電波伝搬シミュレーター',
         propText: '全衛星の電波を PLATEAU の 3D 建物でレイトレース。直接届く・反射して届く・遮られる、そして反射波で位置が何 m ずれるか。',

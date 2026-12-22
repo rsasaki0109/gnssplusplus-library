@@ -8,7 +8,7 @@
 // kinematic RTK (gnss_solve), SPP and static PPP on the repository fixtures,
 // with accuracy checks against the fixture reference trajectory, and the
 // urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
-// street-level sky forecast (gnss_city_visibility over PLATEAU buildings), the
+// street-level visibility map (gnss_city_visibility over PLATEAU buildings), the
 // radio propagation page (ray-traced paths, then GPS I/Q through the same
 // buildings -> receiver -> SPP / 3D-map-aided SPP) and
 // the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
@@ -306,11 +306,11 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(canyonMap < 4, `map-aided 2D RMS ${canyonMap} m`);
   assert.ok(canyonSpp > 10, `SPP 2D RMS ${canyonSpp} m (expected the NLOS bias)`);
 
-  // Sky forecast over Tokyo Station: the 24 h grid and one street point.
+  // Visibility map over Tokyo Station: the 24 h grid and one street point.
   await run(buildCityVisibilityCommand({ spot: 'marunouchi' }));
   const sky = parseCityGrid(text('marunouchi_sky.json'));
   const meanLos = sky.mean_los_fraction.reduce((a, b) => a + b, 0) / sky.mean_los_fraction.length;
-  log(`Sky forecast: ${sky.times.length} hours, ${sky.open_cells} street cells, `
+  log(`Visibility map: ${sky.times.length} hours, ${sky.open_cells} street cells, `
     + `${sky.times[0].satellites} satellites, mean LOS fraction ${meanLos.toFixed(2)}`);
   assert.equal(sky.times.length, 24);
   assert.ok(sky.open_cells > 1000 && sky.buildings.length > 50);

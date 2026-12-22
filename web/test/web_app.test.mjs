@@ -927,8 +927,8 @@ test('canyon demo: summary, errors and skyline', () => {
   assert.ok(skylineElevation(right, 90) > 45 && skylineElevation(right, 270) < 45);
 });
 
-// ---------------------------------------------------------------- sky forecast / spoofing
-test('sky forecast: gnss city-visibility over a bundled place', () => {
+// ---------------------------------------------------------------- visibility map / spoofing
+test('visibility map: gnss city-visibility over a bundled place', () => {
   const grid = buildCityVisibilityCommand({ spot: 'shibuya' });
   assert.equal(grid.commandLine,
     'gnss city-visibility --nav sky_2024205.nav --city-model city_shibuya.gml --center 35.6595 139.7005 '
@@ -974,7 +974,7 @@ const TINY_GRID = {
   buildings: [{ height_m: 30, top_m: 70, ring: [[-2, -2], [2, -2], [2, 2], [-2, 2]] }],
 };
 
-test('sky forecast: grid parsing, cells, classes and the day statistics', () => {
+test('visibility map: grid parsing, cells, classes and the day statistics', () => {
   const grid = parseCityGrid(JSON.stringify(TINY_GRID));
   assert.equal(grid.half, 1);
   assert.equal(cellIndex(grid, 0, 0), 4);
@@ -984,8 +984,8 @@ test('sky forecast: grid parsing, cells, classes and the day statistics', () => 
   const [e, n] = toLocal(grid, ...toLatLon(grid, 12.5, -7.5));
   assert.ok(Math.abs(e - 12.5) < 1e-6 && Math.abs(n + 7.5) < 1e-6);
   assert.equal(losClass(3).en, 'no fix');
-  assert.equal(losClass(4).en, 'stormy');
-  assert.equal(losClass(40).en, 'clear');
+  assert.equal(losClass(4).en, 'very few');
+  assert.equal(losClass(40).en, 'very many');
   assert.equal(pdopClass(0).en, '> 10 / none');
   assert.equal(pdopClass(15).en, '≤ 1.5');
   assert.equal(pdopClass(45).en, '≤ 5');

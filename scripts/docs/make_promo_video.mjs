@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Vertical promo video (1080x1920, ~27 s, for X / Shorts) of the three demo
-// pages: radio propagation along a route, the street-level sky forecast and
+// pages: radio propagation along a route, the street-level visibility map and
 // the spoofing lab. Runs them on the assembled site in headless Chromium with
 // a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
@@ -56,7 +56,7 @@ const TEXT = {
     introSub: '衛星の電波 × 3D 都市モデルを<br>ブラウザだけでシミュレーション',
     propTag: '① 電波伝搬シミュレーター',
     propCap: 'ビルの反射で、GPS の軌跡（<b class="y">黄</b>）は<br>歩いた道（白）から <b class="y">100 m 以上</b>ズレる',
-    skyTag: '② ビル街の GNSS 天気予報',
+    skyTag: '② ビル街の衛星見え方マップ',
     skyCap: '路上の地点ごとに、ビルに遮られずに<br>見える衛星の数を <b class="y">1 時間ごと</b>に',
     spoofTag: '③ GPS スプーフィング実験',
     spoofCap: '偽の GPS 信号を送ると受信機は<br>だまされる。それを<b class="r">検知</b>できるか？',
@@ -69,7 +69,7 @@ const TEXT = {
     introSub: 'Satellite signals × 3D city models,<br>simulated right in your browser',
     propTag: '① Radio propagation',
     propCap: 'Reflections pull the GPS track (<b class="y">yellow</b>)<br><b class="y">100+ m</b> off the street you walk (white)',
-    skyTag: '② Street-level GNSS forecast',
+    skyTag: '② Street-level GNSS visibility map',
     skyCap: 'Satellites in view past the buildings,<br>street by street, <b class="y">hour by hour</b>',
     spoofTag: '③ GPS spoofing lab',
     spoofCap: 'Fake GPS signals fool the receiver.<br>Can it <b class="r">detect</b> the attack?',
