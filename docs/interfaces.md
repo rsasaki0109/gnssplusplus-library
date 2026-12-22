@@ -1187,14 +1187,20 @@ is left out; the epoch is still fixed with the held pairs.
 | the same without the NIS hold check, 21 runs | 709 to 756 | 105101 to 109582 (+4.3 %) |
 | the same with it and LOD2 map weights, PPC and UrbanNav | 286 to 330 | 64363 to 65368 (+1.6 %) |
 | `gnss live --preset low-cost`, 21 runs | 560 to 570 | 102542 to 104404 (+1.8 %) |
+| the same, adding the NIS hold check too | 560 to 531 | 102542 to 104210 (+1.6 %) |
+| the same, adding only the NIS hold check | 560 to 623 | 102542 to 103300 (+0.7 %) |
 
-NIS hold check: `--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5`
-(`gnss solve` only). The second row is an offline replay of the carrier-track check.
+NIS hold check: `--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5`,
+in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline replay of the carrier-track check.
 
 - **It is a gain in correct FIX, not in integrity.** They rise in each data
-  set of every row. Wrong FIX fall clearly only in the first row, and about 90 of
+  set of the first four rows. Wrong FIX fall clearly only in the first row, and about 90 of
   those 105 epochs are one stretch of nagoya/run1; with the map they rise by 44,
   mostly 0.5-0.75 m off.
+- **In `gnss live`, use both or neither.** The NIS hold check alone keeps a hold
+  1.7 m off on nagoya/run1 for 14 s longer (+72 wrong FIX epochs); with the new-pair
+  rule that hold does not happen. The check costs FIX on the 1 Hz SmartPNT-POS runs:
+  with both, correct FIX there fall by 1.0 %, on Data16 by 22 %.
 - Single runs can lose: in the first row 15 of 21 gain correct FIX and 5 lose some,
   Odaiba Trimble most (-2.7 %).
 - The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634

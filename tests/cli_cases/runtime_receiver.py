@@ -488,6 +488,34 @@ class RuntimeReceiverCases:
             )
             self.assertEqual(replay.returncode, 0, msg=replay.stderr)
             self.assertIn("written_solutions=", replay.stdout)
+    def test_hold_fix_update_nis_options_are_checked_by_solve_live_and_replay(self) -> None:
+        limit, epochs = "--hold-fix-max-update-nis-per-obs", "--hold-fix-update-nis-min-epochs"
+        for command, help_option, inputs in (
+            ("solve", "--help-advanced", ("--rover", "rover.obs", "--base", "base.obs", "--nav", "base.nav")),
+            ("live", "--help", ("--rover-rtcm", "rover.rtcm", "--base-rtcm", "base.rtcm")),
+            ("replay", "--help", ("--rover-rinex", "rover.obs", "--base-rtcm", "base.rtcm")),
+        ):
+            helped = self.run_gnss(command, help_option)
+            for flag, value, message in ((limit, "-1", "must be >= 0"), (epochs, "0", "must be >= 1")):
+                self.assertIn(flag, helped.stdout, msg=command)
+                rejected = self.run_gnss(command, *inputs, flag, value)
+                self.assertNotEqual(rejected.returncode, 0, msg=command)
+                self.assertIn(f"{flag} {message}", rejected.stderr, msg=command)
+        # The limit reaches the solver of gnss live: one that no update meets leaves no held FIX (ratio written as the
+        # threshold, 3), unless it has to be exceeded for more epochs than there are.
+        fixture = ROOT_DIR / "tests" / "fixtures" / "realtime_stress"
+        with tempfile.TemporaryDirectory(prefix="gnss_hold_fix_update_nis_") as temp_dir:
+            held = []
+            for extra in ((), (limit, "1e-9"), (limit, "1e-9", epochs, "100000")):
+                out = Path(temp_dir) / "live.pos"
+                live = self.run_gnss("live", "--rover-rtcm", str(fixture / "rover.rtcm"), "--base-rtcm",
+                                     str(fixture / "base.rtcm"), "--ratio", "3", *extra, "--out", str(out), "--quiet")
+                self.assertEqual(live.returncode, 0, msg=live.stderr)
+                rows = [line.split() for line in out.read_text(encoding="utf-8").splitlines() if line[:1] != "%"]
+                held.append(sum(row[8] == "4" and float(row[11]) == 3.0 for row in rows))
+            self.assertGreater(held[0], 0)
+            self.assertEqual(held[1], 0)
+            self.assertEqual(held[2], held[0])
     def test_hold_fix_new_pair_tolerance_is_checked_by_solve_live_and_replay(self) -> None:
         flag = "--hold-fix-new-pair-tolerance"
         for command, help_option, inputs in (
