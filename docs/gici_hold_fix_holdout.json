@@ -1,0 +1,501 @@
+{
+ "contract_commit": "613077d",
+ "solver_binaries": "045307c",
+ "rerun": "4.1, 5.1 and 5.2 after the BeiDou 1042 decoder fix",
+ "arms": {
+  "solve_k5": {
+   "pooled": {
+    "epochs": 58444,
+    "fixed": 48441,
+    "wrong": 2408,
+    "correct": 46033,
+    "wrong_fix_rate": 4.971,
+    "correct_fix_rate": 78.764,
+    "fix_misleading_h": 1251,
+    "fix_misleading_v": 923
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4212,
+     "wrong": 3,
+     "correct": 3730
+    },
+    "3.2": {
+     "epochs": 3505,
+     "wrong": 296,
+     "correct": 1779
+    },
+    "3.3": {
+     "epochs": 5189,
+     "wrong": 443,
+     "correct": 4101
+    },
+    "4.1": {
+     "epochs": 3736,
+     "wrong": 293,
+     "correct": 3067
+    },
+    "4.2": {
+     "epochs": 1610,
+     "wrong": 645,
+     "correct": 823
+    },
+    "4.3": {
+     "epochs": 2357,
+     "wrong": 0,
+     "correct": 1752
+    },
+    "5.1": {
+     "epochs": 21994,
+     "wrong": 692,
+     "correct": 17840
+    },
+    "5.2": {
+     "epochs": 15841,
+     "wrong": 36,
+     "correct": 12941
+    }
+   }
+  },
+  "solve_track": {
+   "pooled": {
+    "epochs": 58444,
+    "fixed": 47160,
+    "wrong": 1889,
+    "correct": 45271,
+    "wrong_fix_rate": 4.006,
+    "correct_fix_rate": 77.46,
+    "fix_misleading_h": 1021,
+    "fix_misleading_v": 788
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4212,
+     "wrong": 3,
+     "correct": 3730
+    },
+    "3.2": {
+     "epochs": 3505,
+     "wrong": 12,
+     "correct": 1625
+    },
+    "3.3": {
+     "epochs": 5189,
+     "wrong": 432,
+     "correct": 4096
+    },
+    "4.1": {
+     "epochs": 3736,
+     "wrong": 275,
+     "correct": 3011
+    },
+    "4.2": {
+     "epochs": 1610,
+     "wrong": 635,
+     "correct": 673
+    },
+    "4.3": {
+     "epochs": 2357,
+     "wrong": 0,
+     "correct": 1749
+    },
+    "5.1": {
+     "epochs": 21994,
+     "wrong": 530,
+     "correct": 17544
+    },
+    "5.2": {
+     "epochs": 15841,
+     "wrong": 2,
+     "correct": 12843
+    }
+   }
+  },
+  "solve_track_nis": {
+   "pooled": {
+    "epochs": 57649,
+    "fixed": 43360,
+    "wrong": 1447,
+    "correct": 41913,
+    "wrong_fix_rate": 3.337,
+    "correct_fix_rate": 72.704,
+    "fix_misleading_h": 1021,
+    "fix_misleading_v": 523
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4203,
+     "wrong": 1,
+     "correct": 3726
+    },
+    "3.2": {
+     "epochs": 3488,
+     "wrong": 12,
+     "correct": 2020
+    },
+    "3.3": {
+     "epochs": 5186,
+     "wrong": 427,
+     "correct": 3289
+    },
+    "4.1": {
+     "epochs": 3599,
+     "wrong": 7,
+     "correct": 2355
+    },
+    "4.2": {
+     "epochs": 1610,
+     "wrong": 635,
+     "correct": 637
+    },
+    "4.3": {
+     "epochs": 2306,
+     "wrong": 2,
+     "correct": 1728
+    },
+    "5.1": {
+     "epochs": 21339,
+     "wrong": 363,
+     "correct": 15758
+    },
+    "5.2": {
+     "epochs": 15918,
+     "wrong": 0,
+     "correct": 12400
+    }
+   }
+  },
+  "solve_full": {
+   "pooled": {
+    "epochs": 59128,
+    "fixed": 48432,
+    "wrong": 1584,
+    "correct": 46848,
+    "wrong_fix_rate": 3.271,
+    "correct_fix_rate": 79.231,
+    "fix_misleading_h": 996,
+    "fix_misleading_v": 646
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4401,
+     "wrong": 0,
+     "correct": 4305
+    },
+    "3.2": {
+     "epochs": 3746,
+     "wrong": 12,
+     "correct": 2745
+    },
+    "3.3": {
+     "epochs": 5212,
+     "wrong": 408,
+     "correct": 3840
+    },
+    "4.1": {
+     "epochs": 3793,
+     "wrong": 4,
+     "correct": 3265
+    },
+    "4.2": {
+     "epochs": 1622,
+     "wrong": 630,
+     "correct": 698
+    },
+    "4.3": {
+     "epochs": 2364,
+     "wrong": 222,
+     "correct": 1518
+    },
+    "5.1": {
+     "epochs": 21843,
+     "wrong": 308,
+     "correct": 16293
+    },
+    "5.2": {
+     "epochs": 16147,
+     "wrong": 0,
+     "correct": 14184
+    }
+   }
+  },
+  "live_k5": {
+   "pooled": {
+    "epochs": 64714,
+    "fixed": 49651,
+    "wrong": 1604,
+    "correct": 48047,
+    "wrong_fix_rate": 3.231,
+    "correct_fix_rate": 74.245,
+    "fix_misleading_h": 371,
+    "fix_misleading_v": 828
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4512,
+     "wrong": 2,
+     "correct": 3827
+    },
+    "3.2": {
+     "epochs": 4128,
+     "wrong": 11,
+     "correct": 2854
+    },
+    "3.3": {
+     "epochs": 5499,
+     "wrong": 25,
+     "correct": 3832
+    },
+    "4.1": {
+     "epochs": 3860,
+     "wrong": 254,
+     "correct": 2036
+    },
+    "4.2": {
+     "epochs": 2371,
+     "wrong": 331,
+     "correct": 893
+    },
+    "4.3": {
+     "epochs": 3924,
+     "wrong": 306,
+     "correct": 1723
+    },
+    "5.1": {
+     "epochs": 23614,
+     "wrong": 635,
+     "correct": 19473
+    },
+    "5.2": {
+     "epochs": 16806,
+     "wrong": 40,
+     "correct": 13409
+    }
+   }
+  },
+  "live_track": {
+   "pooled": {
+    "epochs": 64714,
+    "fixed": 48584,
+    "wrong": 1243,
+    "correct": 47341,
+    "wrong_fix_rate": 2.558,
+    "correct_fix_rate": 73.154,
+    "fix_misleading_h": 323,
+    "fix_misleading_v": 661
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4512,
+     "wrong": 1,
+     "correct": 3806
+    },
+    "3.2": {
+     "epochs": 4128,
+     "wrong": 9,
+     "correct": 2832
+    },
+    "3.3": {
+     "epochs": 5499,
+     "wrong": 1,
+     "correct": 3668
+    },
+    "4.1": {
+     "epochs": 3860,
+     "wrong": 205,
+     "correct": 1973
+    },
+    "4.2": {
+     "epochs": 2371,
+     "wrong": 323,
+     "correct": 888
+    },
+    "4.3": {
+     "epochs": 3924,
+     "wrong": 305,
+     "correct": 1706
+    },
+    "5.1": {
+     "epochs": 23614,
+     "wrong": 392,
+     "correct": 19120
+    },
+    "5.2": {
+     "epochs": 16806,
+     "wrong": 7,
+     "correct": 13348
+    }
+   }
+  },
+  "live_track_nis": {
+   "pooled": {
+    "epochs": 64715,
+    "fixed": 47275,
+    "wrong": 1104,
+    "correct": 46171,
+    "wrong_fix_rate": 2.335,
+    "correct_fix_rate": 71.345,
+    "fix_misleading_h": 323,
+    "fix_misleading_v": 651
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4512,
+     "wrong": 1,
+     "correct": 3772
+    },
+    "3.2": {
+     "epochs": 4128,
+     "wrong": 9,
+     "correct": 2534
+    },
+    "3.3": {
+     "epochs": 5499,
+     "wrong": 0,
+     "correct": 3651
+    },
+    "4.1": {
+     "epochs": 3860,
+     "wrong": 186,
+     "correct": 2344
+    },
+    "4.2": {
+     "epochs": 2371,
+     "wrong": 323,
+     "correct": 865
+    },
+    "4.3": {
+     "epochs": 3924,
+     "wrong": 308,
+     "correct": 1697
+    },
+    "5.1": {
+     "epochs": 23615,
+     "wrong": 271,
+     "correct": 18170
+    },
+    "5.2": {
+     "epochs": 16806,
+     "wrong": 6,
+     "correct": 13138
+    }
+   }
+  },
+  "live_full": {
+   "pooled": {
+    "epochs": 64715,
+    "fixed": 50557,
+    "wrong": 985,
+    "correct": 49572,
+    "wrong_fix_rate": 1.948,
+    "correct_fix_rate": 76.6,
+    "fix_misleading_h": 323,
+    "fix_misleading_v": 546
+   },
+   "runs": {
+    "3.1": {
+     "epochs": 4512,
+     "wrong": 1,
+     "correct": 4303
+    },
+    "3.2": {
+     "epochs": 4128,
+     "wrong": 6,
+     "correct": 2878
+    },
+    "3.3": {
+     "epochs": 5499,
+     "wrong": 0,
+     "correct": 3606
+    },
+    "4.1": {
+     "epochs": 3860,
+     "wrong": 0,
+     "correct": 2990
+    },
+    "4.2": {
+     "epochs": 2371,
+     "wrong": 323,
+     "correct": 862
+    },
+    "4.3": {
+     "epochs": 3924,
+     "wrong": 319,
+     "correct": 1672
+    },
+    "5.1": {
+     "epochs": 23615,
+     "wrong": 322,
+     "correct": 18575
+    },
+    "5.2": {
+     "epochs": 16806,
+     "wrong": 14,
+     "correct": 14686
+    }
+   }
+  }
+ },
+ "claims": {
+  "C1 full setup, solve": {
+   "pass": false,
+   "gates": {
+    "G0_evidence": true,
+    "G1_wrong_rate_down_a_third": true,
+    "G2_correct_within_1_percent": true,
+    "G3_every_run_keeps_90_percent": false
+   },
+   "lowest_share_kept": 0.848
+  },
+  "C2 carrier track, solve": {
+   "pass": false,
+   "gates": {
+    "G0_evidence": true,
+    "G1_wrong_rate_down_a_third": false,
+    "G2_correct_within_1_percent": false,
+    "G3_every_run_keeps_90_percent": false
+   },
+   "lowest_share_kept": 0.818
+  },
+  "C3 new-pair rule, solve": {
+   "pass": false,
+   "gates": {
+    "G0_evidence": true,
+    "G1_correct_up_1_percent": true,
+    "G2_wrong_rate_not_higher": true,
+    "G3_every_run_keeps_90_percent": false
+   },
+   "lowest_share_kept": 0.878
+  },
+  "C1 full setup, live": {
+   "pass": true,
+   "gates": {
+    "G0_evidence": true,
+    "G1_wrong_rate_down_a_third": true,
+    "G2_correct_within_1_percent": true,
+    "G3_every_run_keeps_90_percent": true
+   },
+   "lowest_share_kept": 0.941
+  },
+  "C2 carrier track, live": {
+   "pass": false,
+   "gates": {
+    "G0_evidence": true,
+    "G1_wrong_rate_down_a_third": false,
+    "G2_correct_within_1_percent": false,
+    "G3_every_run_keeps_90_percent": true
+   },
+   "lowest_share_kept": 0.957
+  },
+  "C3 new-pair rule, live": {
+   "pass": true,
+   "gates": {
+    "G0_evidence": true,
+    "G1_correct_up_1_percent": true,
+    "G2_wrong_rate_not_higher": true,
+    "G3_every_run_keeps_90_percent": true
+   },
+   "lowest_share_kept": 0.985
+  }
+ }
+}

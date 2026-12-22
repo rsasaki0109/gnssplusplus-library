@@ -1205,7 +1205,11 @@ in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline
   Odaiba Trimble most (-2.7 %).
 - The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
   wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
-- All these runs had been looked at before, so this is not a holdout result.
+- All these runs had been looked at before. On unused data (GICI, Shanghai, 10 Hz, 8 runs;
+  [frozen holdout](gici_hold_fix_holdout.md)) all three options together passed in
+  `gnss live`: wrong FIX rate 3.23 to 1.95 %, correct FIX +3.2 %. In `gnss solve` they
+  did not: 4.97 to 3.27 % and +1.8 % pooled, but one run kept only 85 % of its correct
+  FIX.
 
 ### RTK fixes from few satellites
 

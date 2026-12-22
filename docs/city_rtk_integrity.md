@@ -613,6 +613,11 @@ these and the 11 runs below.
 falls by 16-21 %, not by a third, for 0.1 points of correct FIX. More than half
 of what is left there is in stretches where the reference itself drifts.
 
+**A second one, on 8 runs in Shanghai, passed only for the full setup in `gnss live`**
+([GICI, 10 Hz](gici_hold_fix_holdout.md)): the check alone again cuts the wrong FIX
+rate by a fifth; with the NIS hold check and `--hold-fix-new-pair-tolerance 0.15` it
+falls by 40 % and correct FIX rise by 3.2 %. In `gnss solve` one run lost too many FIX.
+
 **What the cap adds** on all 21 runs, `k5` + track: wrong FIX epochs 807 to 709
 (PPC 207 to 156, UrbanNav 328 to 296, SmartPNT 272 to 257) for 0.15 % of the
 correct ones; fewer wrong FIX at 18 places, more at none. In an offline replay
