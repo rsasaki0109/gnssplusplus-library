@@ -231,6 +231,11 @@ COMMANDS = {
         "target": python_target("gnss_attitude_eval.py"),
         "summary": "Score roll/pitch/heading (gnss fuse --attitude-csv) against a reference.csv: per-axis error, sigma honesty, heading lock time.",
     },
+    "antenna-pointing": {
+        "kind": "python",
+        "target": python_target("gnss_antenna_pointing.py"),
+        "summary": "Steer a simulated vehicle antenna at a satellite with gnss fuse --attitude-csv and score the pointing error against a reference attitude.",
+    },
     "uncertainty-eval": {
         "kind": "python",
         "target": python_target("gnss_uncertainty_eval.py"),

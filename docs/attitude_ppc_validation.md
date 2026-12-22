@@ -144,7 +144,43 @@ while the pre-latch roll/pitch sigma reads 7-10 deg with a true error of
 
 Neither is in the code.
 
+## Application: holding an antenna on a satellite
+
+`gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07
+(geostationary QZSS; about 201 deg azimuth, 46 deg elevation from Tokyo) with
+the attitude above, boresight leave-one-out. The comparison is a level deck
+with the course over ground as heading, given its own constant deck tilt and
+course offset leave-one-out (medians of the other two runs of the city, from
+the reference). The receiver did not record J07 on Tokyo run1, so that run
+uses the fixed direction 201.39,46.36.
+
+Share of epochs with the satellite inside the half-power beam, and median / 95 %
+pointing error (deg):
+
+| Run | Estimated attitude | Course, receiver Doppler (`gnss vel-d`) | Course, reference velocity |
+|---|---|---|---|
+| Tokyo run1 | 73.5 % · 0.57 / 4.22 | 54.4 % · 1.12 / 20.66 | 81.2 % · 0.68 / 2.73 |
+| Tokyo run2 | 92.8 % · 0.30 / 1.51 | 51.1 % · 1.21 / 33.62 | 76.6 % · 0.73 / 2.60 |
+| Tokyo run3 | 85.4 % · 0.39 / 2.71 | 55.2 % · 1.12 / 13.96 | 76.1 % · 0.57 / 2.74 |
+| Nagoya run1 | 0.2 % · 58.00 / 86.02 | 46.4 % · 1.44 / 5.96 | 79.6 % · 0.53 / 2.59 |
+| Nagoya run2 | 57.9 % · 1.03 / 8.60 | 35.6 % · 1.95 / 8.99 | 75.7 % · 0.84 / 6.36 |
+| Nagoya run3 | 56.2 % · 1.11 / 2.79 | 37.0 % · 1.63 / 18.67 | 63.0 % · 1.05 / 3.30 |
+
+- Against the same receiver's velocity the attitude wins on five runs. Nagoya
+  run1 fails because its heading latches backwards (see above).
+- Against a survey-grade velocity it wins only on Tokyo run2 and run3. On flat
+  roads a calibrated level deck is a strong baseline, and what the estimate
+  loses there is mostly heading drift.
+- The Nagoya figures also carry the roll offset that does not transfer
+  between runs.
+- Without `--level-mount-rpy-deg` the course law (reference velocity) scores 2-13 % on every run,
+  because the reference frame sits 2-3 deg nose-up on these vehicles. That
+  comparison would flatter the attitude and is not used.
+
 ## Video
+
+`scripts/promo/render_antenna_pointing.py` draws the Tokyo run2 drive of the
+table above, the best of the six; its docstring has the commands.
 
 `scripts/promo/render_attitude.py` draws one run (`--attitude`,
 `--reference-csv`); for a whole run use `--speed 20 --trace-window-s 120

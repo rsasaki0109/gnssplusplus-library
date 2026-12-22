@@ -23,6 +23,7 @@ Examples:
 - `gnss spp`
 - `gnss solve` (`--pos-uncertainty` appends per-epoch sigma columns, see below)
 - `gnss uncertainty-eval` (truth-based honesty check of those sigma columns)
+- `gnss antenna-pointing` (steers a simulated vehicle antenna at a satellite with that attitude and scores the pointing error, see below)
 - `gnss attitude-eval` (roll/pitch/heading from `gnss fuse --attitude-csv` against a reference, see below)
 - `gnss ppp` (`--nav`, `--sp3`, `--clk`, `--ionex`, `--dcb`, `--ssr`, `--ssr-rtcm`)
 - `gnss clas-ppp`
@@ -748,6 +749,26 @@ than the observed error on the PPC runs (same page).
 chase view with the heading-uncertainty fan, attitude indicator, compass and
 error traces); its docstring has the commands for the repository's 40 s PPC
 Tokyo run1 fixture.
+
+### Antenna pointing (`gnss antenna-pointing`)
+
+`gnss antenna-pointing --attitude attitude.csv --reference-csv reference.csv
+--satellite J07 --visibility-csv vis.csv` turns the satellite direction (from
+`gnss visibility --csv`, or a fixed `--target-azel AZ,EL`) into a steering
+command in the vehicle frame with the estimated attitude, re-projects it
+through the reference attitude and reports the angle to the satellite, the
+main-lobe loss `12 (error / beamwidth)^2` dB (`--beamwidth-deg`, default 2.5;
+capped at `--max-loss-db`, default 20) and the share of epochs inside the
+half-power beam. It scores a second law without an attitude estimate next to
+it: a level deck with the course over ground as heading, held below
+`--min-speed`. That law uses the reference velocity unless
+`--course-velocity-csv` gives the receiver's own (`gnss vel-d --out-csv`), and
+takes a constant deck tilt and course offset from `--level-mount-rpy-deg`.
+Both laws are scored on the same epochs: course known and yaw sigma below
+10 deg. `--out-csv` writes the per-epoch commands, beam directions and errors.
+The antenna is simulated (rigid, no latency or slew limit). Results on the six
+PPC runs are in [Attitude on the PPC runs](attitude_ppc_validation.md);
+`scripts/promo/render_antenna_pointing.py` draws the video.
 
 ### Float-fix distance in `.pos` (`--pos-fix-diagnostics`)
 

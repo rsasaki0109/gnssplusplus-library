@@ -501,6 +501,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_attitude_eval.py
     )
     add_test(
+        NAME python_antenna_pointing_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_antenna_pointing.py
+    )
+    add_test(
         NAME python_uncertainty_eval_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_uncertainty_eval.py
     )
@@ -918,6 +922,7 @@ if(GTest_FOUND)
         python_mode_compare_tests
         python_pos_uncertainty_columns_tests
         python_attitude_eval_tests
+        python_antenna_pointing_tests
         python_uncertainty_eval_tests
         python_performance_report_tests
         python_smartphone_quality_report_tests
