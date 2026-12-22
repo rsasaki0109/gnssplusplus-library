@@ -148,7 +148,7 @@ class RuntimeReceiverCases:
         self.assertIn("--ubx-nav", result.stdout)
         self.assertIn("--base-hold-seconds", result.stdout)
         self.assertIn("--mode <kinematic|moving-base>", result.stdout)
-        self.assertIn("--preset <survey|low-cost|moving-base|urban>", result.stdout)
+        self.assertIn("--preset <survey|low-cost|low-cost-urban|moving-base|urban>", result.stdout)
         self.assertIn("--arfilter", result.stdout)
         self.assertIn("--no-arfilter", result.stdout)
         self.assertIn("--arfilter-margin", result.stdout)
@@ -488,6 +488,33 @@ class RuntimeReceiverCases:
             )
             self.assertEqual(replay.returncode, 0, msg=replay.stderr)
             self.assertIn("written_solutions=", replay.stdout)
+    def test_live_low_cost_urban_preset_equals_its_options_and_yields_to_them(self) -> None:
+        def options(satellites, track, tolerance, nis, epochs):
+            return ("--min-fix-satellites", satellites, "--max-fixed-carrier-track", track,
+                    "--hold-fix-new-pair-tolerance", tolerance, "--hold-fix-max-update-nis-per-obs", nis,
+                    "--hold-fix-update-nis-min-epochs", epochs)
+
+        tested, off = options("5", "0.3", "0.15", "5", "5"), options("0", "0", "0", "0", "1")
+        fixture = ROOT_DIR / "tests" / "fixtures" / "realtime_stress"
+        with tempfile.TemporaryDirectory(prefix="gnss_live_low_cost_urban_") as temp_dir:
+            def solve(*arguments):
+                out = Path(temp_dir) / "live.pos"
+                live = self.run_gnss("live", "--rover-rtcm", str(fixture / "rover.rtcm"), "--base-rtcm",
+                                     str(fixture / "base.rtcm"), *arguments, "--out", str(out), "--quiet")
+                self.assertEqual(live.returncode, 0, msg=live.stderr)
+                return out.read_text(encoding="utf-8")
+
+            plain, urban = solve("--preset", "low-cost"), solve("--preset", "low-cost-urban")
+            self.assertNotEqual(urban, plain)
+            self.assertEqual(urban, solve("--preset", "low-cost", *tested))
+            self.assertEqual(plain, solve("--preset", "low-cost-urban", *off))
+            self.assertEqual(plain, solve(*off, "--preset", "low-cost-urban"))
+        # Tested with gnss live only.
+        rejected = self.run_gnss("solve", "--rover", "r.obs", "--base", "b.obs", "--nav", "n.nav", "--preset",
+                                 "low-cost-urban")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("unsupported --preset value: low-cost-urban", rejected.stderr)
+
     def test_hold_fix_update_nis_options_are_checked_by_solve_live_and_replay(self) -> None:
         limit, epochs = "--hold-fix-max-update-nis-per-obs", "--hold-fix-update-nis-min-epochs"
         for command, help_option, inputs in (

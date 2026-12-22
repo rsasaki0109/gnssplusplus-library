@@ -72,6 +72,7 @@ enum class RTKTuningPreset {
     NONE,
     SURVEY,
     LOW_COST,
+    LOW_COST_URBAN,
     MOVING_BASE,
     URBAN
 };
@@ -123,9 +124,13 @@ struct LiveConfig {
     bool hold_fix_unchanged_set = false;
     int hold_fix_min_matched_pairs = 4;
     double hold_fix_new_pair_tolerance_cycles = 0.0;
+    bool hold_fix_new_pair_tolerance_cycles_set = false;
     double hold_fix_max_update_nis_per_observation = 0.0;
+    bool hold_fix_max_update_nis_per_observation_set = false;
     int hold_fix_update_nis_min_epochs = 1;
+    bool hold_fix_update_nis_min_epochs_set = false;
     int min_fix_satellites = 0;
+    bool min_fix_satellites_set = false;
     double min_full_ratio_for_subset_ar = 0.0;
     double max_fixed_anchor_age_s = 0.0;
     double max_fixed_doppler_consensus_m = 0.0;
@@ -146,6 +151,7 @@ struct LiveConfig {
     // Opt-in causal output guard (default off; see printUsage).
     bool kinematic_post_filter = false;
     double max_fixed_carrier_track_m = 0.0;
+    bool max_fixed_carrier_track_m_set = false;
     double max_fixed_carrier_track_drift_mps = 0.03;
     ModeChoice mode = ModeChoice::KINEMATIC;
     int rover_ubx_baud = 115200;
@@ -754,8 +760,9 @@ void printUsage(const char* argv0) {
         << "  --mode <kinematic|moving-base>\n"
         << "                            RTK mode (default: kinematic)\n"
         << "  --ratio <value>            Ambiguity ratio threshold (default: 3.0)\n"
-        << "  --preset <survey|low-cost|moving-base|urban>\n"
-        << "                            Apply a named RTK tuning preset\n"
+        << "  --preset <survey|low-cost|low-cost-urban|moving-base|urban>\n"
+        << "                            Apply a named RTK tuning preset (low-cost-urban: low-cost plus\n"
+        << "                            wrong-fix checks for a car in a city, rover at 5 Hz or more)\n"
         << "  --arfilter                 Require extra ratio margin for subset AR fixes\n"
         << "  --no-arfilter              Disable subset AR filter margin even if a preset enables it\n"
         << "  --arfilter-margin <v>      Extra ratio margin for --arfilter (default: 0.25)\n"
@@ -825,6 +832,7 @@ GlonassARChoice parseGlonassARChoice(const std::string& value, const char* argv0
 RTKTuningPreset parseRTKTuningPreset(const std::string& value, const char* argv0) {
     if (value == "survey") return RTKTuningPreset::SURVEY;
     if (value == "low-cost") return RTKTuningPreset::LOW_COST;
+    if (value == "low-cost-urban") return RTKTuningPreset::LOW_COST_URBAN;
     if (value == "moving-base") return RTKTuningPreset::MOVING_BASE;
     if (value == "urban") return RTKTuningPreset::URBAN;
     argumentError("unsupported --preset value: " + value, argv0);
@@ -842,6 +850,14 @@ void applyRTKTuningPreset(LiveConfig& config) {
             if (!config.min_hold_count_set) config.min_hold_count = 5;
             if (!config.hold_ratio_threshold_set) config.hold_ratio_threshold = 2.0;
             return;
+        case RTKTuningPreset::LOW_COST_URBAN:
+            // low-cost plus the setup that passed docs/gici_hold_fix_holdout.md; keep the values as tested.
+            if (!config.min_fix_satellites_set) config.min_fix_satellites = 5;
+            if (!config.max_fixed_carrier_track_m_set) config.max_fixed_carrier_track_m = 0.3;
+            if (!config.hold_fix_new_pair_tolerance_cycles_set) config.hold_fix_new_pair_tolerance_cycles = 0.15;
+            if (!config.hold_fix_max_update_nis_per_observation_set) config.hold_fix_max_update_nis_per_observation = 5.0;
+            if (!config.hold_fix_update_nis_min_epochs_set) config.hold_fix_update_nis_min_epochs = 5;
+            [[fallthrough]];
         case RTKTuningPreset::LOW_COST:
             if (!config.ratio_threshold_set) config.ratio_threshold = 3.0;
             if (!config.has_ar_filter_override) config.enable_ar_filter = true;
@@ -998,13 +1014,17 @@ LiveConfig parseArguments(int argc, char** argv) {
         } else if (arg == "--hold-fix-max-update-nis-per-obs" && i + 1 < argc) {
             config.hold_fix_max_update_nis_per_observation =
                 libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_max_update_nis_per_observation_set = true;
         } else if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
             config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            config.hold_fix_update_nis_min_epochs_set = true;
         } else if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
             config.hold_fix_new_pair_tolerance_cycles =
                 libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_new_pair_tolerance_cycles_set = true;
         } else if (arg == "--min-fix-satellites" && i + 1 < argc) {
             config.min_fix_satellites = libgnss_apps::optionInt(arg, argv[++i]);
+            config.min_fix_satellites_set = true;
         } else if (arg == "--min-full-ratio-for-subset-ar" && i + 1 < argc) {
             config.min_full_ratio_for_subset_ar = libgnss_apps::optionDouble(arg, argv[++i]);
             config.min_full_ratio_for_subset_ar_set = true;
@@ -1052,6 +1072,7 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.glonass_ar = parseGlonassARChoice(argv[++i], argv[0]);
         } else if (arg == "--max-fixed-carrier-track" && i + 1 < argc) {
             config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.max_fixed_carrier_track_m_set = true;
         } else if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
             config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--kinematic-post-filter") {

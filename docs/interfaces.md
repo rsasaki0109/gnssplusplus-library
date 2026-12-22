@@ -1205,6 +1205,9 @@ in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline
   Odaiba Trimble most (-2.7 %).
 - The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
   wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
+- **`gnss live --preset low-cost-urban`** is `low-cost` with `--min-fix-satellites 5`,
+  `--max-fixed-carrier-track 0.3`, this option at 0.15 and the NIS hold check. An option
+  given beside it wins. `gnss solve` and `gnss replay` do not have it.
 - All these runs had been looked at before. On unused data (GICI, Shanghai, 10 Hz, 8 runs;
   [frozen holdout](gici_hold_fix_holdout.md)) all three options together passed in
   `gnss live`: wrong FIX rate 3.23 to 1.95 %, correct FIX +3.2 %. In `gnss solve` they
