@@ -46,6 +46,13 @@ public:
         /// velocity (consider update before the heading latch). It never
         /// feeds the RTK filter or the closed-loop INS.
         bool independent_output_filter = false;
+        /// --output-lateral-constraint: after its heading latch the output
+        /// filter takes zero sideways velocity at every IMU sample (a car
+        /// does not slide). Sideways only: the vertical half of the NHC
+        /// (fusion_config.nhc_enable) assumes the IMU frame is level with the
+        /// direction of travel and tilts the pitch when it is not. The main
+        /// ESKF, the closed-loop INS and the RTK stream are unchanged.
+        bool output_filter_lateral_constraint = false;
         /// --rtk-ins-prior: hand the main ESKF's predicted antenna position
         /// to RTKProcessor as the epoch's kinematic prior when the filter is
         /// initialized, anchored and heading-converged, subject to the two

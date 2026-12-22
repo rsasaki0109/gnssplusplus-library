@@ -202,6 +202,7 @@ struct FuseOptions {
     // Off otherwise.
     bool independent_output_filter = false;
     std::optional<bool> independent_output_filter_choice;
+    bool output_lateral_constraint = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
 
@@ -505,6 +506,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                                Keep --out from the main loose ESKF under --navi776-tc,\n"
         << "                                wherever it is given. Of the two explicit flags, the\n"
         << "                                last one wins\n"
+        << "  --output-lateral-constraint  Road vehicles: the independent output filter takes zero\n"
+        << "                                sideways velocity after its heading latch, which holds\n"
+        << "                                the heading. The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
         << "                                against RTK float-reconvergence jumps corrupting attitude\n"
@@ -961,6 +965,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.independent_output_filter_choice = true;
         } else if (arg == "--no-independent-output-filter") {
             options.independent_output_filter_choice = false;
+        } else if (arg == "--output-lateral-constraint") {
+            options.output_lateral_constraint = true;
         } else {
             matched = false;
         }
@@ -1210,6 +1216,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.independent_output_filter = true;
             options.independent_output_filter_reason = "--navi776-tc";
         }
+    }
+
+    if (options.output_lateral_constraint && !options.independent_output_filter) {
+        argumentError(
+            "--output-lateral-constraint needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
     }
 
     if (options.gnss_pos_path.empty() && options.rover_path.empty()) {
@@ -1678,6 +1691,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::RtkImuFusionProcessor::Config rtk_imu_config;
     rtk_imu_config.fusion_config = options.fusion_config;
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
+    rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     rtk_imu_config.rtk_ins_prior = options.rtk_ins_prior;
     rtk_imu_config.rtk_ins_prior_inflation = options.rtk_ins_prior_inflation;
     rtk_imu_config.rtk_ins_prior_spp_gate = options.rtk_ins_prior_spp_gate;

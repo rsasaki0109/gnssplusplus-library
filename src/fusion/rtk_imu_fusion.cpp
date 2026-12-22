@@ -11,6 +11,10 @@ namespace libgnss {
 
 namespace {
 
+// Large enough to carry no information, small enough to keep the innovation
+// covariance well conditioned.
+constexpr double kUnconstrainedVelocitySigmaMps = 100.0;
+
 Eigen::Matrix3d ecefToEnuRotation(double lat, double lon) {
     Eigen::Matrix3d rotation;
     rotation.col(0) = libgnss::ecef2enu(Eigen::Vector3d::UnitX(), lat, lon);
@@ -25,6 +29,11 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     const RtkImuFusionProcessor::Config& config) {
     libgnss::LooseCouplingProcessor::Config output_filter_config = config.fusion_config;
     output_filter_config.consider_attitude_and_biases_before_heading_latch = true;
+    if (config.output_filter_lateral_constraint) {
+        output_filter_config.nhc_enable = true;
+        output_filter_config.nhc_require_heading_alignment = true;
+        output_filter_config.nhc_sigma_vertical_mps = kUnconstrainedVelocitySigmaMps;
+    }
     return output_filter_config;
 }
 

@@ -339,6 +339,20 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertEqual(f[:5], p[:5])
                 for k, floor in zip((5, 6, 7), (0.2, 0.3, 1.5)):
                     self.assertAlmostEqual(f[k], (p[k] ** 2 + floor ** 2) ** 0.5, delta=2e-4)
+            # The sideways constraint acts after the heading latch only, on the
+            # output filter only (same RTK stream), and tightens the heading.
+            fuse("rtk_plain", "--rtk-pos-out", str(work / "plain.rtk"))
+            held = fuse("held", "--output-lateral-constraint", "--rtk-pos-out", str(work / "held.rtk"))
+            self.assertEqual((work / "plain.rtk").read_bytes(), (work / "held.rtk").read_bytes())
+            latch = next(i for i, row in enumerate(plain) if row[7] < 30.0)
+            self.assertEqual(held[:latch], plain[:latch])
+            self.assertNotEqual(held[latch + 5:], plain[latch + 5:])
+            self.assertLess(held[-1][7], plain[-1][7])
+            result = self.run_fuse(
+                "--rover", str(work / "rover.obs"), "--nav", str(work / "base.nav"),
+                "--imu", str(fixture / "imu.csv"), "--output-lateral-constraint")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--output-lateral-constraint needs", result.stderr)
             result = self.run_fuse("--attitude-sigma-floor-deg", "0.1,-1,0")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--attitude-sigma-floor-deg", result.stderr)

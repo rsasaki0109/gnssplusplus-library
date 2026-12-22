@@ -144,6 +144,52 @@ while the pre-latch roll/pitch sigma reads 7-10 deg with a true error of
 
 Neither is in the code.
 
+## Heading drift: `gnss fuse --output-lateral-constraint`
+
+A car does not slide sideways. The independent output filter (the source of
+`--out` and `--attitude-csv` under `--navi776-tc`) takes that as a zero
+sideways-velocity measurement at every IMU sample once its heading is latched,
+which ties the heading to the direction of travel. Default off.
+
+The configuration was chosen on the Tokyo runs only and then run once on
+Nagoya. The boresight and floor are the leave-one-out values above, left as
+they were calibrated without the constraint.
+
+| run | heading p50 | heading p95 | heading < 5° (%) | roll std | pitch std | 3D p90 (m) |
+| --- | --- | --- | --- | --- | --- | --- |
+| tokyo run1 | 0.90 → 0.57 | 5.98 → 1.95 | 94.1 → 99.7 | 0.24 → 0.22 | 0.25 → 0.22 | 5.90 → 5.33 |
+| tokyo run2 | 0.38 → 0.47 | 1.81 → 0.96 | 100.0 → 99.9 | 0.15 → 0.10 | 0.13 → 0.14 | 2.02 → 1.92 |
+| tokyo run3 | 0.49 → 0.50 | 3.84 → 1.21 | 96.2 → 99.9 | 0.20 → 0.14 | 0.20 → 0.19 | 1.44 → 1.34 |
+| nagoya run1 (held out) | 94.9 → 0.97 | 172 → 144 | 2.1 → 74.3 | 2.44 → 1.09 | 2.08 → 1.45 | 65.4 → 68.3 |
+| nagoya run2 (held out) | 1.60 → 0.54 | 8.11 → 3.91 | 87.1 → 96.2 | 0.39 → 0.21 | 0.29 → 0.25 | 18.9 → 8.7 |
+| nagoya run3 (held out) | 0.81 → 0.44 | 4.36 → 1.96 | 96.4 → 99.1 | 0.27 → 0.16 | 0.31 → 0.29 | 8.89 → 8.56 |
+
+- The position changes other than Nagoya run2 are within the noise floor
+  above; the claim is the heading.
+- **Nagoya run1 is not fixed.** It still latches backwards. With the
+  constraint the heading comes round after four to six minutes, for reasons
+  not studied; the first minutes are as wrong as before.
+- PPC Nagoya is a weak holdout. Its results without the constraint and with
+  the existing `--nhc` (below) were known before the choice, and both cities
+  are the same data set. Not tried on
+  other vehicles; a vehicle that can move sideways must not use it.
+
+Tried on Tokyo and not adopted:
+
+- **The existing `--nhc`** (sideways and vertical, all filters). Heading p95
+  falls on all six runs, but pitch std rises 1.9-4.2 times on the five
+  runs that latch forwards: its vertical half
+  assumes that the vehicle frame is level with the direction of travel, and
+  this frame is 2-3 deg nose-up.
+- **Sideways only, in every filter.** Heading p95 1.46 / 1.69 / 2.04 deg, but
+  3D p90 rises on all three runs (5.90 → 8.77, 2.02 → 2.92, 1.44 → 5.47 m),
+  since it also steers the closed-loop INS and with it the RTK stream. Weaker
+  sigmas (1 and 3 m/s) were worse on heading.
+- **Zero-angular-rate update** (1 s mean gyro at rest observes the gyro bias).
+  Alone it was mixed (heading p95 5.98 → 4.23, 1.81 → 3.12, 3.84 → 3.16 deg);
+  on top of the constraint it did not improve the heading consistently and
+  raised the 3D p90 on all three runs.
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07
@@ -157,30 +203,30 @@ uses the fixed direction 201.39,46.36.
 Share of epochs with the satellite inside the half-power beam, and median / 95 %
 pointing error (deg):
 
-| Run | Estimated attitude | Course, receiver Doppler (`gnss vel-d`) | Course, reference velocity |
-|---|---|---|---|
-| Tokyo run1 | 73.5 % · 0.57 / 4.22 | 54.4 % · 1.12 / 20.66 | 81.2 % · 0.68 / 2.73 |
-| Tokyo run2 | 92.8 % · 0.30 / 1.51 | 51.1 % · 1.21 / 33.62 | 76.6 % · 0.73 / 2.60 |
-| Tokyo run3 | 85.4 % · 0.39 / 2.71 | 55.2 % · 1.12 / 13.96 | 76.1 % · 0.57 / 2.74 |
-| Nagoya run1 | 0.2 % · 58.00 / 86.02 | 46.4 % · 1.44 / 5.96 | 79.6 % · 0.53 / 2.59 |
-| Nagoya run2 | 57.9 % · 1.03 / 8.60 | 35.6 % · 1.95 / 8.99 | 75.7 % · 0.84 / 6.36 |
-| Nagoya run3 | 56.2 % · 1.11 / 2.79 | 37.0 % · 1.63 / 18.67 | 63.0 % · 1.05 / 3.30 |
+| Run | Attitude | Attitude, `--output-lateral-constraint` | Course, receiver Doppler (`gnss vel-d`) | Course, reference velocity |
+|---|---|---|---|---|
+| Tokyo run1 | 73.5 % · 0.57 / 4.22 | 87.4 % · 0.47 / 2.15 | 54.4 % · 1.12 / 20.66 | 81.2 % · 0.68 / 2.73 |
+| Tokyo run2 | 92.8 % · 0.30 / 1.51 | 99.8 % · 0.34 / 0.85 | 51.1 % · 1.21 / 33.62 | 76.6 % · 0.73 / 2.60 |
+| Tokyo run3 | 85.4 % · 0.39 / 2.71 | 98.6 % · 0.42 / 0.94 | 55.2 % · 1.12 / 13.96 | 76.1 % · 0.57 / 2.74 |
+| Nagoya run1 | 0.2 % · 58.00 / 86.02 | 55.0 % · 1.08 / 75.59 | 46.4 % · 1.44 / 5.96 | 79.6 % · 0.53 / 2.59 |
+| Nagoya run2 | 57.9 % · 1.03 / 8.60 | 78.5 % · 0.86 / 3.34 | 35.6 % · 1.95 / 8.99 | 75.7 % · 0.84 / 6.36 |
+| Nagoya run3 | 56.2 % · 1.11 / 2.79 | 77.2 % · 0.95 / 1.97 | 37.0 % · 1.63 / 18.67 | 63.0 % · 1.05 / 3.30 |
 
-- Against the same receiver's velocity the attitude wins on five runs. Nagoya
-  run1 fails because its heading latches backwards (see above).
-- Against a survey-grade velocity it wins only on Tokyo run2 and run3. On flat
-  roads a calibrated level deck is a strong baseline, and what the estimate
-  loses there is mostly heading drift.
+- With the constraint the attitude beats a course from survey-grade velocity
+  on five runs; without it, on two. The level deck is a strong baseline on
+  flat roads.
+- Nagoya run1 stays the failure: its heading latches backwards and is wrong
+  for the first minutes.
 - The Nagoya figures also carry the roll offset that does not transfer
   between runs.
-- Without `--level-mount-rpy-deg` the course law (reference velocity) scores 2-13 % on every run,
-  because the reference frame sits 2-3 deg nose-up on these vehicles. That
-  comparison would flatter the attitude and is not used.
+- Without `--level-mount-rpy-deg` the course law (reference velocity) scores
+  2-13 % on every run, because the reference frame sits 2-3 deg nose-up on
+  these vehicles. That comparison would flatter the attitude and is not used.
 
 ## Video
 
 `scripts/promo/render_antenna_pointing.py` draws the Tokyo run2 drive of the
-table above, the best of the six; its docstring has the commands.
+table above (with the constraint), the best of the six; its docstring has the commands.
 
 `scripts/promo/render_attitude.py` draws one run (`--attitude`,
 `--reference-csv`); for a whole run use `--speed 20 --trace-window-s 120

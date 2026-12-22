@@ -745,6 +745,12 @@ positions unchanged); `gnss attitude-eval` suggests it as
 `suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
 than the observed error on the PPC runs (same page).
 
+`gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
+independent output filter that `--navi776-tc` turns on) feeds that filter zero
+sideways velocity after its heading latch. It cuts the heading P95 by 47-69 %
+on the five PPC runs that latch forwards (same page) and leaves the RTK stream
+unchanged.
+
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and
 error traces); its docstring has the commands for the repository's 40 s PPC
