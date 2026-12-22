@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Holdout of gnss solve --max-fixed-carrier-track on UrbanNav Tokyo.
+"""gnss solve --max-fixed-carrier-track on UrbanNav Tokyo.
 
 Runs each setup of run_ppc_rtk_integrity_benchmark.py without and with the
 carrier-track check, unchanged from PPC, on Odaiba and Shinjuku with the

@@ -584,18 +584,21 @@ harness](realtime_stress.md#wrong-fix-on-the-real-time-path).
 Opt-in (default `0` = off, output unchanged) and adds no output delay.
 `--max-fixed-carrier-track 0.3` writes a FIX as FLOAT when it is more than
 0.3 m, plus `--max-fixed-carrier-track-drift` (default 0.03 m/s) times the time
-since the last accepted FIX, away from that FIX carried forward by the rover's
-own time-differenced carrier phase. The position stays; with
-`--pos-uncertainty` its covariance grows by the squared distance. The rule is
-that of `gnss solve` (`libgnss::CarrierTrackCheck`), applied after
-`--kinematic-post-filter`. It never touches the RTK filter, and it keeps
-following the rover through epochs without a base. The `summary:` line gains
-`carrier_track_demoted_epochs=`. It has no effect in `--mode moving-base`.
+since the last accepted FIX, away from the track of the accepted FIX (3 s
+running mean) carried forward by the rover's own time-differenced carrier
+phase. Where that phase breaks, Doppler bridges the track and the limit grows
+by 0.5 m per bridged second. The position stays; with `--pos-uncertainty` its
+covariance grows by the squared distance. The rule is that of `gnss solve`
+(`libgnss::CarrierTrackCheck`), applied after `--kinematic-post-filter`. It
+never touches the RTK filter, and it keeps following the rover through epochs
+without a base. The `summary:` line gains `carrier_track_demoted_epochs=`. It
+has no effect in `--mode moving-base`.
 
-It cannot see a wrong FIX that is the first one, or the first after a break in
-the rover's carrier phase: that FIX starts the track, and correct FIX that
-disagree with it are then written as FLOAT until the next break. Use it with
-`--min-fix-satellites 5`, which removes many of those.
+It cannot see a wrong first FIX: that one starts the track, and correct FIX
+that disagree with it are written as FLOAT until they have agreed with each
+other for 20 s (2 s after a bridged break). A wrong FIX that holds that long
+takes the track over in the same way. Use it with `--min-fix-satellites 5`,
+which removes many of those.
 
 RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong =
 3D error > 0.5 m:
@@ -603,17 +606,17 @@ RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong 
 | `gnss live` | PPC, 6 runs: wrong FIX | correct FIX | UrbanNav Tokyo, 4 runs: wrong FIX | correct FIX |
 |---|---|---|---|---|
 | `--preset low-cost` | 952 (2.60 %) | 35654 | 1287 (4.32 %) | 28497 |
-| + track 0.3 m | 427 (1.37 %) | 30741 | 1095 (3.83 %) | 27484 |
+| + track 0.3 m | 161 (0.47 %) | 34174 | 683 (2.39 %) | 27874 |
 | `--preset low-cost --min-fix-satellites 5` | 291 (0.82 %) | 35118 | 352 (1.31 %) | 26515 |
-| + track 0.3 m | **116 (0.34 %)** | 33967 | **256 (0.97 %)** | 26056 |
+| + track 0.3 m | **38 (0.11 %)** | 34868 | **232 (0.87 %)** | 26382 |
 | the same with `--kinematic-post-filter` | 248 (0.71 %) | 34695 | 314 (1.19 %) | 26084 |
-| + track 0.3 m | 107 (0.32 %) | 33844 | 232 (0.90 %) | 25634 |
+| + track 0.3 m | 30 (0.09 %) | 34553 | 219 (0.84 %) | 25851 |
 | `--preset urban` | 531 (1.66 %) | 31486 | 213 (0.88 %) | 23972 |
-| + track 0.3 m | 397 (1.27 %) | 30850 | 212 (0.88 %) | 23863 |
+| + track 0.3 m | 313 (0.99 %) | 31310 | 197 (0.82 %) | 23836 |
 
-With `--preset low-cost` alone it costs 14 % of the correct PPC FIX, and with
-`--preset urban` it does nothing on UrbanNav. The limits were chosen on the PPC
-runs; see [City RTK integrity](city_rtk_integrity.md).
+The rule was chosen on recordings of these same ten runs, so expect less on
+other data. Many of the wrong FIX left on UrbanNav are probably errors of the
+reference; see [City RTK integrity](city_rtk_integrity.md).
 
 ### Stall watchdog for `gnss live` (`--stall-timeout-ms`)
 

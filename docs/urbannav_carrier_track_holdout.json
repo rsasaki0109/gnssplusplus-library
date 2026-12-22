@@ -60,57 +60,57 @@
     "runs": {
       "Odaiba/trimble": {
         "epochs": 10045,
-        "fix_rate": 78.05873568939771,
-        "wrong_fix_rate": 0.9820175997959444,
-        "correct_fix_rate": 77.29218516674963,
-        "wrong_fix_epochs": 77,
+        "fix_rate": 77.32205077152813,
+        "wrong_fix_rate": 0.5021243723445346,
+        "correct_fix_rate": 76.93379790940766,
+        "wrong_fix_epochs": 39,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.0033159035837265656,
-        "fix_misleading_h": 6,
-        "fix_misleading_v": 34
+        "fix_p_over_3sigma_h": 0.0010299987125016094,
+        "fix_misleading_h": 0,
+        "fix_misleading_v": 14
       },
       "Odaiba/ublox": {
         "epochs": 4988,
-        "fix_rate": 60.76583801122695,
-        "wrong_fix_rate": 1.0887495875948532,
-        "correct_fix_rate": 60.104250200481154,
-        "wrong_fix_epochs": 33,
+        "fix_rate": 67.54210104250201,
+        "wrong_fix_rate": 0.41555357672899973,
+        "correct_fix_rate": 67.26142742582198,
+        "wrong_fix_epochs": 14,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.01022764764104256,
-        "fix_misleading_h": 30,
-        "fix_misleading_v": 32
+        "fix_p_over_3sigma_h": 0.004155535767289997,
+        "fix_misleading_h": 14,
+        "fix_misleading_v": 14
       },
       "Shinjuku/trimble": {
         "epochs": 16562,
-        "fix_rate": 80.29223523729019,
-        "wrong_fix_rate": 4.143480222589863,
-        "correct_fix_rate": 76.96534234995774,
-        "wrong_fix_epochs": 551,
+        "fix_rate": 78.74652819707765,
+        "wrong_fix_rate": 3.3047078668915812,
+        "correct_fix_rate": 76.14418548484483,
+        "wrong_fix_epochs": 431,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.04151000150398556,
-        "fix_misleading_h": 73,
-        "fix_misleading_v": 157
+        "fix_p_over_3sigma_h": 0.0338905075908603,
+        "fix_misleading_h": 39,
+        "fix_misleading_v": 104
       },
       "Shinjuku/ublox": {
         "epochs": 7785,
-        "fix_rate": 60.06422607578677,
-        "wrong_fix_rate": 5.474764756201882,
-        "correct_fix_rate": 56.77585099550417,
-        "wrong_fix_epochs": 256,
+        "fix_rate": 63.30122029543995,
+        "wrong_fix_rate": 4.626623376623376,
+        "correct_fix_rate": 60.37251123956326,
+        "wrong_fix_epochs": 228,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.04918733960650128,
-        "fix_misleading_h": 51,
-        "fix_misleading_v": 186
+        "fix_p_over_3sigma_h": 0.04281655844155844,
+        "fix_misleading_h": 46,
+        "fix_misleading_v": 167
       }
     },
     "pooled": {
-      "fix_rate": 73.25038090401219,
-      "wrong_fix_rate": 3.178950287734868,
-      "correct_fix_rate": 70.92178770949721,
-      "wrong_fix_epochs": 917,
+      "fix_rate": 73.91061452513966,
+      "wrong_fix_rate": 2.446231017659589,
+      "correct_fix_rate": 72.10259014728288,
+      "wrong_fix_epochs": 712,
       "wrong_fix_same_error_on_both_receivers": 58,
-      "fix_misleading_h": 160,
-      "fix_misleading_v": 409
+      "fix_misleading_h": 99,
+      "fix_misleading_v": 299
     }
   },
   "k5": {
@@ -174,20 +174,20 @@
     "runs": {
       "Odaiba/trimble": {
         "epochs": 9729,
-        "fix_rate": 74.40641381436942,
-        "wrong_fix_rate": 0.20721094073767096,
-        "correct_fix_rate": 74.2522355843355,
-        "wrong_fix_epochs": 15,
+        "fix_rate": 74.42697091170727,
+        "wrong_fix_rate": 0.22096395525479906,
+        "correct_fix_rate": 74.26251413300442,
+        "wrong_fix_epochs": 16,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.0008288437629506838,
+        "fix_p_over_3sigma_h": 0.0005524098881369977,
         "fix_misleading_h": 0,
-        "fix_misleading_v": 7
+        "fix_misleading_v": 8
       },
       "Odaiba/ublox": {
         "epochs": 4968,
-        "fix_rate": 68.73993558776168,
+        "fix_rate": 69.02173913043478,
         "wrong_fix_rate": 0.0,
-        "correct_fix_rate": 68.73993558776168,
+        "correct_fix_rate": 69.02173913043478,
         "wrong_fix_epochs": 0,
         "fix_sigma_h_median_m": 0.1414213562373095,
         "fix_p_over_3sigma_h": 0.0,
@@ -196,35 +196,35 @@
       },
       "Shinjuku/trimble": {
         "epochs": 16410,
-        "fix_rate": 75.95368677635588,
-        "wrong_fix_rate": 2.1742618741976893,
-        "correct_fix_rate": 74.30225472273004,
-        "wrong_fix_epochs": 271,
+        "fix_rate": 75.66118220597197,
+        "wrong_fix_rate": 2.037693298969072,
+        "correct_fix_rate": 74.1194393662401,
+        "wrong_fix_epochs": 253,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.02358793324775353,
-        "fix_misleading_h": 51,
-        "fix_misleading_v": 37
+        "fix_p_over_3sigma_h": 0.023356958762886598,
+        "fix_misleading_h": 48,
+        "fix_misleading_v": 27
       },
       "Shinjuku/ublox": {
         "epochs": 7609,
-        "fix_rate": 60.75699829149691,
-        "wrong_fix_rate": 1.3411204845338525,
-        "correct_fix_rate": 59.942173741621765,
-        "wrong_fix_epochs": 62,
+        "fix_rate": 60.638717308450516,
+        "wrong_fix_rate": 1.2787169484178587,
+        "correct_fix_rate": 59.86331975292417,
+        "wrong_fix_epochs": 59,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.014060134112048454,
+        "fix_p_over_3sigma_h": 0.013220632856523624,
         "fix_misleading_h": 24,
-        "fix_misleading_v": 12
+        "fix_misleading_v": 11
       }
     },
     "pooled": {
-      "fix_rate": 71.65254675069738,
-      "wrong_fix_rate": 1.2544609062398615,
-      "correct_fix_rate": 70.75369356338464,
-      "wrong_fix_epochs": 348,
+      "fix_rate": 71.54664738092778,
+      "wrong_fix_rate": 1.184115523465704,
+      "correct_fix_rate": 70.69945242277095,
+      "wrong_fix_epochs": 328,
       "wrong_fix_same_error_on_both_receivers": 108,
-      "fix_misleading_h": 75,
-      "fix_misleading_v": 56
+      "fix_misleading_h": 72,
+      "fix_misleading_v": 46
     }
   },
   "k5_nis": {
@@ -288,20 +288,20 @@
     "runs": {
       "Odaiba/trimble": {
         "epochs": 9728,
-        "fix_rate": 74.3626644736842,
-        "wrong_fix_rate": 0.20735416090682887,
-        "correct_fix_rate": 74.20847039473684,
-        "wrong_fix_epochs": 15,
+        "fix_rate": 74.40378289473684,
+        "wrong_fix_rate": 0.22105554020447638,
+        "correct_fix_rate": 74.23930921052632,
+        "wrong_fix_epochs": 16,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.0008294166436273154,
+        "fix_p_over_3sigma_h": 0.0005526388505111909,
         "fix_misleading_h": 0,
-        "fix_misleading_v": 7
+        "fix_misleading_v": 8
       },
       "Odaiba/ublox": {
         "epochs": 4968,
-        "fix_rate": 68.73993558776168,
+        "fix_rate": 69.02173913043478,
         "wrong_fix_rate": 0.0,
-        "correct_fix_rate": 68.73993558776168,
+        "correct_fix_rate": 69.02173913043478,
         "wrong_fix_epochs": 0,
         "fix_sigma_h_median_m": 0.1414213562373095,
         "fix_p_over_3sigma_h": 0.0,
@@ -310,35 +310,35 @@
       },
       "Shinjuku/trimble": {
         "epochs": 16324,
-        "fix_rate": 74.79171771624601,
-        "wrong_fix_rate": 1.605373085428782,
-        "correct_fix_rate": 73.59103160989953,
-        "wrong_fix_epochs": 196,
+        "fix_rate": 74.6201911296251,
+        "wrong_fix_rate": 1.4695016829488547,
+        "correct_fix_rate": 73.5236461651556,
+        "wrong_fix_epochs": 179,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.01998525677778688,
-        "fix_misleading_h": 51,
-        "fix_misleading_v": 25
+        "fix_p_over_3sigma_h": 0.019456530662507184,
+        "fix_misleading_h": 48,
+        "fix_misleading_v": 16
       },
       "Shinjuku/ublox": {
         "epochs": 7609,
-        "fix_rate": 60.69128663424892,
-        "wrong_fix_rate": 1.342572542226072,
-        "correct_fix_rate": 59.87646208437377,
-        "wrong_fix_epochs": 62,
+        "fix_rate": 60.57300565120252,
+        "wrong_fix_rate": 1.280104144065958,
+        "correct_fix_rate": 59.797608095676175,
+        "wrong_fix_epochs": 59,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.014075357297531399,
+        "fix_p_over_3sigma_h": 0.013234975048817531,
         "fix_misleading_h": 24,
-        "fix_misleading_v": 12
+        "fix_misleading_v": 11
       }
     },
     "pooled": {
-      "fix_rate": 71.12790908384892,
-      "wrong_fix_rate": 0.9935944096666182,
+      "fix_rate": 71.07872323901732,
+      "wrong_fix_rate": 0.9250828568306807,
       "correct_fix_rate": 70.42118615547905,
-      "wrong_fix_epochs": 273,
+      "wrong_fix_epochs": 254,
       "wrong_fix_same_error_on_both_receivers": 108,
-      "fix_misleading_h": 75,
-      "fix_misleading_v": 44
+      "fix_misleading_h": 72,
+      "fix_misleading_v": 35
     }
   },
   "urban": {
@@ -402,20 +402,20 @@
     "runs": {
       "Odaiba/trimble": {
         "epochs": 10984,
-        "fix_rate": 67.8714493809177,
-        "wrong_fix_rate": 0.09389671361502347,
-        "correct_fix_rate": 67.80772032046613,
-        "wrong_fix_epochs": 7,
+        "fix_rate": 67.89876183539694,
+        "wrong_fix_rate": 0.013408420488066506,
+        "correct_fix_rate": 67.88965768390386,
+        "wrong_fix_epochs": 1,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.00040241448692152917,
+        "fix_p_over_3sigma_h": 0.00013408420488066506,
         "fix_misleading_h": 0,
-        "fix_misleading_v": 3
+        "fix_misleading_v": 0
       },
       "Odaiba/ublox": {
         "epochs": 5230,
-        "fix_rate": 59.29254302103251,
+        "fix_rate": 59.44550669216061,
         "wrong_fix_rate": 0.0,
-        "correct_fix_rate": 59.29254302103251,
+        "correct_fix_rate": 59.44550669216061,
         "wrong_fix_epochs": 0,
         "fix_sigma_h_median_m": 0.1414213562373095,
         "fix_p_over_3sigma_h": 0.0,
@@ -424,35 +424,35 @@
       },
       "Shinjuku/trimble": {
         "epochs": 17614,
-        "fix_rate": 64.60202111956399,
-        "wrong_fix_rate": 1.5115563757799455,
-        "correct_fix_rate": 63.62552515044851,
-        "wrong_fix_epochs": 172,
+        "fix_rate": 64.57363460883388,
+        "wrong_fix_rate": 1.43309301916652,
+        "correct_fix_rate": 63.648234359032585,
+        "wrong_fix_epochs": 163,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.018982335881887687,
-        "fix_misleading_h": 49,
-        "fix_misleading_v": 8
+        "fix_p_over_3sigma_h": 0.01872692104800422,
+        "fix_misleading_h": 48,
+        "fix_misleading_v": 6
       },
       "Shinjuku/ublox": {
         "epochs": 8076,
-        "fix_rate": 44.30411094601288,
-        "wrong_fix_rate": 0.1956400223588597,
-        "correct_fix_rate": 44.21743437345221,
+        "fix_rate": 44.19266963843487,
+        "wrong_fix_rate": 0.1961333706920706,
+        "correct_fix_rate": 44.105993065874195,
         "wrong_fix_epochs": 7,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.001956400223588597,
+        "fix_p_over_3sigma_h": 0.001961333706920706,
         "fix_misleading_h": 0,
         "fix_misleading_v": 0
       }
     },
     "pooled": {
-      "fix_rate": 60.88440244368079,
-      "wrong_fix_rate": 0.7290400972053463,
-      "correct_fix_rate": 60.44053073692249,
-      "wrong_fix_epochs": 186,
+      "fix_rate": 60.87724322260405,
+      "wrong_fix_rate": 0.6703253626029009,
+      "correct_fix_rate": 60.469167621229474,
+      "wrong_fix_epochs": 171,
       "wrong_fix_same_error_on_both_receivers": 23,
-      "fix_misleading_h": 49,
-      "fix_misleading_v": 11
+      "fix_misleading_h": 48,
+      "fix_misleading_v": 6
     }
   },
   "lod2_cn0_k5_nis": {
@@ -516,57 +516,57 @@
     "runs": {
       "Odaiba/trimble": {
         "epochs": 9714,
-        "fix_rate": 73.4095120444719,
-        "wrong_fix_rate": 0.2103491796381994,
-        "correct_fix_rate": 73.25509573810994,
-        "wrong_fix_epochs": 15,
+        "fix_rate": 73.22421247683755,
+        "wrong_fix_rate": 0.14058765640376775,
+        "correct_fix_rate": 73.12126827259625,
+        "wrong_fix_epochs": 10,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.0002804655728509325,
+        "fix_p_over_3sigma_h": 0.0,
         "fix_misleading_h": 0,
-        "fix_misleading_v": 2
+        "fix_misleading_v": 0
       },
       "Odaiba/ublox": {
         "epochs": 4709,
-        "fix_rate": 71.09789764281163,
-        "wrong_fix_rate": 0.11947431302270012,
-        "correct_fix_rate": 71.01295391802931,
-        "wrong_fix_epochs": 4,
+        "fix_rate": 71.37396474835421,
+        "wrong_fix_rate": 0.08925914906277893,
+        "correct_fix_rate": 71.31025695476747,
+        "wrong_fix_epochs": 3,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.0008960573476702509,
+        "fix_p_over_3sigma_h": 0.0005950609937518596,
         "fix_misleading_h": 2,
         "fix_misleading_v": 2
       },
       "Shinjuku/trimble": {
         "epochs": 16345,
-        "fix_rate": 77.36310798409299,
-        "wrong_fix_rate": 1.7002767892447608,
-        "correct_fix_rate": 76.0477210156011,
-        "wrong_fix_epochs": 215,
+        "fix_rate": 77.19180177424289,
+        "wrong_fix_rate": 1.6723468336371563,
+        "correct_fix_rate": 75.90088712144387,
+        "wrong_fix_epochs": 211,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.02087781731909846,
+        "fix_p_over_3sigma_h": 0.02060711738131093,
         "fix_misleading_h": 99,
-        "fix_misleading_v": 31
+        "fix_misleading_v": 29
       },
       "Shinjuku/ublox": {
         "epochs": 7728,
-        "fix_rate": 65.6444099378882,
-        "wrong_fix_rate": 0.9067612852355608,
-        "correct_fix_rate": 65.0491718426501,
-        "wrong_fix_epochs": 46,
+        "fix_rate": 65.50207039337474,
+        "wrong_fix_rate": 0.8889766890557093,
+        "correct_fix_rate": 64.91977225672878,
+        "wrong_fix_epochs": 45,
         "fix_sigma_h_median_m": 0.1414213562373095,
-        "fix_p_over_3sigma_h": 0.009658978907944017,
+        "fix_p_over_3sigma_h": 0.009482418016594232,
         "fix_misleading_h": 26,
         "fix_misleading_v": 5
       }
     },
     "pooled": {
-      "fix_rate": 73.2465710723192,
-      "wrong_fix_rate": 0.9930134411462213,
-      "correct_fix_rate": 72.51922277639235,
-      "wrong_fix_epochs": 280,
+      "fix_rate": 73.13227348295926,
+      "wrong_fix_rate": 0.9554931978829965,
+      "correct_fix_rate": 72.4334995843724,
+      "wrong_fix_epochs": 269,
       "wrong_fix_same_error_on_both_receivers": 113,
       "fix_misleading_h": 127,
-      "fix_misleading_v": 40
+      "fix_misleading_v": 36
     }
   }
 }

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <random>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace libgnss {
@@ -17,11 +18,18 @@ namespace libgnss {
 namespace {
 
 constexpr double kInlierM = 0.03;
+constexpr double kDopplerInlierMps = 0.25;
 constexpr double kMinSinElevation = 0.17;
 constexpr int kSamples = 150;
 constexpr std::size_t kMinSatellites = 5;
 constexpr double kMaxAxisDop2 = 4.0;
+constexpr double kDopplerMaxAxisDop2 = 9.0;
+constexpr double kMaxDopplerGapS = 1.55;
 constexpr double kSameEpochS = 1e-3;
+constexpr double kBridgeMps = 0.5;
+constexpr double kMeanS = 3.0;
+constexpr double kTakeoverS = 20.0;
+constexpr double kBridgedTakeoverS = 2.0;
 
 struct SatelliteRange {
     bool ok = false;
@@ -61,10 +69,11 @@ SatelliteRange satelliteRange(const NavigationData& nav, const SatelliteId& sate
 struct Row {
     SatelliteId satellite;
     Eigen::RowVector4d design;
-    double delta_m = 0.0;
+    double delta = 0.0;  ///< m, or m/s for Doppler
 };
 
-CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
+CarrierDisplacement::Step solve(const std::vector<Row>& rows, double inlier,
+                                double max_axis_dop2) {
     CarrierDisplacement::Step out;
     std::set<SatelliteId> satellites;
     for (const auto& row : rows) {
@@ -74,7 +83,7 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
         return out;
     }
     const auto residual = [](const Row& row, const Eigen::Vector4d& x) {
-        return row.delta_m - row.design.dot(x);
+        return row.delta - row.design.dot(x);
     };
     std::mt19937 generator(1);
     double best_score = -1.0;
@@ -90,7 +99,7 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
                 distinct = distinct && !(picked[i]->satellite == picked[j]->satellite);
             }
             a.row(i) = picked[i]->design;
-            b(i) = picked[i]->delta_m;
+            b(i) = picked[i]->delta;
         }
         if (!distinct) {
             continue;
@@ -102,7 +111,7 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
         const Eigen::Vector4d x = lu.solve(b);
         double score = 0.0;
         for (const auto& row : rows) {
-            const double q = residual(row, x) / kInlierM;
+            const double q = residual(row, x) / inlier;
             score += std::max(0.0, 1.0 - q * q);
         }
         if (score > best_score) {
@@ -118,9 +127,9 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
         Eigen::Vector4d rhs = Eigen::Vector4d::Zero();
         satellites.clear();
         for (const auto& row : rows) {
-            if (std::abs(residual(row, best)) < kInlierM) {
+            if (std::abs(residual(row, best)) < inlier) {
                 normal += row.design.transpose() * row.design;
-                rhs += row.design.transpose() * row.delta_m;
+                rhs += row.design.transpose() * row.delta;
                 satellites.insert(row.satellite);
             }
         }
@@ -128,7 +137,7 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
             return out;
         }
         const double dop2 = normal.inverse().diagonal().head<3>().maxCoeff();
-        if (!(dop2 <= kMaxAxisDop2)) {
+        if (!(dop2 <= max_axis_dop2)) {
             return out;
         }
         best = normal.ldlt().solve(rhs);
@@ -140,6 +149,46 @@ CarrierDisplacement::Step solve(const std::vector<Row>& rows) {
     out.ecef = best.head<3>();
     out.satellites = static_cast<int>(satellites.size());
     return out;
+}
+
+/// Receiver velocity from the Doppler of every signal; `ecef` in m/s.
+CarrierDisplacement::Step dopplerVelocity(const ObservationData& obs, const NavigationData& nav,
+                                          const Vector3d& receiver) {
+    constexpr double kHalfStepS = 0.05;
+    struct Rate {
+        bool ok = false;
+        Vector3d los = Vector3d::Zero();
+        double mps = 0.0;
+    };
+    std::map<SatelliteId, Rate> rates;
+    std::vector<Row> rows;
+    for (const auto& o : obs.observations) {
+        if (!o.has_doppler || o.doppler == 0.0) {
+            continue;
+        }
+        const double frequency_hz =
+            signalFrequencyHz(o.signal, nav.getEphemeris(o.satellite, obs.time));
+        if (!(frequency_hz > 0.0)) {
+            continue;
+        }
+        const auto [it, added] = rates.try_emplace(o.satellite);
+        if (added) {
+            const auto after = satelliteRange(nav, o.satellite, obs.time + kHalfStepS, receiver);
+            const auto before = satelliteRange(nav, o.satellite, obs.time - kHalfStepS, receiver);
+            it->second.ok = after.ok && before.ok && after.sin_elevation >= kMinSinElevation;
+            it->second.los = after.los;
+            it->second.mps = (after.range_m - before.range_m) / (2.0 * kHalfStepS);
+        }
+        if (!it->second.ok) {
+            continue;
+        }
+        Row row;
+        row.satellite = o.satellite;
+        row.design << -it->second.los.transpose(), 1.0;
+        row.delta = -o.doppler * constants::SPEED_OF_LIGHT / frequency_hz - it->second.mps;
+        rows.push_back(row);
+    }
+    return solve(rows, kDopplerInlierMps, kDopplerMaxAxisDop2);
 }
 
 }  // namespace
@@ -185,43 +234,105 @@ CarrierDisplacement::Step CarrierDisplacement::update(const ObservationData& obs
         Row row;
         row.satellite = o.satellite;
         row.design << -now.los.transpose(), 1.0;
-        row.delta_m = (phase_m - previous->second) - (now.range_m - before.range_m);
+        row.delta = (phase_m - previous->second) - (now.range_m - before.range_m);
         rows.push_back(row);
+    }
+    Step step = solve(rows, kInlierM, kMaxAxisDop2);
+    step.time = obs.time;
+    if (!step.ok && dt > 0.0 && dt < kMaxDopplerGapS && approximate_ecef.norm() > 1e6) {
+        Vector3d sum = Vector3d::Zero();
+        int count = 0;
+        for (const ObservationData* epoch : {&std::as_const(previous_obs_), &obs}) {
+            const Step velocity = dopplerVelocity(*epoch, nav, approximate_ecef);
+            if (velocity.ok) {
+                sum += velocity.ecef;
+                ++count;
+            }
+        }
+        if (count > 0) {
+            step.ecef = sum / count * dt;
+            step.doppler_s = dt;
+        }
     }
     phases_m_.swap(phases);
     phase_time_ = obs.time;
     has_phases_ = true;
-
-    Step step = solve(rows);
-    step.time = obs.time;
+    previous_obs_ = obs;
     return step;
 }
 
 void CarrierTrackCheck::advance(const CarrierDisplacement::Step& step) {
-    has_track_ = has_track_ && step.ok;
-    track_ += step.ecef;
+    for (Track* track : {&track_, &candidate_}) {
+        track->valid = track->valid && (step.ok || step.doppler_s > 0.0);
+        track->ecef += step.ecef;
+        track->bridged_s += step.doppler_s;
+    }
     has_step_ = true;
     step_time_ = step.time;
+}
+
+CarrierTrackCheck::Track CarrierTrackCheck::startAt(const PositionSolution& solution) {
+    Track track;
+    track.valid = true;
+    track.ecef = solution.position_ecef;
+    track.start = solution.time;
+    track.last_fix = solution.time;
+    return track;
+}
+
+void CarrierTrackCheck::add(Track& track, const PositionSolution& solution) {
+    if (track.bridged_s > 0.0) {  // the FIX is better than the bridge
+        track = startAt(solution);
+        return;
+    }
+    // Plain mean at first, then exponential. 0.2 s: weight of the first FIX.
+    const double dt = solution.time - track.last_fix;
+    const double gain =
+        std::min(1.0, std::max(dt / (kMeanS + dt), dt / (solution.time - track.start + 0.2)));
+    track.ecef += gain * (solution.position_ecef - track.ecef);
+    track.last_fix = solution.time;
+}
+
+bool CarrierTrackCheck::agrees(const Track& track, const PositionSolution& solution) const {
+    return track.valid && (solution.position_ecef - track.ecef).norm() <=
+                              limit_m_ + drift_mps_ * (solution.time - track.last_fix) +
+                                  kBridgeMps * track.bridged_s;
 }
 
 bool CarrierTrackCheck::demote(PositionSolution& solution) {
     if (solution.status != SolutionStatus::FIXED || !solution.position_ecef.allFinite()) {
         return false;
     }
-    const bool at_epoch = has_step_ && std::abs(step_time_ - solution.time) < kSameEpochS;
-    if (has_track_ && at_epoch) {
-        const double distance = (solution.position_ecef - track_).norm();
-        if (distance > limit_m_ + drift_mps_ * (solution.time - anchor_time_)) {
-            solution.status = SolutionStatus::FLOAT;
-            solution.position_covariance += Matrix3d::Identity() * distance * distance;
-            return true;
-        }
+    if (!has_step_ || std::abs(step_time_ - solution.time) >= kSameEpochS) {
+        // Without a step to this epoch the next one would not start here.
+        track_.valid = candidate_.valid = false;
+        return false;
     }
-    // Without a step to this epoch the next one would not start here.
-    has_track_ = at_epoch;
-    track_ = solution.position_ecef;
-    anchor_time_ = solution.time;
-    return false;
+    if (!track_.valid || agrees(track_, solution)) {
+        if (track_.valid) {
+            add(track_, solution);
+        } else {
+            track_ = startAt(solution);
+        }
+        candidate_.valid = false;
+        return false;
+    }
+    if (agrees(candidate_, solution)) {
+        // `start` moves to the first FIX after a bridge, so the time restarts there.
+        add(candidate_, solution);
+    } else {
+        candidate_ = startAt(solution);
+    }
+    const double takeover_s = track_.bridged_s > 0.0 ? kBridgedTakeoverS : kTakeoverS;
+    if (solution.time - candidate_.start >= takeover_s - kSameEpochS) {
+        track_ = candidate_;
+        candidate_.valid = false;
+        return false;
+    }
+    const double distance = (solution.position_ecef - track_.ecef).norm();
+    solution.status = SolutionStatus::FLOAT;
+    solution.position_covariance += Matrix3d::Identity() * distance * distance;
+    return true;
 }
 
 int demoteFixesOffCarrierTrack(std::vector<PositionSolution>& solutions,

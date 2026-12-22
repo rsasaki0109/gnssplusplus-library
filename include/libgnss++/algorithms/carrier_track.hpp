@@ -20,13 +20,16 @@ namespace libgnss {
 /// - Solution: displacement and one clock change, by a truncated-quadratic
 ///   consensus over minimal samples (3 cm) followed by least squares on the
 ///   inliers; at least 5 inlier satellites. The sampling is deterministic.
+/// - Where that fails, the mean of the Doppler velocities at both epochs (the
+///   same consensus, 0.25 m/s) times the interval bridges the break.
 class CarrierDisplacement {
 public:
     struct Step {
         GNSSTime time;  ///< epoch the displacement leads to
-        bool ok = false;
+        bool ok = false;                   ///< `ecef` is from the carrier phase
         Vector3d ecef = Vector3d::Zero();  ///< from the previous update's epoch
-        int satellites = 0;                ///< inlier satellites
+        int satellites = 0;                ///< inlier satellites of the carrier phase
+        double doppler_s = 0.0;  ///< > 0: not ok, `ecef` bridges this interval by Doppler
     };
 
     explicit CarrierDisplacement(double max_gap_s = 1.01) : max_gap_s_(max_gap_s) {}
@@ -42,17 +45,24 @@ private:
     bool has_phases_ = false;
     GNSSTime phase_time_;
     std::map<std::pair<SatelliteId, SignalType>, double> phases_m_;
+    ObservationData previous_obs_;  ///< for the Doppler velocity, solved only at a break
 };
 
-/// Changes to FLOAT a FIX farther than `limit_m` + `drift_mps` * age from the
-/// last accepted FIX carried forward by CarrierDisplacement steps (age: time
-/// since that FIX). Causal: the verdict uses only the steps and solutions
-/// passed so far.
+/// Changes to FLOAT a FIX farther than `limit_m` + `drift_mps` * age +
+/// 0.5 m/s * bridged from a track carried forward by CarrierDisplacement steps
+/// (age: time since the last accepted FIX; bridged: the part of it covered by
+/// Doppler). Causal: the verdict uses only the steps and solutions passed so far.
 ///
-/// The track ends at the first step that is not ok; the next FIX is then
-/// accepted and starts a new one, so neither a wrong FIX after such a break nor
-/// a wrong first FIX is caught. Pass only solutions that are really reported: a
-/// FIX another guard removes must not anchor the track.
+/// - The track is a running mean of the accepted FIX (3 s), not the last one:
+///   small steps in one direction then add up against the limit.
+/// - FIX off the track that agree with each other the same way take it over
+///   after 20 s, or 2 s when the track has been bridged since its last FIX.
+/// - The track ends at a step with neither carrier nor Doppler; the next FIX
+///   starts a new one.
+///
+/// A wrong first FIX is not caught, nor a wrong FIX that outlasts those times.
+/// Pass only solutions that are really reported: a FIX another guard removes
+/// must not move the track.
 class CarrierTrackCheck {
 public:
     explicit CarrierTrackCheck(double limit_m, double drift_mps = 0.03)
@@ -62,16 +72,26 @@ public:
     void advance(const CarrierDisplacement::Step& step);
 
     /// Check the solution of the last step's epoch. A FIX on the track (or
-    /// without one) re-anchors it. A FIX off it becomes FLOAT: the position
+    /// without one) updates it. A FIX off it becomes FLOAT: the position
     /// stays, the covariance grows by the squared distance. True if demoted.
     bool demote(PositionSolution& solution);
 
 private:
+    struct Track {
+        bool valid = false;
+        Vector3d ecef = Vector3d::Zero();
+        GNSSTime start;           ///< first FIX, or the first after a bridge
+        GNSSTime last_fix;
+        double bridged_s = 0.0;  ///< since the last FIX
+    };
+    static Track startAt(const PositionSolution& solution);
+    static void add(Track& track, const PositionSolution& solution);
+    bool agrees(const Track& track, const PositionSolution& solution) const;
+
     double limit_m_;
     double drift_mps_;
-    bool has_track_ = false;
-    Vector3d track_ = Vector3d::Zero();
-    GNSSTime anchor_time_;
+    Track track_;
+    Track candidate_;  ///< FIX off the track that agree with each other
     bool has_step_ = false;
     GNSSTime step_time_;
 };

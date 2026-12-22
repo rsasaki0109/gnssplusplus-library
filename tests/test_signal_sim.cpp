@@ -1163,55 +1163,139 @@ TEST(CarrierTrackTest, DisplacementSurvivesASlipAndNotAGap) {
     EXPECT_FALSE(displacement.update(rx.epochAt(0, 0), rx.nav, rx.x0 + off).ok);
     const auto step = displacement.update(rx.epochAt(1, slip_prn), rx.nav, rx.x0 + off);
     ASSERT_TRUE(step.ok);
+    EXPECT_EQ(step.doppler_s, 0.0);
     EXPECT_LT((step.ecef - rx.v).norm(), 0.02);
     EXPECT_EQ(step.satellites, static_cast<int>(rx.epochAt(1, 0).observations.size()) - 1);
-    EXPECT_FALSE(displacement.update(rx.epochAt(3, slip_prn), rx.nav, rx.x0).ok);  // 2 s gap
+    const auto gap = displacement.update(rx.epochAt(3, slip_prn), rx.nav, rx.x0);  // 2 s
+    EXPECT_FALSE(gap.ok);
+    EXPECT_EQ(gap.doppler_s, 0.0);
     ObservationData few = rx.epochAt(4, slip_prn);
     few.observations.resize(4);
     EXPECT_FALSE(displacement.update(few, rx.nav, rx.x0).ok);
 }
 
-TEST(CarrierTrackTest, DemotesAFixOffTheTrackUntilTheTrackBreaks) {
-    const GNSSTime t0(2324, 1000.0);
-    const Vector3d x0(6378137.0, 0.0, 0.0);
-    const Vector3d move(0.0, 5.0, 0.0);
+TEST(CarrierTrackTest, DopplerBridgesACarrierBreak) {
+    const MovingReceiver rx;
+    CarrierDisplacement displacement;
+    displacement.update(rx.epochAt(0, 0), rx.nav, rx.x0);
+    ObservationData broken = rx.epochAt(1, 0);
+    for (auto& o : broken.observations) {
+        o.loss_of_lock = true;
+    }
+    broken.observations.front().doppler += 50.0;  // an outlier
+    const auto step = displacement.update(broken, rx.nav, rx.x0);
+    EXPECT_FALSE(step.ok);
+    EXPECT_NEAR(step.doppler_s, 1.0, 1e-9);
+    EXPECT_LT((step.ecef - rx.v).norm(), 0.05);
+}
+
+/// Steps and solutions of a rover moving 5 m/s along y at 5 Hz.
+struct TrackScene {
+    static constexpr double kDt = 0.2;
+    const GNSSTime t0{2324, 1000.0};
+    const Vector3d move{0.0, 1.0, 0.0};
     std::vector<CarrierDisplacement::Step> steps;
-    for (int k = 0; k < 8; ++k) {
+    std::vector<PositionSolution> out;
+
+    /// One epoch whose position is `off_m` off the truth.
+    void add(double off_m, SolutionStatus status = SolutionStatus::FIXED) {
+        const int k = static_cast<int>(steps.size());
         CarrierDisplacement::Step step;
-        step.time = t0 + static_cast<double>(k);
-        step.ok = k != 0 && k != 6;
+        step.time = t0 + kDt * k;
+        step.ok = k != 0;
         step.ecef = step.ok ? move : Vector3d::Zero();
         steps.push_back(step);
-    }
-    const auto epoch = [&](int k, double off_m, SolutionStatus status) {
         PositionSolution s;
-        s.time = t0 + static_cast<double>(k);
+        s.time = step.time;
         s.status = status;
-        s.position_ecef = x0 + move * k + Vector3d(0.0, 0.0, off_m);
+        s.position_ecef = Vector3d(6378137.0, 0.0, 0.0) + move * k + Vector3d(0.0, 0.0, off_m);
         s.position_covariance = Matrix3d::Identity() * 0.01;
-        return s;
-    };
-    const auto fixed = SolutionStatus::FIXED;
-    const auto floating = SolutionStatus::FLOAT;
-    // Epoch 3 is missing from the output (removed by another guard).
-    std::vector<PositionSolution> out = {
-        epoch(0, 0.0, fixed), epoch(1, 0.2, fixed),  epoch(2, 9.0, floating),
-        epoch(4, 1.0, fixed), epoch(5, 0.25, fixed), epoch(6, 1.0, fixed),
-        epoch(7, 1.1, fixed)};
-    EXPECT_EQ(demoteFixesOffCarrierTrack(out, steps, 0.3, 0.03), 1);
-    const std::vector<SolutionStatus> expected = {fixed, fixed, floating, floating,
-                                                  fixed, fixed, fixed};
-    for (std::size_t i = 0; i < out.size(); ++i) {
-        EXPECT_EQ(out[i].status, expected[i]) << i;
+        out.push_back(s);
     }
-    // 0.8 m from the track anchored at epoch 1.
-    EXPECT_NEAR(out[3].position_covariance(0, 0), 0.01 + 0.64, 1e-9);
-    // The limit grows with the age: 0.8 m passes 0.3 + 0.2 * 3 s. That FIX then
-    // anchors the track, and the next one is 0.75 m off it.
-    out[3].status = fixed;
-    EXPECT_EQ(demoteFixesOffCarrierTrack(out, steps, 0.3, 0.2), 1);
-    EXPECT_EQ(out[3].status, fixed);
-    EXPECT_EQ(out[4].status, floating);
+    void addMany(int count, double off_m, SolutionStatus status = SolutionStatus::FIXED) {
+        for (int i = 0; i < count; ++i) {
+            add(off_m, status);
+        }
+    }
+    /// The last step has no carrier solution; Doppler bridges it or not.
+    void breakLastStep(bool doppler) {
+        steps.back().ok = false;
+        steps.back().doppler_s = doppler ? kDt : 0.0;
+        if (!doppler) {
+            steps.back().ecef.setZero();
+        }
+    }
+    int check(double limit_m = 0.3, double drift_mps = 0.03) {
+        return demoteFixesOffCarrierTrack(out, steps, limit_m, drift_mps);
+    }
+};
+
+TEST(CarrierTrackTest, DemotesAFixOffTheTrackUntilTheTrackBreaks) {
+    TrackScene scene;
+    scene.addMany(20, 0.0);
+    scene.add(1.0);                          // 20: off the track
+    scene.add(9.0, SolutionStatus::FLOAT);   // 21: not a FIX, not checked
+    scene.add(0.1);                          // 22: back on it
+    scene.add(1.0);
+    scene.breakLastStep(false);              // 23: the track ends, nothing to check against
+    scene.add(1.1);                          // 24: on the new one
+    scene.out.erase(scene.out.begin() + 10);  // removed by another guard
+    EXPECT_EQ(scene.check(), 1);
+    EXPECT_EQ(scene.out[19].status, SolutionStatus::FLOAT);
+    EXPECT_NEAR(scene.out[19].position_covariance(0, 0), 0.01 + 1.0, 1e-6);
+    EXPECT_EQ(scene.out[20].status, SolutionStatus::FLOAT);
+    EXPECT_NEAR(scene.out[20].position_covariance(0, 0), 0.01, 1e-9);
+    for (std::size_t i = 21; i < scene.out.size(); ++i) {
+        EXPECT_EQ(scene.out[i].status, SolutionStatus::FIXED) << i;
+    }
+}
+
+TEST(CarrierTrackTest, LimitGrowsWithTheAgeOfTheLastFix) {
+    TrackScene scene;
+    scene.addMany(10, 0.0);
+    scene.addMany(10, 9.0, SolutionStatus::FLOAT);
+    scene.add(0.8);  // 2.2 s after the last FIX
+    TrackScene wide = scene;
+    EXPECT_EQ(scene.check(0.3, 0.03), 1);
+    EXPECT_EQ(wide.check(0.3, 0.3), 0);
+}
+
+TEST(CarrierTrackTest, SmallStepsInOneDirectionAddUp) {
+    TrackScene scene;
+    scene.addMany(25, 0.0);
+    for (int i = 1; i <= 10; ++i) {
+        scene.add(0.15 * i);  // each within 0.3 m of the one before
+    }
+    EXPECT_GE(scene.check(), 7);
+    EXPECT_EQ(scene.out.back().status, SolutionStatus::FLOAT);
+}
+
+TEST(CarrierTrackTest, DopplerBridgeChecksTheFirstFixAfterABreak) {
+    for (const double off_m : {0.35, 2.0}) {
+        TrackScene scene;
+        scene.addMany(10, 0.0);
+        scene.add(off_m);
+        scene.breakLastStep(true);  // the limit is 0.3 + 0.03 * 0.2 + 0.5 * 0.2 m
+        scene.addMany(20, off_m);
+        scene.check();
+        const auto& first = scene.out[10];
+        if (off_m < 0.4) {
+            EXPECT_EQ(first.status, SolutionStatus::FIXED);
+            continue;
+        }
+        EXPECT_EQ(first.status, SolutionStatus::FLOAT);
+        EXPECT_EQ(scene.out[19].status, SolutionStatus::FLOAT);  // 1.8 s of agreement
+        EXPECT_EQ(scene.out[20].status, SolutionStatus::FIXED);  // 2 s take the track over
+    }
+}
+
+TEST(CarrierTrackTest, LongAgreementOffAnUnbrokenTrackTakesItOver) {
+    TrackScene scene;
+    scene.addMany(10, 2.0);  // a wrong first FIX
+    scene.addMany(120, 0.0);
+    EXPECT_EQ(scene.check(), 100);  // 20 s
+    EXPECT_EQ(scene.out[109].status, SolutionStatus::FLOAT);
+    EXPECT_EQ(scene.out[110].status, SolutionStatus::FIXED);
 }
 
 TEST(CityRangingEpochTest, Cn0VarianceDiscountsAWeakBiasedRange) {
