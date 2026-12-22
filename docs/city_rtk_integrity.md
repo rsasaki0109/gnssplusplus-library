@@ -638,6 +638,8 @@ reference grows from 0.41 to 0.8 m, crossing the 0.5 m limit on the way.
 Wrong integers would not do that on two receivers. The rates above still count
 these epochs as wrong; without them the two setups are at 0.45 and 0.55 %. The
 two rovers use the same base, so a shared error is not strictly excluded.
+[`gnss phase-check`](reference_phase_check.md), which uses the carrier phases alone,
+confirms it for TOW 283256 to 283289: they agree at the FIX and not at the reference.
 
 ```bash
 python3 scripts/run_urbannav_carrier_track_holdout.py --data-root <Tokyo_Data> \

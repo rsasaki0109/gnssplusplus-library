@@ -117,31 +117,36 @@ solver. Where a FIX is within 0.2 m of the reference, the median at the referenc
 | Run, TOW (s) | FIX to reference | phases agree at the FIX | at the reference |
 |---|---|---|---|
 | 3.2, 111929-111957 (`solve`, 5 satellites) | 1.48 m | 0.55 | 0.70 |
-| 4.1, 25237-25272 (`solve`, 5 satellites) | 0.57 m | 0.57 | **0.88** |
+| 4.1, 25237-25255 and 25261-25272 (`solve`, 5 satellites) | 0.58 and 0.57 m | 0.56 and 0.61 | **0.89 and 0.88** |
 | 3.3, 107650-107692 (`solve`, all options) | 0.82 m | **0.95** | 0.52 |
-| 4.2, 115611-115671 (`solve`, all options) | 1.51 m | **0.85** | 0.41 |
-| 4.3, 104252-104283 (`live`, all options) | 0.62 m | **0.89** | 0.62 |
+| 4.2, 115611-115671 (`solve`, all options) | 1.52 m | **0.85** | 0.41 |
+| 4.3, 104252-104282 (`live`, all options) | 0.63 m | **0.89** | 0.64 |
 | 5.1, 19864-19873 and 19925-19944 (`solve`, all options) | 0.56 and 0.63 m | **0.85 and 0.90** | 0.39 and 0.38 |
 
 The first two are wrong FIX, and the options remove them. In the others the reference is
 off by 0.5-1.5 m. A FIX fits its own phases to some degree even when it is wrong, so the
-position was also searched for without it, over +-1.8 m around the reference.
-The best point is the FIX, to within 0.1 m, in 8 of 8 seconds tried on 3.3, 5 of 5 on 4.3,
-8 of 9 on 5.1 and 7 of 14 on 4.2 (all seven before TOW 115651). On 4.2 the reference left the carrier phase during 20 s with
-few signals before the stretch. From TOW 115655 on, the FIX there is less certain too.
+best position was also searched for without it, in equal cubes of +-1.5 m around the FIX
+and around the reference. It is the FIX, to within 0.15 m, in 42 of 42 seconds on 3.3, 40
+of 59 on 4.2, 24 of 30 on 4.3 and 21 of 30 on 5.1, and never the reference. In the first
+two rows it is the reference in 15 of 29 and 23 of 25 seconds, and never the FIX. On 4.2
+the reference left the carrier phase during 20 s with few signals before the stretch. From
+TOW 115655 on, the FIX there is less certain too.
 
-Leaving out the time where the reference itself has a value below 0.60 (median over 9 s;
-7.4 % of all epochs, chosen without looking at the FIX) gives
+[`gnss phase-check`](reference_phase_check.md) does this. Counting as explained only the
+stretches where both the values and the search speak against the reference, and leaving
+every unclear one as a wrong FIX:
 
-| Setup | wrong FIX rate, all epochs | without that time | correct FIX |
-|---|---|---|---|
-| `gnss solve`, 5 satellites | 4.97 % | 2.11 % | |
-| + track + NIS + new pair | 3.27 % | 0.29 % | +2.0 % |
-| `gnss live`, 5 satellites | 3.23 % | 1.46 % | |
-| + track + NIS + new pair | 1.95 % | 0.40 % | +3.5 % |
+| Setup | wrong FIX rate | not explained by the reference |
+|---|---|---|
+| `gnss solve`, 5 satellites | 4.97 % | 2.31 % |
+| + track + NIS + new pair | 3.27 % | **0.16 %** |
+| `gnss live`, 5 satellites | 3.23 % | 1.52 % |
+| + track + NIS + new pair | 1.95 % | **0.21 %** |
 
-With 0.55 or 0.65 instead of 0.60 the rates with all options are 0.49 and 0.22 % in
-`gnss solve`, 0.55 and 0.33 % in `gnss live`; the threshold was picked after the result.
+The rules for "explained" were set after these runs had been seen. (An earlier version of
+this page left out all time with a low value at the reference instead. That is too coarse:
+0.1 m of reference error already lowers the value, and a really wrong FIX can fall into
+such time.)
 
 **It does not explain the gate that `gnss solve` missed.** 4.2 still keeps only 85 % of its
 correct FIX: 150 of the epochs lost are one stretch of 15 s (TOW 115763-115778), right
