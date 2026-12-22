@@ -104,14 +104,48 @@ The five were known by then. On them alone, only C3 in `gnss live` passes: **the
 of C1 comes from the three runs that were repeated.** Pooled over the five, `gnss live`
 goes from 4.89 to 4.65 % wrong FIX and `gnss solve` from 10.22 to 8.85 %.
 
-### After the result: the reference
+### After the result: the reference is wrong in most of what is left
 
-This part was not in the contract and does not change the verdict. The carrier phase gives
-the rover's motion without a base or any integers (`CarrierDisplacement`). On 4.2, TOW
-115597-115638, with nothing added, the reference moves 1.07 m off that motion, the FIX of
-`gnss live` 0.18 m and of `gnss solve` 0.30 m. So a large part of the 4.2 epochs counted as
-wrong is probably an error of the reference. It is not the case everywhere: on 3.2 (TOW
-111927-111965) the FIX moves 1.8 m off the carrier and the reference 0.6 m; the options
-remove that stretch.
+This part was not in the contract and does not change the verdict.
+
+At the right position the rover-base carrier phases of all satellites agree modulo whole
+cycles. How well they do at a given position (0 to 1, the ambiguity function; GPS,
+Galileo, BeiDou and QZSS above 15 degrees, one value a second) needs no integers and no
+solver. Where a FIX is within 0.2 m of the reference, the median at the reference is
+0.85-0.94. In the long stretches counted as wrong:
+
+| Run, TOW (s) | FIX to reference | phases agree at the FIX | at the reference |
+|---|---|---|---|
+| 3.2, 111929-111957 (`solve`, 5 satellites) | 1.48 m | 0.55 | 0.70 |
+| 4.1, 25237-25272 (`solve`, 5 satellites) | 0.57 m | 0.57 | **0.88** |
+| 3.3, 107650-107692 (`solve`, all options) | 0.82 m | **0.95** | 0.52 |
+| 4.2, 115611-115671 (`solve`, all options) | 1.51 m | **0.85** | 0.41 |
+| 4.3, 104252-104283 (`live`, all options) | 0.62 m | **0.89** | 0.62 |
+| 5.1, 19864-19873 and 19925-19944 (`solve`, all options) | 0.56 and 0.63 m | **0.85 and 0.90** | 0.39 and 0.38 |
+
+The first two are wrong FIX, and the options remove them. In the others the reference is
+off by 0.5-1.5 m. A FIX fits its own phases to some degree even when it is wrong, so the
+position was also searched for without it, over +-1.8 m around the reference.
+The best point is the FIX, to within 0.1 m, in 8 of 8 seconds tried on 3.3, 5 of 5 on 4.3,
+8 of 9 on 5.1 and 7 of 14 on 4.2 (all seven before TOW 115651). On 4.2 the reference left the carrier phase during 20 s with
+few signals before the stretch. From TOW 115655 on, the FIX there is less certain too.
+
+Leaving out the time where the reference itself has a value below 0.60 (median over 9 s;
+7.4 % of all epochs, chosen without looking at the FIX) gives
+
+| Setup | wrong FIX rate, all epochs | without that time | correct FIX |
+|---|---|---|---|
+| `gnss solve`, 5 satellites | 4.97 % | 2.11 % | |
+| + track + NIS + new pair | 3.27 % | 0.29 % | +2.0 % |
+| `gnss live`, 5 satellites | 3.23 % | 1.46 % | |
+| + track + NIS + new pair | 1.95 % | 0.40 % | +3.5 % |
+
+With 0.55 or 0.65 instead of 0.60 the rates with all options are 0.49 and 0.22 % in
+`gnss solve`, 0.55 and 0.33 % in `gnss live`; the threshold was picked after the result.
+
+**It does not explain the gate that `gnss solve` missed.** 4.2 still keeps only 85 % of its
+correct FIX: 150 of the epochs lost are one stretch of 15 s (TOW 115763-115778), right
+after a gap with hardly any signals. One FIX in it, at 115761.9 and 1.38 m off, becomes the
+track of the carrier track check, which then rejects the right ones, 0.02 m off.
 
 Record: [JSON](gici_hold_fix_holdout.json).
