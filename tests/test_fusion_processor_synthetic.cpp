@@ -182,6 +182,36 @@ TEST(FusionProcessorSyntheticTest, AntennaFrameOutputAppliesLeverArmToPositionVe
         << enu_to_ecef * expected_velocity_covariance_enu * ecef_to_enu;
 }
 
+TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltToConverge) {
+    // Lateral velocity variance after a second of IMU samples without GNSS:
+    // the NHC pins it unless the tilt gate holds the constraint back.
+    const auto velocityVariance = [](bool nhc, double max_tilt_sigma_rad) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.1;
+        config.zupt_enable = false;
+        config.nhc_enable = nhc;
+        config.nhc_max_tilt_sigma_rad = max_tilt_sigma_rad;
+        LooseCouplingProcessor processor(config);
+        GNSSTime time(2200, 100000.0);
+        for (int i = 0; i < 120; ++i) {
+            ImuSample sample;
+            sample.time = time;
+            sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            time = time + kDt;
+        }
+        EXPECT_TRUE(processor.isInitialized());
+        return processor.state().covariance.diagonal()
+            .segment<3>(fusion_index::VELOCITY).eval();
+    };
+    const Eigen::Vector3d off = velocityVariance(false, 0.0);
+    const Eigen::Vector3d ungated = velocityVariance(true, 0.0);
+    EXPECT_LT(ungated.minCoeff(), 0.5 * off.minCoeff());
+    EXPECT_EQ(velocityVariance(true, 1e-9), off);   // never converged: no update
+    EXPECT_EQ(velocityVariance(true, 1e3), ungated);  // always converged
+}
+
 TEST(FusionProcessorSyntheticTest, FixedPositionGateReanchorsPositionOnly) {
     LooseCouplingProcessor::Config config;
     config.align_static_window_s = 0.1;

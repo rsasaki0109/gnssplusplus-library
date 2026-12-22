@@ -33,6 +33,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_require_heading_alignment = true;
         output_filter_config.nhc_sigma_vertical_mps = kUnconstrainedVelocitySigmaMps;
+        output_filter_config.nhc_max_tilt_sigma_rad = M_PI / 180.0;
     }
     return output_filter_config;
 }

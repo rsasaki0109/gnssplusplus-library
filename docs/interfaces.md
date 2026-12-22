@@ -747,7 +747,9 @@ than the observed error on the PPC runs (same page).
 
 `gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
 independent output filter that `--navi776-tc` turns on) feeds that filter zero
-sideways velocity after its heading latch. It cuts the heading P95 by 47-69 %
+sideways velocity after its heading latch, once roll and pitch are known to
+1 deg. It [failed its holdout](lateral_constraint_holdout_results.md) on another
+data set before that wait was added, so it stays opt-in. It cuts the heading P95 by 47-69 %
 on the five PPC runs that latch forwards (same page) and leaves the RTK stream
 unchanged.
 

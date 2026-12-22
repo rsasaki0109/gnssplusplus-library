@@ -566,13 +566,22 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         applyUpdateAndInject(system, 0.0, unused_rejections);
         ++zupt_updates_;
     }
-    if (config_.nhc_enable && (!config_.nhc_require_heading_alignment || heading_aligned_)) {
+    if (config_.nhc_enable && (!config_.nhc_require_heading_alignment || heading_aligned_) &&
+        nhcTiltConverged()) {
         const auto system = fusion_measurement::buildNhcUpdate(
             state_, config_.lever_arm_body, angular_rate_body, config_.nhc_sigma_lateral_mps,
             config_.nhc_sigma_vertical_mps);
         int unused_rejections = 0;  // NHC is always ungated (max_nis=0.0), never rejected.
         applyUpdateAndInject(system, 0.0, unused_rejections);
     }
+}
+
+bool LooseCouplingProcessor::nhcTiltConverged() const {
+    if (config_.nhc_max_tilt_sigma_rad <= 0.0) return true;
+    const double limit = config_.nhc_max_tilt_sigma_rad * config_.nhc_max_tilt_sigma_rad;
+    constexpr int ATTITUDE = fusion_index::ATTITUDE;
+    return state_.covariance(ATTITUDE, ATTITUDE) <= limit &&
+           state_.covariance(ATTITUDE + 1, ATTITUDE + 1) <= limit;
 }
 
 void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solution) {

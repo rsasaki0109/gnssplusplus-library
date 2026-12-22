@@ -171,8 +171,10 @@ they were calibrated without the constraint.
   not studied; the first minutes are as wrong as before.
 - PPC Nagoya is a weak holdout. Its results without the constraint and with
   the existing `--nhc` (below) were known before the choice, and both cities
-  are the same data set. Not tried on
-  other vehicles; a vehicle that can move sideways must not use it.
+  are the same data set. On
+  [other vehicles](lateral_constraint_holdout_results.md) it diverged on five of
+  ten usable runs; it has since been made to wait for the tilt, and the table
+  above predates that. A vehicle that can move sideways must not use it.
 
 Tried on Tokyo and not adopted:
 

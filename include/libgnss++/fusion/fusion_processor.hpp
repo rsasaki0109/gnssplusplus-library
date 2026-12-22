@@ -55,6 +55,11 @@ public:
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
         // while heading is still unobserved. False preserves existing users.
         bool nhc_require_heading_alignment = false;
+        // Skip the NHC while the roll or pitch 1-sigma is above this. A long
+        // wait for the heading latch leaves the tilt covariance at hundreds of
+        // degrees, where the linearized update throws the attitude away.
+        // <= 0 disables the gate and preserves existing users.
+        double nhc_max_tilt_sigma_rad = 0.0;
         double nhc_sigma_lateral_mps = 0.3;
         double nhc_sigma_vertical_mps = 0.2;
 
@@ -528,6 +533,8 @@ private:
     void initializeFromStaticWindow();
     bool detectStationary() const;
     bool gnssSpeedGateAllowsZupt() const;
+    /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
+    bool nhcTiltConverged() const;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
         int& consecutive_gate_rejections);
