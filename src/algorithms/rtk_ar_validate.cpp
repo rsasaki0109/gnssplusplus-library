@@ -942,6 +942,7 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
     if (rtk_config_.hold_fix_unchanged_set_only && matched < nb) {
         return reject_hold("unmatched_pairs");
     }
+    std::map<std::pair<SatelliteId, int>, int> misfit_epochs;
     if (rtk_config_.hold_fix_new_pair_tolerance_cycles > 0.0 && matched < nb) {
         std::vector<rtk_measurement::AmbiguityDifference> all;
         all.reserve(nb);
@@ -950,11 +951,17 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
         }
         const auto transform = rtk_measurement::buildAmbiguityTransform(
             filter_state_.state, filter_state_.covariance, na, all);
+        std::vector<int> misfits;
         const std::vector<int> kept = rtk_ar_selection::selectPairsGivenHeldIntegers(
             transform.dd_float, transform.ambiguity_covariance, held,
-            rtk_config_.hold_fix_new_pair_tolerance_cycles, dd_fixed);
+            rtk_config_.hold_fix_new_pair_tolerance_cycles, dd_fixed, &misfits);
         if (static_cast<int>(kept.size()) < matched) {
             return reject_hold("covariance_factorization");
+        }
+        for (int i : misfits) {
+            const auto key = std::make_pair(dd_pairs[i].sat, dd_pairs[i].freq);
+            const auto previous = hold_misfit_epochs_.find(key);
+            misfit_epochs[key] = previous == hold_misfit_epochs_.end() ? 1 : previous->second + 1;
         }
         nb = static_cast<int>(kept.size());
         for (int i = 0; i < nb; ++i) {  // ascending, so in place
@@ -1024,6 +1031,14 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
         (rtk_config_.hold_fix_update_nis_min_epochs <= 1 ||
          hold_nis_exceeded_epochs_ >= rtk_config_.hold_fix_update_nis_min_epochs) &&
         !hold_fits_phases()) {
+        if (rtk_config_.hold_fix_misfit_reset_epochs > 0) {
+            for (const auto& [key, epochs] : misfit_epochs) {
+                if (epochs >= rtk_config_.hold_fix_misfit_reset_epochs) {
+                    hold_misfit_resets_.insert(key);
+                }
+            }
+            hold_misfit_epochs_.clear();
+        }
         const int run = holdEligibleFixCount();
         reject_hold("hold_fix_update_nis");
         if (rtk_config_.hold_fix_update_nis_keeps_hold_run) {
@@ -1052,6 +1067,10 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
     last_fixed_time_ = time;
     has_last_fixed_time_ = true;
     debug_telemetry_.hold_fix_applied = true;
+
+    if (rtk_config_.hold_fix_misfit_reset_epochs > 0) {
+        hold_misfit_epochs_ = std::move(misfit_epochs);
+    }
 
     return true;
 }

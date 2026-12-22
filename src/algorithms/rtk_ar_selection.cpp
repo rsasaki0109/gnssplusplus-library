@@ -520,7 +520,8 @@ std::vector<int> selectPairsGivenHeldIntegers(const Eigen::VectorXd& dd_float,
                                               const Eigen::MatrixXd& covariance,
                                               const std::vector<char>& held,
                                               double tolerance_cycles,
-                                              Eigen::VectorXd& dd_fixed) {
+                                              Eigen::VectorXd& dd_fixed,
+                                              std::vector<int>* misfits) {
     std::vector<int> anchors;
     for (int i = 0; i < static_cast<int>(held.size()); ++i) {
         if (held[i]) anchors.push_back(i);
@@ -553,10 +554,12 @@ std::vector<int> selectPairsGivenHeldIntegers(const Eigen::VectorXd& dd_float,
         const double conditional = dd_float(i) - gain.dot(correction);
         const double variance = covariance(i, i) - gain.dot(cross);
         const double nearest = std::round(conditional);
-        if (std::abs(conditional - nearest) <= tolerance_cycles &&
-            variance <= max_sigma * max_sigma) {
+        if (!(variance <= max_sigma * max_sigma)) continue;
+        if (std::abs(conditional - nearest) <= tolerance_cycles) {
             dd_fixed(i) = nearest;
             kept.push_back(i);
+        } else if (misfits) {
+            misfits->push_back(i);
         }
     }
     return kept;

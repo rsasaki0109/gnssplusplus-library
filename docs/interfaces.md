@@ -1200,19 +1200,53 @@ in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline
 - **In `gnss live`, use both or neither.** The NIS hold check alone keeps a hold
   1.7 m off on nagoya/run1 for 14 s longer (+72 wrong FIX epochs); with the new-pair
   rule that hold does not happen. The check costs FIX on the 1 Hz SmartPNT-POS runs:
-  with both, correct FIX there fall by 1.0 %, on Data16 by 22 %.
+  with both, correct FIX there fall by 1.0 %, on Data16 by 22 %. The
+  [misfit reset](#a-fix-that-does-not-come-back-after-the-nis-hold-check-hold-fix-misfit-reset-epochs)
+  wins most of that back.
 - Single runs can lose: in the first row 15 of 21 gain correct FIX and 5 lose some,
   Odaiba Trimble most (-2.7 %).
 - The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
   wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
 - **`gnss live --preset low-cost-urban`** is `low-cost` with `--min-fix-satellites 5`,
-  `--max-fixed-carrier-track 0.3`, this option at 0.15 and the NIS hold check. An option
-  given beside it wins. `gnss solve` and `gnss replay` do not have it.
+  `--max-fixed-carrier-track 0.3`, this option at 0.15, the NIS hold check and
+  `--hold-fix-misfit-reset-epochs 5`. An option given beside it wins. `gnss solve` and `gnss replay` do not have it.
 - All these runs had been looked at before. On unused data (GICI, Shanghai, 10 Hz, 8 runs;
   [frozen holdout](gici_hold_fix_holdout.md)) all three options together passed in
   `gnss live`: wrong FIX rate 3.23 to 1.95 %, correct FIX +3.2 %. In `gnss solve` they
   did not: 4.97 to 3.27 % and +1.8 % pooled, but one run kept only 85 % of its correct
   FIX.
+
+### A FIX that does not come back after the NIS hold check (`--hold-fix-misfit-reset-epochs`)
+
+Opt-in in `gnss solve`, `gnss live` and `gnss replay`
+(`RTKConfig::hold_fix_misfit_reset_epochs`, default `0` = off, output byte-identical).
+It needs the new-pair tolerance and the NIS hold check above.
+
+The new-pair rule leaves out a pair that is not near an integer, but its float stays in
+the filter. On SmartPNT-POS Data16 G16 stayed 0.45 cycles off for 750 s with a sigma of
+0.01, which kept the LAMBDA ratio of the whole set at 1.05. The epochs were fixed by the
+hold all that time, correctly. Then the NIS check ended the hold, and without it no FIX
+was possible for 9 minutes, with a float 0.1-0.4 m off.
+
+With `--hold-fix-misfit-reset-epochs 5`, the epoch in which the NIS check ends a hold also
+re-initializes, as after a cycle slip, each ambiguity whose pair the last 5 or more hold
+fixes left out although its sigma was small enough. Correct / wrong FIX epochs with the
+three options of the preset, without and with this one:
+
+| Data | `gnss live --preset low-cost` | `gnss solve --preset odaiba` |
+|---|---|---|
+| SmartPNT-POS, 11 runs, 1 Hz | 40915 / 288 to 41434 / 288 | 45539 / 257 to 45554 / 257 |
+| PPC and UrbanNav, 10 runs, 5-10 Hz | 63295 / 243 to 63416 / 243 | 63751 / 374 to 63855 / 382 |
+| GICI, 8 runs, 10 Hz | 49572 / 985 to 50284 / 986 | 46848 / 1584 to 47760 / 1584 |
+
+- On Data16, `gnss live` goes from 2061 to 2570 correct FIX epochs; 2649 without the
+  preset's options.
+- **Nothing is reset while the hold lasts.** That was tried first, after 5 misfits in a
+  row: better in `gnss live`, but in `gnss solve` wrong FIX on PPC and UrbanNav
+  rose from 374 to 622 epochs. Several misfits at once are also the sign of a wrong hold, and
+  resetting them removed the evidence.
+- The rule was made and chosen on the first two data sets. GICI was only run afterwards,
+  but it had been used for the other options, so this is no frozen holdout.
 
 ### RTK fixes from few satellites
 

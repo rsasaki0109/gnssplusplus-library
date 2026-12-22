@@ -87,6 +87,7 @@ struct ReplayConfig {
     bool hold_fix_unchanged_set = false;
     int hold_fix_min_matched_pairs = 4;
     double hold_fix_new_pair_tolerance_cycles = 0.0;
+    int hold_fix_misfit_reset_epochs = 0;
     double hold_fix_max_update_nis_per_observation = 0.0;
     int hold_fix_update_nis_min_epochs = 1;
     int min_fix_satellites = 0;
@@ -176,6 +177,9 @@ void printUsage(const char* argv0) {
         << "    --hold-fix-update-nis-min-epochs <n>\n"
         << "                              Apply that limit only after n consecutive epochs over it\n"
         << "                              (default: 1 = from the first)\n"
+        << "    --hold-fix-misfit-reset-epochs <n>\n"
+        << "                              When the NIS limit ends a hold: re-initialize the ambiguity\n"
+        << "                              of a new pair its last n hold fixes left out (0=off)\n"
         << "    --hold-fix-new-pair-tolerance <cycles>\n"
         << "                              Hold fix: use a DD pair without a held integer only if its float,\n"
         << "                              given the held integers, is within this of an integer, instead of\n"
@@ -373,6 +377,8 @@ ReplayConfig parseArguments(int argc, char** argv) {
                 libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
             config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+        } else if (arg == "--hold-fix-misfit-reset-epochs" && i + 1 < argc) {
+            config.hold_fix_misfit_reset_epochs = libgnss_apps::optionInt(arg, argv[++i]);
         } else if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
             config.hold_fix_new_pair_tolerance_cycles =
                 libgnss_apps::optionDouble(arg, argv[++i]);
@@ -489,6 +495,9 @@ ReplayConfig parseArguments(int argc, char** argv) {
     }
     if (config.hold_fix_update_nis_min_epochs < 1) {
         argumentError("--hold-fix-update-nis-min-epochs must be >= 1", argv[0]);
+    }
+    if (config.hold_fix_misfit_reset_epochs < 0) {
+        argumentError("--hold-fix-misfit-reset-epochs must be >= 0", argv[0]);
     }
     if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
           config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
@@ -867,6 +876,7 @@ size_t runReplay(const ReplayConfig& config) {
     rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
     rtk_config.hold_fix_new_pair_tolerance_cycles =
         config.hold_fix_new_pair_tolerance_cycles;
+    rtk_config.hold_fix_misfit_reset_epochs = config.hold_fix_misfit_reset_epochs;
     rtk_config.hold_fix_max_update_nis_per_observation =
         config.hold_fix_max_update_nis_per_observation;
     rtk_config.hold_fix_update_nis_min_epochs = config.hold_fix_update_nis_min_epochs;

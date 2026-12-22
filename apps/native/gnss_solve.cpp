@@ -160,6 +160,7 @@ struct SolveConfig {
     bool max_position_jump_motion_compensation = false;
     int hold_fix_min_matched_pairs = 4;
     double hold_fix_new_pair_tolerance_cycles = 0.0;
+    int hold_fix_misfit_reset_epochs = 0;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_update_nis_keeps_hold_run = false;
     int hold_fix_update_nis_min_epochs = 1;
@@ -1406,6 +1407,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                             (default: 0, disabled)\n"
         << "  --min-hold-count <n>       Consecutive fixes before hold ambiguity is allowed (default: 5)\n"
         << "  --hold-ratio-threshold <v> Ratio threshold used while hold ambiguity is active (default: 2.0)\n"
+        << "  --hold-fix-misfit-reset-epochs <n>\n"
+        << "                             When the NIS limit ends a hold: re-initialize the ambiguity\n"
+        << "                             of a new pair its last n hold fixes left out (0=off)\n"
         << "  --hold-fix-new-pair-tolerance <cycles>\n"
         << "                             Hold fix: use a DD pair without a held integer only if its float,\n"
         << "                             given the held integers, is within this of an integer, instead of\n"
@@ -2556,6 +2560,10 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.hold_fix_min_matched_pairs = libgnss_apps::optionInt(arg, argv[++i]);
             continue;
         }
+        if (arg == "--hold-fix-misfit-reset-epochs" && i + 1 < argc) {
+            config.hold_fix_misfit_reset_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            continue;
+        }
         if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
             config.hold_fix_new_pair_tolerance_cycles =
                 libgnss_apps::optionDouble(arg, argv[++i]);
@@ -3101,6 +3109,9 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (config.hold_ratio_threshold <= 0.0) {
         argumentError("--hold-ratio-threshold must be > 0", argv[0]);
+    }
+    if (config.hold_fix_misfit_reset_epochs < 0) {
+        argumentError("--hold-fix-misfit-reset-epochs must be >= 0", argv[0]);
     }
     if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
           config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
@@ -3731,6 +3742,7 @@ int main(int argc, char* argv[]) {
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
         rtk_config.hold_fix_new_pair_tolerance_cycles =
             config.hold_fix_new_pair_tolerance_cycles;
+        rtk_config.hold_fix_misfit_reset_epochs = config.hold_fix_misfit_reset_epochs;
         rtk_config.hold_fix_max_update_nis_per_observation =
             config.hold_fix_max_update_nis_per_observation;
         rtk_config.hold_fix_update_nis_keeps_hold_run = config.hold_fix_update_nis_keeps_hold_run;
