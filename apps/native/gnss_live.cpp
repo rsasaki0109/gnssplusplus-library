@@ -124,6 +124,8 @@ struct LiveConfig {
     bool hold_fix_unchanged_set = false;
     int hold_fix_min_matched_pairs = 4;
     double hold_fix_new_pair_tolerance_cycles = 0.0;
+    int hold_fix_misfit_reset_epochs = 0;
+    bool hold_fix_misfit_reset_epochs_set = false;
     bool hold_fix_new_pair_tolerance_cycles_set = false;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_max_update_nis_per_observation_set = false;
@@ -762,7 +764,7 @@ void printUsage(const char* argv0) {
         << "  --ratio <value>            Ambiguity ratio threshold (default: 3.0)\n"
         << "  --preset <survey|low-cost|low-cost-urban|moving-base|urban>\n"
         << "                            Apply a named RTK tuning preset (low-cost-urban: low-cost plus\n"
-        << "                            wrong-fix checks for a car in a city, rover at 5 Hz or more)\n"
+        << "                            wrong-fix checks for a car in a city)\n"
         << "  --arfilter                 Require extra ratio margin for subset AR fixes\n"
         << "  --no-arfilter              Disable subset AR filter margin even if a preset enables it\n"
         << "  --arfilter-margin <v>      Extra ratio margin for --arfilter (default: 0.25)\n"
@@ -775,6 +777,9 @@ void printUsage(const char* argv0) {
         << "  --hold-fix-update-nis-min-epochs <n>\n"
         << "                            Apply that limit only after n consecutive epochs over it\n"
         << "                            (default: 1 = from the first)\n"
+        << "  --hold-fix-misfit-reset-epochs <n>\n"
+        << "                            When the NIS limit ends a hold: re-initialize the ambiguity\n"
+        << "                            of a new pair its last n hold fixes left out (0=off)\n"
         << "  --hold-fix-new-pair-tolerance <cycles>\n"
         << "                            Hold fix: use a DD pair without a held integer only if its float,\n"
         << "                            given the held integers, is within this of an integer, instead of\n"
@@ -857,6 +862,7 @@ void applyRTKTuningPreset(LiveConfig& config) {
             if (!config.hold_fix_new_pair_tolerance_cycles_set) config.hold_fix_new_pair_tolerance_cycles = 0.15;
             if (!config.hold_fix_max_update_nis_per_observation_set) config.hold_fix_max_update_nis_per_observation = 5.0;
             if (!config.hold_fix_update_nis_min_epochs_set) config.hold_fix_update_nis_min_epochs = 5;
+            if (!config.hold_fix_misfit_reset_epochs_set) config.hold_fix_misfit_reset_epochs = 5;
             [[fallthrough]];
         case RTKTuningPreset::LOW_COST:
             if (!config.ratio_threshold_set) config.ratio_threshold = 3.0;
@@ -1018,6 +1024,9 @@ LiveConfig parseArguments(int argc, char** argv) {
         } else if (arg == "--hold-fix-update-nis-min-epochs" && i + 1 < argc) {
             config.hold_fix_update_nis_min_epochs = libgnss_apps::optionInt(arg, argv[++i]);
             config.hold_fix_update_nis_min_epochs_set = true;
+        } else if (arg == "--hold-fix-misfit-reset-epochs" && i + 1 < argc) {
+            config.hold_fix_misfit_reset_epochs = libgnss_apps::optionInt(arg, argv[++i]);
+            config.hold_fix_misfit_reset_epochs_set = true;
         } else if (arg == "--hold-fix-new-pair-tolerance" && i + 1 < argc) {
             config.hold_fix_new_pair_tolerance_cycles =
                 libgnss_apps::optionDouble(arg, argv[++i]);
@@ -1119,6 +1128,9 @@ LiveConfig parseArguments(int argc, char** argv) {
     }
     if (config.hold_fix_update_nis_min_epochs < 1) {
         argumentError("--hold-fix-update-nis-min-epochs must be >= 1", argv[0]);
+    }
+    if (config.hold_fix_misfit_reset_epochs < 0) {
+        argumentError("--hold-fix-misfit-reset-epochs must be >= 0", argv[0]);
     }
     if (!(config.hold_fix_new_pair_tolerance_cycles >= 0.0 &&
           config.hold_fix_new_pair_tolerance_cycles < 0.5)) {
@@ -1670,6 +1682,7 @@ int main(int argc, char** argv) {
         rtk_config.hold_fix_min_matched_pairs = config.hold_fix_min_matched_pairs;
         rtk_config.hold_fix_new_pair_tolerance_cycles =
             config.hold_fix_new_pair_tolerance_cycles;
+        rtk_config.hold_fix_misfit_reset_epochs = config.hold_fix_misfit_reset_epochs;
         rtk_config.hold_fix_max_update_nis_per_observation =
             config.hold_fix_max_update_nis_per_observation;
         rtk_config.hold_fix_update_nis_min_epochs = config.hold_fix_update_nis_min_epochs;

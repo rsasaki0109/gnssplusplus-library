@@ -61,6 +61,7 @@ struct RTKProcessorTestAccess {
     GNSSPP_RTK_TEST_MEMBER(has_doppler_continuity_position_)
     GNSSPP_RTK_TEST_MEMBER(consecutive_fix_count_)
     GNSSPP_RTK_TEST_MEMBER(lock_count_l1_)
+    GNSSPP_RTK_TEST_METHOD(updateBias)
     GNSSPP_RTK_TEST_MEMBER(last_dd_pairs_)
     GNSSPP_RTK_TEST_MEMBER(last_best_subset_)
     GNSSPP_RTK_TEST_MEMBER(last_dd_fixed_)
@@ -1811,6 +1812,46 @@ TEST_F(RTKHoldFixDefaultTest, NewPairToleranceKeepsOnlyThePairsTheHeldIntegersCo
     }
     const std::map<int, double> expected = {{2, 12.0}, {3, -7.0}, {4, 25.0}, {5, 3.0}, {6, 7.0}};
     EXPECT_EQ(integer_by_prn, expected);
+}
+
+TEST_F(RTKHoldFixDefaultTest, MisfitResetStartsAmbiguitiesOverWhenTheNisLimitEndsTheHold) {
+    // As above, G07 to G09 are known well enough and not near an integer; G06 is.
+    for (const int epochs : {0, 2}) {
+        RTKProcessor processor;
+        buildScene(processor, false);
+        auto& fs = Peer::filter_state_(processor);
+        fs.covariance *= 0.1;
+        const double ref = fs.state(Peer::ambiguityIndex(gps(1), 0));
+        fs.state(Peer::ambiguityIndex(gps(6), 0)) = ref - 7.21;
+        auto config = processor.getRTKConfig();
+        EXPECT_EQ(config.hold_fix_misfit_reset_epochs, 0);
+        config.hold_fix_new_pair_tolerance_cycles = 0.15;
+        config.hold_fix_misfit_reset_epochs = epochs;
+        config.hold_fix_max_update_nis_per_observation = 5.0;
+        processor.setRTKConfig(config);
+        auto& sat_data = Peer::current_sat_data_(processor);
+        const auto restarted = [&] {
+            std::set<int> prns;
+            for (int prn = 1; prn <= 9; ++prn) {
+                const int idx = Peer::ambiguityIndex(gps(prn), 0);
+                if (fs.covariance(idx, idx) > 100.0) prns.insert(prn);
+            }
+            return prns;
+        };
+        // Distinct code/phase differences: a restarted state is not zero.
+        for (auto& [sat, sd] : sat_data) sd.rover_l1_phase = 100.0 + sat.prn;
+        PositionSolution solution;
+        for (int hold = 1; hold <= 3; ++hold) {
+            ASSERT_TRUE(Peer::tryHoldFix(processor, sat_data, time_, 9, solution));
+            Peer::updateBias(processor, sat_data, 1.0, time_, time_);
+            EXPECT_TRUE(restarted().empty()) << "after hold fix " << hold;
+        }
+        Peer::current_update_diagnostics_(processor).normalized_innovation_squared_per_observation = 50.0;
+        ASSERT_FALSE(Peer::tryHoldFix(processor, sat_data, time_, 9, solution));
+        EXPECT_EQ(processor.getLastDebugTelemetry().hold_fix_reject_reason, "hold_fix_update_nis");
+        Peer::updateBias(processor, sat_data, 1.0, time_, time_);
+        EXPECT_EQ(restarted(), epochs ? (std::set<int>{7, 8, 9}) : std::set<int>{});
+    }
 }
 
 TEST_F(RTKHoldFixDefaultTest, NewPairToleranceLeavesOutAnUncertainPair) {

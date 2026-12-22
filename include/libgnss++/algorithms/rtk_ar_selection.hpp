@@ -118,12 +118,15 @@ bool conditionNarrowLaneOnFixedWideLane(
 /// integer, if it is then within `tolerance_cycles` of it and its conditional
 /// sigma is at most 2/3 of that. New pairs are not conditioned on each other.
 /// Returns the kept indices in ascending order, held pairs included; empty if
-/// the covariance of the held pairs cannot be factorized.
+/// the covariance of the held pairs cannot be factorized. `misfits`, if given,
+/// gets the new pairs left out for their distance alone: well known, but not an
+/// integer.
 std::vector<int> selectPairsGivenHeldIntegers(const Eigen::VectorXd& dd_float,
                                               const Eigen::MatrixXd& covariance,
                                               const std::vector<char>& held,
                                               double tolerance_cycles,
-                                              Eigen::VectorXd& dd_fixed);
+                                              Eigen::VectorXd& dd_fixed,
+                                              std::vector<int>* misfits = nullptr);
 
 }  // namespace rtk_ar_selection
 }  // namespace libgnss

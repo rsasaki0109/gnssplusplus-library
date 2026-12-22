@@ -548,6 +548,7 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                        code_slips_l5.find(sat) != code_slips_l5.end() ||
                        doppler_slips_l5.find(sat) != doppler_slips_l5.end();
             }
+            slip = hold_misfit_resets_.erase({sat, freq}) > 0 || slip;
             const int detector_votes =
                 (freq == 0
                      ? static_cast<int>(

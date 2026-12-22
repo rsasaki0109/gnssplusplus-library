@@ -489,12 +489,12 @@ class RuntimeReceiverCases:
             self.assertEqual(replay.returncode, 0, msg=replay.stderr)
             self.assertIn("written_solutions=", replay.stdout)
     def test_live_low_cost_urban_preset_equals_its_options_and_yields_to_them(self) -> None:
-        def options(satellites, track, tolerance, nis, epochs):
+        def options(satellites, track, tolerance, nis, epochs, misfit):
             return ("--min-fix-satellites", satellites, "--max-fixed-carrier-track", track,
                     "--hold-fix-new-pair-tolerance", tolerance, "--hold-fix-max-update-nis-per-obs", nis,
-                    "--hold-fix-update-nis-min-epochs", epochs)
+                    "--hold-fix-update-nis-min-epochs", epochs, "--hold-fix-misfit-reset-epochs", misfit)
 
-        tested, off = options("5", "0.3", "0.15", "5", "5"), options("0", "0", "0", "0", "1")
+        tested, off = options("5", "0.3", "0.15", "5", "5", "5"), options("0", "0", "0", "0", "1", "0")
         fixture = ROOT_DIR / "tests" / "fixtures" / "realtime_stress"
         with tempfile.TemporaryDirectory(prefix="gnss_live_low_cost_urban_") as temp_dir:
             def solve(*arguments):
@@ -563,6 +563,18 @@ class RuntimeReceiverCases:
                                  str(Path(temp_dir) / "live.pos"), "--quiet")
             self.assertEqual(live.returncode, 0, msg=live.stderr)
             self.assertIn("written_solutions=", live.stdout)
+    def test_hold_fix_misfit_reset_epochs_is_checked_by_solve_live_and_replay(self) -> None:
+        flag = "--hold-fix-misfit-reset-epochs"
+        for command, help_option, inputs in (
+            ("solve", "--help-advanced", ("--rover", "rover.obs", "--base", "base.obs", "--nav", "base.nav")),
+            ("live", "--help", ("--rover-rtcm", "rover.rtcm", "--base-rtcm", "base.rtcm")),
+            ("replay", "--help", ("--rover-rinex", "rover.obs", "--base-rtcm", "base.rtcm")),
+        ):
+            self.assertIn(flag, self.run_gnss(command, help_option).stdout, msg=command)
+            rejected = self.run_gnss(command, *inputs, flag, "-1")
+            self.assertNotEqual(rejected.returncode, 0, msg=command)
+            self.assertIn(f"{flag} must be >= 0", rejected.stderr, msg=command)
+
     def test_hold_fix_min_matched_pairs_flag_is_accepted_by_solve_live_and_replay(self) -> None:
         # Opt-in hold-fix rule (RTKConfig::hold_fix_min_matched_pairs): an integer option, listed next to the other
         # hold options by every RTK tool and parsed by each of them. 4 is the legacy floor, so a smaller value is an
