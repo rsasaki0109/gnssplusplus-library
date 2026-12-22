@@ -173,8 +173,8 @@ they were calibrated without the constraint.
   the existing `--nhc` (below) were known before the choice, and both cities
   are the same data set. On
   [other vehicles](lateral_constraint_holdout_results.md) it diverged on five of
-  ten usable runs; it has since been made to wait for the tilt, and the table
-  above predates that. A vehicle that can move sideways must not use it.
+  ten usable runs; it has since been made to wait for the tilt, which moves
+  the table above by at most 0.6 deg in heading p95. A vehicle that can move sideways must not use it.
 
 Tried on Tokyo and not adopted:
 

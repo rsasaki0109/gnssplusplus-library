@@ -42,5 +42,42 @@ twelve runs are development data for this option.
   latch with 65-383 deg and did not diverge.
 
 **Change:** the constraint now also waits until the roll and pitch 1-sigma are
-below 1 deg (`nhc_max_tilt_sigma_rad`). The value was set once, not tuned. Its
-effect on these runs is still to be measured.
+below 1 deg (`nhc_max_tilt_sigma_rad`). The value was set once, not tuned.
+
+## With the wait (development data, not a holdout)
+
+Same control and scorer. No run diverges at the latch any more; eight of the
+ten usable runs are better in heading, Data03 is equal and **Data16 is worse**,
+so the rule would still say fail.
+
+| Run | Usable | Heading p50 (deg) | Heading p95 (deg) | 3D p50 (m) | 3D p90 (m) | Heading / position |
+| --- | --- | --- | --- | --- | --- | --- |
+| Data01 | no | 73.32 → 73.32 | 104.34 → 104.34 | 260 → 260 | 2,488 → 2,488 | equal / equal |
+| Data02 | yes | 0.27 → 1.05 | 3.94 → 2.17 | 0.219 → 0.242 | 12.6 → 3.71 | better / better |
+| Data03 | yes | 0.48 → 1.47 | 1.90 → 1.87 | 2.76 → 3.25 | 7.57 → 8.43 | equal / equal |
+| Data05 | yes | 0.19 → 0.12 | 2.41 → 0.61 | 0.0738 → 0.0976 | 1.19 → 1.26 | better / equal |
+| Data11 | yes | 0.78 → 0.82 | 4.16 → 1.75 | 0.79 → 0.763 | 4.42 → 4.17 | better / equal |
+| Data12 | yes | 0.41 → 0.84 | 5.14 → 3.71 | 0.143 → 0.178 | 9.44 → 7.26 | better / equal |
+| Data13 | yes | 0.30 → 0.27 | 3.38 → 1.19 | 0.118 → 0.122 | 0.792 → 0.773 | better / equal |
+| Data14 | no | 91.32 → 89.72 | 171.27 → 170.99 | 1,199 → 2,423 | 593,365 → 7,921 | equal / worse |
+| Data15 | yes | 1.35 → 0.63 | 11.71 → 3.55 | 1.19 → 1.06 | 20 → 14.2 | better / better |
+| Data16 | yes | 0.39 → 0.48 | 2.68 → 27.35 | 0.165 → 0.166 | 76.4 → 83.9 | worse / equal |
+| Data19 | yes | 0.27 → 0.20 | 1.14 → 0.66 | 1.26 → 1.24 | 1.82 → 2.24 | better / equal |
+| Data20 | yes | 0.20 → 0.19 | 0.76 → 0.51 | 0.186 → 0.286 | 3.31 → 3.18 | better / equal |
+
+- **Heading p50 rises** on Data02, Data03 and Data12 (by 0.4-1.0 deg) while
+  p95 falls or holds. A constant angle between the IMU and the direction of
+  travel would do this; it was not checked.
+- **Data16.** Around TOW 379591-379602 the RTK stream has only SPP and DGPS
+  epochs that jump by tens of metres, and the heading of both arms is pulled
+  off by 7-12 deg. The control comes back within two minutes. The candidate
+  reports a yaw 1-sigma of 0.2-0.4 deg there, does not come back, and drifts
+  by about 0.1 deg/s to over 50 deg in the following 9 minutes, mostly at rest,
+  which looks like a wrong gyro bias. A likely cause is that the constraint
+  counts every IMU sample as independent evidence; not tested.
+- **PPC.** The heading p95 of the six runs changes by at most 0.6 deg from the
+  version without the wait (at most 0.07 deg on the five that latch forwards)
+  and the 3D p90 by at most 0.04 m.
+
+A default-on needs a fix for the overconfidence and a new contract on unused
+data.
