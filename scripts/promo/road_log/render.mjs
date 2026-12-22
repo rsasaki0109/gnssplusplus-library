@@ -18,13 +18,14 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const [workArg, outArg, ...stills] = process.argv.slice(2);
 if (!outArg) { console.error('usage: render.mjs <work> <out.mp4 | stills dir> [seconds ...]'); process.exit(2); }
+const scene = process.env.SCENE || 'scene.html'; // or blame.html
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..'), work = resolve(workArg), out = resolve(outArg);
-const FPS = 30, WORKERS = 3;
+const FPS = 30, WORKERS = 4;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
   const p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-  const f = p === '/' ? join(here, 'scene.html') : p.startsWith('/repo/docs/') ? join(repo, p.slice(5)) : join(work, p);
+  const f = p === '/' ? join(here, scene) : p.startsWith('/repo/docs/') ? join(repo, p.slice(5)) : join(work, p);
   if (!fs.existsSync(f)) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'content-type': types[extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(res);

@@ -32,9 +32,12 @@ class Track:
         self.rows, self.t, self.gap = rows, [r[0] for r in rows], max_gap
 
     def at(self, t):
-        i = bisect.bisect_left(self.t, t - 1e-6)
-        if i < len(self.t) and abs(self.t[i] - t) < 1e-3:
+        # Receiver time tags are a few ms off the round epoch; an isolated
+        # position must not get lost for that.
+        i = bisect.bisect_left(self.t, t - 0.02)
+        if i < len(self.t) and self.t[i] <= t + 0.02:
             return self.rows[i][1:3]
+        i = bisect.bisect_left(self.t, t)
         if i == 0 or i == len(self.t) or self.t[i] - self.t[i - 1] > self.gap:
             return None
         a, b = self.rows[i - 1], self.rows[i]

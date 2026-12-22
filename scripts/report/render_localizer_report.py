@@ -122,7 +122,7 @@ def main():
         f = a.font_dir.resolve().as_uri()
         font = "".join(f"@font-face{{font-family:R;font-weight:{w};src:url({f}/noto-sans-jp-{s}-{w}-normal.woff2){r}}}"
                        for w in (400, 700) for s, r in (("japanese", ""), ("latin", ";unicode-range:U+0020-007E")))
-    css = CSS + ".do{background:#111b2b;color:#fff;border-radius:1.5mm;padding:3.5mm 5mm;margin-bottom:4.5mm}.do b{font-size:12pt}.do p{font-size:9.6pt;color:#d5deeb;margin-top:.8mm}.do .m{color:#fff}"
+    css = CSS + ".do{background:#111b2b;color:#fff;border-radius:1.5mm;padding:3.5mm 5mm;margin-bottom:4.5mm}.do b{font-size:12pt}.do p{font-size:9.6pt;color:#d5deeb;margin-top:.8mm}.do .m{color:#fff}.dense td,.dense th{padding:1mm 2mm;font-size:8.8pt}"
     head = f'<div class="top"><span><b>位置ズレ原因診断レポート</b>{"（見本）" if a.sample_note else ""}</span><span>{esc(a.title)}</span></div>'
     foot = lambda k: f'<div class="foot">{esc(a.credit)}<span style="float:right">{k}</span></div>'
     keys = (("within", "1 m 以内"), ("software", "ズレ: ソフト側"), ("gnss", "ズレ: GNSS 側"), ("unclear", "ズレ: 切り分けできず"), ("none", "判定できない・境界"))
@@ -137,14 +137,16 @@ def main():
           f'{key}{fmap(series, devs, a.dir / "tiles", 1.55)}<p class="note">番号は 2 ページの表に対応します。計は、ずれたまま走った距離です。地図: 国土地理院 淡色地図（加工）。{esc(a.sample_note)}</p>{foot(1)}</section>')
 
     def state(x):
+        if x["input_median_m"] is None:
+            return "すべて途切れ"
         if x["input_missing_pct"] >= 50:
-            return f'{x["input_missing_pct"]:.0f}% の時間で途切れ'
+            return f'{x["input_missing_pct"]:.0f}% 途切れ、出てもずれ {x["input_median_m"]:.1f} m'
         return f'ずれの中央値 {x["input_median_m"]:.1f} m' + (f'、{x["input_missing_pct"]:.0f}% 途切れ' if x["input_missing_pct"] >= 5 else "")
 
     body = "".join(f'<tr><td><b>{i}</b></td><td>{mmss(x["start_s"])}–{mmss(x["end_s"])}</td><td class="num">{x["duration_s"]:.0f} 秒</td><td class="num">{x["distance_m"]:.0f} m</td><td class="num">{x["max_m"]:.1f} m</td>'
                    f'<td>{state(x)}</td><td><i style="display:inline-block;width:3mm;height:3mm;background:{COLOR[x["cause"]]}"></i> {CAUSE[x["cause"]]}</td></tr>' for i, x in enumerate(devs, 1))
     worst = max(by["software"], key=lambda x: x["max_m"] * x["duration_s"])
-    p2 = (f'<section>{head}<h2>ズレの一覧と原因</h2><table style="margin-top:0"><tr><th></th><th>時刻（分:秒）</th><th class="num">長さ</th><th class="num">走った距離</th><th class="num">最大のズレ</th><th>そのときの GNSS の入力</th><th>原因</th></tr>{body}</table>'
+    p2 = (f'<section>{head}<h2>ズレの一覧と原因</h2><table class="dense" style="margin-top:0"><tr><th></th><th>時刻（分:秒）</th><th class="num">長さ</th><th class="num">走った距離</th><th class="num">最大のズレ</th><th>そのときの GNSS の入力</th><th>原因</th></tr>{body}</table>'
           f'<p class="note">1 秒以上続いたものを掲載。3 秒以内で隣り合うものはまとめています。時刻はログの開始からの経過。長さには停車中も含みます。</p>'
           f'<h3>ソフト側と判断した証拠（{devs.index(worst) + 1} 番）</h3>{evidence(series, worst)}'
           f'<p class="note">計算し直した軌跡との距離。背景が赤い時間がズレの区間です。GNSS の入力（青）が正しい位置に戻ったあとも、ソフトの出力（赤）は離れたままです。</p><h3>直す順番</h3><ul>'

@@ -35,6 +35,51 @@ def ecef(lat, lon, h):
                      (n * (1 - E2) + h) * np.sin(lat)], -1)
 
 
+def buildings(tileset, lat0, lon0, origin, rot, cache, target):
+    """Write the PLATEAU buildings around a point as ENU triangles (float32)."""
+    def fetch(url):
+        path = cache / hashlib.sha256(url.encode()).hexdigest()
+        if not path.exists():
+            req = urllib.request.Request(url, headers={"User-Agent": "promo-scene-builder"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                path.write_bytes(r.read())
+        return path.read_bytes()
+
+    la = math.radians(lat0)
+    d = math.degrees(RADIUS_M / 6.37e6)
+    box = np.radians([lon0 - d / math.cos(la), lat0 - d, lon0 + d / math.cos(la), lat0 + d])
+    urls = []
+
+    def collect(node, refine="REPLACE"):
+        r = node["boundingVolume"]["region"]
+        if r[2] < box[0] or r[0] > box[2] or r[3] < box[1] or r[1] > box[3]:
+            return
+        refine = node.get("refine", refine)
+        kids = node.get("children", [])
+        if "content" in node and (not kids or refine == "ADD"):
+            urls.append(urljoin(tileset, node["content"].get("uri") or node["content"]["url"]))
+        for k in kids:
+            collect(k, refine)
+
+    collect(json.loads(fetch(tileset))["root"])
+    yup = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+    tris = []
+    for blob in ThreadPoolExecutor(4).map(fetch, urls):
+        ftj, ftb, btj, btb = struct.unpack("<4I", blob[12:28])
+        feature = json.loads(blob[28:28 + ftj])
+        glb = blob[28 + ftj + ftb + btj + btb:]
+        gltf = json.loads(glb[20:20 + struct.unpack("<I", glb[12:16])[0]])
+        center = gltf.get("extensions", {}).get("CESIUM_RTC", {}).get(
+            "center", feature.get("RTC_CENTER", [0, 0, 0]))
+        m = trimesh.load_scene(io.BytesIO(glb), file_type="glb", process=False).to_mesh()
+        v = (m.vertices @ yup.T + np.array(center) - origin) @ rot.T
+        tris.append(v[m.faces])
+    tri = np.concatenate(tris)
+    tri = tri[np.linalg.norm(tri.mean(1)[:, :2], axis=1) < RADIUS_M]
+    tri.astype("<f4").tofile(target)
+    print(len(urls), "tiles,", len(tri), "triangles, z", tri[..., 2].min(), tri[..., 2].max())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
@@ -77,46 +122,7 @@ def main():
     }
     (out / "scene.json").write_text(json.dumps(scene))
 
-    def fetch(url):
-        path = cache / hashlib.sha256(url.encode()).hexdigest()
-        if not path.exists():
-            req = urllib.request.Request(url, headers={"User-Agent": "promo-scene-builder"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                path.write_bytes(r.read())
-        return path.read_bytes()
-
-    d = math.degrees(RADIUS_M / 6.37e6)
-    box = np.radians([lon0 - d / math.cos(la), lat0 - d, lon0 + d / math.cos(la), lat0 + d])
-    urls = []
-
-    def collect(node, refine="REPLACE"):
-        r = node["boundingVolume"]["region"]
-        if r[2] < box[0] or r[0] > box[2] or r[3] < box[1] or r[1] > box[3]:
-            return
-        refine = node.get("refine", refine)
-        kids = node.get("children", [])
-        if "content" in node and (not kids or refine == "ADD"):
-            urls.append(urljoin(trace["tilesetUrl"], node["content"].get("uri") or node["content"]["url"]))
-        for k in kids:
-            collect(k, refine)
-
-    collect(json.loads(fetch(trace["tilesetUrl"]))["root"])
-    yup = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
-    tris = []
-    for blob in ThreadPoolExecutor(4).map(fetch, urls):
-        ftj, ftb, btj, btb = struct.unpack("<4I", blob[12:28])
-        feature = json.loads(blob[28:28 + ftj])
-        glb = blob[28 + ftj + ftb + btj + btb:]
-        gltf = json.loads(glb[20:20 + struct.unpack("<I", glb[12:16])[0]])
-        center = gltf.get("extensions", {}).get("CESIUM_RTC", {}).get(
-            "center", feature.get("RTC_CENTER", [0, 0, 0]))
-        m = trimesh.load_scene(io.BytesIO(glb), file_type="glb", process=False).to_mesh()
-        v = (m.vertices @ yup.T + np.array(center) - origin) @ rot.T
-        tris.append(v[m.faces])
-    tri = np.concatenate(tris)
-    tri = tri[np.linalg.norm(tri.mean(1)[:, :2], axis=1) < RADIUS_M]
-    tri.astype("<f4").tofile(out / "buildings.bin")
-    print(len(urls), "tiles,", len(tri), "triangles, z", tri[..., 2].min(), tri[..., 2].max())
+    buildings(trace["tilesetUrl"], lat0, lon0, origin, rot, cache, out / "buildings.bin")
 
 
 if __name__ == "__main__":

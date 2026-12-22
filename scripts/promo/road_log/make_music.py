@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Synthesize the soundtrack of the road-log promo (original, no samples).
 
-    python3 scripts/promo/road_log/make_music.py <work>/music.wav
+    make_music.py <work>/music.wav            scene.html
+    make_music.py <work>/music.wav blame      blame.html
 """
 
 import sys
@@ -11,6 +12,8 @@ import numpy as np
 
 SR, DUR, BEAT = 48000, 29.0, 0.5  # 120 bpm
 CUTS = [3.0, 7.6, 12.4, 20.4, 25.0]  # scene changes in scene.html
+if sys.argv[2:] == ["blame"]:
+    DUR, CUTS = 26.0, [3.6, 6.8, 10.8, 17.0, 21.6]
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
 t = np.arange(n) / SR
@@ -38,15 +41,15 @@ for bar in range(int(DUR / 2) + 1):
             f = hz(note + det)
             add(pad, bar * 2, env * sum(np.sin(2 * np.pi * f * h * x) / h ** 1.8 for h in range(1, 5))
                 * (0.075 if k == 0 else 0.035))
-    if bar * 2 >= 12.4:  # arpeggio once the log is solved again
+    if bar * 2 >= CUTS[2]:  # arpeggio once the log is solved again
         for s in range(8):
             y = np.arange(int(SR * 0.4)) / SR
             add(pad, bar * 2 + s * 0.25, 0.07 * np.sin(2 * np.pi * hz(chord[1 + s % 3] + 12) * y) * np.exp(-9 * y))
 for b in range(int(DUR / BEAT)):
     at = b * BEAT
-    if at >= 27:
+    if at >= DUR - 2:
         break
-    if at >= 3.0 and not 7.6 <= at < 12.4:
+    if at >= CUTS[0] and not CUTS[1] <= at < CUTS[2]:
         y = np.arange(int(SR * 0.3)) / SR
         add(drums, at, 0.42 * np.sin(2 * np.pi * (48 * y + 5 * (1 - np.exp(-28 * y)))) * np.exp(-13 * y))
         z = np.arange(int(SR * 0.06)) / SR
