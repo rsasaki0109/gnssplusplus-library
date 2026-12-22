@@ -458,6 +458,9 @@ try {
   await shot('web_app_spoof.png');
 
   // ... and at the visitor's own position: never in the link, fix 3 km east.
+  // The page takes the satellites of the current UTC hour. Pin it: at 08 h the mixed
+  // signals leave no fix here (a valid outcome of the demo, not the one tested).
+  await page.evaluate(() => { Date.prototype.getUTCHours = () => 15; });
   await page.click('#use-here');
   await page.waitForFunction(() => !document.querySelector('#here-note').hidden);
   await page.selectOption('select[name=target]', 'e3k');
