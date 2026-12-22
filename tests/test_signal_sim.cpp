@@ -1254,10 +1254,20 @@ TEST(CarrierTrackTest, LimitGrowsWithTheAgeOfTheLastFix) {
     TrackScene scene;
     scene.addMany(10, 0.0);
     scene.addMany(10, 9.0, SolutionStatus::FLOAT);
-    scene.add(0.8);  // 2.2 s after the last FIX
+    scene.add(0.45);  // 2.2 s after the last FIX
     TrackScene wide = scene;
     EXPECT_EQ(scene.check(0.3, 0.03), 1);
     EXPECT_EQ(wide.check(0.3, 0.3), 0);
+}
+
+TEST(CarrierTrackTest, LimitStopsGrowing) {
+    for (const double off_m : {0.45, 0.6}) {  // the limit ends at 0.3 + 0.2 m
+        TrackScene scene;
+        scene.addMany(10, 0.0);
+        scene.addMany(100, 9.0, SolutionStatus::FLOAT);  // 20 s: 0.03 m/s would allow 0.9 m
+        scene.add(off_m);
+        EXPECT_EQ(scene.check(), off_m > 0.5 ? 1 : 0) << off_m;
+    }
 }
 
 TEST(CarrierTrackTest, SmallStepsInOneDirectionAddUp) {

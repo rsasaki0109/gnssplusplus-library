@@ -27,6 +27,7 @@ constexpr double kDopplerMaxAxisDop2 = 9.0;
 constexpr double kMaxDopplerGapS = 1.55;
 constexpr double kSameEpochS = 1e-3;
 constexpr double kBridgeMps = 0.5;
+constexpr double kMaxDriftM = 0.2;
 constexpr double kMeanS = 3.0;
 constexpr double kTakeoverS = 20.0;
 constexpr double kBridgedTakeoverS = 2.0;
@@ -295,7 +296,9 @@ void CarrierTrackCheck::add(Track& track, const PositionSolution& solution) {
 
 bool CarrierTrackCheck::agrees(const Track& track, const PositionSolution& solution) const {
     return track.valid && (solution.position_ecef - track.ecef).norm() <=
-                              limit_m_ + drift_mps_ * (solution.time - track.last_fix) +
+                              limit_m_ +
+                                  std::min(drift_mps_ * (solution.time - track.last_fix),
+                                           kMaxDriftM) +
                                   kBridgeMps * track.bridged_s;
 }
 

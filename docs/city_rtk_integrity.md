@@ -547,7 +547,8 @@ minute (tactical-grade defaults of `gnss fuse`, not tuned further).
 
 `gnss solve --max-fixed-carrier-track <m>` (default 0 = off) carries a track of
 the accepted FIX forward by the last row. A FIX farther from it than `<m>` +
-0.03 m/s x age (`--max-fixed-carrier-track-drift`) is reported as FLOAT.
+0.03 m/s x age (`--max-fixed-carrier-track-drift`; at most 0.2 m) is reported as
+FLOAT.
 
 * **The track is a 3 s running mean of the accepted FIX.** Restarted at every
   FIX, as in the first version, it follows a FIX that slides away in steps
@@ -559,18 +560,22 @@ the accepted FIX forward by the last row. A FIX farther from it than `<m>` +
   grows by 0.5 m per bridged second until the next accepted FIX.
 * **FIX that agree with each other but not with the track take it over** after
   20 s, or after 2 s when the track was bridged since its last FIX.
+* **The age term stops at 0.2 m.** Without that cap the limit let wrong FIX in
+  that it had already refused: 0.9 m off for 19 s on Shinjuku (Trimble, TOW
+  282353 to 282372), then written as FIX.
 
 | Six runs | FIX / wrong / correct | misleading H / V |
 |---|---|---|
 | `--min-fix-satellites 5` (`k5`) | 68.5 / 1.43 / 67.5 | 248 / 267 |
-| `k5` + track 0.3 m (`k5_track`) | 66.4 / 0.64 / 66.0 | 125 / 149 |
+| `k5` + track 0.3 m (`k5_track`) | 66.2 / 0.49 / 65.9 | 118 / 136 |
 | LOD2 + C/N0 + NIS hold (`lod2_cn0_k5_nis`) | 76.7 / 0.55 / 76.2 | 5 / 140 |
-| **the same + track 0.3 m (`lod2_cn0_k5_nis_track`)** | **75.6 / 0.09 / 75.5** | **0 / 18** |
+| **the same + track 0.3 m (`lod2_cn0_k5_nis_track`)** | **75.6 / 0.05 / 75.6** | **0 / 7** |
 
 The first version (track restarted at every FIX, ended at every break, no
-takeover) gave 65.4 / 0.84 / 64.9 and 75.2 / 0.15 / 75.1.
+takeover) gave 65.4 / 0.84 / 64.9 and 75.2 / 0.15 / 75.1; without the cap it is
+66.4 / 0.64 / 66.0 and 75.6 / 0.09 / 75.5.
 
-It costs 0.7 points of correct FIX with the map and 1.5 without: a wrong FIX
+It costs 0.7 points of correct FIX with the map and 1.6 without: a wrong FIX
 that starts the track makes the correct ones after it look wrong until they
 take it over. In `gnss solve` the check runs on the finished output, after the
 other guards. Rejecting the candidate inside the solver also drops the held
@@ -589,36 +594,43 @@ rovers, the same settings:
 
 | Four runs | FIX / wrong / correct | + track 0.3 m | misleading H / V |
 |---|---|---|---|
-| baseline (`--preset odaiba`) | 79.3 / 4.86 / 75.5 | 73.9 / 2.45 / 72.1 | 419 / 659 to 99 / 299 |
-| `k5` | 73.5 / 2.56 / 71.6 | 71.5 / 1.18 / 70.7 | 91 / 350 to 72 / 46 |
-| `k5` + NIS hold | 72.2 / 1.48 / 71.1 | 71.1 / 0.93 / 70.4 | 81 / 152 to 72 / 35 |
+| baseline (`--preset odaiba`) | 79.3 / 4.86 / 75.5 | 74.0 / 2.38 / 72.2 | 419 / 659 to 89 / 286 |
+| `k5` | 73.5 / 2.56 / 71.6 | 71.3 / 1.07 / 70.6 | 91 / 350 to 69 / 28 |
+| `k5` + NIS hold | 72.2 / 1.48 / 71.1 | 70.9 / 0.85 / 70.3 | 81 / 152 to 69 / 24 |
 | `--preset urban` | 61.3 / 1.02 / 60.6 | 60.9 / 0.67 / 60.5 | 51 / 31 to 48 / 6 |
-| LOD2 + C/N0 + `k5` + NIS hold | 74.5 / 1.13 / 73.6 | 73.1 / 0.96 / 72.4 | 138 / 67 to 127 / 36 |
+| LOD2 + C/N0 + `k5` + NIS hold | 74.5 / 1.13 / 73.6 | 72.9 / 0.95 / 72.2 | 138 / 67 to 124 / 33 |
 
 The 0.3 m, 0.03 m/s and the first version were chosen on the PPC runs only, and
 these runs were a holdout for them, with the expectation written down before
 the first run (wrong FIX rate down by at least a third on `k5` and `k5_nis`, at
 most 3 points of correct FIX lost). It gave 1.25 % on `k5` (-51 %, 0.8 points)
 and 0.99 % on `k5` + NIS hold (-33 %: 32.8 %, just short). The mean, the bridge
-and the takeover were then chosen with both data sets in view.
+and the takeover were then chosen with both data sets in view, and the cap with
+these and the 11 runs below.
 
 **A frozen holdout on 11 other urban runs did not pass**
 ([SmartPNT-POS, 1 Hz](smartpnt_carrier_track_holdout.md)): the wrong FIX rate
 falls by 16-21 %, not by a third, for 0.1 points of correct FIX. More than half
 of what is left there is in stretches where the reference itself drifts.
 
-With the map the wrong FIX rate falls by only 15 %, far from the PPC result,
+**What the cap adds** on all 21 runs, `k5` + track: wrong FIX epochs 807 to 709
+(PPC 207 to 156, UrbanNav 328 to 296, SmartPNT 272 to 257) for 0.15 % of the
+correct ones; fewer wrong FIX at 18 places, more at none. In an offline replay
+any cap from 0.05 to 0.3 m gave fewer in total and more at no place. All these
+runs were in view, so this is not a holdout result.
+
+With the map the wrong FIX rate falls by only 16 %, far from the PPC result,
 and the map setup is not better than `k5` + NIS hold in wrong FIX here (the
 Shinjuku model is PLATEAU 2025, the drive 2018). On the baseline the check costs
-3.4 points of correct FIX, so use it with `--min-fix-satellites 5`.
+3.3 points of correct FIX, so use it with `--min-fix-satellites 5`.
 
-Part of what is left is probably the reference. At 108 of the 254 wrong FIX
-epochs of `k5` + NIS hold + track (113 of 269 with the map), all in Shinjuku,
+Part of what is left is probably the reference. At 108 of the 232 wrong FIX
+epochs of `k5` + NIS hold + track (113 of 266 with the map), all in Shinjuku,
 the other receiver has a FIX with the same error vector within 0.1 m. From TOW
 283235 to 283285 both agree within 1-3 cm while their offset from the
 reference grows from 0.41 to 0.8 m, crossing the 0.5 m limit on the way.
 Wrong integers would not do that on two receivers. The rates above still count
-these epochs as wrong; without them the two setups are at 0.53 and 0.56 %. The
+these epochs as wrong; without them the two setups are at 0.45 and 0.55 %. The
 two rovers use the same base, so a shared error is not strictly excluded.
 
 ```bash

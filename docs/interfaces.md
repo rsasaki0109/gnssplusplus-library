@@ -584,7 +584,7 @@ harness](realtime_stress.md#wrong-fix-on-the-real-time-path).
 Opt-in (default `0` = off, output unchanged) and adds no output delay.
 `--max-fixed-carrier-track 0.3` writes a FIX as FLOAT when it is more than
 0.3 m, plus `--max-fixed-carrier-track-drift` (default 0.03 m/s) times the time
-since the last accepted FIX, away from the track of the accepted FIX (3 s
+since the last accepted FIX (at most 0.2 m), away from the track of the accepted FIX (3 s
 running mean) carried forward by the rover's own time-differenced carrier
 phase. Where that phase breaks, Doppler bridges the track and the limit grows
 by 0.5 m per bridged second. The position stays; with `--pos-uncertainty` its
@@ -606,17 +606,18 @@ RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong 
 | `gnss live` | PPC, 6 runs: wrong FIX | correct FIX | UrbanNav Tokyo, 4 runs: wrong FIX | correct FIX |
 |---|---|---|---|---|
 | `--preset low-cost` | 952 (2.60 %) | 35654 | 1287 (4.32 %) | 28497 |
-| + track 0.3 m | 161 (0.47 %) | 34174 | 683 (2.39 %) | 27874 |
+| + track 0.3 m | 135 (0.39 %) | 34069 | 677 (2.37 %) | 27844 |
 | `--preset low-cost --min-fix-satellites 5` | 291 (0.82 %) | 35118 | 352 (1.31 %) | 26515 |
-| + track 0.3 m | **38 (0.11 %)** | 34868 | **232 (0.87 %)** | 26382 |
+| + track 0.3 m | **38 (0.11 %)** | 34863 | **232 (0.87 %)** | 26371 |
 | the same with `--kinematic-post-filter` | 248 (0.71 %) | 34695 | 314 (1.19 %) | 26084 |
-| + track 0.3 m | 30 (0.09 %) | 34553 | 219 (0.84 %) | 25851 |
+| + track 0.3 m | 30 (0.09 %) | 34548 | 219 (0.84 %) | 25839 |
 | `--preset urban` | 531 (1.66 %) | 31486 | 213 (0.88 %) | 23972 |
-| + track 0.3 m | 313 (0.99 %) | 31310 | 197 (0.82 %) | 23836 |
+| + track 0.3 m | 261 (0.83 %) | 31290 | 197 (0.82 %) | 23836 |
 
 The rule was chosen on recordings of these same ten runs, so expect less on
 other data: on 11 urban SmartPNT-POS runs at 1 Hz, wrong FIX went from 356
-(0.85 %) to 291 (0.70 %) and correct FIX from 41383 to 41339
+(0.85 %) to 291 (0.70 %) and correct FIX from 41383 to 41339 (290 and 41308 with
+the 0.2 m cap, added later)
 ([frozen holdout, not passed](smartpnt_carrier_track_holdout.md)). Many of the wrong FIX left on UrbanNav are probably errors of the
 reference; see [City RTK integrity](city_rtk_integrity.md).
 

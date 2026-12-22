@@ -29,7 +29,7 @@ truth in reference.csv):
               observation stays above 5 for 5 epochs
               (--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5)
   k5_track, lod2_cn0_k5_nis_track
-              k5 / lod2_cn0_k5_nis + a FIX more than 0.3 m (+ 0.03 m/s) off the
+              k5 / lod2_cn0_k5_nis + a FIX more than 0.3 m (+ 0.03 m/s, up to 0.2 m) off the
               time-differenced carrier track from the last FIX becomes FLOAT
               (--max-fixed-carrier-track 0.3)
 

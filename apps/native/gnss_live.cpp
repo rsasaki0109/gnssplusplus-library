@@ -789,7 +789,8 @@ void printUsage(const char* argv0) {
         << "                            time-differenced carrier phase, bridged by Doppler where that breaks.\n"
         << "                            Same rule as gnss_solve (shared implementation)\n"
         << "  --max-fixed-carrier-track-drift <m/s>\n"
-        << "                            Growth of that limit with the time since that FIX (default: 0.03)\n"
+        << "                            Growth of that limit with the time since that FIX, up to 0.2 m\n"
+        << "                            (default: 0.03)\n"
         << "  --quiet                    Suppress per-epoch prints\n"
         << "  --verbose                  Print per-epoch solve details\n"
         << "  -h, --help                 Show this help\n";

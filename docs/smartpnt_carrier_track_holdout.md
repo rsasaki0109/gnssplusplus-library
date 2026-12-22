@@ -100,4 +100,11 @@ the FIX would not show. No check of the motion can remove these epochs. Without
 the four stretches the rates are 0.42 to 0.26 % (-39 %), 0.39 to 0.27 % (-30 %)
 and 0.50 to 0.34 % (-32 %).
 
-Record: [JSON](smartpnt_carrier_track_holdout.json).
+### Later change: the 0.2 m cap
+
+The limit's growth with age was capped at 0.2 m after this result, with these runs
+in view. Wrong FIX epochs with the check are then 257 (0.56 %), 257 (0.57 %) and
+290 (0.70 %) in the three setups, correct FIX 59.1, 57.5 and 50.6 %. The rates
+fall by 26, 21 and 18 %: G1 would still fail, and these runs can no longer test it.
+
+Record of the holdout, before the cap: [JSON](smartpnt_carrier_track_holdout.json).

@@ -48,8 +48,8 @@ private:
     ObservationData previous_obs_;  ///< for the Doppler velocity, solved only at a break
 };
 
-/// Changes to FLOAT a FIX farther than `limit_m` + `drift_mps` * age +
-/// 0.5 m/s * bridged from a track carried forward by CarrierDisplacement steps
+/// Changes to FLOAT a FIX farther than `limit_m` + min(`drift_mps` * age, 0.2 m)
+/// + 0.5 m/s * bridged from a track carried forward by CarrierDisplacement steps
 /// (age: time since the last accepted FIX; bridged: the part of it covered by
 /// Doppler). Causal: the verdict uses only the steps and solutions passed so far.
 ///
@@ -57,6 +57,8 @@ private:
 ///   small steps in one direction then add up against the limit.
 /// - FIX off the track that agree with each other the same way take it over
 ///   after 20 s, or 2 s when the track has been bridged since its last FIX.
+/// - The age term is capped: without that, a wrong FIX demoted for 20 s is let
+///   in by the limit that has grown meanwhile.
 /// - The track ends at a step with neither carrier nor Doppler; the next FIX
 ///   starts a new one.
 ///
