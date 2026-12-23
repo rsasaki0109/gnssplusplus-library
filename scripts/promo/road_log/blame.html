@@ -145,7 +145,7 @@ function put(el,x,y,z,o,dy){const v=new THREE.Vector3(x,y,z).project(cam);el.sty
 const pc=Math.round(100*S.usable[0]/S.usable[1]);$('okp').textContent=pc+'%';$('ngp').textContent=100-pc+'%';
 const START=4,MID=30,END=50;
 window.renderAt=t=>{
- if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2600,ease(u/4.6));V.draw(END_ALL*ease(cl((u-.2)/2.8)));V.uC.value.set(0,0,0);cam.position.set(0,-z*.16,z);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
+ if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2600,ease(u/4.6));V.draw(END_ALL*ease(cl((u-.2)/2.8)));V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
  else{
   // The drive runs on into the second shot, which then holds at the largest gap.
   const s=t<seg.b[0]?mix(START,MID,t/seg.b[0]):mix(MID,END,ease((t-seg.b[0])/3));
@@ -165,8 +165,8 @@ window.renderAt=t=>{
  for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
  $('foot').innerHTML=t<seg.b[0]?'赤 = 基準局の補正を使わない GNSS の位置。香港を走ったロボットの実データ（早送り）<br>FieldNav ／ © OpenStreetMap contributors'
   :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.4 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.f[0]?'別のデータの例: 新宿で車を使い集めた 35 分間。割合は時間<br>「信用できる」の 99% は正解から 1 m 以内<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :'屋外で GNSS を使う機械が対象です<br>データ: FieldNav（香港）、UrbanNav Dataset（東京）、香港地政総署 SatRef（CSDI Portal）<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>東京の建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成。窓の明かりは演出';
+  :t<seg.f[0]?'同じロボットの 62 分間。割合は時間。「信用できる」位置はすべて正解から 1 m 以内<br>FieldNav ／ © OpenStreetMap contributors'
+  :'屋外で GNSS を使う機械が対象です<br>データ: FieldNav（香港）、香港地政総署 SatRef（CSDI Portal）<br>地図と建物: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>窓の明かりは演出';
 };
 window.READY=true;
 </script></body></html>
