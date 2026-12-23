@@ -84,3 +84,36 @@ A pass supports recommending the option for road vehicles; the default stays off
 It says nothing about runs that are not usable: Hong Kong Medium-Urban-1 got
 clearly worse in development and is not counted by this rule. With so few runs, a
 pass does not show that harm is rare.
+
+## Addendum: the converted data
+
+Pushed on 2026-12-23, before any estimator ran on these files.
+`scripts/convert_great_to_ppc_layout.py` writes them from GREAT-MSF commit
+`4366a53`. First 16 digits of the SHA256; stand-still is counted over the whole
+reference here.
+
+| Run | Lever arm FLU (m) | Length (s) | Stand-still (s) | Base (km) | rover.obs | base.obs | imu.csv | reference.csv |
+| --- | --- | ---: | ---: | --- | --- | --- | --- | --- |
+| MSF_20201027_campus01 | `-0.41,0.05,0.15` | 605 | 201 | 0.4-0.9 | `1a2821382cde4e76` | `a1b7e44b58a76c30` | `bf7485ef94cd45e8` | `92cbfb59251ae9a7` |
+| MSF_20201027_campus02 | `-0.41,0.05,0.15` | 806 | 267 | 0.6-1.3 | `0c2dc88dd162a488` | `30e4aa885afe8556` | `6ec1e7acdb52b399` | `042a7b117834a640` |
+| MSF_20201029 | `-0.273,-0.01,0.009` | 1,859 | 475 | 14.2-19.5 | `2e14dbafcaebec8a` | `cb35341444160544` | `e4eea27ab649b92c` | `481de5c5e67814cb` |
+| MSF_20211012 | `-0.273,-0.01,0.09` | 1,800 | 0 | 11.2-16.7 | `19a77ae81964b5e1` | `97712c3a61a80062` | `ceabda030a2bc11b` | `2ab2c1a842c32844` |
+| MSF_20211013 | `-0.273,-0.01,0.09` | 3,728 | 778 | 0.5-19.7 | `d2aa8dcc0e52794a` | `33aa9a2c0635854f` | `e1546de43ff56309` | `e9bea4b1a07ad0b1` |
+
+- **2020-10-27 is two runs.** The archive holds two segments, 151 s apart, each
+  with its own IMU file, reference and configuration.
+- **Excluded, not a road vehicle:** GREAT-FGO 2025-09-28. Its reference never
+  exceeds 2.3 m/s and moves at 1.3 m/s, a walking pace.
+- **Not used:** GREAT-FGO 2021-10-12, because the GREAT-MSF run of that date is kept.
+- **Not reachable:** TEX-CUP. Its server answered HTTP 503 to one client and gave
+  another a certificate whose issuer is in no trust store here.
+- **Reference point:** 2021-10-13 has a reference at the antenna. The others do not
+  say, so they are taken to be at the IMU and moved to the antenna.
+- **Checks, without an estimator:** the gyro z correlates with the reference heading
+  rate at 0.991-0.997 on every run, and both accelerometer axes have the right
+  sign. On 2021-10-13 the reference given at the IMU, moved by the lever arm, meets
+  the one at the antenna within 2 cm. Course minus heading above 5 m/s has a
+  median of 0.3-0.9 deg.
+- **2021-10-12 starts at 5.8 m/s and never stands still,** so it can count as usable
+  but not as resting. A pass needs all but one of the runs to be usable, and three
+  of the four that stand still.
