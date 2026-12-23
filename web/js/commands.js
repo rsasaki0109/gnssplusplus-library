@@ -779,8 +779,12 @@ export function spoofSceneInCity(spotKey, point, k) {
   });
 }
 
+export const JAMMERS = Object.freeze(['cw', 'chirp', 'noise']);
+
 /**
- * opts: { nav, attack, target, spoofCn0, spoofOnly, cn0, elevationLoss, duration, seed }
+ * opts: { nav, attack, target, spoofCn0, spoofOnly, jam, jamJs, notch, cn0, elevationLoss, duration, seed }
+ * `jam` names a jammer of JAMMERS ('' for none) at J/S `jamJs` dB; `notch`
+ * turns on the receiver's notch.
  * scene: where and when the receiver is ({ lat, lon, height, week, tow }),
  * and with `city` the city model its real signals go through.
  * `target` names SPOOF_TARGETS (a fixed place) or SPOOF_OFFSETS (an offset
@@ -814,6 +818,13 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
     sim.flag('--spoof-cn0', num(opts.spoofCn0, 50, 'Spoofer C/N0', 40, 65));
     if (opts.spoofOnly) sim.flag('--spoof-only');
   }
+  if (opts.jam) {
+    if (!JAMMERS.includes(opts.jam)) throw new Error(`unknown jammer: ${opts.jam}`);
+    sim.flag('--jam', opts.jam, '--jam-js', num(opts.jamJs, 40, 'J/S', 0, 80));
+    // Off the centre of L1, where the line in the spectrum is easier to see.
+    if (opts.jam === 'cw') sim.flag('--jam-offset-hz', 100000);
+    sim.flag('--agc');
+  }
   sim.output('--summary-json', 'spoof_sim.json');
   sim.flag('--quiet');
 
@@ -821,6 +832,10 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
   rx.input('--iq', 'spoof.bin').flag('--gps-week', scene.week);
   rx.output('--obs-out', 'spoof.obs').flag('--interval', 0.5);
   rx.output('--summary-json', 'spoof_rx.json').output('--acq-profile-json', 'spoof_acq.json');
+  if (opts.jam) {
+    rx.output('--spectrum-json', 'spoof_spectrum.json');
+    if (opts.notch) rx.flag('--notch');
+  }
   rx.flag('--quiet');
 
   const spp = new Command('gnss_spp');

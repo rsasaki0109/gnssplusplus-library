@@ -37,7 +37,8 @@ Three standalone pages run on the same WebAssembly tools, made to be shared
   a GPS spoofing attack and its detection: `gnss_signal_sim --spoof-llh`
   (or `--spoof-offset` from your own position, via the browser's
   geolocation, kept on the device), `gnss_signal_rx` and `gnss_spp`
-  ([guide](spoofing.md)).
+  ([guide](spoofing.md)); and jammers with a notch against them
+  ([guide](signal_simulation.md#jamming)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.

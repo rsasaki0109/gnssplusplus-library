@@ -74,12 +74,14 @@ a { color: #7dd3fc; }
 
 .controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 10px; }
 .controls label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); max-width: 100%; }
+.controls.inline { margin-bottom: 0; }
+.verdict .btn { margin-top: 10px; }
 .controls label > span:first-child { white-space: nowrap; }
 .controls select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 select, input[type="number"] {
   background: #0b1222; color: var(--ink); border: 1px solid #334155; border-radius: 8px; padding: 5px 8px; font: inherit;
 }
-input[type="range"] { accent-color: var(--accent); }
+input[type="range"] { accent-color: var(--accent); min-width: 0; }
 .btn {
   background: #1e293b; color: var(--ink); border: 1px solid #334155; border-radius: 10px;
   padding: 7px 13px; font: inherit; font-size: 14px; cursor: pointer; text-decoration: none; display: inline-flex; gap: 6px; align-items: center;

@@ -89,7 +89,7 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   const files = new Map(Object.entries(FIXTURES).map(([name, path]) => [name, readFileSync(join(ROOT, path))]));
   const text = (name) => new TextDecoder().decode(files.get(name));
 
-  async function run(cmd) {
+  async function run(cmd, { okCodes = [0] } = {}) {
     const stdout = [];
     const stderr = [];
     const result = await runTool(await factoryFor(cmd.tool), {
@@ -101,7 +101,7 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     // Emscripten's Node quit handler records the tool's exit status here.
     process.exitCode = 0;
     log(`$ ${cmd.commandLine}  -> exit ${result.exitCode}, ${result.elapsedMs.toFixed(0)} ms`);
-    assert.equal(result.exitCode, 0, `${cmd.commandLine}\n${[...stdout, ...stderr].join('\n')}`);
+    assert.ok(okCodes.includes(result.exitCode), `${cmd.commandLine}\n${[...stdout, ...stderr].join('\n')}`);
     for (const out of result.outputs) files.set(out.name, out.data);
     for (const name of cmd.outputs) assert.ok(files.has(name), `${cmd.tool} did not write ${name}`);
     return { ...result, stdout: stdout.join('\n') };
@@ -428,6 +428,26 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
       + `C/N0 std ${checks.cn0_std_db.toFixed(2)} dB), fix ${miss.toFixed(1)} m from ${attack ? 'the tower' : 'the receiver'}`);
     assert.equal(checks.alarm, attack);
     assert.ok(miss < 30, `spoofing ${attack ? 'attack' : 'clean'} fix ${miss} m off`);
+  }
+  // Jamming: a tone 40 dB above the satellites leaves no position (signal-rx
+  // exits with 2), the notch brings it back.
+  for (const notch of [false, true]) {
+    const jam = buildSpoofCommands({ nav: 'signal_sim.nav', attack: false, jam: 'cw', jamJs: 40, notch });
+    await run(jam.sim);
+    await run(jam.rx, { okCodes: notch ? [0] : [2] });
+    const rx = JSON.parse(text('spoof_rx.json'));
+    const synced = rx.channels.filter((c) => c.frame_synced).length;
+    assert.equal(rx.interference.detected, true);
+    assert.equal(JSON.parse(text('spoof_spectrum.json')).input_db.length, 256);
+    log(`Jamming ${notch ? 'with' : 'without'} the notch: ${synced} satellites synced`);
+    if (!notch) {
+      assert.ok(synced < 4, `jammed: ${synced} satellites`);
+      continue;
+    }
+    await run(jam.spp);
+    const miss = horizontal(fixOf('spoof_spp.pos'), [CANYON_SCENE.lat, CANYON_SCENE.lon]);
+    log(`Position after the notch: ${miss.toFixed(1)} m off`);
+    assert.ok(miss < 30, `notched fix ${miss} m off`);
   }
   // ... and at the visitor's own position (here London, 15:00 UTC), the
   // spoofer pushing the fix 3 km east.

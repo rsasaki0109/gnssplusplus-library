@@ -159,6 +159,9 @@ gnss signal-rx --iq jam.bin --gps-week 2324 --obs-out jam.obs --notch   # all of
 - **Detection.** `gnss signal-rx` always looks at the spectrum and reports
   what stands out (`interference` in `--summary-json`). Noise over the whole
   band has no such line: it is neither reported nor removed.
+  `--spectrum-json` writes the mean spectrum before and after the notch.
+- **In the browser.** The [spoofing page](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
+  has the three jammers and the notch as controls.
 
 ### Results
 

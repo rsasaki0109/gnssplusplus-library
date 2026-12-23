@@ -17,6 +17,7 @@
 #include <libgnss++/signal/interference_filter.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdlib>
@@ -1926,6 +1927,19 @@ TEST(InterferenceFilterTest, KeepsPlainNoiseAndChecksItsSettings) {
             ASSERT_NEAR(std::abs(out[i] - noise[i]), 0.0, 1e-4) << "sample " << i;
         }
     }
+    // White noise: its power (2) in every bin.
+    for (const double p : powerSpectrum(noise, 16)) {
+        EXPECT_NEAR(p, 2.0, 0.4);
+    }
+    EXPECT_TRUE(powerSpectrum(std::vector<std::complex<float>>(10)).empty());
+    std::vector<std::complex<float>> tone(4096);
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        const double phase = 2.0 * kPi * 0.25 * static_cast<double>(i);
+        tone[i] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
+    }
+    const auto line = powerSpectrum(tone, 256);
+    EXPECT_EQ(std::max_element(line.begin(), line.end()) - line.begin(), 192);  // -1/2 + 192/256
+
     InterferenceFilterConfig bad;
     bad.block_size = 100;
     EXPECT_THROW(filterInterference(noise, 2.048e6, bad), std::invalid_argument);

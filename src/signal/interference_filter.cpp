@@ -61,6 +61,24 @@ private:
     std::vector<float> sorted_;
 };
 
+/// First samples of the blocks of n that stand for the whole capture.
+std::vector<std::size_t> sampledBlocks(std::size_t samples, std::size_t n) {
+    std::vector<std::size_t> starts;
+    if (samples < n) {
+        return starts;
+    }
+    const std::size_t stretch = std::min(samples, std::max(kStretchSamples, n));
+    const std::size_t spare = samples - stretch;
+    const std::size_t count = std::min(kStretches, spare / stretch + 1);
+    for (std::size_t s = 0; s < count; ++s) {
+        const std::size_t first = count > 1 ? spare / (count - 1) * s : 0;
+        for (std::size_t at = first; at + n <= first + stretch; at += n) {
+            starts.push_back(at);
+        }
+    }
+    return starts;
+}
+
 struct Measurement {
     InterferenceReport report;
     float floor = 0.0f;  ///< median over the blocks of the median bin
@@ -71,25 +89,13 @@ Measurement measure(const std::vector<std::complex<float>>& samples, double fs, 
                     const InterferenceFilterConfig& config) {
     Measurement m;
     m.report.block_size = n;
-    if (samples.size() < n) {
-        return m;
-    }
     BlockSpectrum block(n, config.threshold);
     std::vector<double> mean(n, 0.0);
     double total = 0.0;
     double kept = 0.0;
     std::size_t flagged = 0;
     std::size_t bins = 0;
-    const std::size_t stretch = std::min(samples.size(), std::max(kStretchSamples, n));
-    const std::size_t spare = samples.size() - stretch;
-    const std::size_t count = std::min(kStretches, spare / stretch + 1);
-    std::vector<std::size_t> starts;
-    for (std::size_t s = 0; s < count; ++s) {
-        const std::size_t first = count > 1 ? spare / (count - 1) * s : 0;
-        for (std::size_t at = first; at + n <= first + stretch; at += n) {
-            starts.push_back(at);
-        }
-    }
+    const auto starts = sampledBlocks(samples.size(), n);
     if (starts.empty()) {
         return m;
     }
@@ -197,6 +203,29 @@ InterferenceReport filterInterference(std::vector<std::complex<float>>& samples,
         }
     }
     return measured.report;
+}
+
+std::vector<double> powerSpectrum(const std::vector<std::complex<float>>& samples, std::size_t bins) {
+    const auto starts = sampledBlocks(samples.size(), bins);
+    if (bins == 0 || starts.empty()) {
+        return {};
+    }
+    BlockSpectrum block(bins, 1.0);
+    double window_power = 0.0;
+    for (const float w : block.window) {
+        window_power += static_cast<double>(w) * w;
+    }
+    std::vector<double> out(bins, 0.0);
+    for (const std::size_t at : starts) {
+        block.compute(samples.data() + at);
+        for (std::size_t k = 0; k < bins; ++k) {
+            out[(k + bins / 2) % bins] += block.power[k];
+        }
+    }
+    for (double& p : out) {
+        p /= window_power * static_cast<double>(starts.size());
+    }
+    return out;
 }
 
 }  // namespace signal

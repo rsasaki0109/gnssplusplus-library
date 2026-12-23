@@ -20,6 +20,10 @@ and it shows where GPS puts you, which checks raised an alarm, the
 correlation of one satellite with its two peaks and the C/N0 of every
 channel.
 
+*Try jamming* turns the spoofer off and a jammer on, which takes the position
+away instead of moving it; a notch filter in the receiver brings it back
+([Jamming](signal_simulation.md#jamming)).
+
 *Try it where you are* puts the receiver at your own position (the
 browser's geolocation) and offers offsets from it instead: 300 m north,
 3 km east, 30 km south or 300 km west (`--spoof-offset <e> <n> <u>`). The
