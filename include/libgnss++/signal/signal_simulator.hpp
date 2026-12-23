@@ -3,6 +3,7 @@
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/types.hpp>
 #include <libgnss++/models/city_model.hpp>
+#include <libgnss++/signal/receiver_track.hpp>
 
 #include <complex>
 #include <cstdint>
@@ -22,7 +23,8 @@ namespace signal {
 /// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
 /// it), Klobuchar ionosphere (code delay, carrier advance) and Saastamoinen
-/// troposphere, all against a static receiver with an ideal clock. Complex
+/// troposphere, all against a static receiver, or one moving along a
+/// ReceiverTrack, with an ideal clock. Complex
 /// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
 ///
@@ -90,6 +92,9 @@ struct SignalSimulatorConfig {
     double duration_s = 1.0;
     GNSSTime start;
     Vector3d receiver_ecef = Vector3d::Zero();
+    /// A moving receiver: replaces `receiver_ecef` and must last at least
+    /// `duration_s`. Not with `canyon`, whose street has no place on the map.
+    ReceiverTrack track;
     double cn0_dbhz = 45.0;
     /// C/N0 lost from the zenith to the horizon, scaled by 1 - sin(elevation)
     /// (antenna gain pattern and path): 0 gives every satellite `cn0_dbhz`.
@@ -104,7 +109,7 @@ struct SignalSimulatorConfig {
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`
-    /// each). Re-traced every 20 ms.
+    /// each). Re-traced every 20 ms, for a moving receiver every 1 ms.
     std::shared_ptr<const models::CityModel> city;
     int city_max_reflections = 2;
     std::vector<SignalEcho> echoes;
@@ -158,6 +163,8 @@ public:
     /// True code pseudorange (with satellite clock, TGD and atmosphere as
     /// simulated) of `prn` at receiver time `t_rx`.
     double truePseudorange(int prn, const GNSSTime& t_rx) const;
+    /// Where the receiver is `t_s` seconds after the first sample.
+    Vector3d receiverPosition(double t_s) const;
 
 private:
     struct Channel {
@@ -184,7 +191,7 @@ private:
     };
 
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
-    std::vector<Path> paths(const Channel& ch, double azimuth, double elevation) const;
+    std::vector<Path> paths(const Channel& ch, double azimuth, double elevation, double t_s) const;
     void addChannels(bool spoofed);
 
     SignalSimulatorConfig config_;

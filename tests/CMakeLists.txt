@@ -383,6 +383,14 @@ if(GTest_FOUND)
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
+        NAME python_signal_sim_cli_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_signal_sim_cli.py
+    )
+    set_tests_properties(
+        python_signal_sim_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
         NAME python_city_rtk_cli_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_city_rtk_cli.py
     )
@@ -922,6 +930,7 @@ if(GTest_FOUND)
         python_cli_json_contract_validator_tests
         python_cli_ux_tests
         python_fisheye_nlos_cli_tests
+        python_signal_sim_cli_tests
         python_city_rtk_cli_tests
         python_plateau_extract_route_tests
         python_urbannav_skymask_nlos_tests

@@ -4,7 +4,7 @@ Two CLI tools and a library module (`libgnss++/signal/`) that close the loop
 from signal to position on the CPU:
 
 1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A for
-   a static receiver, from a RINEX navigation file.
+   a static or moving receiver, from a RINEX navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
    capture in the same format), decodes the LNAV time of week, and writes
    RINEX 3 observations.
@@ -37,8 +37,9 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The geometry is evaluated every millisecond and interpolated linearly
     in between.
 - **Receiver side.**
-  - The receiver is static and its clock is ideal, so the first sample is at
-    `--tow`.
+  - The receiver is static, or follows a track (`--track`, see
+    [Moving receiver](#moving-receiver)). Its clock is ideal, so the first
+    sample is at `--tow`.
   - Complex white noise has unit variance per component. Every satellite's
     amplitude is set from `--cn0`, less `--cn0-elevation-loss` dB × (1 − sin el)
     when given.
@@ -121,6 +122,50 @@ All runs: Tokyo station, week 2324 TOW 187199.5, the fixture nav
 - the full loop in two tests:
   - C1C against the simulated range;
   - RINEX write and read, then SPP within a few metres of the truth.
+
+## Moving receiver
+
+`--track` moves the receiver while the samples are made. The Doppler, the
+code phases, the blocking and the echoes follow from its position at each
+millisecond.
+
+```bash
+cat > route.csv <<EOF
+35.681804,139.762637
+35.681438,139.765477
+35.682479,139.765134
+EOF
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out drive.bin \
+    --track route.csv --track-speed 10 --track-height 40 --duration 20 \
+    --gps-week 2324 --tow 187199.5 --truth-csv truth.csv \
+    --city-model tests/fixtures/plateau/marunouchi_lod1.gml
+gnss signal-rx --iq drive.bin --gps-week 2324 --obs-out drive.obs --interval 0.5
+gnss spp --obs drive.obs --nav tests/fixtures/signal_sim/base.nav --out drive.pos \
+    --elevation-mask-deg 5
+```
+
+- **Route.** With `--track-speed` (m/s) each line is `lat,lon` or
+  `lat,lon,height`, driven at that speed. Corners are rounded over about two
+  seconds. `--track-height` is the ellipsoidal height of points without one.
+- **Timed track.** Without `--track-speed` each line is
+  `time,lat,lon,height`, for example from a recorded drive. The first line is
+  at the first sample. A smooth curve with a continuous velocity joins the
+  points.
+- **Duration.** The whole track, unless `--duration` is shorter.
+- **Truth.** `--truth-csv` writes the true position every 0.1 s, in the
+  reference CSV format of the PPC dataset.
+- **City.** A track that enters a building of the model is an error.
+- **Not modelled.** The visible satellites are chosen at the start. A spoofer
+  (`--spoof-llh`, `--spoof-offset`) keeps one fixed fake position.
+  `--urban-canyon` is for a static receiver.
+
+The drive above (200 m, 45 dB-Hz, 39 epochs), received with
+`gnss signal-rx` and solved with `gnss spp`, against the true track:
+
+| Surroundings | 2D RMS | 2D 95% | 2D max |
+| --- | ---: | ---: | ---: |
+| Open sky (without `--city-model`) | 1.3 m | 2.5 m | 2.7 m |
+| Marunouchi buildings | 8.2 m | 13.4 m | 15.0 m |
 
 ## Jamming
 
@@ -383,7 +428,8 @@ CityGML (`libgnss++/models/city_model.hpp`).
   - A query costs about 70 µs for the 1 848 wall triangles of a 300 m
     radius around Tokyo Station.
 - **Simulator.** `gnss signal-sim --city-model <gml>` puts the model's
-  origin at the receiver and loads buildings within 500 m.
+  origin at the receiver and loads buildings within 500 m (of any point of
+  the track, for a [moving receiver](#moving-receiver)).
   - LOS satellites can carry up to two wall echoes.
   - Non-LOS satellites keep only their reflections.
   - The reflection loss is `--reflection-loss-db`.
@@ -1305,7 +1351,10 @@ signals is also the one that solves for them.
 
 ## Limits
 
-- **Signals.** GPS L1 C/A only, for a static receiver.
+- **Signals.** GPS L1 C/A only.
+- **Checked in software only.** The samples have been received with
+  `gnss signal-rx`, not with a hardware receiver. The LNAV data carries no
+  ephemeris, so a receiver that needs it from the signal cannot get a fix.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   Bridges only block.

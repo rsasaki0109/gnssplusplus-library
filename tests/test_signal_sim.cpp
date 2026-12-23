@@ -1970,3 +1970,122 @@ TEST(AutomaticGainControlTest, HoldsTheRms) {
     }
     EXPECT_NEAR(agc.gain(), 16.0 / 50.0, 0.01);
 }
+
+namespace {
+
+std::filesystem::path writeTrackCsv(const std::string& text) {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("libgnss_track_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "_" +
+                       ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".csv");
+    std::ofstream(path) << text;
+    return path;
+}
+
+}  // namespace
+
+TEST(ReceiverTrackTest, TimedTrackPassesItsPointsWithAContinuousVelocity) {
+    const auto path = writeTrackCsv(
+        "time,lat,lon,h\n# a comment\n100,35.68,139.76,40\n101,35.6801,139.76,40\n"
+        "103,35.6802,139.7602,41\n104,35.6802,139.7604,41\n");
+    const auto track = ReceiverTrack::loadCsv(path.string(), 0.0, 0.0);
+    std::filesystem::remove(path);
+    EXPECT_DOUBLE_EQ(track.duration(), 4.0);
+    const double deg = M_PI / 180.0;
+    EXPECT_LT((track.position(1.0) - geodetic2ecef(35.6801 * deg, 139.76 * deg, 40.0)).norm(), 1e-6);
+    EXPECT_LT((track.position(9.0) - geodetic2ecef(35.6802 * deg, 139.7604 * deg, 41.0)).norm(), 1e-6);
+    for (double t = 0.05; t < 3.95; t += 0.05) {
+        const Vector3d numeric = (track.position(t + 1e-4) - track.position(t - 1e-4)) / 2e-4;
+        EXPECT_LT((numeric - track.velocity(t)).norm(), 5e-3) << t;
+        EXPECT_LT((track.velocity(t + 1e-6) - track.velocity(t - 1e-6)).norm(), 1e-3) << t;
+    }
+}
+
+TEST(ReceiverTrackTest, RouteIsDrivenAtTheSpeedWithRoundedCorners) {
+    // 100 m north, then 100 m east, at 10 m/s.
+    const double deg = M_PI / 180.0;
+    const Vector3d corner = geodetic2ecef(35.68 * deg, 139.76 * deg, 40.0);
+    const auto at = [&](double e, double n) {
+        return Vector3d(corner + enu2ecef(Vector3d(e, n, 0.0), 35.68 * deg, 139.76 * deg));
+    };
+    const auto track = ReceiverTrack::alongRoute({at(0, -100), at(0, 0), at(0, 0), at(100, 0)}, 10.0);
+    EXPECT_NEAR(track.duration(), 20.0, 0.11);
+    EXPECT_LT((track.position(0.0) - at(0, -100)).norm(), 1e-3);
+    EXPECT_LT((track.position(20.0) - at(100, 0)).norm(), 1.1);
+    EXPECT_NEAR(track.velocity(0.0).norm(), 10.0, 0.01);
+    EXPECT_NEAR(track.velocity(5.0).norm(), 10.0, 0.01);
+    EXPECT_NEAR((track.position(10.0) - at(0, 0)).norm(), 2.5, 1.5);
+    for (double t = 0.0; t < 19.8; t += 0.05) {
+        EXPECT_LT((track.velocity(t + 0.1) - track.velocity(t)).norm() / 0.1, 16.0) << t;
+    }
+}
+
+TEST(ReceiverTrackTest, RejectsBadInput) {
+    for (const char* text : {"", "0,35,139,40\n", "0,35,139,40\n0,35,139,40\n", "0,35,139,40\n1,95,139,40\n",
+                             "0,35,139,40\n1,35,139\n", "0,35,139,40\nx,35,139,40\n"}) {
+        const auto path = writeTrackCsv(text);
+        EXPECT_THROW(ReceiverTrack::loadCsv(path.string(), 0.0, 0.0), std::invalid_argument) << text;
+        std::filesystem::remove(path);
+    }
+    EXPECT_THROW(ReceiverTrack::loadCsv("/nonexistent.csv", 0.0, 0.0), std::runtime_error);
+    EXPECT_THROW(ReceiverTrack::alongRoute({tokyoEcef(), tokyoEcef()}, 10.0), std::invalid_argument);
+
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = 3.0;
+    cfg.track = ReceiverTrack({{0.0, tokyoEcef()}, {2.0, tokyoEcef() + Vector3d(10, 0, 0)}});
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);  // shorter than the capture
+    cfg.duration_s = 2.0;
+    EXPECT_NO_THROW(SignalSimulator(cfg, nav));
+    cfg.canyon.enabled = true;
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);
+}
+
+TEST(SignalSimulatorTest, MovingReceiverIsTrackedAndPositioned) {
+    // 15 m/s with a right-angle turn half way.
+    const NavigationData nav = loadNav();
+    double lat = 0.0;
+    double lon = 0.0;
+    double h = 0.0;
+    ecef2geodetic(tokyoEcef(), lat, lon, h);
+    const auto at = [&](double e, double n) {
+        return Vector3d(tokyoEcef() + enu2ecef(Vector3d(e, n, 0.0), lat, lon));
+    };
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.track = ReceiverTrack::alongRoute({at(0, 0), at(0, 30), at(40, 30)}, 15.0);
+    cfg.duration_s = 4.0;
+    SignalSimulator sim(cfg, nav);
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = kStartTow;
+    const SoftwareReceiver rx(rcfg);
+    const auto epochs = rx.observations(rx.process(sim.generateAll()), cfg.duration_s);
+    ASSERT_GT(epochs.size(), 25u);
+    SPPProcessor spp;
+    double range2 = 0.0;
+    double doppler2 = 0.0;
+    double position2 = 0.0;
+    std::size_t ranges = 0;
+    std::size_t solved = 0;
+    for (const auto& ep : epochs) {
+        for (const auto& o : ep.observations) {
+            const double err = o.pseudorange - sim.truePseudorange(o.satellite.prn, ep.time);
+            const double rate = (sim.truePseudorange(o.satellite.prn, ep.time + 5e-4) -
+                                 sim.truePseudorange(o.satellite.prn, ep.time - 5e-4)) / 1e-3;
+            range2 += err * err;
+            doppler2 += std::pow(o.doppler + rate / constants::GPS_L1_WAVELENGTH, 2.0);
+            ++ranges;
+        }
+        const auto sol = spp.processEpoch(ep, nav);
+        if (sol.isValid()) {
+            position2 += (sol.position_ecef - sim.receiverPosition(ep.time - cfg.start)).squaredNorm();
+            ++solved;
+        }
+    }
+    EXPECT_GT(ranges, 8u * 25u);
+    EXPECT_LT(std::sqrt(range2 / static_cast<double>(ranges)), 4.0);
+    EXPECT_LT(std::sqrt(doppler2 / static_cast<double>(ranges)), 6.0);
+    ASSERT_GT(solved, 25u);
+    EXPECT_LT(std::sqrt(position2 / static_cast<double>(solved)), 7.0);
+}
