@@ -505,6 +505,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_lateral_constraint_holdout.py
     )
     add_test(
+        NAME python_heading_hold_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_heading_hold_holdout.py
+    )
+    add_test(
         NAME python_replay_starts_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_starts.py
     )
@@ -933,6 +937,7 @@ if(GTest_FOUND)
         python_antenna_pointing_tests
         python_replay_starts_tests
         python_lateral_constraint_holdout_tests
+        python_heading_hold_holdout_tests
         python_uncertainty_eval_tests
         python_performance_report_tests
         python_smartphone_quality_report_tests
