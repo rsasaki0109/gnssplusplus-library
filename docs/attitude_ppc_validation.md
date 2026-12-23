@@ -338,6 +338,9 @@ Limits:
 - A reference on another IMU has its own mounting angle, so the raw error against it can grow
   (PPC Tokyo, UrbanNav Tokyo, GREAT-MSF 2021).
 
+`scripts/promo/render_heading_trust.py` shows this option, the heading hold and the sigma
+scaling side by side with a run without them.
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07
