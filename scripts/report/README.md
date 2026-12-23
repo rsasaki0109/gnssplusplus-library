@@ -7,6 +7,7 @@ the raw log after the drive, without a reference trajectory:
 
 1. [solve the log again and mark the positions that can be used](#1-keep-only-the-usable-positions)
 2. [find where the vehicle's own localizer is off, and why](#2-check-a-localizer)
+3. [look for signs of jamming or false signals](#3-look-for-jamming-and-false-signals)
 
 They need the receiver's raw observations (RINEX), a base station, wheel speed
 and a gyro. Indoor robots have no GNSS and are out of scope.
@@ -121,3 +122,60 @@ is one log; the rates will differ elsewhere.
 `render_localizer_report.py` and `print_pdf.mjs` turn the scores into a
 three-page Japanese PDF (map data: `osm_map.py`). The demo video is built by
 `scripts/promo/road_log/`.
+
+## 3. Look for jamming and false signals
+
+`interference_check.py` needs the receiver's raw observations only, with Doppler
+and C/N0. No SDR, base station or reference.
+
+```bash
+python3 scripts/report/interference_check.py --rover-obs $D/rover_ublox.obs --out $O/interference.json
+python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $D/rover_ublox.obs \
+    --interference $O/interference.json --out-dir $O
+```
+
+| Suspicion | What the log shows |
+|---|---|
+| `interference` | the pseudoranges of over 30 % of the satellites stop agreeing with their own Doppler |
+| `false_signals` | in addition, satellites change to another copy of their signal, or the receiver clock steps by 10 ms or more |
+| `weak_signals` | only the C/N0 of all satellites falls. Can be weak jamming, a deck or high buildings; not counted as interference |
+
+With `--interference`, the diagnosis names the suspicion as a cause and grades no
+epoch inside a `false_signals` episode A or B. With `--pos` and `--imu`,
+`interference_check.py` also compares the solved track with the wheel speed: a
+position that moves over 50 m further than the wheels did counts as `false_signals`.
+
+Checked on real attacks: the 24 logs of
+[JammerTest 2024](https://zenodo.org/records/15911589) (u-blox F9P, Norwegian test
+range; GPL-3.0). The receiver's gain control (AGC), which the check does not see,
+tells when a strong signal came in. Thresholds were chosen on 8 of the logs and
+UrbanNav Odaiba; these are the 16 others:
+
+| Attack | Logs | Seconds with low AGC flagged | Seconds with normal AGC flagged | Logs with `false_signals` |
+|---|---|---|---|---|
+| Jamming | 5 | 73 % | 0 % | 0 |
+| Meaconing (genuine signals repeated) | 3 | 99 % | 1.3 % | 0 |
+| Jamming + spoofing | 3 | 99 % | 0.1 % | 2 |
+| Spoofing | 5 | 57 % | 6.9 % | 5 |
+
+Seconds with normal AGC are not all free of attack: a weak false signal does not
+move the AGC.
+
+On ordinary driving, UrbanNav Tokyo Odaiba and Shinjuku with two receivers each
+(56 minutes of driving), nothing was flagged as `interference` or `false_signals`.
+The Trimble log of Shinjuku has three `weak_signals` episodes. That class was split
+off because of them, after the held-out logs had been scored.
+
+What it cannot do:
+
+- Meaconing is found as interference, never as false signals.
+- The motion check has only been tried on ordinary drives (no alarm) and made-up
+  tracks; the attack logs have no wheel speed.
+- "Unnaturally even C/N0", often named as a sign of spoofing, was tried and left
+  out: under attack the C/N0 of these logs was less even than before.
+- One receiver type under attack and two drives in one city are little evidence. A quiet
+  result does not prove that nothing happened.
+
+```bash
+python3 scripts/report/score_interference.py <JammerTest folder>   # the table above
+```

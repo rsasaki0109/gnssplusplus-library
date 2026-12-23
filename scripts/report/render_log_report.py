@@ -24,7 +24,8 @@ from osm_map import draw
 COLOR = {"A": "#1f6fd6", "B": "#d99400", "C": "#d03b3b"}
 NAME = {"A": "信用できる", "B": "要注意", "C": "使わない"}
 USE = {"A": "評価や地図づくりの基準に使える", "B": "大まかな位置の確認まで", "C": "別の方法で補うか、除外する"}
-CAUSE = {"blocked": "建物・高架の死角", "few_satellites": "受信できた衛星が少ない", "unknown": "特定できず"}
+CAUSE = {"blocked": "建物・高架の死角", "few_satellites": "受信できた衛星が少ない", "unknown": "特定できず",
+         "interference_suspected": "妨害の疑い", "false_signals_suspected": "偽信号の疑い"}
 ZOOM = 17
 
 
