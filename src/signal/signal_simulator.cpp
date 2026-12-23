@@ -48,6 +48,19 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
     if (config_.spoofer.enabled && config_.spoofer.fake_receiver_ecef.norm() < 1.0) {
         throw std::invalid_argument("signal simulator: the spoofer needs a fake receiver position");
     }
+    const Jammer& jam = config_.jammer;
+    if (jam.kind == JammerKind::Cw || jam.kind == JammerKind::Chirp) {
+        const bool chirp = jam.kind == JammerKind::Chirp;
+        if (chirp && !(jam.bandwidth_hz > 0.0 && jam.sweep_period_s > 0.0)) {
+            throw std::invalid_argument(
+                "signal simulator: the jammer's sweep needs a positive bandwidth and period");
+        }
+        if (std::abs(config_.if_hz + jam.frequency_offset_hz) +
+                (chirp ? jam.bandwidth_hz / 2.0 : 0.0) >
+            config_.sample_rate_hz / 2.0) {
+            throw std::invalid_argument("signal simulator: the jammer is outside the sampled band");
+        }
+    }
     ecef2geodetic(config_.receiver_ecef, lat_, lon_, height_);
     addChannels(false);
     if (config_.spoofer.enabled) {
@@ -149,6 +162,14 @@ void SignalSimulator::addChannels(bool spoofed) {
 
 std::size_t SignalSimulator::totalSamples() const {
     return static_cast<std::size_t>(std::llround(config_.duration_s * config_.sample_rate_hz));
+}
+
+double SignalSimulator::jammerToNoiseDb() const {
+    if (config_.jammer.kind == JammerKind::None) {
+        return 0.0;
+    }
+    return config_.cn0_dbhz + config_.jammer.jammer_to_signal_db -
+           10.0 * std::log10(config_.sample_rate_hz);
 }
 
 SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTime& t_rx) const {
@@ -260,6 +281,14 @@ void SignalSimulator::generate(
     std::vector<std::complex<float>> buffer(block);
     std::mt19937 rng(config_.noise_seed);
     std::normal_distribution<float> gauss(0.0f, 1.0f);
+    // The jammer has its own noise, so the rest of the capture is the same
+    // with and without it. The thermal noise power is 2 (1 per component).
+    const Jammer& jam = config_.jammer;
+    std::mt19937 jam_rng(config_.noise_seed ^ 0x9e3779b9U);
+    std::normal_distribution<float> jam_gauss(0.0f, 1.0f);
+    const double jam_power =
+        jam.kind == JammerKind::None ? 0.0 : 2.0 * std::pow(10.0, jammerToNoiseDb() / 10.0);
+    double jam_cycles = 0.0;
 
     struct State {
         // The two most recent subframes (echoes can lag across a boundary).
@@ -300,6 +329,27 @@ void SignalSimulator::generate(
         } else {
             std::fill(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(n),
                       std::complex<float>(0.0f, 0.0f));
+        }
+        if (jam.kind == JammerKind::Noise) {
+            const float sigma = static_cast<float>(std::sqrt(jam_power / 2.0));
+            for (std::size_t k = 0; k < n; ++k) {
+                const float re = jam_gauss(jam_rng);
+                buffer[k] += std::complex<float>(sigma * re, sigma * jam_gauss(jam_rng));
+            }
+        } else if (jam.kind != JammerKind::None) {
+            const double amplitude = std::sqrt(jam_power);
+            for (std::size_t k = 0; k < n; ++k) {
+                buffer[k] += std::complex<float>(
+                    static_cast<float>(amplitude * std::cos(2.0 * kPi * jam_cycles)),
+                    static_cast<float>(amplitude * std::sin(2.0 * kPi * jam_cycles)));
+                double f = config_.if_hz + jam.frequency_offset_hz;
+                if (jam.kind == JammerKind::Chirp) {
+                    const double sweeps = static_cast<double>(first + k) / fs / jam.sweep_period_s;
+                    f += jam.bandwidth_hz * (sweeps - std::floor(sweeps) - 0.5);
+                }
+                jam_cycles += f / fs;
+                jam_cycles -= std::floor(jam_cycles);
+            }
         }
         const double t0 = static_cast<double>(first) / fs;
         const double t1 = static_cast<double>(first + n) / fs;
@@ -386,6 +436,32 @@ std::vector<std::complex<float>> SignalSimulator::generateAll() {
     out.reserve(totalSamples());
     generate([&out](const std::complex<float>* s, std::size_t n) { out.insert(out.end(), s, s + n); });
     return out;
+}
+
+AutomaticGainControl::AutomaticGainControl(double target_rms, double sample_rate_hz,
+                                           double time_constant_s)
+    : target_rms_(target_rms), sample_rate_hz_(sample_rate_hz), time_constant_s_(time_constant_s) {}
+
+void AutomaticGainControl::apply(std::complex<float>* samples, std::size_t count) {
+    if (count == 0) {
+        return;
+    }
+    double sum = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        sum += std::norm(samples[i]);
+    }
+    const double power = sum / (2.0 * static_cast<double>(count));
+    if (power_ < 0.0) {
+        power_ = power;
+    } else {
+        const double dt = static_cast<double>(count) / sample_rate_hz_;
+        power_ += (1.0 - std::exp(-dt / time_constant_s_)) * (power - power_);
+    }
+    gain_ = power_ > 0.0 ? target_rms_ / std::sqrt(power_) : target_rms_;
+    const float g = static_cast<float>(gain_);
+    for (std::size_t i = 0; i < count; ++i) {
+        samples[i] *= g;
+    }
 }
 
 void writeIqSamples(std::ostream& out, const std::complex<float>* samples, std::size_t count,

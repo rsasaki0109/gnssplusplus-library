@@ -153,6 +153,7 @@ set(GNSS_SOURCES
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp
     src/signal/spoofing_monitor.cpp
+    src/signal/interference_filter.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
     src/fusion/preintegration.cpp

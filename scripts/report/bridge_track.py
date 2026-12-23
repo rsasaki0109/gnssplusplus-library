@@ -30,9 +30,15 @@ def smooth(imu, fixes, e_n, scale=1.0):
     k0 = keys[0]
     k1 = next(k for k in keys if math.dist(fixes[k], fixes[k0]) > 5)
     d = np.subtract(fixes[k1], fixes[k0])
-    # Start where the vehicle has moved, with the heading of that first move.
+    # Heading at k0: turn the path of wheel and gyro onto the first 5 m between
+    # fixes. Its chord alone is wrong for a robot that turns on the spot or reverses.
+    h, r = 0.0, np.zeros(2)
+    for k in range(k0 + 1, k1 + 1):
+        dt = min(imu[k][0] - imu[k - 1][0], 0.5)
+        h += imu[k][1] * dt
+        r += imu[k][2] * dt * np.array([math.sin(h), math.cos(h)])
     n = len(imu)
-    x = np.array([*fixes[k0], math.atan2(d[0], d[1]), 0, 1, 1.0])
+    x = np.array([*fixes[k0], math.atan2(d[0], d[1]) - math.atan2(r[0], r[1]), 0, 1, 1.0])
     P = np.diag([0.5, 0.5, 0.3, 1e-4, 1e-3, 1.0]) ** 1.0
     xs, Ps, xp, Pp, Fs = [None] * n, [None] * n, [None] * n, [None] * n, [None] * n
     for k in range(k0, n):
@@ -40,7 +46,7 @@ def smooth(imu, fixes, e_n, scale=1.0):
         F = np.eye(6)
         if k > k0:
             dt = min(t - imu[k - 1][0], 0.5)
-            moving = speed > 0
+            moving = speed != 0
             h = x[2] + 0.5 * (rate - x[3]) * dt
             s, c, v = math.sin(h), math.cos(h), speed * x[4]
             F[0, 2], F[1, 2], F[2, 3] = v * c * dt, -v * s * dt, -dt
@@ -89,21 +95,24 @@ def main():
     lat0, lon0 = float(first["lat_deg"]), float(first["lon_deg"])
     m = math.radians(1) * 6378137
     e, n = m * math.cos(math.radians(lat0)) * 1.0011, m * 0.9975
+    tol = max(0.011, 0.6 * float(np.median(np.diff(it))))  # the nearest sample
     fixes, times = {}, {}
     for r in rows:
         if r["grade"] == "A":
             t = float(r["gps_tow"])
             k = int(np.argmin(abs(it - t)))
-            if abs(it[k] - t) <= 0.011:
+            if abs(it[k] - t) <= tol:
                 fixes[k] = ((float(r["lon_deg"]) - lon0) * e, (float(r["lat_deg"]) - lat0) * n)
                 times[k] = t
 
     # Calibration: hide 40 s windows whose epochs are all A, three quarters of
     # a window apart from each other, and see how far the bridge is off there.
+    stamps = [float(r["gps_tow"]) for r in rows]
+    gap = max(0.35, 1.75 * float(np.median(np.diff(stamps))))
     keys, windows, i = sorted(fixes), [], 0
     while i < len(keys):
         t, j = times[keys[i]], i
-        while j + 1 < len(keys) and times[keys[j + 1]] - times[keys[j]] < 0.35 and times[keys[j]] - t < HIDE_S:
+        while j + 1 < len(keys) and times[keys[j + 1]] - times[keys[j]] < gap and times[keys[j]] - t < HIDE_S:
             j += 1
         if times[keys[j]] - t >= HIDE_S and i > 0:
             windows.append(keys[i:j])
@@ -111,13 +120,16 @@ def main():
                 j += 1
         i = max(j, i + 1)
     hidden = {k for w in windows for k in w}
-    pos, sig = smooth(imu, {k: v for k, v in fixes.items() if k not in hidden}, (e, n))
-    moved = [k for k in sorted(hidden) if imu[k][2] > 0.5]
-    err = np.array([math.dist(pos[k], fixes[k]) for k in moved])
-    scale = float(max(1.0, np.percentile(err / (RADIUS95 * np.sqrt(sig[moved] ** 2 + A_SIGMA ** 2)), 95)))
-    print(f"calibration: {len(windows)} hidden windows of {HIDE_S:.0f} s, {len(moved)} moving epochs, "
-          f"error median {np.median(err):.2f} / p95 {np.percentile(err, 95):.2f} / max {err.max():.2f} m, noise scale {scale:.2f}")
-
+    moved = [k for k in sorted(hidden) if abs(imu[k][2]) > 0.5]
+    scale = 1.0
+    if moved:
+        pos, sig = smooth(imu, {k: v for k, v in fixes.items() if k not in hidden}, (e, n))
+        err = np.array([math.dist(pos[k], fixes[k]) for k in moved])
+        scale = float(max(1.0, np.percentile(err / (RADIUS95 * np.sqrt(sig[moved] ** 2 + A_SIGMA ** 2)), 95)))
+        print(f"calibration: {len(windows)} hidden windows of {HIDE_S:.0f} s, {len(moved)} moving epochs, "
+              f"error median {np.median(err):.2f} / p95 {np.percentile(err, 95):.2f} / max {err.max():.2f} m, noise scale {scale:.2f}")
+    if len(moved) < 50:
+        print("warning: too few moving epochs to calibrate; the radii rest on the assumed noise alone")
     pos, sig = smooth(imu, fixes, (e, n), scale)
     count = {}
     for r in rows:

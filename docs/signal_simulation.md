@@ -53,6 +53,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   satellite made for a fake position (`--spoof-llh` / `--spoof-offset`,
   `--spoof-cn0`, `--spoof-delay-m`, `--spoof-only`). `gnss signal-rx` reports
   the second acquisition peak per channel and the spoofing checks.
+- **Jammer** (optional, see [Jamming](#jamming)): noise, a carrier or a swept
+  carrier (`--jam`), and the front end's gain control (`--agc`).
 
 ## What the receiver does
 
@@ -119,6 +121,83 @@ All runs: Tokyo station, week 2324 TOW 187199.5, the fixture nav
 - the full loop in two tests:
   - C1C against the simulated range;
   - RINEX write and read, then SPP within a few metres of the truth.
+
+## Jamming
+
+`--jam <noise|cw|chirp>` adds interference to the samples, and
+`gnss signal-rx --notch` removes what can be removed. It all happens in the
+sample file: no SDR is needed and nothing is transmitted.
+
+```bash
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out jam.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 3 \
+    --jam chirp --jam-js 40 --agc
+gnss signal-rx --iq jam.bin --gps-week 2324 --obs-out jam.obs           # no satellites
+gnss signal-rx --iq jam.bin --gps-week 2324 --obs-out jam.obs --notch   # all of them
+```
+
+- **Jammers.** `noise` is white over the whole sampled band. `cw` is one
+  carrier. `chirp` sweeps a carrier over `--jam-bandwidth` (1 MHz) every
+  `--jam-sweep-us` (100 µs) and jumps back. `--jam-offset-hz` moves the
+  carrier, or the centre of the sweep, away from L1. The whole sweep has to
+  fit in the sampled band.
+- **Power.** `--jam-js` is J/S: the jammer's power over that of a satellite
+  at `--cn0`. At 45 dB-Hz and 2.048 MHz, J/S 40 dB is 21.9 dB over the
+  thermal noise.
+- **Gain control.** Samples have a fixed scale by default, and a strong
+  jammer saturates them. `--agc` holds the RMS per component at `--scale`
+  (10 ms time constant), as a real front end does. The summary JSON has the
+  `saturated_fraction` and the `agc_gain_drop_db`.
+- **Notch** (`libgnss++/signal/interference_filter.hpp`).
+  - Hann-windowed blocks with 75 % overlap. Every frequency bin above 10
+    times the median bin is zeroed, and the blocks are added back together.
+  - Satellite signals are far below the noise in each bin, so they lose only
+    the zeroed bins. The filter has zero phase, so it does not bias the
+    pseudoranges.
+  - The block length (16 to 1024 samples) is chosen from the capture: long
+    for a carrier, short for a fast sweep.
+- **Detection.** `gnss signal-rx` always looks at the spectrum and reports
+  what stands out (`interference` in `--summary-json`). Noise over the whole
+  band has no such line: it is neither reported nor removed.
+
+### Results
+
+The same capture as in [Results](#results) (45 dB-Hz, 3 s, 2.048 MHz sc8),
+with `--agc`. Each cell has the synced satellites, the mean C/N0 the receiver
+reports (dB-Hz) and the 3D RMS of `gnss spp`. Without a jammer it is
+10 / 43.6 / 3.2 m.
+
+| Jammer | J/S | Without `--notch` | With `--notch` |
+| --- | ---: | --- | --- |
+| noise | 25 dB | 9 / 36.4 / 7.4 m | 10 / 36.3 / 6.8 m |
+| noise | 30 dB | no fix | no fix |
+| cw, 100 kHz off L1 | 30 dB | no fix | 10 / 43.5 / 3.3 m |
+| cw, 100 kHz off L1 | 40 dB | no fix | 10 / 43.4 / 3.7 m |
+| cw, 100 kHz off L1 | 50 dB | no fix | 10 / 42.0 / 4.7 m |
+| cw, 100 kHz off L1 | 60 dB | no fix | 5 / 36.7 / 7.1 m |
+| chirp | 30 dB | no fix | 10 / 41.7 / 4.6 m |
+| chirp | 40 dB | no fix | 10 / 41.2 / 5.1 m |
+| chirp | 50 dB | no fix | 10 / 38.7 / 7.8 m |
+| chirp | 60 dB | no fix | no fix |
+
+- **Noise** acts as theory says: J/S 25 dB should leave 37.3 dB-Hz of the
+  45, and the receiver's estimate drops by 7.2 dB. At 30 dB the 20 ms
+  acquisition no longer finds the satellites.
+- **8 bits set the limit at J/S 60 dB.** With the gain set by the jammer, the
+  thermal noise is an eighth of a quantisation step. `--scale 40` instead of
+  16 brings the `cw` case back to 10 / 41.3 / 2.8 m.
+- **Without `--agc`** the `cw` jammer saturates every sample. The notch still
+  gives 10 / 38.5 / 4.9 m at 40 dB, but no fix at 50 dB.
+
+### Limits
+
+- The receiver acquires once, at the start, and has no lock detector. The
+  jammer therefore runs through the whole capture.
+- Real sweep jammers often cover 10 MHz or more. In a 2 MHz capture they are
+  short pulses, which this model does not make and the notch does not blank.
+- The gain control and the quantiser are ideal: no amplifier compression,
+  filter shape or mixing products. Not checked against recordings of real
+  jammers.
 
 ## Urban canyon
 

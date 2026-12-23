@@ -57,6 +57,39 @@ frames without a row close by.
 The estimated radius is optimistic: meant to hold for 95 % of the bridged
 epochs, it held for 76 %. Heading and height are not graded.
 
+### On a robot
+
+The same step on a small wheeled robot (AgileX Scout-Mini, West Kowloon, Hong
+Kong; 62 minutes, 3 km, 1 Hz GNSS) from
+[FieldNav](https://github.com/Baoshan-Song/FieldNav), with 1 s data of the base
+station HKSC from the Hong Kong Lands Department (CSDI Portal):
+
+```bash
+F=<FieldNav>; O=output/robot; mkdir -p $O
+ROVER=$F/gnss/rover/BFN15430184_2024-11-04_12-04-19.24O
+NAV=$F/gnss/ephemeris/BRDM00DLR_S_20243090000_01D_MN.rnx
+build/apps/gnss_solve --rover $ROVER --base <hksc_1s.obs> --nav $NAV --no-kml --preset urban \
+    --max-fixed-carrier-track 0.3 --fixed-covariance --rtk-reported-covariance spp-consistency \
+    --pos-uncertainty --out $O/track.pos
+python3 scripts/report/fieldnav_imu.py --imu-odometer $F/imu_odometer/imu_odometer_GNSSpos.txt \
+    --pos $O/track.pos --out $O/imu.csv
+python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $ROVER --out-dir $O
+python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu.csv --out $O/track_bridged.csv
+```
+
+| Checked against the reference afterwards | Epochs | Median | Largest | Within 1 m |
+|---|---|---|---|---|
+| `gnss_spp`, no corrections | 3,730 | 5.0 m | 11.0 m | 0 % |
+| Usable epochs (A and D) | 2,710 of 3,730 (73 %) | 0.23 m | 0.98 m | 100 % |
+
+The errors include the 0.2 m between antenna and reference point. Only 12 % of the
+epochs are FIX in a stable run; wheel and gyro carry the rest, so the result
+depends on them. This log leaves too few moving epochs to calibrate the estimated
+radius, and the script says so. Of the 1,020 unusable epochs, 537 have no wheel and
+gyro data. Heading initialisation was fixed on this log: before, a robot turning
+on the spot got a wrong start heading and bridged epochs up to 62 m off were
+graded usable. Farm and construction machines are untested.
+
 ## 2. Check a localizer
 
 Compares a localizer with the usable positions, lists the places where it is off
