@@ -1,30 +1,75 @@
-# Driving-log diagnosis (proof of concept)
+# Usable positions from a driving log (proof of concept)
 
-Given a driving log, find the places where a vehicle's own localizer is off by
-more than 1 m and tell whether its GNSS input or the localizer is to blame. No
-reference trajectory is needed; if there is one, it only checks the verdicts.
+Outdoor robots and vehicles log camera or LiDAR data together with a GNSS
+position. In a city that position can be 20 m off without any sign of it in the
+log, which is bad for training data, maps and evaluation. These scripts work on
+the raw log after the drive, without a reference trajectory:
 
-The commands below reproduce the sample on the public
-[UrbanNav Tokyo](https://github.com/IPNL-POLYU/UrbanNavDataset) Shinjuku log.
-"The localizer" is `example_localizer.py`, a textbook wheel + gyro + RTK filter
-written for this sample, not a real product.
+1. [solve the log again and mark the positions that can be used](#1-keep-only-the-usable-positions)
+2. [find where the vehicle's own localizer is off, and why](#2-check-a-localizer)
+
+They need the receiver's raw observations (RINEX), a base station, wheel speed
+and a gyro. Indoor robots have no GNSS and are out of scope.
+
+The commands reproduce the figures on the public
+[UrbanNav Tokyo](https://github.com/IPNL-POLYU/UrbanNavDataset) Shinjuku log, a
+car drive of 35 minutes with a u-blox receiver.
+
+## 1. Keep only the usable positions
 
 ```bash
 D=<Tokyo_Data>/Shinjuku; O=output/diagnosis; mkdir -p $O
 IN="--rover $D/rover_ublox.obs --base $D/base_trimble.obs --nav $D/base.nav --no-kml
     --base-ecef -3961904.9530 3348993.7578 3698211.7553"
 
-# 1. the vehicle's side: its GNSS receiver and its localizer
-build/apps/gnss_solve $IN --preset low-cost --out $O/receiver.pos
-python3 scripts/report/example_localizer.py --gnss $O/receiver.pos --imu $D/imu.csv --out $O/localizer.csv
-
-# 2. our side: solve again, grade every epoch, bridge short gaps
+# solve again, grade every epoch, bridge short gaps
 build/apps/gnss_solve $IN --preset urban --max-fixed-carrier-track 0.3 --fixed-covariance \
     --rtk-reported-covariance spp-consistency --pos-uncertainty --out $O/track.pos
 python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $D/rover_ublox.obs --out-dir $O
 python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $D/imu.csv --out $O/track_bridged.csv
+```
 
-# 3. compare
+`track_bridged.csv` has one row per epoch. Keep grades A (solved) and D (bridged
+with wheel speed and gyro, estimated radius at most 1 m); drop B and C:
+
+```bash
+python3 - $O <<'EOF'
+import csv, sys
+rows = list(csv.DictReader(open(f"{sys.argv[1]}/track_bridged.csv")))
+keep = [r for r in rows if r["grade"] in "AD"]
+with open(f"{sys.argv[1]}/usable.csv", "w", newline="") as f:
+    w = csv.DictWriter(f, rows[0].keys())
+    w.writeheader()
+    w.writerows(keep)
+print(f"{len(keep)} of {len(rows)} epochs usable")
+EOF
+```
+
+Join your sensor frames to `usable.csv` on GPS time (`gps_tow`) and leave out
+frames without a row close by.
+
+| Checked against the reference afterwards | |
+|---|---|
+| Usable epochs | 6,521 of 10,476 (62 %) |
+| Usable epochs within 1 m | 99.0 % |
+| Median / largest horizontal error of usable epochs | 0.10 m / 1.35 m |
+
+The estimated radius is optimistic: meant to hold for 95 % of the bridged
+epochs, it held for 76 %. Heading and height are not graded.
+
+## 2. Check a localizer
+
+Compares a localizer with the usable positions, lists the places where it is off
+by more than 1 m, and tells whether its GNSS input or the localizer is to blame.
+"The localizer" here is `example_localizer.py`, a textbook wheel + gyro + RTK
+filter written for this sample, not a real product.
+
+```bash
+# the vehicle's side: its GNSS receiver and its localizer
+build/apps/gnss_solve $IN --preset low-cost --out $O/receiver.pos
+python3 scripts/report/example_localizer.py --gnss $O/receiver.pos --imu $D/imu.csv --out $O/localizer.csv
+
+# compare
 python3 scripts/report/score_localizer.py --graded $O/track_bridged.csv --localizer $O/localizer.csv \
     --gnss-input $O/receiver.pos --imu $D/imu.csv --reference $D/reference.csv --out $O/score.json
 ```
@@ -41,5 +86,5 @@ It cannot judge 38 % of the drive, and most of the missed epochs are there. This
 is one log; the rates will differ elsewhere.
 
 `render_localizer_report.py` and `print_pdf.mjs` turn the scores into a
-three-page Japanese PDF (map data: `osm_map.py`). The video is built by
+three-page Japanese PDF (map data: `osm_map.py`). The demo video is built by
 `scripts/promo/road_log/`.
