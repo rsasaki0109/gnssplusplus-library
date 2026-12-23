@@ -155,9 +155,9 @@ def summarize(windows: list[dict]) -> dict:
     return out
 
 
-def decide(summary: dict) -> str:
+def decide(summary: dict, min_windows: int = 200) -> str:
     forward, mirrored = summary["forward"], summary["mirrored_reverse"]
-    if forward["latched"] < 200 or mirrored["latched"] < 200:
+    if min(forward["latched"], mirrored["latched"]) < min_windows:
         return "undecided"
     return ("pass" if forward["flipped"] <= 0.005 * forward["latched"]
             and mirrored["flipped"] >= 0.9 * mirrored["latched"] else "fail")
@@ -169,6 +169,7 @@ def main() -> int:
     parser.add_argument("--runs-json", type=Path, required=True,
                         help='{name: {"dir": path, "lever": "x,y,z", "seen_latch_tow": tow of the whole-run latch}}')
     parser.add_argument("--only", choices=("all", "seen", "unseen"), default="all")
+    parser.add_argument("--min-windows", type=int, default=200, help="latched windows of each kind to decide")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2)))
     parser.add_argument("--out-json", type=Path, required=True)
     args = parser.parse_args()
@@ -215,7 +216,7 @@ def main() -> int:
         args.out_json.write_text(json.dumps({"windows": results}, indent=1) + "\n", encoding="utf-8")
 
     summary = summarize(results)
-    decision = decide(summary)
+    decision = decide(summary, args.min_windows)
     args.out_json.write_text(json.dumps({"decision": decision, "summary": summary, "windows": results}, indent=1)
                              + "\n", encoding="utf-8")
     print(json.dumps(summary), "failed runs:", sum(r["exit"] != 0 for r in results), "decision:", decision)

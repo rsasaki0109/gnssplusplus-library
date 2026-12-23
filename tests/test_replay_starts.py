@@ -52,6 +52,10 @@ class ReplayStartsTest(unittest.TestCase):
         missed = [window(mirrored=True) for _ in range(50)]
         self.assertEqual(replay.decide(replay.summarize(good + missed)), "fail")
         self.assertEqual(replay.decide(replay.summarize(good[:100])), "undecided")
+        few = good[:50] + good[-50:]
+        self.assertEqual(replay.decide(replay.summarize(few)), "undecided")
+        self.assertEqual(replay.decide(replay.summarize(few), 30), "pass")
+        self.assertEqual(replay.decide(replay.summarize(few + wrong[:1]), 30), "fail")  # 1 of 51 is above 0.5 %
 
 
 if __name__ == "__main__":
