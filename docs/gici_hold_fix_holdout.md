@@ -3,6 +3,10 @@
 This contract is committed before any estimator of this repository runs on the
 eight urban runs below. The result is added below it, whatever it is.
 
+> **Note (2026-12-23).** The `gnss live` figures on this page were measured on replay streams
+> that lacked many BeiDou epochs of the base on 3.3 and 4.2, a fault of our
+> encoder. The record is left as it was. [What the fix changes](realtime_stress.md#epochs-with-more-than-64-msm-cells).
+
 ## What is tested
 
 The opt-in RTK options chosen on six PPC, four UrbanNav Tokyo and eleven

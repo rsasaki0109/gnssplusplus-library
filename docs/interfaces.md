@@ -650,19 +650,19 @@ Only 4-6 of 16 satellites agreed.
 29 urban runs (SmartPNT-POS, PPC, UrbanNav Tokyo, GICI) with all options of
 `--preset low-cost-urban` (`gnss solve`: on `--preset odaiba`). Wrong = 3D error > 0.5 m,
 without the epochs that errors of the reference explain
-([`gnss phase-check`](reference_phase_check.md); not checked on SmartPNT):
+([`gnss phase-check`](reference_phase_check.md)):
 
 | | correct FIX epochs | wrong | more than 2 m off |
 |---|---|---|---|
-| `gnss solve` | 157698 | 655 | 178 |
-| + 0.4 | 157094 (-0.4 %) | 524 | 72 |
-| + 0.5 | 156611 (-0.7 %) | 503 | 66 |
-| `gnss live` | 155224 | 575 | 64 |
-| + 0.4 | 154963 (-0.2 %) | 563 | 64 |
-| + 0.5 | 154484 (-0.5 %) | 546 | 61 |
+| `gnss solve` | 157698 | 499 | 140 |
+| + 0.4 | 157094 (-0.4 %) | 368 | 34 |
+| + 0.5 | 156611 (-0.7 %) | 347 | 28 |
+| `gnss live` | 161667 | 374 | 21 |
+| + 0.4 | 161397 (-0.2 %) | 363 | 20 |
+| + 0.5 | 160887 (-0.5 %) | 343 | 15 |
 
 110 of the wrong epochs it removes in `gnss solve` are that one case, and Nagoya run 1 loses
-8 % of its correct FIX. In `gnss live` it costs about 20 correct epochs for each wrong one.
+8 % of its correct FIX. In `gnss live` it costs about 25 correct epochs for each wrong one.
 It is therefore in no preset. Use it in `gnss solve` where a FIX metres off is worse than a
 missing one.
 
