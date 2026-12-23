@@ -61,6 +61,16 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
             throw std::invalid_argument("signal simulator: the jammer is outside the sampled band");
         }
     }
+    if (!config_.track.empty()) {
+        if (config_.canyon.enabled) {
+            throw std::invalid_argument(
+                "signal simulator: the urban canyon is for a static receiver; use a city model");
+        }
+        if (config_.duration_s > config_.track.duration() + 1e-6) {
+            throw std::invalid_argument("signal simulator: the track is shorter than the capture");
+        }
+        config_.receiver_ecef = config_.track.position(0.0);
+    }
     ecef2geodetic(config_.receiver_ecef, lat_, lon_, height_);
     addChannels(false);
     if (config_.spoofer.enabled) {
@@ -129,7 +139,7 @@ void SignalSimulator::addChannels(bool spoofed) {
             info.code_phase_chips += kCaCodeLength;
         }
         info.pseudorange_m = d0.code_s * constants::SPEED_OF_LIGHT;
-        const auto ps = paths(ch, geom.azimuth, geom.elevation);
+        const auto ps = paths(ch, geom.azimuth, geom.elevation, 0.0);
         bool los = false;
         const Path* strongest_echo = nullptr;
         for (const auto& path : ps) {
@@ -160,6 +170,10 @@ void SignalSimulator::addChannels(bool spoofed) {
     }
 }
 
+Vector3d SignalSimulator::receiverPosition(double t_s) const {
+    return config_.track.empty() ? config_.receiver_ecef : config_.track.position(t_s);
+}
+
 std::size_t SignalSimulator::totalSamples() const {
     return static_cast<std::size_t>(std::llround(config_.duration_s * config_.sample_rate_hz));
 }
@@ -174,6 +188,8 @@ double SignalSimulator::jammerToNoiseDb() const {
 
 SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTime& t_rx) const {
     const double c = constants::SPEED_OF_LIGHT;
+    // A spoofer keeps making its signal for the one fake position.
+    const Vector3d rx = ch.spoofed ? ch.receiver_ecef : receiverPosition(t_rx - config_.start);
     double tau = 0.075;
     Vector3d pos = Vector3d::Zero();
     double clk = 0.0;
@@ -185,19 +201,19 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
         const Vector3d rotated(std::cos(theta) * pos.x() + std::sin(theta) * pos.y(),
                                -std::sin(theta) * pos.x() + std::cos(theta) * pos.y(), pos.z());
         pos = rotated;
-        tau = (pos - ch.receiver_ecef).norm() / c;
+        tau = (pos - rx).norm() / c;
     }
     const double range = tau * c;
 
     double iono = 0.0;
     double tropo = 0.0;
-    const auto geom = nav_.calculateGeometry(ch.receiver_ecef, pos);
+    const auto geom = nav_.calculateGeometry(rx, pos);
     if (config_.apply_ionosphere && nav_.ionosphere_model.valid) {
         iono = models::ionoDelayKlobuchar(ch.lat, ch.lon, geom.azimuth, geom.elevation, t_rx.tow,
                                           nav_.ionosphere_model.alpha, nav_.ionosphere_model.beta);
     }
     if (config_.apply_troposphere) {
-        tropo = models::tropDelaySaastamoinen(ch.receiver_ecef, geom.elevation);
+        tropo = models::tropDelaySaastamoinen(rx, geom.elevation);
     }
     // An L1-only receiver sees the broadcast clock minus TGD.
     const double sat_clock = clk - ch.eph->tgd;
@@ -210,7 +226,7 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
 }
 
 std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, double azimuth,
-                                                          double elevation) const {
+                                                          double elevation, double t_s) const {
     std::vector<Path> out;
     if (ch.spoofed) {
         // One antenna in line of sight of the victim: no street, no echoes.
@@ -238,7 +254,7 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, dou
         }
     }
     if (config_.city) {
-        const auto city = config_.city->paths(config_.city->toEnu(config_.receiver_ecef), azimuth,
+        const auto city = config_.city->paths(config_.city->toEnu(receiverPosition(t_s)), azimuth,
                                               elevation, config_.city_max_reflections);
         los = los && city.los;
         for (const auto& r : city.reflections) {
@@ -364,8 +380,10 @@ void SignalSimulator::generate(
             st.prev = d1;
             const auto& code = caCode(ch.prn);
 
-            if (first % (20 * block) == 0) {
-                st.paths = paths(ch, d0.azimuth, d0.elevation);
+            // Past walls a moving receiver's echoes change by up to a sixth of a
+            // wavelength per millisecond at car speeds.
+            if (!config_.track.empty() || first % (20 * block) == 0) {
+                st.paths = paths(ch, d0.azimuth, d0.elevation, t0);
             }
             path_states.clear();
             for (const auto& path : st.paths) {

@@ -1,4 +1,4 @@
-// GPS L1 C/A baseband I/Q simulator: broadcast nav + static receiver -> sc8/sc16 file.
+// GPS L1 C/A baseband I/Q simulator: broadcast nav + static or moving receiver -> sc8/sc16 file.
 #include "cli_numbers.hpp"
 
 #include <algorithm>
@@ -27,7 +27,13 @@ struct Options {
     std::string out_path;
     std::string summary_json_path;
     libgnss::signal::SignalSimulatorConfig sim;
+    std::string track_path;
+    double track_speed_mps = 0.0;  ///< > 0: the track is a route without times
+    double track_height_m = 0.0;
+    bool has_track_height = false;
+    std::string truth_csv_path;
     bool has_position = false;
+    bool has_duration = false;
     bool has_week = false;
     bool has_tow = false;
     int bits = 8;
@@ -43,12 +49,18 @@ struct Options {
 
 void printUsage(const char* program_name) {
     std::cout
-        << "Usage: " << program_name << " --nav <nav.rnx> --out <capture.bin> (--receiver-llh <lat> <lon> <h> | --receiver-ecef <x> <y> <z>) [options]\n"
-        << "Writes GPS L1 C/A complex baseband samples (interleaved I/Q) for a static receiver.\n"
+        << "Usage: " << program_name << " --nav <nav.rnx> --out <capture.bin> (--receiver-llh <lat> <lon> <h> | --receiver-ecef <x> <y> <z> | --track <csv>) [options]\n"
+        << "Writes GPS L1 C/A complex baseband samples (interleaved I/Q) for a static or moving receiver.\n"
         << "Options:\n"
         << "  --gps-week <week> --tow <s>      Start time of the first sample (default: the earliest GPS\n"
         << "                                   ephemeris toe in the nav file)\n"
-        << "  --duration <s>                   Capture length (default: 1)\n"
+        << "  --track <csv>                    Moving receiver: time[s],lat[deg],lon[deg],height[m]\n"
+        << "                                   per line, joined by a smooth curve\n"
+        << "  --track-speed <m/s>              The --track lines are lat,lon[,height] without times:\n"
+        << "                                   drive that route at this speed, corners rounded\n"
+        << "  --track-height <m>               Ellipsoid height of route points without one (default: 0)\n"
+        << "  --truth-csv <path>               Write the true positions every 0.1 s (PPC reference CSV)\n"
+        << "  --duration <s>                   Capture length (default: 1, or the whole --track)\n"
         << "  --sample-rate <Hz>               Complex sample rate (default: 2048000)\n"
         << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
         << "  --cn0 <dB-Hz>                    C/N0 of every satellite (default: 45)\n"
@@ -141,6 +153,18 @@ Options parseArguments(int argc, char* argv[]) {
                                                     libgnss_apps::optionDouble(arg, argv[i + 3]));
             i += 3;
             o.has_position = true;
+        } else if (arg == "--track" && i + 1 < argc) {
+            o.track_path = argv[++i];
+        } else if (arg == "--track-speed" && i + 1 < argc) {
+            o.track_speed_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(o.track_speed_mps > 0.0)) {
+                argumentError("--track-speed must be positive", argv[0]);
+            }
+        } else if (arg == "--track-height" && i + 1 < argc) {
+            o.track_height_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.has_track_height = true;
+        } else if (arg == "--truth-csv" && i + 1 < argc) {
+            o.truth_csv_path = argv[++i];
         } else if (arg == "--gps-week" && i + 1 < argc) {
             o.sim.start.week = libgnss_apps::optionInt(arg, argv[++i]);
             o.has_week = true;
@@ -149,6 +173,7 @@ Options parseArguments(int argc, char* argv[]) {
             o.has_tow = true;
         } else if (arg == "--duration" && i + 1 < argc) {
             o.sim.duration_s = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.has_duration = true;
         } else if (arg == "--sample-rate" && i + 1 < argc) {
             o.sim.sample_rate_hz = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--if" && i + 1 < argc) {
@@ -271,8 +296,31 @@ Options parseArguments(int argc, char* argv[]) {
     if (o.out_path.empty()) {
         argumentError("--out is required", argv[0]);
     }
+    if (o.track_path.empty() && (o.track_speed_mps > 0.0 || o.has_track_height)) {
+        argumentError("--track-speed and --track-height need --track", argv[0]);
+    }
+    if (o.has_track_height && !(o.track_speed_mps > 0.0)) {
+        argumentError("--track-height is for a route (--track-speed)", argv[0]);
+    }
+    if (!o.track_path.empty()) {
+        if (o.has_position) {
+            argumentError("--track replaces --receiver-llh / --receiver-ecef", argv[0]);
+        }
+        if (o.sim.canyon.enabled) {
+            argumentError("--urban-canyon is for a static receiver; use --city-model", argv[0]);
+        }
+        o.sim.track = libgnss::signal::ReceiverTrack::loadCsv(o.track_path, o.track_speed_mps,
+                                                              o.track_height_m);
+        o.sim.receiver_ecef = o.sim.track.position(0.0);
+        o.has_position = true;
+        if (!o.has_duration) {
+            o.sim.duration_s = o.sim.track.duration();
+        } else if (o.sim.duration_s > o.sim.track.duration() + 1e-6) {
+            argumentError("--duration is longer than the track", argv[0]);
+        }
+    }
     if (!o.has_position || o.sim.receiver_ecef.norm() < 1.0) {
-        argumentError("--receiver-llh or --receiver-ecef is required", argv[0]);
+        argumentError("--receiver-llh, --receiver-ecef or --track is required", argv[0]);
     }
     if (std::abs(o.sim.canyon.cross_offset_m) >= o.sim.canyon.half_width_m) {
         argumentError("--canyon-cross-offset must be inside the street", argv[0]);
@@ -320,6 +368,29 @@ const char* jammerName(libgnss::signal::JammerKind kind) {
     return "none";
 }
 
+/// The true positions every 0.1 s, in the reference CSV format of the PPC
+/// dataset, which the plots and the comparison tools read.
+bool writeTruthCsv(const std::string& path, const libgnss::signal::SignalSimulatorConfig& config,
+                   const libgnss::signal::SignalSimulator& sim) {
+    std::ofstream csv(path);
+    csv << "GPS TOW (s),GPS Week,Latitude (deg),Longitude (deg),Ellipsoid Height (m),"
+           "ECEF X (m),ECEF Y (m),ECEF Z (m)\n"
+        << std::fixed;
+    for (long i = 0; i * 0.1 <= config.duration_s + 1e-9; ++i) {
+        const libgnss::GNSSTime t = config.start + i * 0.1;
+        const libgnss::Vector3d p = sim.receiverPosition(i * 0.1);
+        double lat = 0.0;
+        double lon = 0.0;
+        double h = 0.0;
+        libgnss::ecef2geodetic(p, lat, lon, h);
+        csv << std::setprecision(3) << t.tow << ',' << t.week << ',' << std::setprecision(9)
+            << lat * 180.0 / kPi << ',' << lon * 180.0 / kPi << ',' << std::setprecision(3) << h
+            << ',' << p.x() << ',' << p.y() << ',' << p.z() << '\n';
+    }
+    csv.close();
+    return static_cast<bool>(csv);
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -354,18 +425,34 @@ int main(int argc, char* argv[]) {
             double lat = 0.0;
             double lon = 0.0;
             double h = 0.0;
-            libgnss::ecef2geodetic(o.sim.receiver_ecef, lat, lon, h);
+            // Centred on the middle of the track, out to 500 m from any point of it.
+            const libgnss::Vector3d centre =
+                o.sim.track.empty() ? o.sim.receiver_ecef
+                                    : o.sim.track.position(o.sim.duration_s / 2.0);
+            double radius_m = 500.0;
+            for (double t = 0.0; !o.sim.track.empty() && t <= o.sim.duration_s; t += 0.5) {
+                radius_m = std::max(radius_m, 500.0 + (o.sim.track.position(t) - centre).norm());
+            }
+            libgnss::ecef2geodetic(centre, lat, lon, h);
             auto city = std::make_shared<libgnss::models::CityModel>(
                 libgnss::models::CityModel::loadCityGml(o.city_path, lat * 180.0 / kPi,
                                                         lon * 180.0 / kPi, h, o.geoid_height_m,
-                                                        500.0));
+                                                        radius_m));
             if (!o.quiet) {
                 std::cout << "City model: " << city->buildingCount() << " buildings, "
-                          << city->wallTriangleCount() << " wall triangles within 500 m\n";
+                          << city->wallTriangleCount() << " wall triangles within "
+                          << std::lround(radius_m) << " m\n";
             }
             if (city->indoor(city->toEnu(o.sim.receiver_ecef))) {
                 std::cerr << "Error: the receiver is inside a building of the city model\n";
                 return 1;
+            }
+            for (double t = 0.0; !o.sim.track.empty() && t <= o.sim.duration_s; t += 0.1) {
+                if (city->indoor(city->toEnu(o.sim.track.position(t)))) {
+                    std::cerr << "Error: the track enters a building of the city model at " << t
+                              << " s\n";
+                    return 1;
+                }
             }
             o.sim.city = city;
         }
@@ -406,6 +493,10 @@ int main(int argc, char* argv[]) {
         const double agc_drop_db = o.agc ? 20.0 * std::log10(o.scale / agc.gain()) : 0.0;
         out.close();
 
+        if (!o.truth_csv_path.empty() && !writeTruthCsv(o.truth_csv_path, o.sim, sim)) {
+            std::cerr << "Error: cannot write " << o.truth_csv_path << "\n";
+            return 1;
+        }
         if (!o.summary_json_path.empty()) {
             std::ofstream js(o.summary_json_path);
             js << std::setprecision(12) << "{\n  \"gps_week\": " << o.sim.start.week
@@ -415,6 +506,7 @@ int main(int argc, char* argv[]) {
                << ",\n  \"saturated_fraction\": " << saturated_fraction
                << ",\n  \"agc\": " << (o.agc ? "true" : "false")
                << ",\n  \"agc_gain_drop_db\": " << agc_drop_db
+               << ",\n  \"moving\": " << (o.sim.track.empty() ? "false" : "true")
                << ",\n  \"receiver_ecef\": [" << o.sim.receiver_ecef.x() << ", "
                << o.sim.receiver_ecef.y() << ", " << o.sim.receiver_ecef.z()
                << "],\n  \"satellites\": [";
