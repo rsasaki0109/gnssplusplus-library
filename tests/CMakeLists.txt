@@ -505,6 +505,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_lateral_constraint_holdout.py
     )
     add_test(
+        NAME python_replay_starts_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_starts.py
+    )
+    add_test(
         NAME python_antenna_pointing_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_antenna_pointing.py
     )
@@ -927,6 +931,7 @@ if(GTest_FOUND)
         python_pos_uncertainty_columns_tests
         python_attitude_eval_tests
         python_antenna_pointing_tests
+        python_replay_starts_tests
         python_lateral_constraint_holdout_tests
         python_uncertainty_eval_tests
         python_performance_report_tests
