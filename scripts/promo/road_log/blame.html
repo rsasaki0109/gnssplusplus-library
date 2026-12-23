@@ -20,20 +20,22 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 #foot{position:absolute;left:30px;right:30px;bottom:150px;text-align:center;font-size:24px;line-height:1.5;color:#93a1b8}
 #full{position:absolute;inset:0;background:#060a13;opacity:0}
 .w{color:#ff5d6c}
+.lgd{display:inline-flex;gap:80px;background:#0a1220e8;border-radius:30px;padding:20px 60px 26px;font-size:42px}.lgd b{display:block;font-size:96px;line-height:1.1;font-weight:900}
 .gap{position:absolute;transform:translate(-50%,-50%);font-size:120px;font-weight:900;color:#ffd25e;opacity:0;white-space:nowrap;text-shadow:0 0 30px #060a13,0 0 12px #060a13,0 0 60px #060a13;font-variant-numeric:tabular-nums}.gap small{font-size:64px;margin-left:8px}
 .btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
 </style>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
 </head><body>
 <div class="shade"></div>
-<div class="tag" id="tagL" style="background:#ff5d6c">車が思っている位置</div>
+<div class="tag" id="tagL" style="background:#ff5d6c">学習データの位置</div>
 <div class="tag" id="tagT" style="background:#fff">本当の位置</div>
 <div class="gap" id="gap"></div>
-<div class="s top" id="a"><h1>車が「ここにいる」と<br><span class="w">思っている</span>場所</h1></div>
-<div class="s top" id="b"><h1>でも、本当は<br>こっち。</h1></div>
-<div class="s top" id="c"><h1>走行の記録から<br>計算し直せます</h1></div>
+<div class="s top" id="a"><h1>そのAI、<span class="w">間違った位置</span>で<br>学習していませんか？</h1></div>
+<div class="s top" id="b"><h1>本当は、<br>こっち。</h1></div>
+<div class="s top" id="c"><h1>ログから計算し直し、<br><span class="m">使えるデータ</span>を選ぶ</h1></div>
+<div class="s" id="lg" style="top:1455px"><div class="lgd"><div class="m"><b id="okp"></b>信用できる</div><div class="w"><b id="ngp"></b>使わない</div></div></div>
 <div id="full"></div>
-<div class="s" id="f" style="top:520px"><h1>位置がズレても、<br>あとから<br>本当の位置がわかる。</h1>
+<div class="s" id="f" style="top:600px"><h1>フィジカルAIに、<br><span class="m">正しい位置</span>を。</h1>
  <div class="btn">オープンソース libgnss++</div>
  <p style="margin-top:44px;font-size:38px">github.com/rsasaki0109/gnssplusplus-library</p></div>
 <div id="foot"></div>
@@ -49,7 +51,7 @@ const $=i=>document.getElementById(i);
 const S=await (await fetch('/blame/scene.json')).json();
 await Promise.all(['700','900'].flatMap(w=>[document.fonts.load(w+' 40px NS','走'),document.fonts.load(w+' 40px NL','a')]));
 const R=new THREE.WebGLRenderer({preserveDrawingBuffer:true});R.toneMapping=THREE.NeutralToneMapping;R.toneMappingExposure=1.15;R.setSize(1080,1920);document.body.prepend(R.domElement);
-const cam=new THREE.PerspectiveCamera(52,1080/1920,.5,1500);cam.up.set(0,0,1);
+const cam=new THREE.PerspectiveCamera(52,1080/1920,.5,4000);cam.up.set(0,0,1);
 // Night-street reflections for the paint: a dark room with long lamps.
 const env=(()=>{const s=new THREE.Scene(),b=(w,l,h,x,y,z,c)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,l,h),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));m.position.set(x,y,z);s.add(m)};
  b(60,60,60,0,0,29,new THREE.Color(.035,.055,.11));b(60,60,.1,0,0,-1.5,new THREE.Color(.02,.03,.05));
@@ -125,6 +127,12 @@ async function world(name){
    const A=[a[1]+nx-ex,a[2]+ny-ey,z],B=[a[1]-nx-ex,a[2]-ny-ey,z],c=[b[1]+nx+ex,b[2]+ny+ey,z],D=[b[1]-nx+ex,b[2]-ny+ey,z];v.push(...A,...B,...c,...c,...B,...D);T.push(b[0])}
   const q=new THREE.BufferGeometry();q.setAttribute('position',new THREE.Float32BufferAttribute(v,3));const M=new THREE.Mesh(q,new THREE.MeshBasicMaterial({color:col,side:THREE.DoubleSide}));M.frustumCulled=false;sc.add(M);
   return t=>q.setDrawRange(0,6*T.filter(x=>x<=t+1e-6).length)};
+ if(name==='all'){ // The whole drive from above, by whether the position can be used.
+  sc.remove(sky);sc.background=new THREE.Color('#0a1226');sc.fog=null;const D=[];
+  for(const [ok,c] of[[false,'#ff3b50'],[true,'#35e8a4']]){const rows=[];C.track.forEach((r,i)=>{const n=C.track[i+1];if(r[3]===ok)rows.push(r);else if(rows.length&&rows.at(-1)[0]!==null)rows.push([null,r[1],r[2]])});
+   const seg=[];let cur=[];for(const r of rows)if(r[0]===null){seg.push(cur);cur=[]}else cur.push(r);seg.push(cur);
+   for(const q of seg)if(q.length>1){const k=sc.children.length;D.push(ribbon(q,c,ok?7:5.5,ok?2:1.5,1e9));const m=sc.children[k];m.renderOrder=ok?9:8;m.material.depthTest=false}}
+  return{C,sc,uC,draw:t=>D.forEach(f=>f(t))}}
  const pair=(rows,a,b,z)=>{const h=ribbon(rows,b,.62,z,.95),k=ribbon(rows,a,.2,z+.02,.95),w=ribbon(rows,a,.8,z+.03,.95);return(t,o)=>{h(o?-1:t);k(o?-1:t);w(o?t:-1)}};
  const W={C,sc,uC,rT:pair(C.track,'#ffffff','#46536f',.05),rL:pair(C.localizer,'#ff4d60','#5e2032',.1),
   T:car(false),L:car(true)};
@@ -136,37 +144,35 @@ async function world(name){
  W.hd=t=>{const p=at(C.track,t,3);if(!p)return W.h||0;for(let d=.4;d<60;d+=.4){const q=at(C.track,t-d,3);if(!q)break;const x=p[1]-q[1],y=p[2]-q[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}
   for(let d=.4;d<60;d+=.4){const q=at(C.track,t+d,3);if(!q)break;const x=q[1]-p[1],y=q[2]-p[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}return 0};
  return W}
-const W=await world('gnss');
-const seg={a:[0,4.2],b:[4.2,8.6],c:[8.6,13],f:[13,17]};window.DURATION=17;
+const W=await world('street'),V=await world('all'),END_ALL=V.C.track.at(-1)[0];
+const seg={a:[0,4.2],b:[4.2,8.6],c:[8.6,13.4],f:[13.4,17.4]};window.DURATION=17.4;
 const vis=(t,[a,b],f=.3)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
 function put(el,x,y,z,o,dy){const v=new THREE.Vector3(x,y,z).project(cam);el.style.left=cl((v.x+1)*540,230,850)+'px';el.style.top=(1-v.y)*960+dy+'px';el.style.opacity=o}
+const pc=Math.round(100*S.usable[0]/S.usable[1]);$('okp').textContent=pc+'%';$('ngp').textContent=100-pc+'%';
 const START=981,END=1016.5;
 window.renderAt=t=>{
- if(t<seg.f[0]+.4){
+ if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2600,ease(u/4.6));V.draw(END_ALL*ease(cl((u-.2)/2.8)));V.uC.value.set(0,0,0);cam.position.set(0,-z*.16,z);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
+ else{
   // The drive runs on into the second shot, which then holds at the largest gap.
   const s=t<seg.b[0]?mix(START,1005,t/seg.b[0]):mix(1005,END,ease((t-seg.b[0])/3));
   const p=at(W.C.track,s,3),l=at(W.C.localizer,s);let h=0,n=0;const h0=W.hd(s);
   for(let i=-5;i<=5;i++){let x=W.hd(s+i*.3)-h0;x=Math.atan2(Math.sin(x),Math.cos(x));h+=x;n++}h=h0+h/n;
-  const f=[Math.sin(h),Math.cos(h)],D=Math.hypot(l[1]-p[1],l[2]-p[2]),k=ease((t-seg.b[0]+.1)/1.3),o=ease((t-seg.c[0])/1.8),top=t>=seg.c[0];
+  const f=[Math.sin(h),Math.cos(h)],D=Math.hypot(l[1]-p[1],l[2]-p[2]),k=ease((t-seg.b[0]+.1)/1.3);
   W.T.position.set(p[1],p[2],0);W.T.rotation.z=-h;W.T.visible=t>=seg.b[0]+.25;W.L.position.set(l[1],l[2],.02);W.L.rotation.z=-h;
-  const big=mix(1,3,o);W.T.scale.setScalar(big);W.L.scale.setScalar(big);
-  // Seen from above, the recomputed track is drawn from the start of the drift.
-  const wide=top&&o>.35;W.rL(s,wide);W.rT(top?mix(START,END,ease((t-seg.c[0]-.9)/2.2)):t>=seg.b[0]+.25?s:-1,wide);
+  W.rL(s,false);W.rT(t>=seg.b[0]+.25?s:-1,false);
   let tx=mix(l[1],(p[1]+l[1])/2,k),ty=mix(l[2],(p[2]+l[2])/2,k),back=mix(13,13+D*1.5,k),up=mix(4.6,5+D*.95,k),look=9,lift=230;
-  W.uC.value.set(tx,ty,1-o);
-  if(top){const m=W.C.track[Math.max(0,W.C.track.findIndex(r=>r[0]>=1003))];tx=mix(tx,m[1],o);ty=mix(ty,m[2],o);back=mix(back,30,o);up=mix(up,235,o);look=mix(look,0,o);lift=mix(230,-40,o)}
+  W.uC.value.set(tx,ty,1);
   cam.position.set(tx-f[0]*back,ty-f[1]*back,up);cam.lookAt(tx+f[0]*look,ty+f[1]*look,0);cam.setViewOffset(1080,1920,0,lift,1080,1920);cam.updateMatrixWorld();
-  const far=Math.max(1-o*.85,.15);W.sc.fog.near=90/far;W.sc.fog.far=620/far;
   const a=ease((t-seg.b[0]-1.1)/.8)*(1-cl((t-seg.c[0])/.3));W.arrow(p,l,a);
   pass.scene=W.sc;post.render();
   put($('tagL'),l[1],l[2],1.7,cl((t-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);put($('tagT'),p[1],p[2],1.7,cl((t-seg.b[0]-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);
-  if(top){const q=at(W.C.localizer,1007.4),r=at(W.C.track,1001);put($('tagL'),q[1],q[2],0,cl((t-seg.c[0]-1.3)/.4)*vis(t,seg.c),-20);$('tagL').style.left='830px';$('tagT').style.left='';put($('tagT'),r[1],r[2],0,cl((t-seg.c[0]-2.4)/.4)*vis(t,seg.c),-60)}
   put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),110);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
  }
- for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
- $('foot').innerHTML=t<seg.b[0]?'赤 = 見本用に作った一般的な位置推定ソフト。東京・新宿の実走行データ<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :t<seg.f[0]?'白 = 基準局や車速の記録も使って計算し直した位置。正解との差は最大 0.7 m<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :'計算し直しても確かな位置が出ない場所もあります<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成（窓の明かりは演出）<br>走行データ: UrbanNav Dataset（Tokyo）<br>車: Car Concept（Eric Chadwick / DGG、CC BY 4.0）を加工';
+ for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
+ $('foot').innerHTML=t<seg.b[0]?'赤 = 見本用に作った一般的な位置推定ソフトの出力。新宿を走った車の実データ<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.c[0]?'白 = 基準局や車速の記録も使って計算し直した位置。正解との差は最大 0.7 m<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.f[0]?'新宿を 35 分走った 1 回分。割合は時間。「信用できる」の 99% は正解から 1 m 以内（最大 1.35 m）<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :'屋外で GNSS を使うロボット・車両が対象です<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成（窓の明かりは演出）<br>走行データ: UrbanNav Dataset（Tokyo）<br>車: Car Concept（Eric Chadwick / DGG、CC BY 4.0）を加工';
 };
 window.READY=true;
 </script></body></html>

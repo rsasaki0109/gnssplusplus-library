@@ -35,7 +35,7 @@ def ecef(lat, lon, h):
                      (n * (1 - E2) + h) * np.sin(lat)], -1)
 
 
-def buildings(tileset, lat0, lon0, origin, rot, cache, target):
+def buildings(tileset, lat0, lon0, origin, rot, cache, target, radius=RADIUS_M):
     """Write the PLATEAU buildings around a point as ENU triangles (float32)."""
     def fetch(url):
         path = cache / hashlib.sha256(url.encode()).hexdigest()
@@ -46,7 +46,7 @@ def buildings(tileset, lat0, lon0, origin, rot, cache, target):
         return path.read_bytes()
 
     la = math.radians(lat0)
-    d = math.degrees(RADIUS_M / 6.37e6)
+    d = math.degrees(radius / 6.37e6)
     box = np.radians([lon0 - d / math.cos(la), lat0 - d, lon0 + d / math.cos(la), lat0 + d])
     urls = []
 
@@ -75,7 +75,7 @@ def buildings(tileset, lat0, lon0, origin, rot, cache, target):
         v = (m.vertices @ yup.T + np.array(center) - origin) @ rot.T
         tris.append(v[m.faces])
     tri = np.concatenate(tris)
-    tri = tri[np.linalg.norm(tri.mean(1)[:, :2], axis=1) < RADIUS_M]
+    tri = tri[np.linalg.norm(tri.mean(1)[:, :2], axis=1) < radius]
     tri.astype("<f4").tofile(target)
     print(len(urls), "tiles,", len(tri), "triangles, z", tri[..., 2].min(), tri[..., 2].max())
 
