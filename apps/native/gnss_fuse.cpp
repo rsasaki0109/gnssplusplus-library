@@ -203,6 +203,7 @@ struct FuseOptions {
     bool independent_output_filter = false;
     std::optional<bool> independent_output_filter_choice;
     bool output_lateral_constraint = false;
+    bool output_heading_hold = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -520,6 +521,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                                sideways velocity after its heading latch, which holds\n"
         << "                                the heading, and grossly wrong GNSS positions no longer\n"
         << "                                turn it. The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-hold        The independent output filter keeps its heading while the\n"
+        << "                                vehicle stands still, instead of integrating the gyro.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
         << "                                against RTK float-reconvergence jumps corrupting attitude\n"
@@ -980,6 +984,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.independent_output_filter_choice = false;
         } else if (arg == "--output-lateral-constraint") {
             options.output_lateral_constraint = true;
+        } else if (arg == "--output-heading-hold") {
+            options.output_heading_hold = true;
         } else {
             matched = false;
         }
@@ -1234,6 +1240,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     if (options.output_lateral_constraint && !options.independent_output_filter) {
         argumentError(
             "--output-lateral-constraint needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_heading_hold && !options.independent_output_filter) {
+        argumentError(
+            "--output-heading-hold needs the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -1722,6 +1735,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::RtkImuFusionProcessor::Config rtk_imu_config;
     rtk_imu_config.fusion_config = options.fusion_config;
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
+    rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
     rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;

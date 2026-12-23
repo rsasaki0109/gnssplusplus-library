@@ -31,6 +31,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.consider_attitude_and_biases_before_heading_latch = true;
     output_filter_config.heading_latch_direction_check =
         config.output_filter_direction_check;
+    output_filter_config.heading_hold_at_rest = config.output_filter_heading_hold;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_require_heading_alignment = true;

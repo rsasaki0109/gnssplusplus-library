@@ -755,6 +755,13 @@ heading P95 24-79 % lower on all five runs. One of the 15 usable development
 runs, with 13 minutes of badly wrong FLOAT positions, gets worse, so it is not
 the default. The RTK stream is unchanged.
 
+`gnss fuse --output-heading-hold` (default off) keeps the heading of the
+independent output filter while the vehicle stands still, instead of
+integrating the gyro. On 20 development runs the heading P95 over all epochs
+fell by 22 % on average, with no change while moving; it has
+[no holdout yet](attitude_ppc_validation.md#heading-at-rest-gnss-fuse---output-heading-hold).
+Do not use it on a vehicle that is turned while it stands.
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

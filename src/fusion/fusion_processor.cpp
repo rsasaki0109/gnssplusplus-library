@@ -164,6 +164,7 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     // condition first holds (Config::heading_latch_direction_test).
     v_long_ = 0.0;
     v_long_valid_ = false;
+    holding_heading_ = false;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
 }
 
@@ -238,7 +239,8 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
         (consider_attitude_and_biases ||
          (config_.consider_attitude_and_biases_before_heading_latch && !heading_aligned_))
             ? fusion_update::kConsiderAttitudeAndBiasesMask
-            : fusion_update::kNoConsiderMask;
+            : holding_heading_ ? 1u << (fusion_index::ATTITUDE + 2)
+                           : fusion_update::kNoConsiderMask;
     const auto result = fusion_update::applyDenseUpdate(error_state_, state_.covariance, system,
                                                         max_nis_per_observation, consider_mask);
 
@@ -495,8 +497,15 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         return;
     }
 
+    // The sample the mechanization sees; the stationarity test below keeps the
+    // measured one.
+    ImuSample propagated_sample = sample_body_flu;
+    holding_heading_ = config_.heading_hold_at_rest && heading_aligned_ && gnssSpeedGateAllowsZupt() &&
+                       detectStationary();
+    if (holding_heading_) propagated_sample.gyro_raw_radps.z() = state_.nominal.gyro_bias.z();
+
     const Eigen::Vector3d specific_force_body = sample_body_flu.accel_raw - state_.nominal.accel_bias;
-    const Eigen::Vector3d angular_rate_body = sample_body_flu.gyro_raw_radps - state_.nominal.gyro_bias;
+    const Eigen::Vector3d angular_rate_body = propagated_sample.gyro_raw_radps - state_.nominal.gyro_bias;
     last_angular_rate_body_ = angular_rate_body;
     const bool track_v_long = config_.heading_latch_direction_test;
 
@@ -504,7 +513,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
                                                             angular_rate_body, dt);
     const auto qd = fusion_process_noise::processNoiseCovariance(phi, config_.process_noise, dt);
 
-    state_.nominal = mechanization::propagate(state_.nominal, sample_body_flu, dt,
+    state_.nominal = mechanization::propagate(state_.nominal, propagated_sample, dt,
                                               Eigen::Vector3d(0.0, 0.0, -kStandardGravityMps2));
     state_.covariance = phi * state_.covariance * phi.transpose() + qd;
     state_.covariance = 0.5 * (state_.covariance + state_.covariance.transpose());

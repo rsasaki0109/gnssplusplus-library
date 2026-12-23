@@ -54,6 +54,9 @@ public:
         /// direction of travel and tilts the pitch when it is not. The main
         /// ESKF, the closed-loop INS and the RTK stream are unchanged.
         bool output_filter_lateral_constraint = false;
+        /// --output-heading-hold: Config::heading_hold_at_rest on the output
+        /// filter alone.
+        bool output_filter_heading_hold = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

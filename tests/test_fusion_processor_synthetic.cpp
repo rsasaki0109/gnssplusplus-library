@@ -218,6 +218,75 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
 }
 
+TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {
+    // Drives along body +X for 10 s, turns with 0.1 rad/s in its last 2 s,
+    // stops, then stands for 30 s with a gyro bias of 0.3 deg/s that appeared
+    // at the stop.
+    struct Course {
+        double latched, stopped, parked, yaw_variance_growth;
+    };
+    const auto drive = [](bool hold) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.heading_hold_at_rest = hold;
+        LooseCouplingProcessor processor(config);
+        const auto course = [&processor] {
+            const Eigen::Vector3d x = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+            return std::atan2(x.x(), x.y()) * 180.0 / M_PI;
+        };
+        const auto yawVariance = [&processor] {
+            constexpr int kYaw = fusion_index::ATTITUDE + 2;
+            return processor.state().covariance(kYaw, kYaw);
+        };
+        Course result{};
+        double speed = 0.0, heading = 0.0, stopped_variance = 0.0;  // heading: from east, counter-clockwise
+        Eigen::Vector3d position = Eigen::Vector3d::Zero();
+        for (int i = 1; i <= 4300; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 8.0 ? 1.0 : t <= 13.0 ? -1.0 : 0.0;
+            const double rate = t > 11.0 && t <= 13.0 ? 0.1 : 0.0;
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel, speed * rate, kGravity);
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? 0.3 * M_PI / 180.0 : 0.0));
+            processor.processImuSample(sample);
+            speed = std::max(0.0, speed + accel * kDt);
+            heading += rate * kDt;
+            const Eigen::Vector3d velocity = speed * Eigen::Vector3d(std::cos(heading), std::sin(heading), 0.0);
+            position += velocity * kDt;
+            if (i % 10 == 0 && processor.isInitialized()) {
+                PositionSolution fix;
+                fix.time = sample.time;
+                fix.status = SolutionStatus::SPP;
+                fix.num_satellites = 8;
+                // ENU -> ECEF at lat 0, lon 0: east = y, north = z, up = x.
+                fix.position_ecef = Eigen::Vector3d(6378137.0, position.x(), position.y());
+                fix.position_covariance = Eigen::Matrix3d::Identity();
+                fix.has_velocity = true;
+                fix.velocity_ecef = Eigen::Vector3d(0.0, velocity.x(), velocity.y());
+                fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+                processor.processGnssSolution(fix);
+            }
+            if (i == 1100) result.latched = course();
+            if (i == 1350) {
+                result.stopped = course();
+                stopped_variance = yawVariance();
+            }
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        result.parked = course();
+        result.yaw_variance_growth = yawVariance() - stopped_variance;
+        return result;
+    };
+    const Course off = drive(false);
+    const Course on = drive(true);
+    EXPECT_NEAR(on.stopped - on.latched, -0.2 * 180.0 / M_PI, 1.0);  // the turn is followed
+    EXPECT_GT(std::abs(off.parked - off.stopped), 1.0);              // drifts with the gyro
+    EXPECT_NEAR(on.parked, on.stopped, 1e-3);                        // held
+    EXPECT_GT(on.yaw_variance_growth, 0.0);                          // and nothing claimed for it
+}
+
 TEST(FusionProcessorSyntheticTest, GrossPositionInnovationLeavesAttitudeAndBiases) {
     // Drives east, then takes one position that claims 0.1 m and is off sideways.
     const auto stateAfter = [](double offset_m, double consider_above_nis) {

@@ -353,6 +353,15 @@ class GnssFuseCliTest(unittest.TestCase):
                 "--imu", str(fixture / "imu.csv"), "--output-lateral-constraint")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--output-lateral-constraint needs", result.stderr)
+            # The heading hold acts after the latch only, on the output filter only.
+            parked = fuse("parked", "--output-heading-hold", "--rtk-pos-out", str(work / "parked.rtk"))
+            self.assertEqual((work / "plain.rtk").read_bytes(), (work / "parked.rtk").read_bytes())
+            self.assertEqual(parked[:latch], plain[:latch])
+            result = self.run_fuse(
+                "--rover", str(work / "rover.obs"), "--nav", str(work / "base.nav"),
+                "--imu", str(fixture / "imu.csv"), "--output-heading-hold")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--output-heading-hold needs", result.stderr)
             result = self.run_fuse("--attitude-sigma-floor-deg", "0.1,-1,0")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--attitude-sigma-floor-deg", result.stderr)

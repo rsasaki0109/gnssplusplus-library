@@ -54,6 +54,13 @@ public:
         bool zupt_gnss_speed_gate_enable = true;
         double zupt_gnss_speed_gate_threshold_mps = 0.5;
 
+        // A parked vehicle does not turn: after the heading latch, while the
+        // ZUPT stationarity test holds, the measured yaw rate is not integrated
+        // and no update moves the yaw. The covariance is left alone, so the yaw
+        // sigma still grows and no information is claimed. False preserves
+        // existing users.
+        bool heading_hold_at_rest = false;
+
         bool nhc_enable = false;  ///< off unless platform == vehicle (docs/design.md 3.8)
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
         // while heading is still unobserved. False preserves existing users.
@@ -566,6 +573,8 @@ private:
 
     void initializeFromStaticWindow();
     bool detectStationary() const;
+    /// Config::heading_hold_at_rest applies to the sample being processed, up to the next one.
+    bool holding_heading_ = false;
     bool gnssSpeedGateAllowsZupt() const;
     /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
     bool nhcTiltConverged() const;
