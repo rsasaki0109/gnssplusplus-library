@@ -1,7 +1,5 @@
 # Frozen holdout: heading from positions, without Doppler
 
-**Draft: the limits below are final only once the result on the development inputs is added.**
-
 Pushed before any of the data below is downloaded. It tests
 [`--output-heading-from-positions`](attitude_ppc_validation.md#a-heading-from-positions-gnss-fuse---output-heading-from-positions)
 as of `2034ad3` on input **without Doppler**, the case it was made for, against the guard it
@@ -83,3 +81,22 @@ truth, the IMU and the observation files only.
      p50 more than 10 % and 0.05 m, or p95 more than 10 % and 0.10 m, above the guard's.
   5. Roll and pitch p95, geometric mean of the ratios, at most 1.0; and on at most 20 % more than
      10 % and 0.10 deg above the guard's.
+
+### On the development inputs
+
+The same binary, rule and Doppler removal on the 84 inputs used in development: **fail**, because of
+one wrong latch. The limits were written before this table was made and were not changed for it.
+
+| 80 usable inputs | guard | positions | limit |
+| --- | ---: | ---: | --- |
+| heading latched | 0 | 80 | at least 80 % |
+| heading p50 / p95, median (deg) | - | 0.08 / 0.65 | 1.0 / 3.0 |
+| heading p95 at most 5 deg | - | 71 of 80 | at least 70 % |
+| position p50 / p95, median (m) | 0.49 / 13.3 | 0.37 / 5.0 | ratio of p95 0.62, at most 0.90 |
+| position worse | - | 4 of 80 | at most 20 % |
+| roll and pitch p95, median (deg) | 0.94 | 0.25 | ratio 0.27, at most 1.0 |
+
+- **The wrong latch:** `HKMediumUrban1`, one of the four inputs that are not usable (guard p50 10.2 m).
+  Heading p50 90 deg, p95 173 deg; position p50 10.2 to 52.9 m.
+- **What may still change:** until the first data file is downloaded, the binary may be replaced by one that
+  fixes this, with its commit and SHA256 given here. The data, the arms and the rule stay.

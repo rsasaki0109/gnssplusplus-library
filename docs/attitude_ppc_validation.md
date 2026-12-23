@@ -429,6 +429,8 @@ neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (
 - **What did not work:** returning sooner after a long gap helped several drives but left `20240720_data00` with the i300
   reversed by 180 deg.
 - **Two Hong Kong drives stay without a heading** (HKMediumUrban1, HKHarshUrban1): too few positions agree.
+  These figures reuse RTK positions solved with Doppler. With Doppler taken out of the rover file as well, both
+  latch, and HKMediumUrban1 latches **wrong** ([rule and result](heading_from_positions_holdout.md#on-the-development-inputs)).
 - **On the 52 inputs that latch from Doppler nothing changes** (P50 within 0.3 mm).
 - **It needs ten intervals at 3 m/s or more**, so a short or slow drive gets no heading.
 - **Development figures.** The conditions were chosen on these inputs; there was no holdout.
