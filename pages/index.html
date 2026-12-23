@@ -33,7 +33,7 @@
     @media (max-width: 900px) { .demos { grid-template-columns: 1fr; } }
     .demo { display: flex; flex-direction: column; background: linear-gradient(180deg, #111c33, var(--panel)); border: 1px solid var(--line);
       border-radius: 16px; overflow: hidden; color: var(--ink); text-decoration: none; transition: transform .15s, border-color .15s; }
-    @media (min-width: 901px) { .demo.wide { grid-column: 1 / -1; flex-direction: row; align-items: center; } .demo.wide img { width: 50%; } .demo.wide div { flex: 1; } }
+    @media (min-width: 901px) { .demo.first { grid-column: 1 / -1; flex-direction: row; align-items: center; } .demo.first img { width: 50%; } .demo.first div { flex: 1; } }
     .demo:hover { transform: translateY(-3px); border-color: #475569; }
     .demo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center top; display: block; background: #0b1020; }
     .demo div { padding: 14px 16px 18px; }
@@ -79,7 +79,7 @@
   </section>
 
   <section class="demos">
-    <a class="demo wide" href="app/simulator.html">
+    <a class="demo first" href="app/simulator.html">
       <img src="img/simulator.jpg" alt="" loading="lazy">
       <div>
         <h2 data-i18n="simTitle">GPS signal simulator: draw a route, download the data</h2>
