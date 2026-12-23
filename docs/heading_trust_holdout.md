@@ -4,6 +4,7 @@ Pushed before any of the data below is downloaded. It tests
 [`--attitude-yaw-sigma-scaling`](attitude_ppc_validation.md#yaw-sigma-from-the-yaw-corrections-gnss-fuse---attitude-yaw-sigma-scaling)
 and [`--output-mounting-yaw`](attitude_ppc_validation.md#yaw-mounting-angle-gnss-fuse---output-mounting-yaw)
 as of `cd08676`. Each option gets its own decision, once; both are recorded whatever they are.
+**Result: [undecided](heading_trust_holdout_results.md)**, because the rover files have no Doppler.
 
 ## Arms
 
