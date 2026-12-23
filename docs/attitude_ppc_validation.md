@@ -400,24 +400,34 @@ neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (
 `--output-prelatch-guard` and adds:
 
 - **Latch.** Before the latch the gyro carries the heading but for a constant. Each interval of about 1 s between FIXED or FLOAT
-  positions gives that constant. Ten within 20 s, at 3 m/s or more and within 5 deg of their mean, latch the heading.
-- **Afterwards**, while there is no Doppler, the velocity from the last three positions replaces it. Without that the false
-  stand-stills come back.
+  positions gives that constant. Ten within 20 s, at 3 m/s or more and within 5 deg of their mean, latch the heading. Position
+  and velocity then start anew from RTK.
+- **Afterwards**, while there is no Doppler, the velocity from the last three positions replaces it (coarser positions count too,
+  with a sigma of 3 m/s). Without that the false stand-stills come back.
+- **Check.** Such a velocity is left out if it is more than 3 m/s from the filter's own, up to nine times in a row.
 - **Return.** After ten such velocities in a row with the filter more than 10 m from RTK, it returns to the RTK position.
 
 | Medians over the inputs | No heading (32), guard → this option | Doppler removed (56), guard → this option | The same 50 latched drives, with Doppler → removed |
 | --- | --- | --- | --- |
 | Heading latched | 0 → 32 | 0 → 54 | 50 → 50 |
-| Heading error P50 / P95 (deg) | none → 0.22 / 1.02 | none → 0.30 / 1.63 | 0.28 / 1.21 → 0.30 / 1.63 |
-| Position error P50 (m) | 0.67 → 0.50 | 0.72 → 0.58 | 0.56 → 0.55 |
-| Position error P95 (m) | 15.0 → 8.4 | 18.6 → 16.0 | 8.7 → 13.3 |
-| Position error P95 in GNSS gaps (m) | 169 → 55 | 139 → 32 | |
-| Roll / pitch error P95 (deg) | 1.12 → 0.44 | 1.24 → 0.55 | 0.46 → 0.61 |
+| Heading error P50 / P95 (deg) | none → 0.23 / 0.97 | none → 0.29 / 1.58 | 0.28 / 1.21 → 0.29 / 1.58 |
+| Position error P50 (m) | 0.67 → 0.50 | 0.72 → 0.58 | 0.56 → 0.54 |
+| Position error P95 (m) | 15.0 → 8.5 | 18.6 → 11.4 | 8.7 → 9.5 |
+| Position error P95 in GNSS gaps (m) | 169 → 53 | 139 → 28 | |
+| Roll / pitch error P95 (deg) | 1.12 → 0.41 | 1.24 → 0.51 | 0.46 → 0.54 |
 
 - **On the 32 inputs without a heading**, no P50 or P95 of position, roll or pitch rose. The largest error fell from 4.3 km to 0.6 km.
-- **With the Doppler removed it can be worse than the guard alone.** The position P95 rose on 8 of 56, most on SmartPNT
-  `20240718_data02` with the i300 (18 → 91 m, roll / pitch P95 1.7 → 13 deg) and on `MSF_20211013` (21 → 47 m).
-- **Doppler stays better.** On 11 of the 54 the heading P95 is over 5 deg (up to 15 deg).
+- **With the Doppler removed it can be worse than the guard alone.** The position P95 rose on 6 of 56, most on
+  `MSF_20211013` (21 → 31 m). The worst roll / pitch P95 is 3.1 deg.
+- **Doppler stays better.** On 9 of the 54 the heading P95 is over 5 deg (up to 19 deg). The worst follows a long GNSS gap:
+  the filter is 540 m off by its end and takes ten positions to return.
+- **Corrected after the first version.** That one had neither the check nor the restart at the latch. On SmartPNT
+  `20240718_data02` with the i300, wrong ambiguities drifted by 25 m/s for 5 s, partly labelled FIXED; the filter took it for
+  braking and pitched by 9 deg, and the coarse positions of the next minutes gave no velocity to undo it (position P95 91 m,
+  now 9 m; roll / pitch P95 13 deg, now 1.5 deg). The changes made the position P95 worse by over 2 m on 5 of the 56 (at most
+  33 → 43 m) and better on 9.
+- **What did not work:** returning sooner after a long gap helped several drives but left `20240720_data00` with the i300
+  reversed by 180 deg.
 - **Two Hong Kong drives stay without a heading** (HKMediumUrban1, HKHarshUrban1): too few positions agree.
 - **On the 52 inputs that latch from Doppler nothing changes** (P50 within 0.3 mm).
 - **It needs ten intervals at 3 m/s or more**, so a short or slow drive gets no heading.

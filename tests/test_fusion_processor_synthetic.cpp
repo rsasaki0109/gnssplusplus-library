@@ -357,20 +357,23 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
         std::size_t latches;
         double latch_time;
         double worst_heading_deg;
+        double worst_tilt_deg;
     };
     // Pulls away at 5 s into turns, with position jumps of `jump_m` every other second.
-    const auto drive = [](bool enable, double jump_m) {
+    // `wrong_fix`: the positions drift at 25 m/s from 60 to 65 s, then stay coarse.
+    const auto drive = [](bool enable, double jump_m, bool wrong_fix = false) {
         LooseCouplingProcessor::Config config;
         config.consider_attitude_and_biases_before_heading_latch = true;
         config.max_position_update_nis_per_observation = 500.0;
         config.heading_latch_direction_check = true;
         config.prelatch_position_guard = true;
         config.heading_from_positions = enable;
+        config.lever_arm_body = Eigen::Vector3d(-1.0, 0.5, 1.0);
         LooseCouplingProcessor processor(config);
         const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
         const GNSSTime start(2200, 100000.0);
         double east = 0.0, north = 0.0, heading = 2.5, speed = 0.0;
-        Result result{0, 0.0, 0.0};
+        Result result{0, 0.0, 0.0, 0.0};
         for (int i = 0; i <= 12000; ++i) {
             const double t = i * kDt;
             const bool moving = t > 5.0;
@@ -396,12 +399,23 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
                 processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
                                         : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
             const double jump = moving && i % 200 == 0 ? jump_m : 0.0;
-            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(east + jump, north, 0.0);
+            const double drift = wrong_fix && t > 60.0 && t <= 65.0 ? 25.0 * (t - 60.0) : 0.0;
+            if (wrong_fix && t > 65.0) {
+                solution.status = SolutionStatus::SPP;
+                solution.position_covariance = 25.0 * Eigen::Matrix3d::Identity();
+            }
+            const Eigen::Vector3d lever_enu(-std::sin(heading) - 0.5 * std::cos(heading),
+                                            -std::cos(heading) + 0.5 * std::sin(heading), 1.0);
+            solution.position_ecef =
+                origin + to_ecef * (Eigen::Vector3d(east + jump - drift, north, 0.0) + lever_enu);
             processor.processGnssSolution(solution);
             if (!processor.isHeadingAligned()) continue;
             if (result.latch_time == 0.0) result.latch_time = t;
             const Eigen::Vector3d forward =
                 processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+            const Eigen::Vector3d up =
+                processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitZ();
+            result.worst_tilt_deg = std::max(result.worst_tilt_deg, std::acos(std::min(1.0, up.z())) * 180.0 / M_PI);
             const double error = std::remainder(std::atan2(forward.x(), forward.y()) - heading, 2.0 * M_PI);
             result.worst_heading_deg = std::max(result.worst_heading_deg, std::abs(error) * 180.0 / M_PI);
         }
@@ -414,9 +428,15 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
     // 3 m/s at 8 s, then ten intervals.
     EXPECT_GE(clean.latch_time, 16.0);
     EXPECT_LE(clean.latch_time, 20.0);
-    EXPECT_LT(clean.worst_heading_deg, 3.0);
+    EXPECT_LT(clean.worst_heading_deg, 2.0);
+    // The turn at the latch moves the antenna; that is no velocity error.
+    EXPECT_LT(clean.worst_tilt_deg, 1.0);
     // Positions that disagree give no heading.
     EXPECT_EQ(drive(true, 4.0).latches, 0u);
+    // Wrong positions that drift smoothly do not tilt the attitude.
+    const Result drifted = drive(true, 0.0, true);
+    EXPECT_LT(drifted.worst_tilt_deg, 1.0);
+    EXPECT_LT(drifted.worst_heading_deg, 2.0);
 }
 
 TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {

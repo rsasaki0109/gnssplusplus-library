@@ -799,7 +799,7 @@ Roll and pitch are usable then (median P95 1.1 deg), the heading is not. It has 
 also takes the heading from the course between FIXED or FLOAT positions when there
 is no Doppler. All 32 of those inputs then got a heading (median error 0.2 deg, P95
 1.0 deg), and the median P95 position error fell to 8 m. With the Doppler removed from
-56 others, the position P95 rose on 8
+56 others, the position P95 rose on 6
 ([details](attitude_ppc_validation.md#a-heading-from-positions-gnss-fuse---output-heading-from-positions)).
 It has not been tested on a holdout.
 

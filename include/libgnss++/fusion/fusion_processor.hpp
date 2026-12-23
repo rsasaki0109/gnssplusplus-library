@@ -363,7 +363,9 @@ public:
         // positions is compared with the heading that the gyro carries. Ten
         // differences within 20 s, at 3 m/s or more and within 5 deg of their
         // mean, latch the heading. Then the velocity from the last three
-        // positions stands in for the Doppler velocity, and after ten in a row
+        // positions stands in for the Doppler velocity, with a wide sigma if one
+        // of them is coarser than FLOAT. One that is more than 3 m/s from the
+        // state's own is left out, up to nine times in a row. After ten in a row
         // that the state misses by more than 10 m it returns to the positions.
         bool heading_from_positions = false;
 
@@ -591,6 +593,7 @@ private:
     Eigen::Vector3d track_velocity_enu_ = Eigen::Vector3d::Zero();
     Eigen::Matrix3d track_velocity_covariance_ = Eigen::Matrix3d::Zero();
     int track_far_epochs_ = 0;
+    int track_velocity_rejections_ = 0;
     std::size_t track_latch_count_ = 0;
     void levelBeforeHeadingLatch(const ImuSample& measured, double dt, ImuSample& propagated);
     void reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,

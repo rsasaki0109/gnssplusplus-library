@@ -47,6 +47,9 @@ constexpr double kTrackLatchMinSpeedMps = 3.0;
 constexpr double kTrackLatchTiltSigmaRad = 2.0 * M_PI / 180.0;  // the guard's levelling
 constexpr double kTrackVelocityAgreementMps = 5.0;
 constexpr double kTrackVelocitySigmaMps = 0.5;
+constexpr double kTrackCoarseVelocitySigmaMps = 3.0;  // with a position that is neither FIXED nor FLOAT
+constexpr double kTrackVelocityGateMps = 3.0;
+constexpr int kTrackVelocityGateEpochs = 10;
 constexpr int kTrackReanchorEpochs = 10;
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
@@ -926,7 +929,9 @@ bool LooseCouplingProcessor::addTrackPoint(const PositionSolution& solution) {
     if (track_.size() > 3) track_.pop_front();
 
     have_track_velocity_ = false;
-    if (track_.size() < 3 || !track_[0].precise || !track_[1].precise || !track_[2].precise) return true;
+    if (track_.size() < 3) return true;
+    const bool precise = track_[0].precise && track_[1].precise && track_[2].precise;
+    if (!precise && !heading_aligned_) return true;
     const double t1 = track_[1].time - track_[0].time;
     const double t2 = track_[2].time - track_[1].time;
     const Eigen::Vector3d v1 = (track_[1].position_enu - track_[0].position_enu) / t1;
@@ -939,7 +944,8 @@ bool LooseCouplingProcessor::addTrackPoint(const PositionSolution& solution) {
         std::pow((1.0 + k) / t2, 2) * track_[2].covariance +
         std::pow((1.0 + k) / t2 + k / t1, 2) * track_[1].covariance +
         std::pow(k / t1, 2) * track_[0].covariance +
-        std::pow(kTrackVelocitySigmaMps, 2) * Eigen::Matrix3d::Identity();
+        std::pow(precise ? kTrackVelocitySigmaMps : kTrackCoarseVelocitySigmaMps, 2) *
+            Eigen::Matrix3d::Identity();
     have_track_velocity_ = true;
     return true;
 }
@@ -986,6 +992,18 @@ void LooseCouplingProcessor::latchHeadingFromTrack() {
     mounting_cross_covariance_.setZero();
     velocity_nis_ema_ = 0.0;
     consecutive_bad_heading_epochs_ = 0;
+    // The turn moves the antenna around the IMU. The position and the velocity
+    // start anew, or the next update takes that move for a velocity error.
+    state_.nominal.position_enu =
+        now.position_enu - state_.nominal.attitude_body_to_enu * config_.lever_arm_body;
+    state_.nominal.velocity_enu = track_velocity_enu_;
+    const auto restart = [&](int first, const Eigen::Matrix3d& covariance) {
+        state_.covariance.middleRows<3>(first).setZero();
+        state_.covariance.middleCols<3>(first).setZero();
+        state_.covariance.block<3, 3>(first, first) = covariance;
+    };
+    restart(fusion_index::POSITION, now.covariance);
+    restart(fusion_index::VELOCITY, track_velocity_covariance_);
     // The consider updates let the tilt covariance grow; the levelling did not
     // let the tilt itself.
     for (int axis = fusion_index::ATTITUDE; axis < fusion_index::ATTITUDE + 2; ++axis) {
@@ -993,7 +1011,6 @@ void LooseCouplingProcessor::latchHeadingFromTrack() {
         state_.covariance.col(axis).setZero();
         state_.covariance(axis, axis) = std::pow(kTrackLatchTiltSigmaRad, 2);
     }
-    state_.nominal.velocity_enu = track_velocity_enu_;
     if (debugHeadingEnabled()) {
         std::cerr << "[HEADING] LATCH_FROM_POSITIONS tow=" << now.time.tow
                   << " heading_deg=" << heading * 180.0 / M_PI << "\n";
@@ -1052,12 +1069,24 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
         processGnssSolutionImpl(solution);
         return;
     }
-    if (!have_track_velocity_) {
+    // Wrong ambiguities can drift for seconds and give velocities that agree
+    // with each other. The filter's own velocity is better for that long.
+    bool use_velocity = have_track_velocity_;
+    if (use_velocity) {
+        if ((track_velocity_enu_ - state_.nominal.velocity_enu).norm() <= kTrackVelocityGateMps ||
+            ++track_velocity_rejections_ >= kTrackVelocityGateEpochs) {
+            track_velocity_rejections_ = 0;
+        } else {
+            use_velocity = false;
+        }
+    }
+    if (!use_velocity) {
         // Nothing says that the vehicle stands still.
         has_gnss_velocity_ = true;
         last_gnss_velocity_speed_mps_ = std::numeric_limits<double>::infinity();
         if (track_.size() < 3) track_far_epochs_ = 0;
         processGnssSolutionImpl(solution);
+        if (have_track_velocity_) reanchorToTrackIfFar();
         return;
     }
     PositionSolution with_velocity = solution;
