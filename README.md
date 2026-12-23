@@ -29,7 +29,8 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),
 [real-time RTK with `gnss live`](docs/use_cases/realtime_rtk_gnss_live.md),
 [RTKLIB migration](docs/use_cases/rtklib_migration.md),
-[ROS2 receiver/bag replay](docs/use_cases/ros2.md), or [QZSS L6 / CLAS / MADOCA](docs/use_cases/qzss_l6.md).
+[ROS2 receiver/bag replay](docs/use_cases/ros2.md),
+[picking the usable positions of a driving log](scripts/report/README.md) for training data and maps, or [QZSS L6 / CLAS / MADOCA](docs/use_cases/qzss_l6.md).
 
 ![Feature overview](docs/libgnsspp_feature_overview.png)
 
