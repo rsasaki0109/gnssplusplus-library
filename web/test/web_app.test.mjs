@@ -1,8 +1,12 @@
 // Unit tests for the browser app's pure modules (no wasm needed):
 //   node --test web/test/web_app.test.mjs
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE, canyonCentreLine,
@@ -32,6 +36,8 @@ import {
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
+import { checkInterference, readLog } from '../js/interference.js';
+import { clock } from '../js/logcheckview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
@@ -925,6 +931,63 @@ test('canyon demo: summary, errors and skyline', () => {
   assert.equal(skylineElevation(street, 0), 0);
   const right = { ...street, offset: 5 };
   assert.ok(skylineElevation(right, 90) > 45 && skylineElevation(right, 270) < 45);
+});
+
+// ---------------------------------------------------------------- interference check
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+test('log check: the same episodes as the Python tool', async () => {
+  for (const [name, phone, expected] of [
+    ['interference/pixel5a_spoof.txt', true, ['false_signals']],
+    ['interference/bus_normal.txt', true, []],
+  ]) {
+    const path = join(ROOT, 'tests/fixtures', name);
+    const log = await readLog(new Blob([readFileSync(path)]));
+    const report = checkInterference(log.epochs, log.phone);
+    assert.equal(log.phone, phone);
+    assert.deepEqual(report.episodes.map((e) => e.suspicion), expected);
+    assert.ok(log.track.length > 100);
+    const out = join(mkdtempSync(join(tmpdir(), 'interference-')), 'check.json');
+    execFileSync('python3', [join(ROOT, 'scripts/report/interference_check.py'), '--rover-obs', path, '--out', out]);
+    const python = JSON.parse(readFileSync(out, 'utf8'));
+    for (const e of python.episodes) delete e.signs.motion_excess_m; // needs a wheel speed
+    assert.deepEqual(report.episodes, python.episodes);
+    assert.equal(report.duration_s, python.duration_s);
+  }
+});
+
+test('log check: receiver RINEX with a jamming-like minute, as in Python', async () => {
+  // Eight satellites for 600 s; from 300 s on every range drifts off its Doppler and weakens for 60 s.
+  const lines = ['     3.04           OBSERVATION DATA    G                   RINEX VERSION / TYPE',
+    'G    3 C1C D1C S1C                                          SYS / # / OBS TYPES',
+    '                                                            END OF HEADER'];
+  for (let s = 0; s < 600; s += 1) {
+    const bad = s >= 300 && s < 360;
+    lines.push(`> 2024 07 23 ${String(Math.floor(s / 3600)).padStart(2, '0')} ${String(Math.floor(s / 60)).padStart(2, '0')} ${(s % 60).toFixed(7).padStart(10)}  0  8`);
+    for (let k = 1; k <= 8; k += 1) {
+      const code = 2.2e7 + k * 1e5 + (bad ? ((s * k * 7919) % 97) * 3 : 0);
+      lines.push(`G0${k}${code.toFixed(3).padStart(14)}  ${(0).toFixed(3).padStart(14)}  ${(45 - (bad ? 12.25 : 0)).toFixed(3).padStart(14)}  `);
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'interference-'));
+  writeFileSync(join(dir, 'rover.obs'), `${lines.join('\n')}\n`);
+  const log = await readLog(new Blob([lines.join('\n')]));
+  const report = checkInterference(log.epochs, log.phone);
+  assert.deepEqual(report.episodes.map((e) => [e.suspicion, e.start_s, e.end_s]), [['interference', 300, 361]]);
+  execFileSync('python3', [join(ROOT, 'scripts/report/interference_check.py'), '--rover-obs', join(dir, 'rover.obs'), '--out', join(dir, 'check.json')]);
+  const python = JSON.parse(readFileSync(join(dir, 'check.json'), 'utf8'));
+  for (const e of python.episodes) delete e.signs.motion_excess_m;
+  assert.deepEqual(report.episodes, python.episodes);
+});
+
+test('log check: damaged and empty input', async () => {
+  const read = (text) => readLog(new Blob([text]));
+  assert.equal((await read('')).epochs.size, 0);
+  assert.throws(() => checkInterference(new Map()), /no observation epochs/);
+  const fixture = readFileSync(join(ROOT, 'tests/fixtures/interference/pixel5a_spoof.txt'), 'utf8').split('\n').slice(0, 40).join('\n');
+  const cut = await read(`${fixture.slice(0, -60)}\nRaw,1,x,,\nRaw,\n`);
+  assert.ok(cut.epochs.size >= 1);
+  assert.equal(clock(3675), '1:01:15');
 });
 
 // ---------------------------------------------------------------- visibility map / spoofing

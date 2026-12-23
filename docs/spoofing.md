@@ -135,6 +135,42 @@ with `--spoof-only`, where only the power check can fire.) The other
 destinations, Haneda (15 km), Tokyo Bay and Mt Fuji (3776 m up), raise the
 alarm the same way.
 
+## Checking your own log
+
+[`logcheck.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html)
+looks for signs of jamming and false signals in a log you already have: a text
+log of Google's GnssLogger app (Android), RINEX 3/4 observations, a u-blox
+`.ubx` or an RTCM3 file. The file is read in the browser and not sent. A map
+needs positions: the phone's own fixes, or a navigation file next to the
+observations. The same check on the command line:
+
+```bash
+python3 scripts/report/interference_check.py --rover-obs gnss_log.txt
+```
+
+| Result | Sign |
+| --- | --- |
+| False signals | receiver: ranges jump by over 3 km, or the clock by 10 ms or more. Phone: ranges of five or more satellites jump by over 200 m within 15 s, and the signals are 8 dB or more stronger afterwards |
+| Interference | receiver only: over 30 % of the ranges change by 10 m or more differently from their Doppler |
+| Weak signals | every satellite loses 6 dB or more together; tunnels and buildings do this too |
+
+What the phone rule gives on public logs. These logs were also used to choose
+its thresholds, so this is not an independent test:
+
+- 24 laboratory logs without an attack (eight Android models): nothing reported.
+- 18 logs of the six models that the false signals took over: all reported as
+  false signals, within seconds of the takeover.
+- Three logs of a Pixel 6, which was not taken over: weak signals only.
+- Three logs of a Samsung phone, which mostly stop at the attack: weak signals
+  in one, nothing in two.
+- Six everyday trips (car, bus, bicycle, ferry, walk, flight; about 5 hours):
+  no false signals; weak signals for 54 s in the flight.
+
+Data: Argo and Closas (doi:10.5281/zenodo.22289148) and Medina and Lohan
+(doi:10.5281/zenodo.14712684), both CC BY 4.0. No public log of a phone being
+jammed was found, so that case is untested. The scores for receivers are in
+`scripts/report/README.md`.
+
 ## Limits
 
 - The spoofer here is crude on purpose: it does not align itself with the

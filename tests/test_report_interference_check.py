@@ -46,6 +46,29 @@ class InterferenceCheckTest(unittest.TestCase):
     def test_quiet_log(self):
         self.assertEqual(self.kinds(log()), [])
 
+    def test_phone_logs(self):
+        folder = ROOT / "tests" / "fixtures" / "interference"
+        epochs, phone = ic.read_log(folder / "pixel5a_spoof.txt")
+        self.assertTrue(phone)
+        report = ic.check(epochs, phone=phone)
+        self.assertEqual([e["suspicion"] for e in report["episodes"]], ["false_signals"])
+        self.assertLessEqual(abs(report["episodes"][0]["start_s"] - 94), 2)
+        self.assertGreaterEqual(len(report["episodes"][0]["signs"]["takeover_satellites"]), 5)
+        epochs, phone = ic.read_log(folder / "bus_normal.txt")
+        self.assertGreater(len(epochs), 140)
+        self.assertEqual(ic.check(epochs, phone=phone)["episodes"], [])
+
+    def test_phone_jump_without_stronger_signals_is_not_a_takeover(self):
+        def change(rise):
+            def edit(t, i, v):
+                if t >= 200 + i % 5:
+                    v[0] += 1000.0 * (i % 3)
+                    v[2] += rise
+            return edit
+
+        self.assertEqual(self.kinds(log(change=change(0)), phone=True), [])
+        self.assertEqual(self.kinds(log(change=change(15)), phone=True), ["false_signals"])
+
     def test_ranges_scattered_by_jamming(self):
         rng = random.Random(2)
 

@@ -6,7 +6,7 @@
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
 //   node scripts/docs/make_og_cards.mjs site pages/img
 //
-// Writes og-sky.jpg, og-prop.jpg and og-spoof.jpg; the pages' og:image tags
+// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg and og-logcheck.jpg; the pages' og:image tags
 // point at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
@@ -69,6 +69,15 @@ const CARDS = [
     title: 'GPS<br>スプーフィング<br>攻撃と検知',
     sub: '東京駅の受信機が「東京タワーにいる」と思い込む。見破れるか？',
     en: 'GPS spoofing: attack and detection',
+  },
+  {
+    name: 'logcheck',
+    url: 'logcheck.html#sample=spoofed&lang=ja',
+    ready: () => !document.querySelector('#details').hidden,
+    shot: ['#verdict', '#timeline'],
+    title: 'その GPS ログ<br>妨害されて<br>いない？',
+    sub: 'スマホのログを置くだけ。妨害や偽信号の疑いを、時間と地図で表示',
+    en: 'Was your GPS jammed or spoofed?',
   },
 ];
 

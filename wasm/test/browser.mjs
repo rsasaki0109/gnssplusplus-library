@@ -6,7 +6,7 @@
 // <site dir>/app/; with scripts/docs/assemble_pages_root.py also the landing
 // page at its root). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the urban canyon demo, the visibility map, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the visibility map, radio propagation, spoofing and log check pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -523,6 +523,37 @@ try {
   assert.match(page.url(), /place=midtown/);
   await shot('web_app_spoof_city.png');
 
+  // Log check page: a spoofed phone and a bus ride from the samples, then
+  // files of the visitor's own (RTCM3 is converted and positioned with wasm).
+  await page.goto(`${base}logcheck.html#lang=en`, { waitUntil: 'networkidle' });
+  const checked = (what) => page.waitForFunction((re) => new RegExp(re).test(document.querySelector('#status').textContent), what, { timeout: 120000 });
+  await page.click('[data-sample="spoofed"]');
+  await checked('^Phone log');
+  assert.match(await text('#verdict'), /Suspected false signals/);
+  assert.match(await text('#spans'), /^1:34 – .*ranges of 9 satellites jumped/s);
+  assert.equal(await page.isVisible('#map'), true);
+  await page.click('#spans tr');
+  assert.match(await text('#readout'), /False signals/);
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.click('#save-png')]);
+  assert.equal(saved.suggestedFilename(), 'gps-log-check.png');
+  if (shotsDir) await saved.saveAs(join(shotsDir, 'web_app_logcheck_card.png'));
+  await shot('web_app_logcheck.png');
+  await page.click('[data-lang="ja"]');
+  assert.match(await text('#verdict'), /偽の信号/);
+  await page.click('[data-lang="en"]');
+  await page.click('[data-sample="bus"]');
+  await page.waitForFunction(() => /No sign/.test(document.querySelector('#verdict').textContent) && !document.querySelector('#details').hidden);
+  // rover.rtcm has no ephemerides, so no map; base.rtcm has.
+  for (const [name, map] of [['rover.rtcm', false], ['base.rtcm', true]]) {
+    await page.setInputFiles('#files', { name, mimeType: 'application/octet-stream', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
+    await page.waitForFunction((want) => /^Receiver log/.test(document.querySelector('#status').textContent)
+      && document.querySelector('#map-box').hidden !== want && document.querySelector('#no-map').hidden === want, map, { timeout: 120000 });
+  }
+  log(`log check page, RTCM3: ${await text('#verdict')}`);
+  await page.setInputFiles('#files', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await checked('^Unknown format');
+  assert.equal(await page.isVisible('#result'), false);
+
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
   // old docs addresses redirect to /docs/.
@@ -531,7 +562,7 @@ try {
     await page.goto(`${root}?lang=en`, { waitUntil: 'networkidle' });
     assert.match(await page.title(), /libgnss\+\+/);
     const hrefs = await page.$$eval('a', (as) => as.map((a) => a.getAttribute('href')));
-    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'docs/']) {
+    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'app/logcheck.html', 'docs/']) {
       assert.ok(hrefs.includes(target), `landing page links to ${target}`);
     }
     assert.ok(await page.$$eval('img', (imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0)), 'landing images load');

@@ -40,6 +40,8 @@ SAMPLES = {
     "synthetic_ppp.clk": "demo/fixtures/synthetic_ppp.clk",
     "signal_sim.nav": "tests/fixtures/signal_sim/base.nav",
     "sky_2024205.nav": "tests/fixtures/sky_forecast/brdc_2024205_thin.nav",
+    "phone_spoofed.txt": "tests/fixtures/interference/pixel5a_spoof.txt",
+    "phone_bus.txt": "tests/fixtures/interference/bus_normal.txt",
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -77,6 +79,12 @@ city_rafflesplace.gml: buildings within 250 m of New York Midtown, the City
 of London, Hong Kong Central and Singapore Raffles Place, extruded from
 OpenStreetMap outlines and heights, (c) OpenStreetMap contributors, ODbL 1.0
 (tests/fixtures/osm/README.md).
+
+phone_spoofed.txt / phone_bus.txt: shortened Android GnssLogger logs, a phone
+taken over by false GPS signals in an anechoic chamber (Argo and Closas,
+doi:10.5281/zenodo.22289148) and one on a bus (Medina and Lohan,
+doi:10.5281/zenodo.14712684), both CC BY 4.0
+(tests/fixtures/interference/README.md).
 """
 
 

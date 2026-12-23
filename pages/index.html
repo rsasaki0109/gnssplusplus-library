@@ -29,7 +29,7 @@
     .btn { display: inline-block; padding: 10px 18px; border-radius: 10px; border: 1px solid #334155; color: var(--ink); text-decoration: none; font-weight: 600; }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn:hover { border-color: #64748b; }
-    .demos { max-width: 1120px; margin: 0 auto; padding: 26px 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .demos { max-width: 1120px; margin: 0 auto; padding: 26px 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
     @media (max-width: 900px) { .demos { grid-template-columns: 1fr; } }
     .demo { display: flex; flex-direction: column; background: linear-gradient(180deg, #111c33, var(--panel)); border: 1px solid var(--line);
       border-radius: 16px; overflow: hidden; color: var(--ink); text-decoration: none; transition: transform .15s, border-color .15s; }
@@ -102,6 +102,14 @@
         <span class="go" data-i18n="open">Open →</span>
       </div>
     </a>
+    <a class="demo" href="app/logcheck.html">
+      <img src="img/logcheck.jpg" alt="" loading="lazy">
+      <div>
+        <h2 data-i18n="logTitle">Was your GPS jammed or spoofed?</h2>
+        <p data-i18n="logText">Drop a log from an Android phone or a receiver, and see when and where the signals look jammed or false. The file stays in your browser.</p>
+        <span class="go" data-i18n="open">Open →</span>
+      </div>
+    </a>
   </section>
 
   <section class="wide">
@@ -146,6 +154,8 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         propText: '全衛星の電波を PLATEAU の 3D 建物でレイトレース。直接届く・反射して届く・遮られる、そして反射波で位置が何 m ずれるか。',
         spoofTitle: 'GPS スプーフィング：攻撃と検知',
         spoofText: '偽の GPS 信号で、東京駅の受信機を東京タワーへ。受信機は見破れるか？ 信号生成から受信機・検知まで全部ブラウザで。',
+        logTitle: 'その GPS ログ、妨害されていない？',
+        logText: 'Android スマホや受信機のログを置くと、妨害や偽信号の疑いがある時間と場所を表示します。ファイルは外に送りません。',
         open: '開く →',
         guiTitle: 'ブラウザで動く RTKLIB 風 GUI',
         guiText: '後処理（単独測位・RTK・RTK+IMU・FGO・PPP、Galileo HAS・BeiDou PPP-B2b・MADOCA・CLAS 補正）、RINEX 変換、グラフ、観測データ表示を手元のファイルで。ファイルはブラウザの外に出ません。',
