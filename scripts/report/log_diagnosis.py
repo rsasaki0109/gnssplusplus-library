@@ -15,7 +15,12 @@ was fixed before it was first scored on UrbanNav Odaiba.
         --pos-uncertainty --out track.pos
     gnss_city_nlos --pos track.pos ... --out nlos.csv          # optional
     log_diagnosis.py --pos track.pos --rover-obs rover.obs \\
-        [--nlos nlos.csv] [--reference reference.csv] --out-dir report
+        [--nlos nlos.csv] [--interference interference.json] \\
+        [--reference reference.csv] --out-dir report
+
+With --interference (from interference_check.py) the episodes are listed as
+suspected causes, and no epoch inside a "false_signals" episode is graded A or
+B: a receiver on false signals can report a clean FIX.
 
 Writes diagnosis.json (summary, stretches) and track_graded.csv.
 """
@@ -82,6 +87,12 @@ def grade(times, pos, step):
     return grades
 
 
+def distrust(grades, episodes):
+    """No epoch inside a false_signals episode can be used."""
+    bad = [(t0, t1) for t0, t1, kind in episodes if kind == "false_signals"]
+    return {t: "C" if any(t0 <= t < t1 for t0, t1 in bad) else g for t, g in grades.items()}
+
+
 def percentile(v, q):
     v = sorted(v)
     k = (len(v) - 1) * q / 100
@@ -108,6 +119,7 @@ def main():
     ap.add_argument("--pos", type=Path, required=True)
     ap.add_argument("--rover-obs", type=Path, required=True)
     ap.add_argument("--nlos", type=Path)
+    ap.add_argument("--interference", type=Path)
     ap.add_argument("--reference", type=Path)
     ap.add_argument("--out-dir", type=Path, required=True)
     a = ap.parse_args()
@@ -118,6 +130,11 @@ def main():
     diffs = sorted(y - x for x, y in zip(times, times[1:]))
     step = round(diffs[len(diffs) // 2], 3)
     grades = grade(times, pos, step)
+    episodes = []
+    if a.interference:
+        episodes = [(e["start_tow"], e["start_tow"] + e["duration_s"], e["suspicion"])
+                    for e in json.loads(a.interference.read_text())["episodes"]]
+        grades = distrust(grades, episodes)
 
     blocked = {}
     if a.nlos:
@@ -168,6 +185,8 @@ def main():
             causes.append("blocked")
         if tracked < 0.6 * typical:
             causes.append("few_satellites")
+        causes += sorted({f"{kind}_suspected" for e0, e1, kind in episodes
+                          if kind != "weak_signals" and e0 <= t1 and t0 < e1})
         s["causes"] = causes or ["unknown"]
         bad.append(s)
 
@@ -182,6 +201,9 @@ def main():
            "grade_pct": {g: 100 * n / len(times) for g, n in count.items()},
            "no_solution_epochs": sum(t not in pos for t in times), "bad_stretches": bad,
            "short_bad_stretches": len(merged) - len(bad)}
+    if a.interference:
+        out["interference_episodes"] = [{"start_s": round(t0 - times[0], 1), "end_s": round(t1 - times[0], 1),
+                                         "suspicion": kind} for t0, t1, kind in episodes]
     if err:
         out["check"] = {g: stats([e for t, e in err.items() if grades[t] == g], LIMIT_M.get(g)) for g in "ABC"}
         out["check"]["all"] = stats(list(err.values()))

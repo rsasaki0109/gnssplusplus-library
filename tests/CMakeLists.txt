@@ -683,6 +683,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_report_bridge_track.py
     )
     add_test(
+        NAME python_report_interference_check_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_report_interference_check.py
+    )
+    add_test(
         NAME python_community_health_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_community_health.py
     )
@@ -972,6 +976,7 @@ if(GTest_FOUND)
         python_growth_snapshot_tests
         python_community_health_tests
         python_report_bridge_track_tests
+        python_report_interference_check_tests
     )
     set(GNSSPP_EXTENDED_TESTS
         python_packaging_tests
