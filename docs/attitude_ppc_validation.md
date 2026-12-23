@@ -232,8 +232,9 @@ pointing error (deg):
 ## Video
 
 `scripts/promo/render_antenna_pointing.py` draws the Tokyo run2 drive of the
-table above; its docstring has the commands. The published clip was made with the
-first version of the constraint (99.8 % in the beam on that run).
+table above; its docstring has the commands. The clip uses the
+current version of the constraint (96.9 % in the beam on that run) and also shows
+a stretch where the satellite leaves the beam.
 
 `scripts/promo/render_attitude.py` draws one run (`--attitude`,
 `--reference-csv`); for a whole run use `--speed 20 --trace-window-s 120
