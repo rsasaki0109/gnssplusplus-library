@@ -4,7 +4,7 @@
     prepare_blame.py --score base.json --graded track_bridged.csv \\
         --gnss-input receiver.pos --osm osm.json --out <work>/blame
 
-Two excerpts of the UrbanNav Shinjuku drive, each in its own ENU frame: the
+An excerpt of the UrbanNav Shinjuku drive in a local ENU frame: the
 localizer, its GNSS input and our track, unmodified, plus the PLATEAU LOD2
 buildings and a map drawn from
 OpenStreetMap data (scripts/report/osm_map.py) around them. Needs numpy, trimesh, scipy, DracoPy
@@ -29,7 +29,7 @@ from osm_map import draw  # noqa: E402
 TILESET = ("https://assets.cms.plateau.reearth.io/assets/60/2ddca9-285f-422c-b8e6-70661dfc6d49/13104_shinjuku-ku_pref_"
            "2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2_no_texture/tileset.json")
 CAR = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CarConcept/glTF-Binary/CarConcept.glb"  # CC BY 4.0
-CLIPS = {"gnss": (974.0, 1024.0), "software": (1902.0, 1982.0)}  # seconds from the log start
+CLIPS = {"gnss": (974.0, 1024.0)}  # seconds from the log start
 ANTENNA_M, ZOOM, HALF_M = 2.0, 18, 330.0
 
 
@@ -50,8 +50,7 @@ def main():
     graded = list(csv.DictReader(open(a.graded)))
     t0 = float(graded[0]["gps_tow"])
     gnss = [(float(f[1]) - t0, float(f[5]), float(f[6]), float(f[7])) for f in (x.split() for x in open(a.gnss_input) if x[0] != "%")]
-    out = {"deviations": [{k: d[k] for k in ("start_s", "end_s", "max_m", "cause")} for d in score["deviations"]],
-           "check": score["check"], "counts": score["counts"], "clips": {}}
+    out = {"clips": {}}
     for name, (b, e) in CLIPS.items():
         rows = [r for r in graded if b <= float(r["gps_tow"]) - t0 <= e and r["grade"] in "AD"]
         mid = rows[len(rows) // 2]

@@ -13,7 +13,7 @@ import numpy as np
 SR, DUR, BEAT = 48000, 29.0, 0.5  # 120 bpm
 CUTS = [3.0, 7.6, 12.4, 20.4, 25.0]  # scene changes in scene.html
 if sys.argv[2:] == ["blame"]:
-    DUR, CUTS = 37.0, [3.6, 6.8, 13.8, 17.8, 24.0, 28.6, 33.0]
+    DUR, CUTS = 17.0, [4.2, 8.6, 13.0]
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
 t = np.arange(n) / SR
