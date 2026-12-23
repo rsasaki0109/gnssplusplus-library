@@ -65,6 +65,25 @@ struct Spoofer {
     bool suppress_authentic = false;
 };
 
+enum class JammerKind {
+    None,
+    Noise,  ///< white noise over the whole sampled band
+    Cw,     ///< one unmodulated carrier
+    Chirp,  ///< a carrier swept linearly over `bandwidth_hz`, again and again
+};
+
+/// A jammer: interference of constant power on top of every signal.
+struct Jammer {
+    JammerKind kind = JammerKind::None;
+    /// Received power over that of a satellite at
+    /// SignalSimulatorConfig::cn0_dbhz (J/S).
+    double jammer_to_signal_db = 40.0;
+    /// The carrier, or the centre of the sweep, relative to L1.
+    double frequency_offset_hz = 0.0;
+    double bandwidth_hz = 1.0e6;     ///< of the sweep
+    double sweep_period_s = 100e-6;  ///< of the sweep
+};
+
 struct SignalSimulatorConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
@@ -92,6 +111,7 @@ struct SignalSimulatorConfig {
     /// PRNs whose direct path is blocked (the echoes still arrive).
     std::vector<int> los_blocked;
     Spoofer spoofer;
+    Jammer jammer;
 };
 
 /// How a satellite reaches the antenna.
@@ -124,6 +144,9 @@ public:
     /// azimuth, Doppler) and at the victim (code phase, pseudorange).
     const std::vector<SimulatedSatellite>& spoofedSatellites() const { return spoofed_; }
     std::size_t totalSamples() const;
+    /// Jammer power over the thermal noise power in the sampled band, dB
+    /// (0 without a jammer).
+    double jammerToNoiseDb() const;
 
     /// Generate the whole capture, delivering consecutive 1 ms blocks of
     /// samples to `sink` (one call per block; the final block can be short).
@@ -172,6 +195,25 @@ private:
     double lat_ = 0.0;
     double lon_ = 0.0;
     double height_ = 0.0;
+};
+
+/// Automatic gain control of a receiver front end: scales the samples so
+/// that their RMS per component stays at `target_rms`. Without it a strong
+/// jammer saturates the sample format; with it the jammer takes the levels
+/// and the thermal noise sinks towards the quantisation step.
+class AutomaticGainControl {
+public:
+    AutomaticGainControl(double target_rms, double sample_rate_hz, double time_constant_s = 0.01);
+    /// Scale consecutive samples in place, with one gain per call.
+    void apply(std::complex<float>* samples, std::size_t count);
+    double gain() const { return gain_; }
+
+private:
+    double target_rms_;
+    double sample_rate_hz_;
+    double time_constant_s_;
+    double power_ = -1.0;  // per component, smoothed
+    double gain_ = 0.0;
 };
 
 /// Write samples as interleaved signed 8-bit (sc8) or 16-bit (sc16) I/Q,

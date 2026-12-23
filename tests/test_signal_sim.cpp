@@ -14,6 +14,7 @@
 #include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
+#include <libgnss++/signal/interference_filter.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
 
 #include <cmath>
@@ -1792,4 +1793,166 @@ TEST(SpoofingTest, SpooferMovesTheFixAndTheChecksSeeIt) {
         }
         EXPECT_GE(solved, 4u);
     }
+}
+
+namespace {
+
+SignalSimulatorConfig jammedCapture(JammerKind kind, double js_db, double duration_s) {
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = duration_s;
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.jammer.kind = kind;
+    cfg.jammer.jammer_to_signal_db = js_db;
+    cfg.jammer.frequency_offset_hz = kind == JammerKind::Cw ? 100e3 : 0.0;
+    return cfg;
+}
+
+double meanPower(const std::vector<std::complex<float>>& samples) {
+    double sum = 0.0;
+    for (const auto& s : samples) {
+        sum += std::norm(s);
+    }
+    return sum / static_cast<double>(samples.size());
+}
+
+std::size_t detectedCount(const std::vector<std::complex<float>>& samples,
+                          const std::vector<int>& prns) {
+    const SoftwareReceiver rx{SoftwareReceiverConfig{}};
+    std::size_t count = 0;
+    for (const auto& a : rx.acquire(samples, prns)) {
+        count += a.detected ? 1U : 0U;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST(JammerTest, AddsTheRequestedPower) {
+    const NavigationData nav = loadNav();
+    const auto clean = SignalSimulator(jammedCapture(JammerKind::None, 0.0, 0.05), nav).generateAll();
+    for (const auto kind : {JammerKind::Noise, JammerKind::Cw, JammerKind::Chirp}) {
+        SignalSimulator sim(jammedCapture(kind, 40.0, 0.05), nav);
+        // 45 dB-Hz + 40 dB over 2.048 MHz of noise.
+        EXPECT_NEAR(sim.jammerToNoiseDb(), 21.89, 0.01);
+        auto samples = sim.generateAll();
+        ASSERT_EQ(samples.size(), clean.size());
+        // The satellites and the thermal noise are the same as without it.
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            samples[i] -= clean[i];
+        }
+        EXPECT_NEAR(10.0 * std::log10(meanPower(samples) / 2.0), 21.89, 0.1);
+    }
+
+    SignalSimulatorConfig cfg = jammedCapture(JammerKind::Chirp, 40.0, 0.01);
+    cfg.jammer.frequency_offset_hz = 0.8e6;  // half of the sweep above fs / 2
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);
+    cfg.jammer.frequency_offset_hz = 0.0;
+    cfg.jammer.sweep_period_s = 0.0;
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);
+}
+
+TEST(JammerTest, NotchBringsTheSatellitesBack) {
+    const NavigationData nav = loadNav();
+    SignalSimulator clean_sim(jammedCapture(JammerKind::None, 0.0, 0.03), nav);
+    std::vector<int> prns;
+    for (const auto& s : clean_sim.satellites()) {
+        prns.push_back(s.prn);
+    }
+    auto clean = clean_sim.generateAll();
+    const std::size_t in_view = detectedCount(clean, prns);
+    ASSERT_GE(in_view, 9u);
+    EXPECT_FALSE(filterInterference(clean, 2.048e6).detected);
+    EXPECT_EQ(detectedCount(clean, prns), in_view);
+
+    for (const auto kind : {JammerKind::Cw, JammerKind::Chirp}) {
+        auto samples = SignalSimulator(jammedCapture(kind, 40.0, 0.03), nav).generateAll();
+        EXPECT_LE(detectedCount(samples, prns), 1u);
+        const auto report = filterInterference(samples, 2.048e6);
+        EXPECT_TRUE(report.detected);
+        EXPECT_NEAR(report.excess_power_db, 21.5, 1.5);
+        if (kind == JammerKind::Cw) {
+            EXPECT_EQ(report.block_size, 1024u);
+            EXPECT_NEAR(report.peak_frequency_hz, 100e3, 2000.0);
+        } else {
+            EXPECT_LE(report.block_size, 64u);
+        }
+        EXPECT_GE(detectedCount(samples, prns) + 1, in_view);
+    }
+
+    // Noise over the whole band has no spectral line to remove.
+    auto noise = SignalSimulator(jammedCapture(JammerKind::Noise, 40.0, 0.03), nav).generateAll();
+    EXPECT_FALSE(filterInterference(noise, 2.048e6).detected);
+    EXPECT_LE(detectedCount(noise, prns), 1u);
+}
+
+TEST(JammerTest, NotchedCaptureGivesThePosition) {
+    const NavigationData nav = loadNav();
+    for (const auto kind : {JammerKind::Cw, JammerKind::Chirp}) {
+        auto samples = SignalSimulator(jammedCapture(kind, 40.0, kDuration), nav).generateAll();
+        filterInterference(samples, 2.048e6);
+        SoftwareReceiverConfig rcfg;
+        rcfg.gps_week = 2324;
+        const SoftwareReceiver rx(rcfg);
+        const auto channels = rx.process(samples);
+        SPPProcessor spp;
+        std::size_t solved = 0;
+        for (const auto& ep : rx.observations(channels, kDuration)) {
+            const PositionSolution sol = spp.processEpoch(ep, nav);
+            if (sol.isValid()) {
+                EXPECT_LT((sol.position_ecef - tokyoEcef()).norm(), 25.0) << "tow " << ep.time.tow;
+                ++solved;
+            }
+        }
+        EXPECT_GE(solved, 4u);
+    }
+}
+
+TEST(InterferenceFilterTest, KeepsPlainNoiseAndChecksItsSettings) {
+    std::mt19937 rng(3);
+    std::normal_distribution<float> gauss(0.0f, 1.0f);
+    std::vector<std::complex<float>> noise(10000);
+    for (auto& s : noise) {
+        const float re = gauss(rng);
+        s = {re, gauss(rng)};
+    }
+    for (const std::size_t n : {std::size_t{16}, std::size_t{1024}}) {
+        InterferenceFilterConfig cfg;
+        cfg.block_size = n;
+        cfg.threshold = 1e6;  // nothing is zeroed: the blocks add back up
+        auto out = noise;
+        EXPECT_FALSE(filterInterference(out, 2.048e6, cfg).detected);
+        for (std::size_t i = 0; i < noise.size(); ++i) {
+            ASSERT_NEAR(std::abs(out[i] - noise[i]), 0.0, 1e-4) << "sample " << i;
+        }
+    }
+    InterferenceFilterConfig bad;
+    bad.block_size = 100;
+    EXPECT_THROW(filterInterference(noise, 2.048e6, bad), std::invalid_argument);
+    bad.block_size = 0;
+    bad.threshold = 1.0;
+    EXPECT_THROW(filterInterference(noise, 2.048e6, bad), std::invalid_argument);
+    // Shorter than one block.
+    std::vector<std::complex<float>> few(5, {1.0f, 0.0f});
+    EXPECT_NO_THROW(filterInterference(few, 2.048e6));
+    std::vector<std::complex<float>> none;
+    EXPECT_NO_THROW(filterInterference(none, 2.048e6));
+}
+
+TEST(AutomaticGainControlTest, HoldsTheRms) {
+    std::mt19937 rng(4);
+    std::normal_distribution<float> gauss(0.0f, 50.0f);
+    AutomaticGainControl agc(16.0, 2.048e6);
+    std::vector<std::complex<float>> block(2048);
+    for (int ms = 0; ms < 60; ++ms) {
+        for (auto& s : block) {
+            const float re = gauss(rng) * (ms < 5 ? 0.1f : 1.0f);  // a step of 20 dB
+            s = {re, gauss(rng) * (ms < 5 ? 0.1f : 1.0f)};
+        }
+        agc.apply(block.data(), block.size());
+        if (ms == 0 || ms == 59) {
+            EXPECT_NEAR(std::sqrt(meanPower(block) / 2.0), 16.0, 0.5) << "ms " << ms;
+        }
+    }
+    EXPECT_NEAR(agc.gain(), 16.0 / 50.0, 0.01);
 }

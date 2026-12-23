@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <libgnss++/io/rinex.hpp>
+#include <libgnss++/signal/interference_filter.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
 
@@ -25,6 +26,7 @@ struct Options {
     int bits = 8;
     double max_seconds = 0.0;
     bool has_week = false;
+    bool notch = false;
     bool quiet = false;
 };
 
@@ -46,7 +48,10 @@ void printUsage(const char* program_name) {
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
         << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
-        << "  --summary-json <path>            Write per-channel results and the spoofing checks as JSON\n"
+        << "  --notch                          Zero the frequencies where narrowband or swept\n"
+        << "                                   interference stands out before acquisition\n"
+        << "  --summary-json <path>            Write per-channel results, the interference and the\n"
+        << "                                   spoofing checks as JSON\n"
         << "  --acq-profile-json <path>        Write each channel's acquisition correlation over the\n"
         << "                                   code phase (highest over Doppler, over the noise floor)\n"
         << "  --quiet                          Suppress stdout summary\n"
@@ -106,6 +111,8 @@ Options parseArguments(int argc, char* argv[]) {
                     o.rx.prns.push_back(prn);
                 }
             }
+        } else if (arg == "--notch") {
+            o.notch = true;
         } else if (arg == "--quiet") {
             o.quiet = true;
         } else {
@@ -139,8 +146,12 @@ int main(int argc, char* argv[]) {
             o.max_seconds > 0.0
                 ? static_cast<std::size_t>(std::llround(o.max_seconds * o.rx.sample_rate_hz))
                 : 0;
-        const auto samples = libgnss::signal::readIqFile(o.iq_path, o.bits, max_samples);
+        auto samples = libgnss::signal::readIqFile(o.iq_path, o.bits, max_samples);
         const double duration = static_cast<double>(samples.size()) / o.rx.sample_rate_hz;
+
+        const auto interference =
+            o.notch ? libgnss::signal::filterInterference(samples, o.rx.sample_rate_hz)
+                    : libgnss::signal::assessInterference(samples, o.rx.sample_rate_hz);
 
         libgnss::signal::SoftwareReceiver receiver(o.rx);
         const auto channels = receiver.process(samples);
@@ -191,7 +202,14 @@ int main(int argc, char* argv[]) {
                    << (libgnss::signal::hasSecondPeak(ch.acquisition) ? "true" : "false") << "}";
                 first = false;
             }
-            js << "\n  ],\n  \"spoofing\": {\"alarm\": " << (spoofing.alarm() ? "true" : "false")
+            js << "\n  ],\n  \"interference\": {\"detected\": "
+               << (interference.detected ? "true" : "false")
+               << ", \"excess_power_db\": " << interference.excess_power_db
+               << ", \"peak_frequency_hz\": " << interference.peak_frequency_hz
+               << ", \"flagged_fraction\": " << interference.flagged_fraction
+               << ", \"block_size\": " << interference.block_size
+               << ", \"notch\": " << (o.notch ? "true" : "false") << "}";
+            js << ",\n  \"spoofing\": {\"alarm\": " << (spoofing.alarm() ? "true" : "false")
                << ", \"duplicate_alarm\": " << (spoofing.duplicate_alarm ? "true" : "false")
                << ", \"duplicate_prns\": [";
             for (std::size_t i = 0; i < spoofing.duplicate_prns.size(); ++i) {
@@ -235,6 +253,15 @@ int main(int argc, char* argv[]) {
                 std::cout << "\n";
             }
             std::cout << "Wrote " << epochs.size() << " epochs -> " << o.obs_path << "\n";
+            std::cout << "Interference: ";
+            if (interference.detected) {
+                std::cout << "narrowband or swept, +" << std::setprecision(1)
+                          << interference.excess_power_db << " dB, strongest at "
+                          << interference.peak_frequency_hz / 1e3 << " kHz"
+                          << (o.notch ? " (notched)" : " (try --notch)") << "\n";
+            } else {
+                std::cout << "none seen in the spectrum\n";
+            }
             std::cout << "Spoofing checks: " << (spoofing.alarm() ? "ALARM" : "no alarm")
                       << " (second peak on " << spoofing.duplicate_prns.size() << " of " << spoofing.channels
                       << " channels; C/N0 " << std::setprecision(1) << spoofing.cn0_mean_dbhz << " +/- "
