@@ -77,6 +77,7 @@ struct RTKProcessorTestAccess {
     GNSSPP_RTK_TEST_MEMBER(current_update_diagnostics_)
     GNSSPP_RTK_TEST_MEMBER(nis_suspended_hold_run_)
     GNSSPP_RTK_TEST_MEMBER(hold_nis_exceeded_epochs_)
+    GNSSPP_RTK_TEST_MEMBER(hold_misfit_resets_)
     GNSSPP_RTK_TEST_METHOD(formDoubleDifferences)
     GNSSPP_RTK_TEST_METHOD(calculateBaseline)
     GNSSPP_RTK_TEST_METHOD(calculateResiduals)
@@ -2097,6 +2098,66 @@ TEST_F(RTKHoldFixDefaultTest, NisLimitSparesOnlyAHoldWhosePositionFitsThePhases)
     EXPECT_FALSE(Peer::tryHoldFix(processor_, Peer::current_sat_data_(processor_), time_, 5, solution));
     EXPECT_EQ(processor_.getLastDebugTelemetry().hold_fix_reject_reason, "hold_fix_update_nis");
     EXPECT_TRUE(std::isnan(processor_.getLastDebugTelemetry().hold_fix_phase_fit));
+}
+
+TEST_F(RTKHoldFixDefaultTest, ASparedHoldIsJudgedByItsMeanPhaseFit) {
+    // Where the NIS limit takes several epochs, one noisy epoch does not end a hold that has fitted.
+    const auto run = [&](int min_epochs, const std::vector<Vector3d>& phase_offsets) {
+        RTKProcessor processor;
+        buildScene(processor, false);
+        dropSatellites(processor, {6, 7, 8, 9});
+        auto config = processor.getRTKConfig();
+        config.hold_fix_max_update_nis_per_observation = 10.0;
+        config.hold_fix_update_nis_min_epochs = min_epochs;
+        config.hold_fix_update_nis_max_phase_fit = 0.9;
+        processor.setRTKConfig(config);
+        addPhaseGeometry(processor, basePosition(), Vector3d::Zero());
+        std::vector<bool> accepted;
+        for (const Vector3d& offset : phase_offsets) {
+            RTKProcessor phases;
+            buildScene(phases, false);
+            dropSatellites(phases, {6, 7, 8, 9});
+            addPhaseGeometry(phases, basePosition(), offset);
+            Peer::current_sat_data_(processor) = Peer::current_sat_data_(phases);
+            Peer::current_update_diagnostics_(processor).normalized_innovation_squared_per_observation = 50.0;
+            Peer::hold_nis_exceeded_epochs_(processor) = min_epochs;
+            PositionSolution solution;
+            accepted.push_back(
+                Peer::tryHoldFix(processor, Peer::current_sat_data_(processor), time_, 11, solution));
+        }
+        return accepted;
+    };
+    const Vector3d fits = Vector3d::Zero();
+    const Vector3d noisy(0.16, 0.0, 0.0);
+    const Vector3d wrong(0.45, 0.30, -0.35);
+    using Accepted = std::vector<bool>;
+    EXPECT_EQ(run(1, {fits, noisy}), (Accepted{true, false}));
+    EXPECT_EQ(run(5, {noisy}), (Accepted{false}));
+    EXPECT_EQ(run(5, {fits, fits, fits, fits, fits, noisy}), (Accepted{true, true, true, true, true, true}));
+    EXPECT_EQ(run(5, {fits, wrong}), (Accepted{true, false}));
+}
+
+TEST_F(RTKHoldFixDefaultTest, MisfitResetActsOnASparedHoldToo) {
+    RTKProcessor processor;
+    buildScene(processor, false);
+    auto& fs = Peer::filter_state_(processor);
+    fs.covariance *= 0.1;
+    fs.state(Peer::ambiguityIndex(gps(6), 0)) = fs.state(Peer::ambiguityIndex(gps(1), 0)) - 7.21;
+    addPhaseGeometry(processor, basePosition(), Vector3d::Zero());
+    auto config = processor.getRTKConfig();
+    config.hold_fix_new_pair_tolerance_cycles = 0.15;
+    config.hold_fix_misfit_reset_epochs = 2;
+    config.hold_fix_max_update_nis_per_observation = 5.0;
+    config.hold_fix_update_nis_max_phase_fit = 0.5;
+    processor.setRTKConfig(config);
+    auto& resets = Peer::hold_misfit_resets_(processor);
+    PositionSolution solution;
+    ASSERT_TRUE(Peer::tryHoldFix(processor, Peer::current_sat_data_(processor), time_, 15, solution));
+    EXPECT_TRUE(resets.empty());
+    Peer::current_update_diagnostics_(processor).normalized_innovation_squared_per_observation = 50.0;
+    // Left out twice by now: the hold goes on, the misfits start over.
+    ASSERT_TRUE(Peer::tryHoldFix(processor, Peer::current_sat_data_(processor), time_, 15, solution));
+    EXPECT_EQ(resets, (std::set<std::pair<SatelliteId, int>>{{gps(7), 0}, {gps(8), 0}, {gps(9), 0}}));
 }
 
 TEST_F(RTKHoldFixDefaultTest, KeptHoldRunEndsAtAnyOtherHoldRejection) {

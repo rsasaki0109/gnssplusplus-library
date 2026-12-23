@@ -575,6 +575,17 @@ class RuntimeReceiverCases:
             self.assertNotEqual(rejected.returncode, 0, msg=command)
             self.assertIn(f"{flag} must be >= 0", rejected.stderr, msg=command)
 
+    def test_hold_fix_update_nis_max_phase_fit_is_checked_by_solve_and_live(self) -> None:
+        flag = "--hold-fix-update-nis-max-phase-fit"
+        for command, help_option, inputs in (
+            ("solve", "--help-advanced", ("--rover", "rover.obs", "--base", "base.obs", "--nav", "base.nav")),
+            ("live", "--help", ("--rover-rtcm", "rover.rtcm", "--base-rtcm", "base.rtcm")),
+        ):
+            self.assertIn(flag, self.run_gnss(command, help_option).stdout, msg=command)
+            rejected = self.run_gnss(command, *inputs, flag, "1.5")
+            self.assertNotEqual(rejected.returncode, 0, msg=command)
+            self.assertIn(f"{flag} must be in [0, 1]", rejected.stderr, msg=command)
+
     def test_hold_fix_min_matched_pairs_flag_is_accepted_by_solve_live_and_replay(self) -> None:
         # Opt-in hold-fix rule (RTKConfig::hold_fix_min_matched_pairs): an integer option, listed next to the other
         # hold options by every RTK tool and parsed by each of them. 4 is the legacy floor, so a smaller value is an

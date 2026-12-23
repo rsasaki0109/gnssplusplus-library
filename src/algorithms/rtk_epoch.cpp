@@ -368,6 +368,10 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
                 (filter_ok && std::isfinite(limit) && limit > 0.0 && std::isfinite(nis) && nis > limit)
                     ? hold_nis_exceeded_epochs_ + 1
                     : 0;
+            if (hold_nis_exceeded_epochs_ == 0) {
+                hold_phase_fit_sum_ = 0.0;
+                hold_phase_fit_epochs_ = 0;
+            }
         }
 
         if (filter_ok) {
