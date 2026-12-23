@@ -1,0 +1,69 @@
+# Frozen holdout: the phase-fit check of `low-cost-urban` on unused SmartPNT-POS receivers
+
+This contract is committed before any estimator of this repository runs on the five
+recordings below. The result is added below it, whatever it is.
+
+## What is tested
+
+`--hold-fix-update-nis-max-phase-fit 0.9` in `gnss live --preset low-cost-urban`, as of
+`11d5eff5`, with every constant unchanged
+([Interfaces](interfaces.md#a-right-hold-that-the-nis-check-ends-hold-fix-update-nis-max-phase-fit)).
+The rule and the value were chosen on 29 urban runs.
+
+## Data
+
+SmartPNT-POS (Zhu et al., doi:10.1109/TIM.2024.3488156; Kaggle `fengzhusgg/smartpnt-pos`),
+1 Hz, all rover recordings of its `Complex` vehicle runs that this project has not used:
+
+| Recording | Receiver | Antenna |
+|---|---|---|
+| Data11 `ROVE_01`, Data12 `ROVE_01` | NovAtel | that of `ROVE_03` |
+| Data11 `ROVE_02`, Data12 `ROVE_02` | NovAtel | another, 1 m to the side |
+| Data11 `ROVE_04` | Trimble Alloy | that of `ROVE_03` |
+
+Only headers, file sizes and the notes of the dataset were looked at.
+
+**Known limits.**
+
+- **Not independent.** The rule was chosen on `ROVE_03` (Septentrio) of the same two drives:
+  same streets, satellites, base and reference solution. Only the receivers are new, for two
+  recordings the antenna too.
+- The five recordings share two drives, so they are not five independent results.
+- On the 11 SmartPNT-POS runs the check was chosen on, 307 of the 336 correct FIX epochs it
+  gained are one stretch of Data16. A drive without such a stretch gains next to nothing.
+
+## Scoring
+
+- Wrong FIX: FIXED with a 3D error above 0.5 m against the reference at the antenna of that
+  rover. Epochs whose reference has a 3D sigma above 0.10 m are not scored.
+- Unexplained: a wrong FIX outside the stretches where `gnss phase-check`, run on the same
+  solution, puts the fault on the [reference](reference_phase_check.md).
+- Event: holds the check spared, at most 10 s apart. They are counted with a build that
+  prints them ([patch](smartpnt_phase_fit_holdout_count.patch)) and must give the same solution
+  file.
+
+## Arms and gates
+
+`gnss live --preset low-cost-urban` (RTCM3 replay from files with `--nav-rinex`), without the
+check (`--hold-fix-update-nis-max-phase-fit 0`) and with it. Pooled over the five recordings,
+except S3:
+
+- **G0** evidence: at least 5 events.
+- **S1** unexplained wrong FIX epochs rise by at most 5.
+- **S2** wrong FIX epochs above 2 m do not rise.
+- **S3** every recording keeps 99 % of its correct FIX epochs.
+- **B1** correct FIX epochs rise by at least 0.1 %.
+
+| Verdict | When | Then |
+|---|---|---|
+| not passed | S1, S2 or S3 fails | propose to take the check out of the preset |
+| undecided | S1 to S3 hold, G0 fails | the preset stays, the docs say so |
+| safe, benefit not shown | S1 to S3 and G0 hold, B1 fails | the preset stays, the docs say so |
+| passed | all hold | |
+
+```bash
+python3 scripts/run_smartpnt_phase_fit_holdout.py --raw-root <raw> --counting-build-dir <patched build>
+```
+
+The script was tried on Data16 only, one of the 29 runs, and gave the known 2876 and 3183
+correct FIX epochs.
