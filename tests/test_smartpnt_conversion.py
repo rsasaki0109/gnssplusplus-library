@@ -181,6 +181,32 @@ class Imu(unittest.TestCase):
                 with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                     conv.convert_imu(path, Path(tmp)/"imu.csv", WEEK, (180.0, 0.0, 90.0))
 
+    def test_time_steps_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"x.imr"
+            data = imr_bytes(T0, T0 + 2)
+            src.write_bytes(data + struct.pack("<d6i", T0 - 9.0, *[10**6]*6))
+            with self.assertRaises(ValueError):
+                conv.convert_imu(src, Path(tmp)/"imu.csv", WEEK, (180.0, 0.0, 90.0))
+            stats, grid, _ = conv.convert_imu(src, Path(tmp)/"imu.csv", WEEK, (180.0, 0.0, 90.0), drop_non_increasing=True)
+        self.assertEqual((stats["non_increasing_records_dropped"], len(grid)), (1, 199))
+
+    def test_file_that_holds_rates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs = []
+            for flags, scale in (((1, 1, 2), 1.0), ((0, 0, 2), RATE)):
+                data = bytearray(imr_bytes(T0, T0 + 2, flags=flags))
+                struct.pack_into("<dd", data, 33, GYRO_SCALE*scale, ACCEL_SCALE*scale)
+                src = Path(tmp)/"x.imr"
+                src.write_bytes(data)
+                conv.convert_imu(src, Path(tmp)/"imu.csv", WEEK, (180.0, 0.0, 90.0))
+                outputs.append([[float(v) for v in line.split(",")]
+                                for line in (Path(tmp)/"imu.csv").read_text().splitlines()[1:]])
+        self.assertEqual(len(outputs[0]), 199)
+        for increments, rates in zip(*outputs):
+            for x, y in zip(increments, rates):
+                self.assertAlmostEqual(x, y, places=4)
+
     def test_rates_flu_and_the_hundred_hertz_grid(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)/"STIM300.imr"

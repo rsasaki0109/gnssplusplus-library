@@ -301,6 +301,7 @@ if(GTest_FOUND)
     add_test(NAME python_urbannav_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_conversion.py)
     add_test(NAME python_urbannav_hk_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_hk_conversion.py)
     add_test(NAME python_smartpnt_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_smartpnt_conversion.py)
+    add_test(NAME python_smartpnt_msf_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_smartpnt_msf_conversion.py)
     set_tests_properties(online_rtk_imu_tests PROPERTIES LABELS core)
 
     add_executable(gnss_rtcm_context_tests test_rtcm_time_context.cpp)
@@ -947,6 +948,7 @@ if(GTest_FOUND)
         python_lateral_constraint_holdout_tests
         python_heading_hold_holdout_tests
         python_heading_trust_holdout_tests
+        python_smartpnt_msf_conversion_tests
         python_great_conversion_tests
         python_uncertainty_eval_tests
         python_performance_report_tests

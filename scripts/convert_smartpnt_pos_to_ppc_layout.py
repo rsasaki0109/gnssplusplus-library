@@ -267,19 +267,20 @@ def read_imr_header(data):
     time_type, = struct.unpack_from("<i", data, 49)
     time_bias_ms, = struct.unpack_from("<d", data, 57)
     name = data[65:97].split(b"\0", 1)[0].decode("ascii", "replace").strip()
-    if endian != 0 or delta_theta != 1 or delta_velocity != 1 or time_type != 2 or time_bias_ms != 0.0:
+    if endian != 0 or delta_theta != delta_velocity or delta_theta not in (0, 1) or time_type != 2 or time_bias_ms != 0.0:
         raise ValueError(f"unsupported IMR header (endian {endian}, delta flags {delta_theta}/{delta_velocity}, "
                          f"time type {time_type}, time bias {time_bias_ms} ms)")
     if not (rate > 0 and gyro_scale > 0 and accel_scale > 0):
         raise ValueError("IMR header lacks the data rate or scale factors")
-    return dict(imu_name=name, rate_hz=rate, gyro_scale_deg=gyro_scale, accel_scale_mps=accel_scale)
+    return dict(imu_name=name, increments=delta_theta == 1, rate_hz=rate, gyro_scale_deg=gyro_scale, accel_scale_mps=accel_scale)
 
 
-def convert_imu(src, dst, week, mounting_deg):
+def convert_imu(src, dst, week, mounting_deg, drop_non_increasing=False):
     """IMR increments -> rates at the interval midpoints, IMU body -> FLU, linear resample onto the 100 Hz grid.
 
     An IMR record at time t holds the increments of (t_previous, t]; the rate is their quotient by the
-    measured interval and is placed at its midpoint. A record less than DUPLICATE_RECORD_FRACTION of the
+    measured interval and is placed at its midpoint. If the header says that the file holds rates, a record is
+    the rate of that interval already. A record less than DUPLICATE_RECORD_FRACTION of the
     nominal period behind the kept one repeats that period and is dropped. Returns (stats, grid, one_second_means) where
     one_second_means maps an integer second to the mean FLU (ax, ay, az, gx, gy, gz) of its grid samples.
     """
@@ -307,6 +308,9 @@ def convert_imu(src, dst, week, mounting_deg):
                 t_prev = t
                 continue
             dt = t - t_prev
+            if dt <= 0 and drop_non_increasing:
+                stats["non_increasing_records_dropped"] = stats.get("non_increasing_records_dropped", 0) + 1
+                continue
             if dt <= 0:
                 raise ValueError(f"IMU time is not strictly increasing at {t}")
             if dt < DUPLICATE_RECORD_FRACTION*nominal_dt:
@@ -322,8 +326,9 @@ def convert_imu(src, dst, week, mounting_deg):
                 stats["pairs_over_gap"] += 1
                 t_prev, previous = t, None
                 continue
-            gyro_b = (gx*gscale/dt, gy*gscale/dt, gz*gscale/dt)          # deg/s
-            accel_b = (ax*ascale/dt, ay*ascale/dt, az*ascale/dt)         # m/s^2
+            span = dt if header["increments"] else 1.0
+            gyro_b = (gx*gscale/span, gy*gscale/span, gz*gscale/span)    # deg/s
+            accel_b = (ax*ascale/span, ay*ascale/span, az*ascale/span)   # m/s^2
             gyro = [sum(rotation[i][j]*gyro_b[j] for j in range(3)) for i in range(3)]
             accel = [sum(rotation[i][j]*accel_b[j] for j in range(3)) for i in range(3)]
             current = (t - dt/2, accel + gyro)

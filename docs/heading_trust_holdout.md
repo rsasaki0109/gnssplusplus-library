@@ -106,3 +106,58 @@ On the 30 development runs, without the RTK comparison, both options pass:
 A pass supports recommending the option for road vehicles, with those in the arms above; the
 defaults stay off. It does not cover drives whose position is unusable, nor the first minutes of the
 mounting angle, which are in the scores but have no rule of their own.
+
+## Addendum: the converted data
+
+Pushed on 2026-12-23, before any estimator ran on these files.
+`scripts/convert_smartpnt_msf_to_ppc_layout.py` writes them. All 14 drives give both inputs: **28
+inputs, none excluded.** First 16 digits of the SHA256; the angle is that of the reference axes
+(heading minus course above 5 m/s).
+
+| Input | Installation | Lever arm FLU (m) | Length (s) | Epochs | Stand-still (s) | Base (km) | Angle (deg) | rover.obs | base.obs | imu.csv | reference.csv |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | --- | --- | --- |
+| 20240709_data00_100c | mate_9-12 | `-1.123,0,-0.123` | 5193 | 4806 | 1351 | 0.1-6.9 | -0.04 | `b80b22076b1794ab` | `4df95f231820f8f2` | `6c0092fe81cee345` | `1864f243e4df91ee` |
+| 20240709_data00_i300 | mate_9-12 | `-0.547,-0.501,-0.071` | 5193 | 4806 | 1351 | 0.1-6.9 | -0.04 | `b80b22076b1794ab` | `4df95f231820f8f2` | `a5f6e422574ad3f6` | `1864f243e4df91ee` |
+| 20240709_data01_100c | mate_9-12 | `-1.123,0,-0.123` | 4953 | 4954 | 873 | 0.1-1.8 | -0.06 | `b3942ef1ee45ef16` | `5c3c28216ca4c8fc` | `b22371e546641f24` | `9b07e09e609f53dc` |
+| 20240709_data01_i300 | mate_9-12 | `-0.547,-0.501,-0.071` | 4896 | 4897 | 816 | 0.1-1.8 | -0.06 | `1cf44250646d5403` | `0858dbc9f2848609` | `57931afb3459430a` | `a52119934e9b4e17` |
+| 20240710_data00_100c | mate_9-12 | `-1.123,0,-0.123` | 3415 | 3416 | 830 | 3.9-7.9 | -0.05 | `a886ac2c422a0e0a` | `5d5af8f734be4566` | `16c13fcfcc83973d` | `6000997b8879f166` |
+| 20240710_data00_i300 | mate_9-12 | `-0.547,-0.501,-0.071` | 3402 | 3403 | 817 | 3.9-7.9 | -0.05 | `bc307b1fea03df88` | `f7278941b615d1b8` | `1b0667d7876905b5` | `5ed2fe4c995d4f70` |
+| 20240712_data00_100c | mate_9-12 | `-1.123,0,-0.123` | 5899 | 5900 | 1466 | 0.5-4.4 | -0.03 | `fae201a1de89ee1d` | `0b511af74e339f17` | `88e4beac2d36ffc5` | `73f602985baf84ab` |
+| 20240712_data00_i300 | mate_9-12 | `-0.547,-0.501,-0.071` | 5877 | 5878 | 1444 | 0.5-4.4 | -0.03 | `6167bdafe785ab26` | `ad0f867ce4522b08` | `d4a33ebc759c2f44` | `b9e3d6941b2c1836` |
+| 20240714_data00_100c | mate_14-15 | `-1.123,0,-0.123` | 3450 | 3412 | 819 | 0.1-4.3 | -1.28 | `66119a22d542d926` | `ea01e444eb40cb7b` | `3aec5696a690f1b3` | `e313c683b5b67d08` |
+| 20240714_data00_i300 | mate_14-15 | `-0.547,-0.501,-0.071` | 3450 | 3412 | 819 | 0.1-4.3 | -1.28 | `66119a22d542d926` | `ea01e444eb40cb7b` | `258f1f125bd94a0f` | `e313c683b5b67d08` |
+| 20240715_data00_100c | mate_14-15 | `-1.123,0,-0.123` | 2500 | 1784 | 167 | 0.8-8.6 | -1.25 | `b81b1e400e289556` | `4dc8c99f47fbfdb4` | `95349e35c1d1c04a` | `2b6f33f5d5b2d526` |
+| 20240715_data00_i300 | mate_14-15 | `-0.547,-0.501,-0.071` | 2500 | 1784 | 167 | 0.8-8.6 | -1.25 | `b81b1e400e289556` | `4dc8c99f47fbfdb4` | `f23abde2808baa78` | `2b6f33f5d5b2d526` |
+| 20240715_data01_100c | mate_14-15 | `-1.123,0,-0.123` | 4823 | 4513 | 849 | 0.1-10.2 | -1.22 | `bd07748c9c0c8abb` | `5e01ec3d5325f3ae` | `e2262bd41206aa43` | `a28e6ce2fa1c7674` |
+| 20240715_data01_i300 | mate_14-15 | `-0.547,-0.501,-0.071` | 4803 | 4493 | 829 | 0.1-10.2 | -1.22 | `0bb57b7813c6d74e` | `50f00b095630a3e5` | `6e540fbd7360796b` | `cdc7cefbbcc81894` |
+| 20240717_data00_100c | mini | `-1.05,0.052,-0.078` | 3910 | 3901 | 307 | 0.1-1.8 | -0.56 | `b83154832e7e7117` | `9c8166bab152e95a` | `5775f5462a354753` | `f9e04e09080e2dd6` |
+| 20240717_data00_i300 | mini | `-1.058,0.052,-0.488` | 3910 | 3901 | 307 | 0.1-1.8 | -0.56 | `b83154832e7e7117` | `9c8166bab152e95a` | `56cdc72aa2e89f6b` | `f9e04e09080e2dd6` |
+| 20240718_data00_100c | mini | `-1.05,0.052,-0.078` | 4948 | 4163 | 670 | 0.1-6.7 | -0.57 | `171e86b7f2ccca5b` | `1fd7fb793b8babbb` | `d1e1f378ae51a87c` | `4cd34e71bf5b0600` |
+| 20240718_data00_i300 | mini | `-1.058,0.052,-0.488` | 4948 | 4163 | 670 | 0.1-6.7 | -0.57 | `171e86b7f2ccca5b` | `1fd7fb793b8babbb` | `82386d3acbf3a1ae` | `4cd34e71bf5b0600` |
+| 20240718_data01_100c | mini | `-1.05,0.052,-0.078` | 3337 | 3338 | 222 | 10.0-15.8 | -0.58 | `abc44f358bbcf3db` | `bc6e80e4c44802cd` | `0918eb8ebd7c4b8f` | `3ad0c24113b6b045` |
+| 20240718_data01_i300 | mini | `-1.058,0.052,-0.488` | 3337 | 3338 | 222 | 10.0-15.8 | -0.58 | `abc44f358bbcf3db` | `bc6e80e4c44802cd` | `487132b7a3e29834` | `3ad0c24113b6b045` |
+| 20240718_data02_100c | mini | `-1.05,0.052,-0.078` | 1894 | 1895 | 92 | 0.1-11.8 | -0.58 | `d33886a3f0597ead` | `649bd078e84cfa01` | `503d483ed0e80992` | `c226502010ac0154` |
+| 20240718_data02_i300 | mini | `-1.058,0.052,-0.488` | 1894 | 1895 | 92 | 0.1-11.8 | -0.58 | `d33886a3f0597ead` | `649bd078e84cfa01` | `ea8bee189ad67074` | `c226502010ac0154` |
+| 20240719_data00_100c | mini | `-1.05,0.052,-0.078` | 5628 | 5564 | 589 | 5.1-16.8 | -0.55 | `0ee960a8c839a94d` | `0ce22659302b3435` | `be5ba99351433615` | `8bd5dc201793e717` |
+| 20240719_data00_i300 | mini | `-1.058,0.052,-0.488` | 5628 | 5564 | 589 | 5.1-16.8 | -0.55 | `0ee960a8c839a94d` | `0ce22659302b3435` | `fe8c71a9ffad786f` | `8bd5dc201793e717` |
+| 20240719_data01_100c | mini | `-1.05,0.052,-0.078` | 3664 | 3665 | 1006 | 15.8-18.9 | -0.58 | `57ccc4d75eac7ef9` | `1cb6146e2d61306f` | `46c2b19a4881e7d2` | `8fa4c1ad56f0f32b` |
+| 20240719_data01_i300 | mini | `-1.058,0.052,-0.488` | 3664 | 3665 | 1006 | 15.8-18.9 | -0.58 | `57ccc4d75eac7ef9` | `1cb6146e2d61306f` | `c4a8b4e56d84b089` | `8fa4c1ad56f0f32b` |
+| 20240720_data00_100c | mini | `-1.05,0.052,-0.078` | 7158 | 6498 | 1400 | 0.1-8.0 | -0.58 | `df7c0759f0820a0d` | `573ba77ecabe4bb7` | `79ebb70af7cd2af1` | `1044c038abd06985` |
+| 20240720_data00_i300 | mini | `-1.058,0.052,-0.488` | 7158 | 6498 | 1400 | 0.1-8.0 | -0.58 | `df7c0759f0820a0d` | `573ba77ecabe4bb7` | `5601804e6b937317` | `1044c038abd06985` |
+
+- **Changed rule: three installations, not two.** By the rule above, all seven `01_MATE` drives would be one
+  installation. The angle of the reference is -0.03 to -0.06 deg on 9-12 July but -1.22 to -1.28 deg on
+  14-15 July, so something was remounted in between although the README files do not say so. With one
+  group, a correct estimate would count as three outliers. `01_MATE` is therefore split at that date. This makes the
+  repeatability part easier to pass; it was decided from the reference alone. The seven `00_MINI` drives
+  agree within 0.03 deg.
+- **Source:** the download service of the site points to port 8007 of another address, which this environment
+  could not reach. The same paths on the site itself (port 80) serve files whose sizes match its list.
+- **Checks, without an estimator:** the gyro z correlates with the reference heading rate at 0.995-0.999
+  on every input, and both accelerometer axes have the right sign.
+- **I300 of `01_MATE`:** its files hold rates at 600 Hz, not increments; the converter now reads both. A
+  record not later than the one before it is dropped: the last one of 12 July, whose time is garbage, and
+  600 at the start of 14 July, where the clock steps back by 1 s. Both lie outside the reference.
+- **Epochs** are fewer than seconds on some drives because the rover file has gaps there.
+- **Base on 19 and 20 July:** `00_WUH2`, while the reference was computed from other stations. A constant
+  offset between them would be the same in all arms; it was not measured.
