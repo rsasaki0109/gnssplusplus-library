@@ -788,6 +788,13 @@ mislabelled in at least half of its observations, and when the heading was never
 aligned. Correcting the header is better if you can
 ([example](heading_trust_holdout_v2_results.md#two-drives-never-got-a-heading)).
 
+`gnss fuse --output-prelatch-guard` (default off) keeps the position of the
+independent output filter near the RTK position while there is neither a heading
+nor a Doppler velocity. On 32 development inputs that never got a heading the median P95
+position error fell from 576 to 11 m; on 52 that did, nothing changed
+([details](attitude_ppc_validation.md#without-a-heading-gnss-fuse---output-prelatch-guard)).
+The attitude stays unusable without a heading. It has not been tested on a holdout.
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

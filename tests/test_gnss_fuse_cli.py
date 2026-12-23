@@ -389,6 +389,16 @@ class GnssFuseCliTest(unittest.TestCase):
             result = self.run_fuse(*swapped)
             self.assertIn("G signal at 1575.42 MHz does not match its code range", result.stderr)
             self.assertIn("the heading was never aligned", result.stderr)
+            # The guard reaches the output filter and leaves the RTK stream alone. (The clip is
+            # too short to drift far; the unit test and the docs have the effect.)
+            streams = []
+            for extra in ((), ("--output-prelatch-guard",)):
+                self.run_fuse(*swapped, "--rtk-pos-out", str(work / "x.rtk"), *extra)
+                streams.append(((work / "x.rtk").read_bytes(), (work / "x.pos").read_bytes()))
+            self.assertEqual(streams[0][0], streams[1][0])
+            self.assertNotEqual(streams[0][1], streams[1][1])
+            result = self.run_fuse("--output-prelatch-guard")
+            self.assertIn("--output-prelatch-guard needs", result.stderr)
             swap_bands(work / "rover.obs", work / "swapped.obs", ("G05", "G13"))
             self.assertIn("the heading was never aligned", self.run_fuse(*swapped).stderr)
             result = self.run_fuse(*swapped, "--output-doppler-label-check")

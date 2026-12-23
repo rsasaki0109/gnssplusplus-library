@@ -341,6 +341,37 @@ Limits:
 `scripts/promo/render_heading_trust.py` shows this option, the heading hold and the sigma
 scaling side by side with a run without them.
 
+## Without a heading (`gnss fuse --output-prelatch-guard`)
+
+The output filter takes its heading from the GNSS course, so a rover file without usable Doppler never gets one. On
+all 32 such inputs at hand the fused position then left the RTK position, by up to 18,000 km. Two causes:
+
+- **False stand-stills.** The IMU stationarity test sees a car at constant speed as parked in 30-35 % of its driving
+  time (three drives). The GNSS speed overrules it, but not if there never was one, or if the last one said "parked".
+  The filter then takes zero velocities and re-levels itself while driving.
+- **Runaway velocity.** Coarse positions that jump push the velocity to 50-80 m/s; the positions after them are then
+  rejected as outliers.
+
+The option acts until the heading latch, and only when no Doppler velocity has come for 3 s. The speed for the stationarity
+test comes from the last two positions. After two solutions in a row more than 10 m from the filter, position
+and velocity are set from the last two solutions.
+
+| 3D position error (m) | Inputs | Median of P50, before → after | Median of P95 | P95 of RTK itself |
+| --- | --- | --- | --- | --- |
+| No heading (28 of ROVE_01, 4 mislabelled) | 32 | 20.8 → 1.1 | 576 → 10.8 | 7.6 |
+| Doppler removed on purpose | 56 | 7.6 → 1.1 | 289 → 13.1 | 10.8 |
+| Heading latched | 52 | unchanged | unchanged | |
+
+- **P50 and P95 fell on all 32.** With the Doppler removed, P50 fell on all 56; P95 rose on two, Tokyo run1 (30 → 35 m) and
+  Nagoya run3 (74 → 99 m).
+- **Single epochs still go far:** the largest error is 229 m in the median and 16 km at worst.
+- **It does not give a heading**, and the yaw sigma says so. Roll and pitch improve but are off by several degrees.
+- **Development figures.** The 56 are the 30 development runs and the 26 inputs of the last holdout. The thresholds were not
+  tuned: 5, 10 and 20 m and one or two epochs did about equally well on six drives. The 3 s rule was added because a first version
+  made UrbanNav HK Medium-Urban-1 worse (heading P50 5 → 27 deg).
+- **What did not work:** resetting the tilt covariance at each stand-still, alone, made P50 7-9 times worse on five drives.
+- The figures replay the recorded inputs of the output filter, which reproduces the output of `gnss fuse` to 0.1 mm.
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07

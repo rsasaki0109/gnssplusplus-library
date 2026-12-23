@@ -220,6 +220,70 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
 }
 
+// A smooth drive without any GNSS velocity: the heading never latches, and the
+// IMU stationarity test sees a car at constant speed as parked.
+TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().prelatch_position_guard);
+    struct Drive {
+        std::vector<double> miss_m;
+        std::size_t reanchors;
+        int zupts;
+    };
+    const auto drive = [](bool guard) {
+        LooseCouplingProcessor::Config config;
+        config.consider_attitude_and_biases_before_heading_latch = true;
+        config.max_position_update_nis_per_observation = 500.0;
+        config.prelatch_position_guard = guard;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        double position = 0.0;
+        double speed = 0.0;
+        Drive result{};
+        for (int i = 0; i <= 8000; ++i) {
+            const double t = i * kDt;
+            const double accel = t > 5.0 && t <= 15.0 ? 1.0 : 0.0;
+            position += speed * kDt;
+            speed += accel * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 100 != 0 || t < 3.0) continue;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            // Three coarse positions 300 m off at 60 s.
+            const bool coarse = t >= 60.0 && t < 63.0;
+            solution.status = coarse ? SolutionStatus::SPP : SolutionStatus::FIXED;
+            solution.position_covariance = (coarse ? 25.0 : 1e-4) * Eigen::Matrix3d::Identity();
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            // North, while the unobserved yaw of the filter starts at another heading.
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position + (coarse ? 300.0 : 0.0), 0.0);
+            processor.processGnssSolution(solution);
+            result.miss_m.push_back(
+                (processor.toAntennaPositionSolution().position_ecef - solution.position_ecef).norm());
+        }
+        EXPECT_FALSE(processor.isHeadingAligned());
+        result.reanchors = processor.prelatchReanchorCount();
+        result.zupts = static_cast<int>(processor.zuptUpdateCount());
+        return result;
+    };
+    const Drive plain = drive(false);
+    const Drive guarded = drive(true);
+    EXPECT_EQ(plain.reanchors, 0u);
+    EXPECT_LT(guarded.zupts, plain.zupts / 2);
+    // Cruise at 10 m/s from 15 s on; the first solution is at 3 s.
+    EXPECT_GT(plain.miss_m[50], 3.0);
+    for (std::size_t i = 25; i < 57; ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+    // Back on track three solutions after the coarse ones.
+    EXPECT_GT(guarded.reanchors, 0u);
+    for (std::size_t i = 63; i < guarded.miss_m.size(); ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+}
+
 TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
     // Vehicle driving east, speeding up and braking, with the IMU turned 3 deg
     // clockwise: its heading is 93 deg.

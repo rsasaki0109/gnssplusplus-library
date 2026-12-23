@@ -73,5 +73,5 @@ part of the error. Correcting the header is better for the position, as it also 
 These are development figures: the option was made on these drives. On the other 52 of 56 inputs (30 development
 runs, 26 of this holdout) it changes one, Data03, slightly, and without it all 56 are byte-identical to before.
 
-**Still open:** a drive that gets no heading for another reason can diverge in the same way. `gnss fuse` now
-warns about it, and about signals under a wrong label, but does not prevent it.
+A drive that gets no heading for another reason diverges in the same way. `gnss fuse` warns about it, and
+[`--output-prelatch-guard`](attitude_ppc_validation.md#without-a-heading-gnss-fuse---output-prelatch-guard) limits it.

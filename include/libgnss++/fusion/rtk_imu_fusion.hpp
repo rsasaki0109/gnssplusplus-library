@@ -59,6 +59,9 @@ public:
         bool output_filter_heading_hold = false;
         /// With output_filter_lateral_constraint: nhc_estimate_mounting_yaw.
         bool output_filter_mounting_yaw = false;
+        /// --output-prelatch-guard: Config::prelatch_position_guard on the
+        /// output filter alone.
+        bool output_filter_prelatch_guard = false;
         /// --output-doppler-label-check: in epochs with signals whose phase
         /// contradicts their code range, solve the Doppler velocity of the
         /// output filter without them

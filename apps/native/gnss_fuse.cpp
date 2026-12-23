@@ -209,6 +209,7 @@ struct FuseOptions {
     bool output_heading_hold = false;
     bool output_mounting_yaw = false;
     bool output_doppler_label_check = false;
+    bool output_prelatch_guard = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -538,6 +539,12 @@ void printAdvancedUsage(const char* program_name) {
         << "                                between IMU and vehicle, which the constraint otherwise\n"
         << "                                takes for 0. The heading is then that of the IMU; the\n"
         << "                                run summary gives the angle. Default: off\n"
+        << "  --output-prelatch-guard      Until the heading latch, the independent output filter\n"
+        << "                                watches the positions when no Doppler velocity has come\n"
+        << "                                for 3 s: they tell whether the vehicle stands still, and\n"
+        << "                                the filter returns to them when it is more than 10 m\n"
+        << "                                away. The attitude stays unusable without a heading.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-label-check\n"
         << "                                For a rover file whose header labels signals wrongly:\n"
         << "                                solve the Doppler velocity of the independent output\n"
@@ -1018,6 +1025,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_heading_hold = true;
         } else if (arg == "--output-mounting-yaw") {
             options.output_mounting_yaw = true;
+        } else if (arg == "--output-prelatch-guard") {
+            options.output_prelatch_guard = true;
         } else if (arg == "--output-doppler-label-check") {
             options.output_doppler_label_check = true;
         } else {
@@ -1285,6 +1294,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     if (options.output_heading_hold && !options.independent_output_filter) {
         argumentError(
             "--output-heading-hold needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_prelatch_guard && !options.independent_output_filter) {
+        argumentError(
+            "--output-prelatch-guard needs the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -1817,6 +1833,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
+    rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
@@ -2004,12 +2021,14 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     if (rtk_imu.counters().output_filter_epochs > 0 &&
         rtk_imu.counters().output_filter_velocity_epochs == 0) {
         std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
-                     "attitude is not usable. Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
+                     "attitude is not usable (--output-prelatch-guard keeps the position near RTK). Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
     } else if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned()) {
         std::cerr << "Warning: the heading was never aligned, so the attitude is not usable. "
                   << rtk_imu.counters().output_filter_velocity_epochs << " of "
                   << rtk_imu.counters().output_filter_epochs << " epochs have a Doppler velocity"
-                  << ".\n";
+                  << (options.output_prelatch_guard
+                          ? ".\n"
+                          : ". The position can drift far from RTK; --output-prelatch-guard limits that.\n");
     }
     signal_labels.warn(options.rover_path);
 
@@ -2195,6 +2214,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << (rtk_imu.outputFilter().isHeadingAligned() ? "yes" : "no")
                       << ", converged: " << (rtk_imu.outputFilter().isHeadingConverged() ? "yes" : "no")
                       << ")\n";
+            if (options.output_prelatch_guard) {
+                std::cout << "Returns to the RTK position before the heading latch: "
+                          << rtk_imu.outputFilter().prelatchReanchorCount() << "\n";
+            }
             if (options.output_doppler_label_check) {
                 std::cout << "Doppler velocity solved without mislabelled signals: "
                           << counters.output_filter_label_checked_epochs << " of "

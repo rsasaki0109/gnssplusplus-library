@@ -27,6 +27,12 @@ bool debugHeadingEnabled() {
 
 constexpr double kPrelatchRealignMinStandStillS = 2.0;  // as the 2 s static alignment window
 constexpr double kPrelatchRealignIntervalS = 1.0;
+// Config::prelatch_position_guard.
+constexpr double kPrelatchMinPositionIntervalS = 0.9;  // noise of 5 Hz positions is not speed
+constexpr double kPrelatchMaxPositionIntervalS = 3.0;  // longer: average speed says little
+constexpr double kPrelatchDopplerAgeS = 3.0;
+constexpr double kPrelatchReanchorDistanceM = 10.0;
+constexpr int kPrelatchReanchorEpochs = 2;
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
 // Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
 // latch and its weight in blocks, and the most one block may count.
@@ -422,6 +428,65 @@ bool LooseCouplingProcessor::reanchorPositionFromFixedSolution(
     return last_gnss_position_correction_enu_.allFinite();
 }
 
+void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& solution,
+                                                        const Eigen::Vector3d& antenna_position_enu,
+                                                        const Eigen::Matrix3d& position_covariance_enu) {
+    if (solution.has_velocity) {
+        have_prelatch_doppler_ = true;
+        prelatch_doppler_time_ = solution.time;
+    }
+    prelatch_guard_acts_ =
+        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
+    const double interval = have_prelatch_position_ ? solution.time - prelatch_position_time_ : 0.0;
+    if (have_prelatch_position_ && interval < kPrelatchMinPositionIntervalS) return;
+    have_prelatch_displacement_ =
+        have_prelatch_position_ && interval <= kPrelatchMaxPositionIntervalS;
+    if (have_prelatch_displacement_) {
+        prelatch_velocity_enu_ = (antenna_position_enu - prelatch_position_enu_) / interval;
+        prelatch_velocity_covariance_ =
+            (position_covariance_enu + prelatch_position_covariance_) / (interval * interval) +
+            Eigen::Matrix3d::Identity();  // 1 m/s: average speed, not the present one
+    }
+    if (prelatch_guard_acts_ && have_prelatch_position_) {
+        has_gnss_velocity_ = true;
+        // After a gap nothing says that the vehicle stands still.
+        last_gnss_velocity_speed_mps_ = have_prelatch_displacement_
+                                            ? prelatch_velocity_enu_.head<2>().norm()
+                                            : std::numeric_limits<double>::infinity();
+    }
+    prelatch_position_enu_ = antenna_position_enu;
+    prelatch_position_covariance_ = position_covariance_enu;
+    prelatch_position_time_ = solution.time;
+    have_prelatch_position_ = true;
+}
+
+void LooseCouplingProcessor::reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
+                                                   const Eigen::Matrix3d& position_covariance_enu) {
+    const Eigen::Vector3d miss =
+        antenna_position_enu - state_.nominal.position_enu -
+        state_.nominal.attitude_body_to_enu.toRotationMatrix() * config_.lever_arm_body;
+    if (!prelatch_guard_acts_ || miss.norm() <= kPrelatchReanchorDistanceM) {
+        prelatch_far_epochs_ = 0;
+        return;
+    }
+    if (++prelatch_far_epochs_ < kPrelatchReanchorEpochs || !have_prelatch_displacement_ ||
+        !reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) {
+        return;
+    }
+    state_.nominal.velocity_enu = prelatch_velocity_enu_;
+    state_.covariance.block<3, 15>(fusion_index::VELOCITY, 0).setZero();
+    state_.covariance.block<15, 3>(0, fusion_index::VELOCITY).setZero();
+    mounting_cross_covariance_.segment<3>(fusion_index::VELOCITY).setZero();
+    state_.covariance.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY) =
+        prelatch_velocity_covariance_;
+    error_state_.segment<3>(fusion_index::VELOCITY).setZero();
+    prelatch_far_epochs_ = 0;
+    position_consecutive_gate_rejections_ = 0;
+    last_gnss_position_update_applied_ = true;
+    last_gnss_position_reanchored_ = true;
+    ++prelatch_reanchor_count_;
+}
+
 bool LooseCouplingProcessor::reanchorVelocityFromGnssSolution(
     const Eigen::Vector3d& antenna_velocity_enu,
     const Eigen::Matrix3d& velocity_covariance_enu) {
@@ -789,6 +854,9 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
         coarse_position_covariance_enu_ = position_covariance_enu;
     }
 
+    const bool guard = config_.prelatch_position_guard && !heading_aligned_;
+    if (guard) updatePrelatchDisplacement(solution, antenna_position_enu, position_covariance_enu);
+
     // A non-FIXED solution is never trusted for position recovery. Reset the
     // FIX patience even when position_updates_require_fixed skips the normal
     // FLOAT/SPP EKF update entirely; otherwise a stale rejection streak could
@@ -894,6 +962,8 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
                     .normalized_innovation_squared_per_observation;
         }
     }
+
+    if (guard) reanchorPrelatchIfFar(antenna_position_enu, position_covariance_enu);
 
     if (solution.has_velocity) {
         const Eigen::Vector3d antenna_velocity_enu = r_e2n * solution.velocity_ecef;

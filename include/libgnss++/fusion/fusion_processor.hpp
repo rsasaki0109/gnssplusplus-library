@@ -335,6 +335,19 @@ public:
         // (docs/smartpnt_prelatch_realign_holdout.md).
         bool consider_attitude_and_biases_before_heading_latch = false;
 
+        // Keep the filter near the GNSS positions while the heading is not
+        // latched and no GNSS velocity has come for 3 s. Two parts:
+        //  - the speed for the ZUPT speed gate comes from the last two
+        //    positions. Without it the gate stays open (or
+        //    holds an old value), and the IMU test alone calls a smoothly
+        //    driving car stationary about a third of the time: false zero
+        //    velocities and false re-alignments;
+        //  - after two solutions in a row that the updated state misses by more
+        //    than 10 m, position and velocity are set from the last two
+        //    positions.
+        // Nothing changes from the latch on. False preserves existing users.
+        bool prelatch_position_guard = false;
+
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
         // vehicle moves forward. When true, DirectionEvidence compares the raw
@@ -382,6 +395,8 @@ public:
     bool isHeadingAligned() const { return heading_aligned_; }
     /** @brief Re-alignments over a stand-still before the latch (consider_attitude_and_biases_before_heading_latch). */
     std::size_t prelatchRealignCount() const { return prelatch_realign_count_; }
+    /** @brief Position and velocity re-anchors before the latch (prelatch_position_guard). */
+    std::size_t prelatchReanchorCount() const { return prelatch_reanchor_count_; }
     /** @brief IMU steps whose yaw variance was capped at the unknown-yaw level before the latch
      *  (consider_attitude_and_biases_before_heading_latch). */
     std::size_t prelatchYawVarianceCapCount() const { return prelatch_yaw_variance_caps_; }
@@ -533,6 +548,10 @@ private:
     std::deque<ImuSample> zupt_window_;
     // Stand-still before the latch (consider_attitude_and_biases_before_heading_latch).
     void realignOverPrelatchStandStill(const GNSSTime& time);
+    void updatePrelatchDisplacement(const PositionSolution& solution, const Eigen::Vector3d& antenna_position_enu,
+                                    const Eigen::Matrix3d& position_covariance_enu);
+    void reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
+                               const Eigen::Matrix3d& position_covariance_enu);
     Eigen::Vector3d prelatch_still_gyro_sum_ = Eigen::Vector3d::Zero();
     Eigen::Vector3d prelatch_still_accel_sum_ = Eigen::Vector3d::Zero();
     double prelatch_still_count_ = 0.0;
@@ -540,6 +559,20 @@ private:
     GNSSTime prelatch_last_realign_;
     bool prelatch_realigned_ = false;
     std::size_t prelatch_realign_count_ = 0;
+    // Last GNSS position before the latch and the velocity between the last
+    // two (Config::prelatch_position_guard).
+    bool have_prelatch_position_ = false;
+    bool have_prelatch_displacement_ = false;
+    GNSSTime prelatch_position_time_;
+    Eigen::Vector3d prelatch_position_enu_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d prelatch_position_covariance_ = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d prelatch_velocity_enu_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d prelatch_velocity_covariance_ = Eigen::Matrix3d::Zero();
+    int prelatch_far_epochs_ = 0;
+    bool have_prelatch_doppler_ = false;
+    bool prelatch_guard_acts_ = false;
+    GNSSTime prelatch_doppler_time_;
+    std::size_t prelatch_reanchor_count_ = 0;
     std::size_t prelatch_yaw_variance_caps_ = 0;
     Eigen::Vector3d last_angular_rate_body_ = Eigen::Vector3d::Zero();
     bool has_gnss_velocity_ = false;
