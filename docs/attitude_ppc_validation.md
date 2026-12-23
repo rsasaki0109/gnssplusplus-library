@@ -372,6 +372,9 @@ and velocity are set from the last two solutions.
 - **What did not work:** resetting the tilt covariance at each stand-still, alone, made P50 7-9 times worse on five drives.
 - The figures replay the recorded inputs of the output filter, which reproduces the output of `gnss fuse` to 0.1 mm.
 
+`scripts/promo/render_lost_heading.py` shows the worst of these drives (18,000 km, mislabelled signals) without an option,
+with this one, and with `--output-doppler-label-check`, which also brings the heading back.
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07
