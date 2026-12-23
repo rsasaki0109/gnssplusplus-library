@@ -27,8 +27,8 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands,
-  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity,
+  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands,
+  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity, sigmfMeta,
 } from '../js/commands.js';
 import {
   direction, errorSeries, localScene, makeCamera, nlosError, routeRun, satellitesFor, stateCounts,
@@ -38,6 +38,7 @@ import {
 } from '../js/skymap.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
+import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
@@ -1193,6 +1194,42 @@ test('propagation page: ray-traced point and the signal-level check commands', (
   assert.throws(() => buildPropagationCommands({ spot: 'mars', lat: 1, lon: 1, height: 1, week: 1, tow: 1 }), /unknown place/);
   assert.throws(() => buildPropagationCommands({ spot: 'umeda', week: 2324, tow: 1 }), /street point/);
   assert.throws(() => buildPropagationCommands({ spot: 'umeda', lat: 1, lon: 1, height: 1, tow: 1 }), /time/);
+});
+
+test('simulator page: commands, SigMF metadata and the comparison with the truth', () => {
+  const points = [[35.681804, 139.762637, 41], [35.681438, 139.765477, 41.5]];
+  const opts = { spot: 'marunouchi', points, week: 2324, tow: 187217.5, speed: 10, seconds: 20, prns: [5, 13] };
+  const cmds = buildSimulatorCommands(opts);
+  assert.equal(cmds.csv, '35.6818040,139.7626370,41.00\n35.6814380,139.7654770,41.50\n');
+  assert.equal(cmds.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out sim.bin --track sim_route.csv --track-speed 10 --duration 20 '
+    + '--gps-week 2324 --tow 187217.5 --cn0 45 --seed 1 --city-model city_marunouchi.gml --truth-csv sim_truth.csv --summary-json sim_summary.json --quiet');
+  assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'sim_route.csv', 'city_marunouchi.gml']);
+  assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq sim.bin --gps-week 2324 --reacquire --prns 5,13 --obs-out sim.obs --interval 0.5 --quiet');
+  assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos/);
+  // The route (260 m) ends before 30 s are over.
+  const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
+  assert.ok(short > 25 && short < 26.1, String(short));
+  assert.match(buildSimulatorCommands({ ...opts, interference: 'chirp', jamJs: 25 }).sim.commandLine, /--jam chirp --jam-js 25 --agc/);
+  assert.match(buildSimulatorCommands({ ...opts, interference: 'spoof' }).sim.commandLine, /--spoof-offset 0 300 0 --spoof-cn0 55/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, points: points.slice(1) }), /two points/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, points: [points[0], [35.68181, 139.76264, 41]] }), /too short/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, interference: 'laser' }), /unknown interference/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, seconds: 60 }), /Length/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, prns: [0] }), /PRN/);
+
+  const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
+  assert.equal(meta.global['core:datatype'], 'ci8');
+  assert.equal(meta.captures[0]['core:frequency'], 1575.42e6);
+
+  const flat = { center: { lat: 35.68, lon: 139.76 } };
+  const truth = parseTruthCsv('header\n10.0,2324,35.68,139.76,40\n10.1,2324,35.68001,139.76,40\n', flat);
+  assert.ok(Math.abs(truth[1].s - 0.1) < 1e-6 && Math.abs(truth[1].n - 1.1132) < 1e-6);
+  const [x, y, z] = llhToEcef(35.68001, 139.76, 40);
+  const { fixes, stats } = compareTracks(truth, { n: 2, t: [0, 0.1].map((s) => gpsSeconds(2324, 10) + s), x: [x, x], y: [y, y], z: [z, z] }, { week: 2324, tow: 10 }, flat);
+  assert.ok(Math.abs(fixes[0].error - 1.1132) < 1e-3 && fixes[1].error < 1e-3);
+  assert.ok(Math.abs(stats.max - 1.1132) < 1e-3 && stats.n === 2);
+  assert.equal(compareTracks(truth, null, { week: 2324, tow: 10 }, flat).stats, null);
+  assert.throws(() => parseTruthCsv('header\n', flat), /truth/);
 });
 
 test('propagation page: NLOS position error, scene and camera', () => {

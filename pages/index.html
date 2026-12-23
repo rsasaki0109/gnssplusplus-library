@@ -33,6 +33,7 @@
     @media (max-width: 900px) { .demos { grid-template-columns: 1fr; } }
     .demo { display: flex; flex-direction: column; background: linear-gradient(180deg, #111c33, var(--panel)); border: 1px solid var(--line);
       border-radius: 16px; overflow: hidden; color: var(--ink); text-decoration: none; transition: transform .15s, border-color .15s; }
+    @media (min-width: 901px) { .demo.wide { grid-column: 1 / -1; flex-direction: row; align-items: center; } .demo.wide img { width: 50%; } .demo.wide div { flex: 1; } }
     .demo:hover { transform: translateY(-3px); border-color: #475569; }
     .demo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center top; display: block; background: #0b1020; }
     .demo div { padding: 14px 16px 18px; }
@@ -78,6 +79,14 @@
   </section>
 
   <section class="demos">
+    <a class="demo wide" href="app/simulator.html">
+      <img src="img/simulator.jpg" alt="" loading="lazy">
+      <div>
+        <h2 data-i18n="simTitle">GPS signal simulator: draw a route, download the data</h2>
+        <p data-i18n="simText">Tap along a street in Tokyo, New York or London and get the GPS signals of the drive: I/Q samples, RINEX and the true track, with building reflections, jamming or spoofing. No receiver or SDR needed.</p>
+        <span class="go" data-i18n="open">Open →</span>
+      </div>
+    </a>
     <a class="demo" href="app/sky.html">
       <img src="img/sky.jpg" alt="" loading="lazy">
       <div>
@@ -154,6 +163,8 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         propText: '全衛星の電波を PLATEAU の 3D 建物でレイトレース。直接届く・反射して届く・遮られる、そして反射波で位置が何 m ずれるか。',
         spoofTitle: 'GPS スプーフィング：攻撃と検知',
         spoofText: '偽の GPS 信号で、東京駅の受信機を東京タワーへ。受信機は見破れるか？ 信号生成から受信機・検知まで全部ブラウザで。',
+        simTitle: 'GPS 信号シミュレータ：道をなぞってデータを作る',
+        simText: '東京やニューヨーク、ロンドンの道をなぞると、そこを走ったときの GPS 信号ができます。I/Q データ、RINEX、正解の軌跡つき。ビルの反射、妨害電波、スプーフィングも。受信機も SDR も要りません。',
         logTitle: 'その GPS ログ、妨害されていない？',
         logText: 'Android スマホや受信機のログを置くと、妨害や偽信号の疑いがある時間と場所を表示します。ファイルは外に送りません。',
         open: '開く →',

@@ -2089,3 +2089,52 @@ TEST(SignalSimulatorTest, MovingReceiverIsTrackedAndPositioned) {
     ASSERT_GT(solved, 25u);
     EXPECT_LT(std::sqrt(position2 / static_cast<double>(solved)), 7.0);
 }
+
+TEST(SignalSimulatorTest, ReacquiringReceiverBridgesASignalGap) {
+    // G05 is gone from 3 s to 4.6 s, and no subframe starts after that.
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = 6.4;
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.prns = {5, 13, 20};
+    SignalSimulator sim(cfg, nav);
+    auto samples = sim.generateAll();
+    cfg.los_blocked = {5};
+    const auto blocked = SignalSimulator(cfg, nav).generateAll();
+    const auto at = [&](double s) { return static_cast<std::ptrdiff_t>(std::llround(s * cfg.sample_rate_hz)); };
+    std::copy(blocked.begin() + at(3.0), blocked.begin() + at(4.6), samples.begin() + at(3.0));
+
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = kStartTow;
+    rcfg.prns = cfg.prns;
+    rcfg.reacquire = true;
+    const SoftwareReceiver rx(rcfg);
+    const auto channels = rx.process(samples);
+    ASSERT_EQ(channels.size(), 4u);  // G05 twice
+    EXPECT_EQ(std::count_if(channels.begin(), channels.end(),
+                            [](const ChannelResult& c) { return c.tow_propagated; }), 1);
+    std::size_t before = 0;
+    std::size_t after = 0;
+    std::size_t flagged = 0;
+    for (const auto& ep : rx.observations(channels, cfg.duration_s)) {
+        const double t = ep.time - cfg.start;
+        for (const auto& o : ep.observations) {
+            EXPECT_LT(std::abs(o.pseudorange - sim.truePseudorange(o.satellite.prn, ep.time)), 15.0)
+                << "G" << int(o.satellite.prn) << " at " << t;
+            EXPECT_NEAR(o.snr, 45.0, 4.0);
+            if (o.satellite.prn != 5) {
+                EXPECT_TRUE(o.has_carrier_phase);
+                continue;
+            }
+            EXPECT_TRUE(t < 3.15 || t > 4.9) << t;
+            (t < 4.0 ? before : after) += 1;
+            EXPECT_EQ(o.has_carrier_phase, t < 4.0);
+            flagged += o.loss_of_lock ? 1 : 0;
+        }
+    }
+    EXPECT_GT(before, 20u);
+    EXPECT_GE(after, 8u);
+    EXPECT_EQ(flagged, 1u);
+}

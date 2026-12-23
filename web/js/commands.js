@@ -702,6 +702,100 @@ export function buildPropagationCommands(opts) {
   return { sim: sim.result(), rx: rx.result(), spp: spp.result(), map: map.result() };
 }
 
+// ---------------------------------------------------------------- simulator
+// Drive data maker (simulator.html, docs/signal_simulation.md#in-the-browser):
+// GPS L1 C/A I/Q of a receiver driven along a route through a SKY_SPOTS city
+// model, then the software receiver (RINEX) and SPP.
+export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof']);
+export const SIM_MAX_SECONDS = 30; // the receiver holds the whole capture in memory
+export const SIM_SAMPLE_RATE_HZ = 2048000;
+
+/**
+ * opts: { spot, points: [[lat, lon, ellipsoidal height]] along the route,
+ * week, tow, speed (m/s), seconds (at most), interference ('' or
+ * SIM_INTERFERENCE), jamJs (dB), prns (GPS satellites above the horizon, so
+ * that the receiver need not search for the others), nav, cn0, seed }
+ * Returns { csvName, csv, duration, sim, rx, spp }: write `csv` to `csvName`
+ * before running.
+ */
+export function buildSimulatorCommands(opts) {
+  const spot = SKY_SPOTS[opts.spot];
+  if (!spot) throw new Error(`unknown place: ${opts.spot}`);
+  const nav = opts.nav || SKY_NAV;
+  const num = (value, fallback, label, min, max) => {
+    const v = finite(value);
+    const n = v === null ? fallback : v;
+    if (n < min || n > max) throw new Error(`${label} must be in [${min}, ${max}]: ${value}`);
+    return n;
+  };
+  const points = (opts.points || []).map((p) => p.map(Number));
+  if (points.length < 2 || points.some((p) => p.length !== 3 || !p.every(Number.isFinite))) {
+    throw new Error('a route needs at least two points with heights');
+  }
+  const week = count(opts.week, 'GPS week');
+  const tow = num(opts.tow, null, 'TOW', 0, 604800);
+  if (!week || tow === null) throw new Error('choose a time');
+  const speed = num(opts.speed, 10, 'Speed', 0.5, 40);
+  const seconds = num(opts.seconds, 20, 'Length', 3, SIM_MAX_SECONDS);
+  const interference = opts.interference || '';
+  if (interference && !SIM_INTERFERENCE.includes(interference)) throw new Error(`unknown interference: ${interference}`);
+
+  const mLat = 111320;
+  const mLon = mLat * Math.cos((points[0][0] * Math.PI) / 180);
+  const length = points.slice(1).reduce((sum, p, i) => sum
+    + Math.hypot((p[0] - points[i][0]) * mLat, (p[1] - points[i][1]) * mLon, p[2] - points[i][2]), 0);
+  // A little under the whole route: the tool measures its length in ECEF.
+  const duration = Math.min(seconds, Math.floor((length / speed) * 9.9) / 10);
+  if (duration < 3) throw new Error('the route is too short');
+
+  const csvName = 'sim_route.csv';
+  const csv = `${points.map(([lat, lon, h]) => `${lat.toFixed(7)},${lon.toFixed(7)},${h.toFixed(2)}`).join('\n')}\n`;
+  const sim = new Command('gnss_signal_sim');
+  sim.input('--nav', nav).output('--out', 'sim.bin').input('--track', csvName);
+  sim.flag('--track-speed', round(speed, 3), '--duration', duration, '--gps-week', week, '--tow', tow);
+  sim.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
+  sim.input('--city-model', spot.file);
+  if (interference === 'spoof') {
+    sim.flag('--spoof-offset', 0, 300, 0, '--spoof-cn0', 55);
+  } else if (interference) {
+    sim.flag('--jam', interference, '--jam-js', num(opts.jamJs, 40, 'J/S', 0, 80));
+    if (interference === 'cw') sim.flag('--jam-offset-hz', 100000);
+    sim.flag('--agc');
+  }
+  sim.output('--truth-csv', 'sim_truth.csv').output('--summary-json', 'sim_summary.json').flag('--quiet');
+
+  const rx = new Command('gnss_signal_rx');
+  rx.input('--iq', 'sim.bin').flag('--gps-week', week, '--reacquire');
+  const prns = (opts.prns || []).map(Number);
+  if (prns.some((v) => !Number.isInteger(v) || v < 1 || v > 32)) throw new Error('PRNs must be 1-32');
+  if (prns.length) rx.flag('--prns', prns.join(','));
+  rx.output('--obs-out', 'sim.obs').flag('--interval', 0.5, '--quiet');
+
+  const spp = new Command('gnss_spp');
+  spp.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim.pos').flag('--elevation-mask-deg', 5);
+  return { csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result() };
+}
+
+/**
+ * SigMF metadata (https://sigmf.org) of the capture of buildSimulatorCommands,
+ * so that software that reads SigMF opens it without settings.
+ * utc: ISO time of the first sample.
+ */
+export function sigmfMeta({ description, utc }) {
+  return {
+    global: {
+      'core:datatype': 'ci8',
+      'core:sample_rate': SIM_SAMPLE_RATE_HZ,
+      'core:version': '1.0.0',
+      'core:num_channels': 1,
+      'core:recorder': 'libgnss++ gnss signal-sim',
+      'core:description': description,
+    },
+    captures: [{ 'core:sample_start': 0, 'core:frequency': 1575420000, 'core:datetime': utc }],
+    annotations: [],
+  };
+}
+
 // ---------------------------------------------------------------- spoofing demo
 // GPS spoofing demo (docs/spoofing.md): the receiver of the canyon scene
 // (Tokyo Station) under the open sky; a spoofer sends every satellite's

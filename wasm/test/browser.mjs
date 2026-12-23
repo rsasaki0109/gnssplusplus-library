@@ -14,7 +14,7 @@
 // Playwright is resolved from $PLAYWRIGHT_PREFIX/node_modules when set (CI
 // installs it there), else from the usual module paths.
 import { strict as assert } from 'node:assert';
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -554,6 +554,35 @@ try {
   await checked('^Unknown format');
   assert.equal(await page.isVisible('#result'), false);
 
+  // Signal simulator page: a drawn route turned into data, then a jammer.
+  await page.goto(`${base}simulator.html#lang=en&s=10`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#run:not([disabled])', { timeout: 120000 });
+  const simBox = await page.locator('#map').boundingBox();
+  // Two points of the demo street (the map is 520 m wide, north up).
+  for (const [e, n] of [[-205, 65], [-60, 42]]) {
+    await page.mouse.click(simBox.x + (0.5 + e / 520) * simBox.width, simBox.y + (0.5 - n / 520) * simBox.height);
+  }
+  assert.match(await text('#route-note'), /^Route: 1[34]\d m, 10 s of driving/);
+  const made = (re) => page.waitForFunction((r) => !document.querySelector('#result').hidden && new RegExp(r).test(document.querySelector('#verdict').textContent), re, { timeout: 300000 });
+  await page.click('#run');
+  await made('Off by');
+  log(`simulator page: ${await text('#status')} · ${await text('#verdict')}`);
+  assert.ok(Number((await text('#verdict')).match(/Off by ([\d.]+) m/)[1]) < 15);
+  assert.match(decodeURIComponent(page.url()), /spot=marunouchi.*r=35\.68/);
+  const [iqFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=0')]);
+  assert.equal(iqFile.suggestedFilename(), 'gnss-sim-marunouchi-13h.sigmf-data');
+  assert.equal(statSync(await iqFile.path()).size, 2 * 2048000 * 10);
+  const [metaFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=1')]);
+  assert.equal(JSON.parse(readFileSync(await metaFile.path(), 'utf8')).global['core:sample_rate'], 2048000);
+  await shot('web_app_simulator.png');
+  await page.selectOption('#interference', 'chirp');
+  assert.equal(await page.isVisible('#result'), false); // the old data no longer match the settings
+  await page.fill('#jam', '45');
+  await page.click('#run');
+  await made('No position');
+  assert.match(await text('#verdict'), /jammer drowned/);
+  assert.match(page.url(), /x=chirp&js=45/);
+
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
   // old docs addresses redirect to /docs/.
@@ -562,7 +591,7 @@ try {
     await page.goto(`${root}?lang=en`, { waitUntil: 'networkidle' });
     assert.match(await page.title(), /libgnss\+\+/);
     const hrefs = await page.$$eval('a', (as) => as.map((a) => a.getAttribute('href')));
-    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'app/logcheck.html', 'docs/']) {
+    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'app/logcheck.html', 'app/simulator.html', 'docs/']) {
       assert.ok(hrefs.includes(target), `landing page links to ${target}`);
     }
     assert.ok(await page.$$eval('img', (imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0)), 'landing images load');

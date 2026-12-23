@@ -43,6 +43,14 @@ struct SoftwareReceiverConfig {
     std::optional<double> capture_start_tow;
     /// Only these PRNs (empty: search 1-32).
     std::vector<int> prns;
+    /// For a moving receiver, or signals that come and go: a channel ends when
+    /// its signal is lost, and every second the PRNs without a channel are
+    /// searched again. Each stretch of lock is one ChannelResult, and S1C
+    /// follows the signal. Off: one search at the start, tracked to the end.
+    bool reacquire = false;
+    double reacquire_interval_s = 1.0;
+    /// Lock is lost below this C/N0 for two windows of 100 ms in a row.
+    double lock_threshold_dbhz = 32.0;
     /// Keep AcquisitionResult::code_profile (for plots).
     bool keep_code_profile = false;
 };
@@ -86,6 +94,10 @@ struct ChannelResult {
     bool frame_synced = false;
     int subframe_start_ms = -1;   ///< epoch index where a subframe starts
     double subframe_start_tow = 0.0;
+    /// The time of week was carried over from another stretch of lock of this
+    /// PRN (no subframe start seen in this one). The half-cycle of the carrier
+    /// is then unknown, so observations() leaves out L1C.
+    bool tow_propagated = false;
     bool inverted = false;        ///< Costas half-cycle: prompt I sign vs data
     double cn0_dbhz = 0.0;
     std::vector<int8_t> bits;     ///< +1/-1 data bits from bit_edge_ms
@@ -112,6 +124,15 @@ public:
                                               double capture_duration_s) const;
 
 private:
+    /// acquire() over `search_hz` either side of `centre_hz`.
+    std::vector<AcquisitionResult> acquireAround(const std::vector<std::complex<float>>& samples,
+                                                 const std::vector<int>& prns, double centre_hz,
+                                                 double search_hz) const;
+    /// Track from sample `start`, which `acquisition` counts its code phase from.
+    ChannelResult trackFrom(const std::vector<std::complex<float>>& samples,
+                            const AcquisitionResult& acquisition, std::size_t start) const;
+    std::vector<ChannelResult> processReacquiring(const std::vector<std::complex<float>>& samples,
+                                                  const std::vector<int>& prns) const;
     void synchronise(ChannelResult& channel) const;
 
     SoftwareReceiverConfig config_;
