@@ -37,8 +37,8 @@ export function secondAt(x, width, duration) {
   return Math.max(0, Math.min(duration, ((x - LEFT) / (width - LEFT - RIGHT)) * duration));
 }
 
-/** state: { report, at: second | null, labels: { suspicion: text }, yLabel }. */
-export function drawTimeline(canvas, { report, at = null, labels = {}, yLabel = '' }, size = {}) {
+/** state: { report, at: second | null, labels: { suspicion: text }, yLabel, until: last second to draw }. */
+export function drawTimeline(canvas, { report, at = null, labels = {}, yLabel = '', until = Infinity }, size = {}) {
   const { ctx, width, height } = prepare(canvas, size);
   const top = 40;
   const bottom = height - 24;
@@ -84,6 +84,7 @@ export function drawTimeline(canvas, { report, at = null, labels = {}, yLabel = 
   ctx.beginPath();
   let last = null;
   for (const { s, cn0 } of report.seconds) {
+    if (s > until) break;
     if (cn0 === null) { last = null; continue; }
     if (last === null || s - last > 5) ctx.moveTo(px(s), py(cn0)); else ctx.lineTo(px(s), py(cn0));
     last = s;
@@ -106,10 +107,10 @@ export function trackView(points) {
   return { e: (x0 + x1) / 2, n: (y0 + y1) / 2, halfE: Math.max(60, ((x1 - x0) / 2) * 1.2), halfN: Math.max(60, ((y1 - y0) / 2) * 1.2) };
 }
 
-/** state: { points: [{ s, e, n }], episodes, at, tiles, startLabel }. Returns { tiles } as the painter did. */
-export function drawTrack(canvas, { points, episodes, at = null, tiles = null, startLabel = '' }) {
+/** state: { points: [{ s, e, n }], episodes, at, tiles, startLabel, view (trackView of the points) }. Returns { tiles } as the painter did. */
+export function drawTrack(canvas, { points, episodes, at = null, tiles = null, startLabel = '', view = null }) {
   const { ctx, width, height } = prepare(canvas);
-  const v = trackView(points);
+  const v = view || trackView(points);
   const scale = Math.min(width / 2 / v.halfE, height / 2 / v.halfN);
   const px = (e) => width / 2 + (e - v.e) * scale;
   const py = (n) => height / 2 - (n - v.n) * scale;
@@ -127,9 +128,17 @@ export function drawTrack(canvas, { points, episodes, at = null, tiles = null, s
     ctx.fillStyle = e ? SPAN_COLORS[e.suspicion] : TRACK;
     ctx.beginPath(); ctx.arc(px(p.e), py(p.n), e ? 4 : 6.5, 0, 2 * Math.PI); ctx.fill();
   }
-  ctx.fillStyle = '#e5e7eb';
   ctx.font = 'bold 12px system-ui, sans-serif';
-  ctx.fillText(startLabel, px(points[0].e) + 9, py(points[0].n) + 16);
+  // Outlined, to stay readable on a light map.
+  const label = (text, x, y) => {
+    ctx.strokeStyle = '#0b1020';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillText(text, x, y);
+  };
+  label(startLabel, px(points[0].e) + 9, py(points[0].n) + 16);
   const now = at === null ? null : points.reduce((a, b) => (Math.abs(b.s - at) < Math.abs(a.s - at) ? b : a));
   if (now && Math.abs(now.s - at) < 5) {
     ctx.strokeStyle = '#facc15';
@@ -137,9 +146,11 @@ export function drawTrack(canvas, { points, episodes, at = null, tiles = null, s
     ctx.beginPath(); ctx.arc(px(now.e), py(now.n), 9, 0, 2 * Math.PI); ctx.stroke();
   }
   const bar = [10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5].find((m) => m * scale > 50) || 5e5;
+  ctx.fillStyle = '#0b1020';
+  ctx.fillRect(12, height - 18, bar * scale + 4, 7);
   ctx.fillStyle = '#e5e7eb';
   ctx.fillRect(14, height - 16, bar * scale, 3);
-  ctx.fillText(bar >= 1000 ? `${bar / 1000} km` : `${bar} m`, 14, height - 22);
-  ctx.fillText('N ↑', width - 34, 18);
-  return { tiles: painted };
+  label(bar >= 1000 ? `${bar / 1000} km` : `${bar} m`, 14, height - 23);
+  label('N ↑', width - 34, 18);
+  return { tiles: painted, px, py };
 }
