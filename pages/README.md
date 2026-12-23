@@ -30,4 +30,5 @@ committed.
 ```bash
 node scripts/docs/make_promo_video.mjs build-wasm/site build-wasm/promo ja en
 node scripts/docs/make_promo_video.mjs build-wasm/site build-wasm/promo --story logcheck ja en   # the log check page, about 23 s
+node scripts/docs/make_promo_video.mjs build-wasm/site build-wasm/promo --story simulator ja en  # the signal simulator page, about 27 s
 ```
