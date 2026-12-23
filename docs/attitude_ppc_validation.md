@@ -249,8 +249,11 @@ and 12 to 1 % on Data14, where a constant heading offset of 0.9-2.3 deg dominate
 
 Limits:
 
-- **No holdout yet.** The form and its limits were chosen on these runs; the
-  [contract](heading_hold_holdout.md) for one is frozen.
+- **Small holdout.** The form and its limits were chosen on the runs above. It then
+  [passed](heading_hold_holdout_results.md) on five unused runs: heading p95 over all
+  epochs 38 % lower on average, none worse.
+- **Not safe where the position is already unusable**, as Hong Kong Medium-Urban-1
+  shows.
 - **A wrong heading is held too.** Use it with `--heading-latch-direction-check`
   where the car may start in reverse.
 - Not for a vehicle that is turned while it stands: a ferry, a turntable, a boat.

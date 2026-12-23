@@ -759,8 +759,11 @@ the default. The RTK stream is unchanged.
 independent output filter while the vehicle stands still, instead of
 integrating the gyro, and measures the yaw gyro bias there. On 20 development
 runs the heading P95 over all epochs fell by 28 % on average and by 4 % while
-moving, but one Hong Kong run got clearly worse; it has
-[no holdout yet](attitude_ppc_validation.md#heading-at-rest-gnss-fuse---output-heading-hold).
+moving, but one Hong Kong run, unusable without it too, got clearly worse
+([details](attitude_ppc_validation.md#heading-at-rest-gnss-fuse---output-heading-hold)).
+It [passed its holdout](heading_hold_holdout_results.md) on five unused runs, so it is
+recommended for road vehicles, together with `--output-lateral-constraint`; the
+holdout also had `--heading-latch-direction-check` on.
 Do not use it on a vehicle that is turned while it stands.
 
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
