@@ -27,6 +27,7 @@ from convert_urbannav_hk_to_ppc_layout import assemble_base, filter_rover_obs, v
 from convert_urbannav_to_ppc_layout import PPC_IMU_HEADER, pin  # noqa: E402
 
 CLIGHT = 299792458.0
+LEAP_SECONDS = 18  # GPS - UTC in 2023, as in the truth's header
 GPS_EPOCH = datetime.datetime(1980, 1, 6)
 
 # From the dataset's own tools. A is the frame of the truth, B the vehicle frame (right, forward, up) at the IMU.
@@ -239,7 +240,7 @@ def parse_truth(path):
 
 
 def imu_samples(data):
-    """(GPS seconds, acceleration m/s^2, turn rate rad/s) of the 27-byte packets of imu.bin, in sensor axes."""
+    """(Unix seconds, nanoseconds, acceleration m/s^2, turn rate rad/s) of the 27-byte packets of imu.bin, in sensor axes."""
     acc_scale, gyro_scale = 9.8*24/2**20, 4000/math.degrees(1.0)/2**20
     signed = lambda v: (v ^ 0x80000) - 0x80000  # noqa: E731
     out, at, bad = [], 0, 0
@@ -265,7 +266,7 @@ def convert_imu(data, dst, week, span):
     """Sensor axes (up, right, forward) to FLU, deg/s, linearly interpolated on the 100 Hz grid within `span`."""
     samples, bad = imu_samples(data)
     stats = dict(raw_samples=len(samples), bad_packets=bad, grid_samples=0, gaps=0, non_increasing_dropped=0)
-    unix_gps = 315964800 + week*604800  # the packets carry GPS time counted from 1970, as RTKLIB's gtime_t
+    unix_gps = 315964800 - LEAP_SECONDS + week*604800  # the packets carry UTC, counted from 1970
     grid, sums, previous = set(), {}, None
     with Path(dst).open("w", encoding="utf-8", newline="") as out:
         out.write(PPC_IMU_HEADER)

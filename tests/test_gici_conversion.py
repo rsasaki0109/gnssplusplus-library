@@ -83,7 +83,7 @@ class GiciConversionTest(unittest.TestCase):
             bits = 0
             for v in values:
                 bits = bits << 20 | v & 0xFFFFF
-            data = b"\xfe\xcb\x1b" + struct.pack(">II", 315964800 + 2254*604800 + 10, ns) + bits.to_bytes(15, "big")
+            data = b"\xfe\xcb\x1b" + struct.pack(">II", 315964800 + 2254*604800 + 10 - 18, ns) + bits.to_bytes(15, "big")
             check = 0
             for byte in data:
                 check ^= byte

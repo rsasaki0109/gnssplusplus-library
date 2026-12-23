@@ -107,3 +107,42 @@ limits were written before either result.
 - **Position still worse than the guard** on 5: `nagoya_run3` (p95 96 to 145 m), `Shinjuku_trimble` (50 to
   64 m), `nd_20240720_data00` with both IMUs (84 to 97 m), `MSF_20201027_campus01` (3.6 to 5.5 m).
 - **From the first download on nothing changes any more.**
+
+## Addendum: data kept and excluded
+
+Pushed after the download and the conversion, before the estimator ran on any of these files.
+
+**Kept: all 12 GICI drives.** Lever arm IMU to antenna -0.042, -0.354, -0.029 m (forward, left, up).
+
+| Drive | Length (s) | Above 5 m/s (s) | Yaw-rate correlation | Station (km) |
+| --- | ---: | ---: | ---: | ---: |
+| 1.1 | 178 | 113 | 0.999 | 1.6-2.0 |
+| 1.2 | 131 | 105 | 0.997 | 0.5-1.0 |
+| 2.1 | 383 | 288 | 0.997 | 1.7-2.4 |
+| 2.2 | 161 | 133 | 0.974 | 0.5-1.7 |
+| 3.1 | 472 | 153 | 0.996 | 0.6-0.9 |
+| 3.2 | 417 | 199 | 0.987 | 1.0-2.6 |
+| 3.3 | 553 | 267 | 0.992 | 2.0-3.6 |
+| 4.1 | 386 | 137 | 0.997 | 1.1-1.7 |
+| 4.2 | 239 | 131 | 0.996 | 0.2-0.5 |
+| 4.3 | 456 | 313 | 0.986 | 1.8-3.7 |
+| 5.1 | 2370 | 1534 | 0.996 | 1.0-7.4 |
+| 5.2 | 1687 | 540 | 0.995 | 0.9-2.1 |
+
+**Excluded: all 4 GREAT drives.**
+
+- `urban-01`, `urban-02`: no rover observations. The archive's readme says they cannot be published.
+- `campus-03`, `campus-night`: no reference station in the archive.
+
+**Conversion** (`scripts/convert_gici_to_ppc_layout.py`):
+
+- The decoded rover log of `1.1` equals the authors' RINEX file in all 924,187 values the two share. It
+  also holds BeiDou B2a, which theirs leaves out and which is kept here.
+- The IMU packets carry UTC, so 18 s are added; the script written before the download took it for GPS
+  time. The IMU then lags the truth's turn rate by about 0.02 s on every drive, which is left as it is.
+- Rover 10 Hz, station 1 Hz, IMU 400 Hz resampled to 100 Hz.
+- The offsets of the tools give the same antenna point as the lever arm in the header of the truth
+  file of `1.1`, except for 5 cm in height.
+
+The SHA256 of the 60 converted files, rover files without Doppler, are in
+[`heading_from_positions_holdout.sha256`](heading_from_positions_holdout.sha256).
