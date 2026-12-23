@@ -42,7 +42,7 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-Three demos in the browser:
+Four demos in the browser:
 [street-level GNSS visibility map](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
 (satellites in view past the buildings of Shibuya, Shinjuku, Marunouchi
 and Umeda from PLATEAU, and of New York, London, Hong Kong and Singapore
@@ -50,9 +50,11 @@ from OpenStreetMap, hour by hour; [guide](docs/city_visibility.md)),
 [GNSS radio propagation in the city](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html)
 (every satellite's signal ray-traced through the buildings in 3D: direct,
 reflected or blocked, and how far the reflections move your fix;
-[guide](docs/city_propagation.md)) and
+[guide](docs/city_propagation.md)),
 [GPS spoofing attack and detection](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
-(fake signals move your fix to Tokyo Tower, away from where you are, or out of a street in New York or Hong Kong; [guide](docs/spoofing.md)).
+(fake signals move your fix to Tokyo Tower, away from where you are, or out of a street in New York or Hong Kong; [guide](docs/spoofing.md)) and
+[a jamming and spoofing check of your own log](https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html)
+(from an Android phone or a receiver, read only in your browser; [guide](docs/spoofing.md#checking-your-own-log)).
 
 ![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 

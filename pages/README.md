@@ -8,11 +8,12 @@ directory (without this README) to `site/` and writes a redirect at every
 old docs address (`/quickstart/` → `/docs/quickstart/`).
 
 The page is self-contained: no requests to other sites. `img/*.jpg` are
-screenshots of the demo pages (`web/sky.html`, `prop.html`, `spoof.html`) and
+screenshots of the demo pages (`web/sky.html`, `prop.html`, `spoof.html`,
+`logcheck.html`) and
 of the GUI, taken from the assembled site at 1280 px wide.
 
 `img/og-*.jpg` are the link preview cards (1200×630, Open Graph and X
-`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html` and this
+`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html` and this
 page name in `og:image`. Remake them after a visible change to a demo:
 
 ```bash
@@ -21,7 +22,7 @@ node scripts/docs/make_og_cards.mjs build-wasm/site pages/img
 ```
 
 `scripts/docs/make_promo_video.mjs` records a vertical promo video
-(1080×1920, about 27 s, Japanese and English) of the three demos for posting
+(1080×1920, about 27 s, Japanese and English) of three demos (visibility, propagation, spoofing) for posting
 on X or Shorts. It steps a paused page clock one frame at a time, so the output
 does not depend on the machine's speed. It needs ffmpeg; the videos are not
 committed.

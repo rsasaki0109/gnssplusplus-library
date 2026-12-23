@@ -19,7 +19,7 @@ map tiles, and only after you choose a map background in Plot.
 | RINEX info | — | `gnss_rinex_info` | `gnss rinex-info --count-records rover.obs base.nav` |
 | Canyon demo | — | `gnss_signal_sim`, `gnss_signal_rx`, `gnss_spp` | `gnss signal-sim --nav signal_sim.nav --out canyon.bin ... --urban-canyon 135 10 25`, then `gnss signal-rx`, `gnss spp` and `gnss spp --urban-canyon-map ...` |
 
-Three standalone pages run on the same WebAssembly tools, made to be shared
+Four standalone pages, made to be shared
 (ja / en, the view in the link, a share card PNG):
 
 - [`sky.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html),
@@ -39,6 +39,11 @@ Three standalone pages run on the same WebAssembly tools, made to be shared
   geolocation, kept on the device), `gnss_signal_rx` and `gnss_spp`
   ([guide](spoofing.md)); and jammers with a notch against them
   ([guide](signal_simulation.md#jamming)).
+- [`logcheck.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html),
+  signs of jamming and false signals in your own log (Android GnssLogger,
+  RINEX 3/4, u-blox, RTCM3), on a timeline and a map
+  ([guide](spoofing.md#checking-your-own-log)). The check itself is
+  JavaScript; `gnss_convert` and `gnss_spp` convert and position where needed.
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.

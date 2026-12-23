@@ -28,6 +28,7 @@ test_rinex_read.cpp
 *.png
 !docs/*.png
 !tests/fixtures/**/*.png
+!tests/fixtures/interference/*.txt
 *.html
 !site-pages/**/*.html
 !web/**/*.html

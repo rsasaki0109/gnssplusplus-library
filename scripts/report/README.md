@@ -168,6 +168,9 @@ off because of them, after the held-out logs had been scored.
 
 What it cannot do:
 
+- Phone logs (GnssLogger text, or RINEX written by it) are judged by a rule of
+  their own, `takeover`; its results and limits are in
+  [docs/spoofing.md](../../docs/spoofing.md#checking-your-own-log).
 - Meaconing is found as interference, never as false signals.
 - The motion check has only been tried on ordinary drives (no alarm) and made-up
   tracks; the attack logs have no wheel speed.

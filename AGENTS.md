@@ -106,13 +106,16 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
   solver output changes. `wasm/test/browser.mjs` then drives the assembled
   site in headless Chromium (Playwright 1.63.0) with the same wasm: every
   Post-process mode, Plot with map / error colouring / PNG, *Keep files
-  after reload*, and the `sky.html` / `prop.html` / `spoof.html` showcase pages; it fails on page or console errors and on requests to other
+  after reload*, and the `sky.html` / `prop.html` / `spoof.html` / `logcheck.html` showcase pages; it fails on page or console errors and on requests to other
   sites than the map tile hosts. Run it locally with
   `node wasm/test/browser.mjs <site dir>` after `wasm/assemble_site.py`.
   With `--samples <dir>` both also run Galileo HAS (IDD and E6-B pages),
   BeiDou PPP-B2b, MADOCA-PPP and CLAS on public samples (`PPP_SAMPLES` in `smoke.mjs`:
   MADOCALIB, CLASLIB, cssrlib-data; the Docs workflow checks out exactly
   those files) and compare with the native `gnss ppp` results recorded there.
+- `web/js/interference.js` is the browser twin of
+  `scripts/report/interference_check.py`; change thresholds in both
+  (`web_app.test.mjs` compares them on `tests/fixtures/interference`).
 - The wasm link sets mirror `apps/CMakeLists.txt`; keep them in step, and do
   not add `Threads::Threads` / `-pthread` there (static hosting has no
   cross-origin isolation, so no SharedArrayBuffer).

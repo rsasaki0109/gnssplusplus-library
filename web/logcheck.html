@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Was your GPS jammed or spoofed? Check a log in your browser | libgnss++</title>
+  <meta name="description" content="Drop a GnssLogger file from an Android phone, a RINEX file or a u-blox log, and see where the signals look jammed or false, on a timeline and a map. The file stays in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="その GPS ログ、妨害されていない？ | libgnss++">
+  <meta property="og:description" content="Android の GnssLogger、RINEX、u-blox のログを置くだけで、妨害や偽信号の疑いがある時間と場所を表示。ファイルは外に送りません（ブラウザ内で処理）。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html">
+  <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-logcheck.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/logcheck_page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS visibility map</a>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/spoofing/#checking-your-own-log" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">Was your GPS jammed or spoofed?</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <label class="drop" id="drop">
+        <input type="file" id="files" multiple>
+        <b data-i18n="dropTitle">Drop a log here, or tap to choose</b>
+        <span data-i18n="dropKinds"></span>
+        <span data-i18n="dropPrivate"></span>
+      </label>
+      <div class="controls">
+        <span class="note" data-i18n="noLog">No log at hand?</span>
+        <button type="button" class="btn primary" data-sample="spoofed" data-i18n="trySpoofed">A phone being spoofed</button>
+        <button type="button" class="btn" data-sample="bus" data-i18n="tryBus">An ordinary bus ride</button>
+      </div>
+      <div class="status" id="status" role="status"></div>
+      <div id="result" hidden>
+        <div class="verdict" id="verdict"></div>
+        <h2 data-i18n="chartTitle">Signal strength over time</h2>
+        <canvas class="chart" id="timeline" aria-label="signal strength over time"></canvas>
+        <p class="note" id="readout"></p>
+        <div id="map-box" hidden>
+          <div class="controls" style="margin-top:14px">
+            <label><span data-i18n="bgLabel">Map</span>
+              <select id="bg">
+                <option value="none" data-i18n="bgNone">None</option>
+                <option value="gsi-std" data-i18n="bgStd">GSI map</option>
+                <option value="gsi-photo" data-i18n="bgPhoto">GSI aerial photo</option>
+                <option value="osm">OpenStreetMap</option>
+              </select></label>
+            <span class="legend"><span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyFine">nothing suspicious</span></span>
+              <span><i style="background:#f43f5e;border-radius:50%"></i><span data-i18n="false_signals">False signals</span></span>
+              <span><i style="background:#f59e0b;border-radius:50%"></i><span data-i18n="interference">Interference</span></span>
+              <span><i style="background:#60a5fa;border-radius:50%"></i><span data-i18n="weak_signals">Weak signals</span></span></span>
+          </div>
+          <canvas class="wide" id="map" aria-label="map"></canvas>
+          <p class="note" id="tile-credit"></p>
+        </div>
+        <p class="note" id="no-map" data-i18n="noMap" hidden></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="details" hidden>
+        <h2 data-i18n="spansTitle">What was found</h2>
+        <table class="checks" id="spans"></table>
+        <div class="share">
+          <button type="button" class="btn primary" id="save-png" data-i18n="savePng">Save image</button>
+          <a class="btn" id="post" target="_blank" rel="noreferrer" data-i18n="post">Post on X</a>
+        </div>
+        <p class="note" data-i18n="shareNote"></p>
+        <details>
+          <summary data-i18n="cmdTitle">Same check on the command line</summary>
+          <pre class="cmdline" id="cmdline"></pre>
+        </details>
+      </div>
+      <h2 style="margin-top:14px" data-i18n="howTitle">Recording a log with your phone</h2>
+      <ol class="how">
+        <li data-i18n="how1"></li>
+        <li data-i18n="how2"></li>
+        <li data-i18n="how3"></li>
+      </ol>
+      <p class="note" data-i18n="howIphone"></p>
+      <h2 style="margin-top:14px" data-i18n="meanTitle">What the check looks for</h2>
+      <table class="checks" id="means">
+        <tr><th data-i18n="false_signals"></th><td data-i18n="meanFalse"></td></tr>
+        <tr><th data-i18n="interference"></th><td data-i18n="meanInterference"></td></tr>
+        <tr><th data-i18n="weak_signals"></th><td data-i18n="meanWeak"></td></tr>
+      </table>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>
