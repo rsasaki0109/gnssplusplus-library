@@ -29,6 +29,29 @@ def write_without_doppler(source: Path, target: Path) -> None:
     target.write_text("\n".join(out) + "\n", encoding="latin-1")
 
 
+def swap_bands(source: Path, target: Path, satellites: tuple[str, ...]) -> None:
+    """Exchange the columns of the first two bands of the satellites (prefixes) under an unchanged header."""
+    codes: dict[str, list[str]] = {}
+    current, header, out = "", True, []
+    for line in source.read_text(encoding="latin-1").splitlines():
+        if header:
+            if "SYS / # / OBS TYPES" in line:
+                current = line[0] if line[0] != " " else current
+                codes.setdefault(current, []).extend(line[6:58].split())
+            header = "END OF HEADER" not in line
+        elif line.startswith(satellites):
+            system = line[0]
+            row = line.ljust(3 + 16 * len(codes[system]))
+            cells = {code: row[3 + 16 * i:19 + 16 * i] for i, code in enumerate(codes[system])}
+            first, second = list(dict.fromkeys(code[1:] for code in codes[system]))[:2]
+            other = {first: second, second: first}
+            row = system + line[1:3] + "".join(
+                cells[code[0] + other[code[1:]]] if code[1:] in other else cells[code] for code in codes[system])
+            line = row.rstrip()
+        out.append(line)
+    target.write_text("\n".join(out) + "\n", encoding="latin-1")
+
+
 class GnssFuseCliTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -359,6 +382,22 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("no epoch has a Doppler velocity", result.stderr)
             self.assertGreater(float((work / "x.csv").read_text(encoding="utf-8").splitlines()[-1].split(",")[7]), 90.0)
+            # Signals under the wrong label: a warning if it is the header, and an
+            # option that leaves them out when enough others remain.
+            swapped = ("--rover", str(work / "swapped.obs"), *command)
+            swap_bands(work / "rover.obs", work / "swapped.obs", ("G",))
+            result = self.run_fuse(*swapped)
+            self.assertIn("G signal at 1575.42 MHz does not match its code range", result.stderr)
+            self.assertIn("the heading was never aligned", result.stderr)
+            swap_bands(work / "rover.obs", work / "swapped.obs", ("G05", "G13"))
+            self.assertIn("the heading was never aligned", self.run_fuse(*swapped).stderr)
+            result = self.run_fuse(*swapped, "--output-doppler-label-check")
+            self.assertNotIn("Warning", result.stderr)
+            self.assertLess(float((work / "x.csv").read_text(encoding="utf-8").splitlines()[-1].split(",")[7]), 10.0)
+            # On correctly labelled signals the option changes nothing.
+            fuse("checked", "--output-doppler-label-check")
+            for name in ("plain.pos", "plain.csv"):
+                self.assertEqual((work / name).read_bytes(), (work / name.replace("plain", "checked")).read_bytes())
             # A +1 degree pitch mount: the vehicle-frame pitch reads about 1 degree lower.
             tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
             shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked

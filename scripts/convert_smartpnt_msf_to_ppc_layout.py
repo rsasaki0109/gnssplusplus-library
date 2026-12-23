@@ -8,6 +8,10 @@ the file names, the choice of the base station and the drive names differ. Raw f
 Input: --drive-dir, e.g. 01_MATE/Data00_20240715_100C_CAR_complex of http://smartpnt-datasets.com
 Output: <output-root>/<drive>_{i300,100c}/{rover.obs,base.obs,base.nav,imu.csv,reference.csv} and
 <name>.manifest.json beside it.
+
+--relabel-beidou is not part of those contracts: ROVE_02 of 20240712_data00 and 20240715_data01 holds the
+BeiDou columns in the order 7D, 2I, 7I under a header that says 2I, 7I, 7D. The option corrects that header
+and refuses a file in which code and phase do not show this mistake.
 """
 import argparse
 import json
@@ -105,7 +109,46 @@ def doppler_epoch_share(path: Path) -> float:
     return good / epochs if epochs else 0.0
 
 
-def convert(drive_dir: Path, imu: str, output_root: Path, rover: str = "ROVE_01") -> dict:
+BEIDOU_LABELS = tuple("C2I L2I D2I S2I C7I L7I D7I S7I C7D L7D D7D S7D".split())
+BEIDOU_MHZ = {"2": 1561.098, "7": 1207.14}
+
+
+def beidou_phase_mismatch(path: Path, labels: tuple[str, ...]) -> float:
+    """Share of the BeiDou code/phase pairs whose ratio does not fit the wavelength of the given labels."""
+    pairs = wrong = 0
+    with path.open(encoding="latin-1") as lines:
+        for line in lines:
+            if line[60:].startswith("END OF HEADER"):
+                break
+        for line in lines:
+            if line[0] != "C":
+                continue
+            for i in range(0, len(labels), 4):
+                code, phase = (line[3 + 16 * k:17 + 16 * k].strip() for k in (i, i + 1))
+                if code and phase and float(code) > 0 and float(phase) > 0:
+                    pairs += 1
+                    cycles_per_m = BEIDOU_MHZ[labels[i][1]] * 1e6 / 299792458.0
+                    wrong += abs(float(phase) / float(code) / cycles_per_m - 1.0) > 0.005
+    if not pairs:
+        raise ValueError(f"{path}: no BeiDou code and phase")
+    return wrong / pairs
+
+
+def relabel_beidou(path: Path) -> dict:
+    """Correct a header that says 2I, 7I, 7D over columns in the order 7D, 2I, 7I."""
+    fixed = BEIDOU_LABELS[8:] + BEIDOU_LABELS[:8]
+    data = path.read_bytes()
+    old, new = (" ".join(labels).encode() for labels in (BEIDOU_LABELS, fixed))
+    if data.count(b"C   12 " + old) != 1:
+        raise ValueError(f"{path}: unexpected BeiDou columns")
+    before, after = beidou_phase_mismatch(path, BEIDOU_LABELS), beidou_phase_mismatch(path, fixed)
+    if before < 0.5 or after > 0.01:
+        raise ValueError(f"{path}: BeiDou labels are not rotated (mismatch {before:.3f}, corrected {after:.3f})")
+    path.write_bytes(data.replace(b"C   12 " + old, b"C   12 " + new, 1))
+    return {"mismatch_before": before, "mismatch_after": after}
+
+
+def convert(drive_dir: Path, imu: str, output_root: Path, rover: str = "ROVE_01", relabel: bool = False) -> dict:
     imu_type, imu_file = IMUS[imu]
     base_dirs = [d for d in (drive_dir / "00_GNSS/00_BASE").iterdir() if d.name.startswith("00_")]
     rover_dirs = [d for d in (drive_dir / "00_GNSS/01_ROVE").iterdir() if d.name.startswith(ROVERS[rover])]
@@ -142,6 +185,8 @@ def convert(drive_dir: Path, imu: str, output_root: Path, rover: str = "ROVE_01"
         drop_blank_lines_before_first_epoch=True, drop_non_increasing_epochs=True)
     if not kept or stats["rover.obs"]["week"] != week:
         raise ValueError("rover, reference and IMU have no common epoch")
+    if relabel:
+        stats["beidou_relabel"] = relabel_beidou(target / "rover.obs")
     stats["base.obs"], _ = pos.assemble_base([inputs["base_obs"]], target / "base.obs", (kept[0], kept[-1]),
                                              allow_zero_approx_position=True)
     base_xyz = pos.base_phase_centre(marker, height)
@@ -174,10 +219,11 @@ def main() -> int:
     parser.add_argument("--drive-dir", type=Path, required=True)
     parser.add_argument("--imu", choices=IMUS, required=True)
     parser.add_argument("--rover", choices=ROVERS, default="ROVE_01")
+    parser.add_argument("--relabel-beidou", action="store_true", help="correct the BeiDou column order of two drives")
     parser.add_argument("--output-root", type=Path, required=True)
     args = parser.parse_args()
     try:
-        manifest = convert(args.drive_dir, args.imu, args.output_root, args.rover)
+        manifest = convert(args.drive_dir, args.imu, args.output_root, args.rover, args.relabel_beidou)
     except (ValueError, OSError) as error:
         print(f"{args.drive_dir.name} {args.imu}: {error}", file=sys.stderr)
         return 2

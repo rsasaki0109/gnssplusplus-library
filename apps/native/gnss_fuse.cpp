@@ -6,15 +6,18 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/core/signals.hpp>
 #include <libgnss++/core/solution.hpp>
 #include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/fusion_processor.hpp>
@@ -205,6 +208,7 @@ struct FuseOptions {
     bool output_lateral_constraint = false;
     bool output_heading_hold = false;
     bool output_mounting_yaw = false;
+    bool output_doppler_label_check = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -534,6 +538,12 @@ void printAdvancedUsage(const char* program_name) {
         << "                                between IMU and vehicle, which the constraint otherwise\n"
         << "                                takes for 0. The heading is then that of the IMU; the\n"
         << "                                run summary gives the angle. Default: off\n"
+        << "  --output-doppler-label-check\n"
+        << "                                For a rover file whose header labels signals wrongly:\n"
+        << "                                solve the Doppler velocity of the independent output\n"
+        << "                                filter without the signals whose phase contradicts\n"
+        << "                                their code range.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
         << "                                against RTK float-reconvergence jumps corrupting attitude\n"
@@ -1008,6 +1018,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_heading_hold = true;
         } else if (arg == "--output-mounting-yaw") {
             options.output_mounting_yaw = true;
+        } else if (arg == "--output-doppler-label-check") {
+            options.output_doppler_label_check = true;
         } else {
             matched = false;
         }
@@ -1277,6 +1289,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             argv[0]);
     }
 
+    if (options.output_doppler_label_check && !options.independent_output_filter) {
+        argumentError(
+            "--output-doppler-label-check needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
     if (options.gnss_pos_path.empty() && options.rover_path.empty()) {
         argumentError("--rover is required unless --gnss-pos is supplied", argv[0]);
     }
@@ -1387,6 +1406,39 @@ void printIndependentOutputFilterOffReason(const FuseOptions& options) {
                   << options.independent_output_filter_reason << ")\n";
     }
 }
+
+// Counts the signals that the RINEX header labels as another band
+// (libgnss::carrierPhaseContradictsCode); their Doppler is unusable too.
+class SignalLabelCheck {
+public:
+    void add(const libgnss::ObservationData& epoch, const libgnss::NavigationData& nav) {
+        for (const auto& obs : epoch.observations) {
+            if (!obs.valid || !obs.has_pseudorange || !obs.has_carrier_phase) continue;
+            auto& [total, wrong] = counts_[{obs.satellite.system, obs.signal}];
+            ++total;
+            wrong += libgnss::carrierPhaseContradictsCode(
+                obs, nav.getEphemeris(obs.satellite, epoch.time));
+        }
+    }
+
+    void warn(const std::string& path) const {
+        for (const auto& [key, count] : counts_) {
+            if (count.first < 100 || count.second < 0.5 * count.first) continue;
+            std::cerr << "Warning: in " << path << " the carrier phase of "
+                      << libgnss::SatelliteId(key.first, 1).toString().substr(0, 1) << " signal at "
+                      << std::fixed << std::setprecision(2)
+                      << libgnss::signalFrequencyHz(key.second, nullptr) / 1.0e6
+                      << " MHz does not match its code range in " << count.second << " of "
+                      << count.first << " observations. "
+                         "The header probably labels the columns wrongly: correct it, or use "
+                         "--output-doppler-label-check.\n"
+                      << std::defaultfloat;
+        }
+    }
+
+private:
+    std::map<std::pair<libgnss::GNSSSystem, libgnss::SignalType>, std::pair<int, int>> counts_;
+};
 
 // Run-summary line for --heading-latch-direction-check, from the filter
 // that writes --out.
@@ -1765,6 +1817,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
+    rtk_imu_config.output_filter_doppler_label_check =
+        options.output_doppler_label_check;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
     rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
@@ -1825,6 +1879,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     int exact_base_epochs = 0;
     int interpolated_base_epochs = 0;
     int skipped_rover_epochs = 0;
+    SignalLabelCheck signal_labels;
 
     while (rover_ok) {
         if (options.max_epochs > 0 && processed_epochs >= options.max_epochs) {
@@ -1887,6 +1942,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             ++imu_cursor;
         }
 
+        signal_labels.add(rover_obs, nav_data);
         auto epoch = rtk_imu.processEpoch(rover_obs, aligned_base_obs, nav_data);
         const auto& pos_solution = epoch.rtk;
         if (epoch.rtk_valid) {
@@ -1949,7 +2005,13 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         rtk_imu.counters().output_filter_velocity_epochs == 0) {
         std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
                      "attitude is not usable. Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
+    } else if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned()) {
+        std::cerr << "Warning: the heading was never aligned, so the attitude is not usable. "
+                  << rtk_imu.counters().output_filter_velocity_epochs << " of "
+                  << rtk_imu.counters().output_filter_epochs << " epochs have a Doppler velocity"
+                  << ".\n";
     }
+    signal_labels.warn(options.rover_path);
 
     if (!options.quiet) {
         const auto& counters = rtk_imu.counters();
@@ -2133,6 +2195,11 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << (rtk_imu.outputFilter().isHeadingAligned() ? "yes" : "no")
                       << ", converged: " << (rtk_imu.outputFilter().isHeadingConverged() ? "yes" : "no")
                       << ")\n";
+            if (options.output_doppler_label_check) {
+                std::cout << "Doppler velocity solved without mislabelled signals: "
+                          << counters.output_filter_label_checked_epochs << " of "
+                          << counters.output_filter_epochs << " epochs\n";
+            }
             if (options.output_mounting_yaw) {
                 constexpr double kDeg = 180.0 / M_PI;
                 std::cout << "IMU mounting yaw (IMU minus vehicle heading): "

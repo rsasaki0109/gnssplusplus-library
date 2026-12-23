@@ -82,5 +82,17 @@ DopplerVelocityResult solveVelocityFromObservations(const ObservationData& obs,
                                                     double doppler_sigma_mps = 0.5,
                                                     int min_satellites = 4);
 
+/**
+ * @brief solveVelocityFromObservations() without the signals whose carrier
+ * phase contradicts their code range (carrierPhaseContradictsCode()).
+ *
+ * Such a signal sits under the label of another band, so its Doppler is scaled
+ * with the wrong wavelength; a few of them make solveVelocity() refuse every
+ * epoch. Returns `ok=false` when the epoch has no such signal.
+ */
+DopplerVelocityResult solveVelocityWithoutContradictingSignals(
+    const ObservationData& obs, const NavigationData& nav,
+    const Eigen::Vector3d& receiver_position_ecef, double doppler_sigma_mps = 0.5);
+
 }  // namespace spp_velocity
 }  // namespace libgnss

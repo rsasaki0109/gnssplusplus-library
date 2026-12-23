@@ -59,6 +59,12 @@ public:
         bool output_filter_heading_hold = false;
         /// With output_filter_lateral_constraint: nhc_estimate_mounting_yaw.
         bool output_filter_mounting_yaw = false;
+        /// --output-doppler-label-check: in epochs with signals whose phase
+        /// contradicts their code range, solve the Doppler velocity of the
+        /// output filter without them
+        /// (spp_velocity::solveVelocityWithoutContradictingSignals). Other
+        /// epochs, the RTK stream and the main ESKF are unchanged.
+        bool output_filter_doppler_label_check = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;
@@ -138,6 +144,9 @@ public:
         // them with an epoch SPP Doppler velocity.
         int output_filter_epochs = 0;
         int output_filter_velocity_epochs = 0;
+        // Epochs whose velocity was solved without mislabelled signals
+        // (output_filter_doppler_label_check).
+        int output_filter_label_checked_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.
         int ins_prior_eligible_epochs = 0;

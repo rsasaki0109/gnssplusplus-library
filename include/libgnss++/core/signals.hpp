@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/observation.hpp>
@@ -187,6 +189,20 @@ inline SignalType signalTypeFromRtcmSsrSignalId(GNSSSystem system,
 inline double signalWavelengthMeters(SignalType signal, const Ephemeris* eph = nullptr) {
     const double frequency = signalFrequencyHz(signal, eph);
     return frequency > 0.0 ? constants::SPEED_OF_LIGHT / frequency : 0.0;
+}
+
+/// True if carrier phase and code range of the observation differ by more than
+/// 0.5 %. With the right wavelength they agree to about 1e-5 (ambiguity,
+/// ionosphere, clock); the wavelengths of two bands differ by 0.9 % or more. A
+/// receiver that starts its phase at an arbitrary value trips this as well.
+inline bool carrierPhaseContradictsCode(const Observation& observation, const Ephemeris* eph = nullptr) {
+    const double frequency = signalFrequencyHz(observation.signal, eph);
+    if (!observation.has_pseudorange || !observation.has_carrier_phase || !(frequency > 0.0) ||
+        !(observation.pseudorange > 1.0e7) || observation.carrier_phase == 0.0) {
+        return false;
+    }
+    const double phase_range_m = observation.carrier_phase * constants::SPEED_OF_LIGHT / frequency;
+    return std::abs(phase_range_m / observation.pseudorange - 1.0) > 0.005;
 }
 
 /// Return the carrier frequency in Hz for an Observation (uses GLONASS channel if available).

@@ -2,6 +2,7 @@
 
 #include <libgnss++/algorithms/spp_velocity.hpp>
 #include <libgnss++/core/constants.hpp>
+#include <libgnss++/core/signals.hpp>
 
 #include <cmath>
 #include <limits>
@@ -130,6 +131,22 @@ TEST(SppVelocityTest, IgnoresObservationsWithoutUsableDopplerOrFrequency) {
     const auto result = spp_velocity::solveVelocity(observations, receiver_position_ecef);
 
     EXPECT_FALSE(result.ok);
+}
+
+TEST(SppVelocityTest, PhaseContradictsCodeOnlyUnderAnotherBand) {
+    Observation observation(SatelliteId(GNSSSystem::BeiDou, 30), SignalType::BDS_B1I);
+    observation.has_pseudorange = true;
+    observation.pseudorange = 2.2e7;
+    observation.has_carrier_phase = true;
+    const double cycles_per_m = constants::BDS_B1I_FREQ / constants::SPEED_OF_LIGHT;
+    observation.carrier_phase = (2.2e7 + 100.0) * cycles_per_m;
+    EXPECT_FALSE(carrierPhaseContradictsCode(observation));
+    observation.signal = SignalType::BDS_B2I;
+    EXPECT_TRUE(carrierPhaseContradictsCode(observation));
+    observation.signal = SignalType::BDS_B1C;  // the closest band, 0.9 % away
+    EXPECT_TRUE(carrierPhaseContradictsCode(observation));
+    observation.has_carrier_phase = false;
+    EXPECT_FALSE(carrierPhaseContradictsCode(observation));
 }
 
 TEST(SppVelocityTest, RejectsNonFiniteReceiverPosition) {

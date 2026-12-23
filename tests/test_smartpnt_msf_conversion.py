@@ -52,6 +52,32 @@ class ReadmeTest(unittest.TestCase):
                 path.write_text(types(*codes) + body, encoding="utf-8")
                 self.assertEqual(conv.doppler_epoch_share(path), share)
 
+    def test_relabel_beidou(self) -> None:
+        def obs(labels: tuple[str, ...], order: tuple[str, ...]) -> str:
+            header = f"{'C   12 ' + ' '.join(labels):<60}SYS / # / OBS TYPES\n{'':<60}END OF HEADER\n"
+            meters = 2.2e7
+            cells = {band: f"{meters:14.3f}  {meters * conv.BEIDOU_MHZ[band[0]] * 1e6 / 299792458:14.3f}  "
+                           f"{'':16}{45.0:14.3f}  " for band in order}
+            blank = {"C07": "7D", "C30": "7I"}
+            rows = [prn + "".join(" " * 64 if band == without else cells[band] for band in order)
+                    for prn, without in blank.items()]
+            return header + "> 2024 07 12 00 00  0.0000000  0  2\n" + "\n".join(rows) + "\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rover.obs"
+            path.write_text(obs(conv.BEIDOU_LABELS, ("7D", "2I", "7I")), encoding="latin-1")
+            rows = path.read_text(encoding="latin-1").splitlines()[1:]
+            stats = conv.relabel_beidou(path)
+            self.assertEqual(stats, {"mismatch_before": 0.75, "mismatch_after": 0.0})
+            text = path.read_text(encoding="latin-1").splitlines()
+            self.assertIn("C7D L7D D7D S7D C2I L2I D2I S2I C7I L7I D7I S7I", text[0])
+            self.assertEqual(text[1:], rows)
+            good = obs(conv.BEIDOU_LABELS, ("2I", "7I", "7D"))
+            path.write_text(good, encoding="latin-1")
+            with self.assertRaises(ValueError):
+                conv.relabel_beidou(path)
+            self.assertEqual(path.read_text(encoding="latin-1"), good)
+
     def test_drive_name(self) -> None:
         self.assertEqual(conv.drive_name("Data01_20240719_100C_CAR_opensky"), "20240719_data01")
 

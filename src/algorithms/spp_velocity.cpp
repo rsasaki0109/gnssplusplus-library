@@ -3,6 +3,7 @@
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/signals.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace libgnss {
@@ -249,6 +250,23 @@ DopplerVelocityResult solveVelocityFromObservations(const ObservationData& obs,
 
     return solveVelocity(doppler_observations, receiver_position_ecef, doppler_sigma_mps,
                          min_satellites);
+}
+
+DopplerVelocityResult solveVelocityWithoutContradictingSignals(
+    const ObservationData& obs, const NavigationData& nav,
+    const Eigen::Vector3d& receiver_position_ecef, double doppler_sigma_mps) {
+    ObservationData consistent = obs;
+    auto& signals = consistent.observations;
+    signals.erase(std::remove_if(signals.begin(), signals.end(),
+                                 [&](const Observation& observation) {
+                                     return carrierPhaseContradictsCode(
+                                         observation, nav.getEphemeris(observation.satellite, obs.time));
+                                 }),
+                  signals.end());
+    if (signals.size() == obs.observations.size()) {
+        return {};
+    }
+    return solveVelocityFromObservations(consistent, nav, receiver_position_ecef, doppler_sigma_mps);
 }
 
 }  // namespace spp_velocity
