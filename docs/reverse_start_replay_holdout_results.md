@@ -22,6 +22,9 @@ latches (4 wrong turns, and 288 of 415 right ones).
 | UrbanNav Tokyo | 18 of 30 | 0 |
 | SmartPNT-POS | 251 of 315 | 3 |
 
+The option was then removed; its replacement is described under
+[reverse starts](imu_fusion.md#reverse-starts).
+
 ## What went wrong
 
 Read off after the decision; the windows are development data from here on.

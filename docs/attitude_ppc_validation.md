@@ -119,10 +119,9 @@ runs; a floor cannot repair a calibration that does not hold.
 ## Reverse starts (Nagoya run1)
 
 Nagoya run1 is the only reverse start among these runs. The opt-in
-`--heading-latch-direction-regression`, rebuilt after its first version failed a
-holdout, latches it the right way: with `--output-lateral-constraint` and no
-boresight, heading p95 2.38 deg, 98.7 % of the moving epochs within 5 deg, 3D
-p90 5.60 m. It then failed a wider check on 450 starts, so it is not recommended; see
+`--heading-latch-direction-check` turns its heading 4 s after the latch: with
+`--output-lateral-constraint` and no boresight, 3D p90 is 5.4 m instead of
+65 m. The check has no independent holdout yet; see
 [reverse starts](imu_fusion.md#reverse-starts). The tables on this page are
 without it.
 

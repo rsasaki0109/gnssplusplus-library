@@ -161,6 +161,7 @@ set(GNSS_SOURCES
     src/fusion/fusion_measurement.cpp
     src/fusion/fusion_update.cpp
     src/fusion/fusion_initialization.cpp
+    src/fusion/direction_evidence.cpp
     src/fusion/fusion_processor.cpp
     src/fusion/online_rtk_imu.cpp
     src/fusion/rtk_imu_fusion.cpp

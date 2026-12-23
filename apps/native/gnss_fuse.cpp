@@ -205,10 +205,10 @@ struct FuseOptions {
     bool output_lateral_constraint = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
-    // --heading-latch-direction-regression: the reverse-start check of the
+    // --heading-latch-direction-check: the reverse-start check of the
     // loose ESKF that writes --out (the independent output filter when it is
     // on, the main filter otherwise). Off by default.
-    bool heading_latch_direction_regression = false;
+    bool heading_latch_direction_check = false;
 
     // navi.776 A2: innovation-based adaptive measurement variance, mirroring
     // gnss_solve's --rtk-adaptive-noise family. Off by default.
@@ -494,13 +494,12 @@ void printAdvancedUsage(const char* program_name) {
         << "  --heading-recovery-cooldown-epochs <n>\n"
         << "                                Velocity-update epochs to wait after a recovery fires\n"
         << "                                before it can fire again. Default: 20\n"
-        << "  --heading-latch-direction-regression\n"
-        << "                                At the heading latch, regress the IMU forward acceleration\n"
-        << "                                on the GNSS speed change since the last stop; a slope\n"
-        << "                                near -1 means the vehicle is reversing and the heading is\n"
-        << "                                course + 180 deg (decided later in that segment if the\n"
-        << "                                latch has too little data). Applies to the loose ESKF that\n"
-        << "                                writes --out. Default: off\n"
+        << "  --heading-latch-direction-check\n"
+        << "                                After the heading latch, compare the raw IMU with the GNSS\n"
+        << "                                velocity since the last stop to tell forward from reverse;\n"
+        << "                                when clearly reversing, turn the heading by 180 deg.\n"
+        << "                                Applies to the loose ESKF that writes --out.\n"
+        << "                                Default: off\n"
         << "  --consider-before-heading-latch\n"
         << "                                Until the heading is latched, GNSS, ZUPT and NHC updates\n"
         << "                                leave the attitude and IMU biases unchanged (Schmidt\n"
@@ -971,8 +970,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         } else if (arg == "--heading-recovery-cooldown-epochs") {
             options.fusion_config.heading_recovery_cooldown_epochs =
                 libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
-        } else if (arg == "--heading-latch-direction-regression") {
-            options.heading_latch_direction_regression = true;
+        } else if (arg == "--heading-latch-direction-check") {
+            options.heading_latch_direction_check = true;
         } else if (arg == "--consider-before-heading-latch") {
             options.fusion_config.consider_attitude_and_biases_before_heading_latch = true;
         } else if (arg == "--independent-output-filter") {
@@ -1350,14 +1349,14 @@ void printIndependentOutputFilterOffReason(const FuseOptions& options) {
     }
 }
 
-// Run-summary line for --heading-latch-direction-regression, from the filter
+// Run-summary line for --heading-latch-direction-check, from the filter
 // that writes --out.
-void printHeadingLatchDirectionRegression(const FuseOptions& options,
+void printHeadingLatchDirectionCheck(const FuseOptions& options,
                                           const libgnss::LooseCouplingProcessor& writer) {
-    if (!options.heading_latch_direction_regression) return;
-    std::cout << "Heading latch direction regression: on (flips: "
-              << writer.latchDirectionRegressionFlipCount()
-              << ", last slope: " << writer.lastLatchDirectionRegressionSlope() << ")\n";
+    if (!options.heading_latch_direction_check) return;
+    std::cout << "Heading latch direction check: on (flips: "
+              << writer.latchDirectionCheckFlipCount()
+              << ", last LLR: " << writer.lastLatchDirectionLlr() << ")\n";
 }
 
 int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
@@ -1383,8 +1382,8 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     }
 
     libgnss::LooseCouplingProcessor::Config main_filter_config = options.fusion_config;
-    main_filter_config.heading_latch_direction_regression =
-        options.heading_latch_direction_regression;
+    main_filter_config.heading_latch_direction_check =
+        options.heading_latch_direction_check;
     libgnss::LooseCouplingProcessor fusion_processor(main_filter_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
@@ -1455,7 +1454,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         std::cout << "Heading aligned: " << (fusion_processor.isHeadingAligned() ? "yes" : "no") << "\n";
         std::cout << "Heading converged: " << (fusion_processor.isHeadingConverged() ? "yes" : "no") << "\n";
         printIndependentOutputFilterOffReason(options);
-        printHeadingLatchDirectionRegression(options, fusion_processor);
+        printHeadingLatchDirectionCheck(options, fusion_processor);
         std::cout << "Output: " << options.out_path << "\n";
         if (options.write_kml) {
             std::cout << "KML: " << options.kml_path << "\n";
@@ -1480,8 +1479,8 @@ int runPositionSolutionFusion(
     gnss_solution.sortByTime();
 
     libgnss::LooseCouplingProcessor::Config main_filter_config = options.fusion_config;
-    main_filter_config.heading_latch_direction_regression =
-        options.heading_latch_direction_regression;
+    main_filter_config.heading_latch_direction_check =
+        options.heading_latch_direction_check;
     libgnss::LooseCouplingProcessor fusion_processor(main_filter_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
@@ -1569,7 +1568,7 @@ int runPositionSolutionFusion(
                   << "Fusion initialized: "
                   << (fusion_processor.isInitialized() ? "yes" : "no") << "\n";
         printIndependentOutputFilterOffReason(options);
-        printHeadingLatchDirectionRegression(options, fusion_processor);
+        printHeadingLatchDirectionCheck(options, fusion_processor);
         std::cout << "Output: " << options.out_path << "\n";
     }
     return 0;
@@ -1725,9 +1724,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
-    rtk_imu_config.output_filter_direction_regression = options.heading_latch_direction_regression;
-    rtk_imu_config.fusion_config.heading_latch_direction_regression =
-        options.heading_latch_direction_regression && !options.independent_output_filter;
+    rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
+    rtk_imu_config.fusion_config.heading_latch_direction_check =
+        options.heading_latch_direction_check && !options.independent_output_filter;
     rtk_imu_config.rtk_ins_prior = options.rtk_ins_prior;
     rtk_imu_config.rtk_ins_prior_inflation = options.rtk_ins_prior_inflation;
     rtk_imu_config.rtk_ins_prior_spp_gate = options.rtk_ins_prior_spp_gate;
@@ -2086,7 +2085,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         } else {
             printIndependentOutputFilterOffReason(options);
         }
-        printHeadingLatchDirectionRegression(
+        printHeadingLatchDirectionCheck(
             options, options.independent_output_filter ? rtk_imu.outputFilter() : rtk_imu.fusion());
         std::cout << "Output: " << options.out_path << "\n";
         if (options.write_kml) {

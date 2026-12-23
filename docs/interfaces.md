@@ -755,10 +755,10 @@ heading P95 24-79 % lower on all five runs. One of the 15 usable development
 runs, with 13 minutes of badly wrong FLOAT positions, gets worse, so it is not
 the default. The RTK stream is unchanged.
 
-`gnss fuse --heading-latch-direction-regression` (default off) checks at the
-heading latch whether the vehicle is reversing and then takes the opposite
-course. Not recommended: it [failed its check](reverse_start_replay_holdout_results.md)
-on 450 starts (4 wrong turns, 67 % of the reverse starts found).
+`gnss fuse --heading-latch-direction-check` (default off) tells after the
+heading latch whether the vehicle is reversing and then turns the heading by
+180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the
+mirrored (reverse) ones rightly; it has [no independent check yet](imu_fusion.md#reverse-starts).
 
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and

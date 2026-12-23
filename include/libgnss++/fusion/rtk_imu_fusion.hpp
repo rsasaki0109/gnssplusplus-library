@@ -54,9 +54,9 @@ public:
         /// direction of travel and tilts the pitch when it is not. The main
         /// ESKF, the closed-loop INS and the RTK stream are unchanged.
         bool output_filter_lateral_constraint = false;
-        /// --heading-latch-direction-regression on the output filter
-        /// (LooseCouplingProcessor::Config::heading_latch_direction_regression).
-        bool output_filter_direction_regression = false;
+        /// --heading-latch-direction-check on the output filter
+        /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
+        bool output_filter_direction_check = false;
         /// --rtk-ins-prior: hand the main ESKF's predicted antenna position
         /// to RTKProcessor as the epoch's kinematic prior when the filter is
         /// initialized, anchored and heading-converged, subject to the two

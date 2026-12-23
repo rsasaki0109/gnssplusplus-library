@@ -10,6 +10,7 @@
 
 #include <Eigen/Dense>
 
+#include <libgnss++/fusion/direction_evidence.hpp>
 #include <libgnss++/core/solution.hpp>
 #include <libgnss++/fusion/fusion_initialization.hpp>
 #include <libgnss++/fusion/dd_imu_bridge.hpp>
@@ -311,37 +312,14 @@ public:
 
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
-        // vehicle moves forward. When true, the filter regresses the IMU
-        // body-forward kinematic acceleration (as for v_long above; roll and
-        // pitch enter, the yaw does not) averaged over each interval of at
-        // least heading_latch_regression_min_interval_s, on the rate of change
-        // of the GNSS horizontal speed over the same interval. It uses the
-        // intervals since the last stationary sample or GNSS speed below
-        // heading_latch_regression_reset_speed_mps. The slope is about +1
-        // moving forward and -1 moving backward; a constant accelerometer bias
-        // or tilt error moves only the intercept. With at least
-        // heading_latch_regression_min_pairs intervals and a speed-rate spread
-        // (sum of squared deviations, (m/s^2)^2) of at least
-        // heading_latch_regression_min_sxx, a slope below
-        // heading_latch_regression_flip_slope (and not below
-        // heading_latch_regression_min_slope) latches course + 180 deg. With
-        // too little of either at the latch, the decision waits for the end
-        // of that motion segment (a stop) or for
-        // heading_latch_regression_horizon_s after the latch, and is made
-        // once: a flip then turns the attitude by 180 deg about up, resets the
-        // yaw sigma to align_heading_sigma_deg and re-anchors the velocity.
-        // False keeps the previous behavior bit-for-bit.
-        bool heading_latch_direction_regression = false;
-        double heading_latch_regression_min_interval_s = 0.5;
-        int heading_latch_regression_min_pairs = 4;
-        double heading_latch_regression_min_sxx = 0.05;
-        double heading_latch_regression_flip_slope = -0.5;
-        // A slope below this is no reversing vehicle either (-1 within a factor
-        // of two): the intervals mix both directions, or the data is bad.
-        // Nothing is decided on it.
-        double heading_latch_regression_min_slope = -2.0;
-        double heading_latch_regression_horizon_s = 20.0;
-        double heading_latch_regression_reset_speed_mps = 0.5;
+        // vehicle moves forward. When true, DirectionEvidence compares the raw
+        // IMU with the GNSS velocity since the last stand-still under both
+        // directions; once "reverse" is clearly the likelier, at the latch or
+        // within its horizon after it, the attitude is turned by 180 deg about
+        // up, the yaw sigma reset to align_heading_sigma_deg and the velocity
+        // re-anchored. False keeps the previous behavior bit-for-bit.
+        bool heading_latch_direction_check = false;
+        DirectionEvidence::Config heading_latch_direction_check_config;
     };
 
     explicit LooseCouplingProcessor(const Config& config);
@@ -499,15 +477,11 @@ public:
     /** v_long at the most recent heading latch (NaN before any latch or when
      * the option is off / v_long was not valid). */
     double lastLatchLongitudinalVelocityMps() const { return last_latch_v_long_mps_; }
-    /** Reverse-start check: 180 deg turns it made, at a latch or deferred. */
-    std::size_t latchDirectionRegressionFlipCount() const {
-        return latch_direction_regression_flip_count_;
-    }
-    /** Reverse-start check: slope of its most recent decision (NaN before
-     * one, or when the decision had too few intervals or too little spread). */
-    double lastLatchDirectionRegressionSlope() const {
-        return last_latch_direction_regression_slope_;
-    }
+    /** Reverse-start check: 180 deg turns it made. */
+    std::size_t latchDirectionCheckFlipCount() const { return latch_direction_check_flip_count_; }
+    /** Reverse-start check: log-likelihood ratio (positive: reverse) at its
+     * most recent decision, NaN before one. */
+    double lastLatchDirectionLlr() const { return last_latch_direction_llr_; }
 
 private:
     Config config_;
@@ -552,27 +526,10 @@ private:
     std::size_t latch_direction_flip_count_ = 0;
     double last_latch_v_long_mps_ = std::numeric_limits<double>::quiet_NaN();
 
-    // Reverse-start check (Config::heading_latch_direction_regression).
-    struct RegressionSlope {
-        double slope = std::numeric_limits<double>::quiet_NaN();
-        double sxx = 0.0;
-    };
-    RegressionSlope latchDirectionRegressionSlope() const;
-    bool regressionSlopeIsUsable(double slope) const {
-        return std::isfinite(slope) && slope >= config_.heading_latch_regression_min_slope;
-    }
-    void clearLatchDirectionRegression();
-    double regression_accel_integral_ = 0.0;
-    double regression_accel_time_s_ = 0.0;
-    bool regression_have_interval_start_ = false;
-    double regression_interval_start_speed_mps_ = 0.0;
-    GNSSTime regression_interval_start_time_;
-    std::vector<std::pair<double, double>> regression_pairs_;  // (speed rate, mean a_x)
-    bool regression_decision_pending_ = false;
-    bool regression_segment_ended_ = false;
-    GNSSTime regression_latch_time_;
-    std::size_t latch_direction_regression_flip_count_ = 0;
-    double last_latch_direction_regression_slope_ = std::numeric_limits<double>::quiet_NaN();
+    // Reverse-start check (Config::heading_latch_direction_check).
+    DirectionEvidence direction_evidence_;
+    std::size_t latch_direction_check_flip_count_ = 0;
+    double last_latch_direction_llr_ = std::numeric_limits<double>::quiet_NaN();
 
     int position_consecutive_gate_rejections_ = 0;
     int velocity_consecutive_gate_rejections_ = 0;

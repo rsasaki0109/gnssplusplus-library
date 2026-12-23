@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Replay `gnss fuse` from every standstill of a run to test the reverse-start check.
 
-Implements docs/reverse_start_replay_holdout.md. For each run of the PPC layout
+Implements docs/reverse_start_replay_holdout.md (first run as of 7dc026b, on
+the check it had then). For each run of the PPC layout
 (rover.obs, base.obs, base.nav, imu.csv, reference.csv) the truth gives the
 standstills (speed below 0.1 m/s for at least 5 s) that end in a start (at least
 1 m/s for 3 s within 60 s). Each start is cut out, from up to 30 s before it to
-60 s after it moves, and run twice with --heading-latch-direction-regression:
+60 s after it moves, and run twice with --heading-latch-direction-check:
 
 - ``plain``: the data as recorded;
 - ``mirrored``: the IMU as if mounted turned by 180 deg about its z axis (x and
@@ -32,7 +33,7 @@ import subprocess
 import tempfile
 
 FLAGS = ("--preset low-cost --ratio 2.4 --max-subset-ar-drop-steps 18 --rtk-snr-weighting "
-         "--no-arfilter --navi776-tc --output-lateral-constraint --heading-latch-direction-regression").split()
+         "--no-arfilter --navi776-tc --output-lateral-constraint --heading-latch-direction-check").split()
 STILL_MPS, STILL_S = 0.1, 5.0
 MOVING_MPS, MOVING_S, START_WITHIN_S = 1.0, 3.0, 60.0
 LEAD_S, TAIL_S = 30.0, 60.0
@@ -123,18 +124,16 @@ class ImuCsv:
 
 def parse_log(text: str) -> dict:
     """The output filter's latch and the check's decision, from LIBGNSS_DEBUG_HEADING=1."""
-    latch = re.search(r"LATCH tow=(\S+) .*regression_slope=(\S+) regression_flip=(\d) regression_deferred=(\d)", text)
-    deferred = re.search(r"DIRECTION-REGRESSION tow=(\S+) .*slope=(\S+) flip=(\d)", text)
-    flips = re.search(r"Heading latch direction regression: on \(flips: (\d+)", text)
-    out = {"latch_tow": None, "decision_tow": None, "slope": None, "flips": int(flips.group(1)) if flips else None}
-    if latch:
-        out["latch_tow"] = float(latch.group(1))
-        decided = deferred if latch.group(4) == "1" else latch
-        if decided:
-            out["decision_tow"] = float(decided.group(1))
-            slope = float(decided.group(2))
-            out["slope"] = slope if math.isfinite(slope) else None
-    return out
+    latch = re.search(r"LATCH tow=(\S+) .*direction_check=1", text)
+    decision = re.search(r"DIRECTION tow=(\S+) llr=(\S+) decision=(\w+)", text)
+    flips = re.search(r"Heading latch direction check: on \(flips: (\d+)", text)
+    return {
+        "latch_tow": float(latch.group(1)) if latch else None,
+        "decision_tow": float(decision.group(1)) if decision else None,
+        "llr": float(decision.group(2)) if decision else None,
+        "decision": decision.group(3) if decision else None,
+        "flips": int(flips.group(1)) if flips else None,
+    }
 
 
 def summarize(windows: list[dict]) -> dict:
@@ -152,7 +151,7 @@ def summarize(windows: list[dict]) -> dict:
             kind = "reverse" if backward else "forward"
         out[kind]["latched"] += 1
         out[kind]["flipped"] += w["flips"] or 0
-        out[kind]["undecided"] += w["slope"] is None
+        out[kind]["undecided"] += w["decision"] not in ("forward", "reverse")
     return out
 
 

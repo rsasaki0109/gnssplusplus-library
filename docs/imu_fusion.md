@@ -193,7 +193,7 @@ stay, with a small and wrong covariance.
   `velocity_consistency_v5` flips nagoya/run1 correctly but also flips the
   correct forward latches on Odaiba and HK Deep-Urban-1, so it is not
   exposed in `gnss fuse`. A regression check fixed it on the development data
-  but failed its frozen holdout; it is rebuilt as an opt-in
+  but failed its frozen holdout; a different check replaced it as an opt-in
   ([reverse starts](#reverse-starts)).
 
 Fused `--out` 3D error, p50 / p90 (m), one run each, the same RTK flags
@@ -374,43 +374,44 @@ The heading latch takes the GNSS course, the direction of travel. When the
 vehicle starts by reversing, body +X points the other way and the latch is
 180° off. nagoya/run1 starts like that: it backs out of a parking space.
 
-**Status: not fixed.** The rebuilt opt-in
-[failed a replay of 450 starts](reverse_start_replay_holdout_results.md): it turned
-4 forward starts the wrong way and only 67 % of the mirrored (reverse) ones the
-right way.
-`--heading-latch-direction-regression` (off by default) is the rebuilt check.
-The first version (#697, `894ccc1`) failed its frozen holdout on a wrong flip
-and was removed. The rebuilt one differs in two rules:
+**Status: fixed on development data by an opt-in, not held out.**
+`--heading-latch-direction-check` (off by default) compares "forward" and
+"reverse" by how well each explains the data since the last stand-still:
 
-- **A flip needs a slope near −1:** from −2 to −0.5. Below −2 the intervals mix
-  both directions, so nothing is decided on them.
-- **A segment ends below 0.5 m/s** of GNSS speed (0.2 m/s before), the speed gate
-  of the stationary detector. A slow reverse followed by a forward start
-  no longer lands in one regression.
+- **Speed:** the integrated raw body-x acceleration is plus or minus the GNSS
+  speed. Its zero level is the mean over the stand-still.
+- **Turns:** the body-y acceleration is plus or minus speed times yaw rate.
 
-Both values were set from these reasons, not scanned. Result on the 22 runs at
-hand, with `--navi776-tc --output-lateral-constraint` (all development data):
+Both use the raw IMU, not the filter's attitude, which a wrong latch disturbs.
+The log-likelihood ratio (LLR) allows for the GNSS speed noise, a drift of the
+zero level and bank. Above 8 the heading turns by 180°, below −3 it stays;
+in between the check waits, up to 30 s after the latch, and adds the following
+starts (`src/fusion/direction_evidence.cpp`).
 
-| Runs | Slope | Flips |
-| --- | --- | --- |
-| Start in reverse: PPC nagoya/run1, SmartPNT-POS Data14 | −0.88, −1.07 | 2 of 2 |
-| Data15, the wrong flip of the first version | 1.01 (was −5.35) | none |
-| The other 19: PPC (5), UrbanNav Tokyo (2), SmartPNT-POS (12) | 0.55 to 1.04 | none |
+[The 450 starts](reverse_start_replay_holdout.md) that failed the check before
+this one, now development data:
 
-| Run | Heading p95 (deg) | `--out` 3D p50 / p90 (m) |
-| --- | --- | --- |
-| nagoya/run1, neither option → both | 172 → 2.4 | 2.03 / 65.4 → 0.21 / 5.6 |
-| Data14, neither option → both | 171 → 3.2 | 1,199 / 593,365 → 0.80 / 4.8 |
+| Windows | Latched | Regression check | This check |
+| --- | --- | --- | --- |
+| Plain, wrongly turned | 450 | 4 (0.9 %) | 1 (0.2 %) |
+| Mirrored (reverse), rightly turned | 450 | 302 (67 %) | 447 (99.3 %) |
 
-The nagoya/run1 value without the options has the leave-one-out boresight of
-[the attitude page](attitude_ppc_validation.md); the one with them has none.
-`--out` is byte-identical with and without the check on the 15 forward runs
-where both were run (SmartPNT-POS and UrbanNav Tokyo). On Data14 the decision
-comes 13 s after the latch, at the first stop; until then the heading is wrong.
+- **No independent evidence yet.** The thresholds were chosen on half of the
+  runs, but the other half was looked at before the last changes of the method.
+- **Real reverse starts:** all 3 at hand are turned (nagoya/run1, Data14, Data12).
+- **A weak, steady reverse start is not turned:** below about 0.7 m/s² without a
+  turn or a stop, it could also be a wrong zero level.
+- **It still relies on the GNSS velocity.** One mirrored start (nagoya/run1, TOW
+  551316) is missed because the GNSS speed is near 1 m/s while the car drives at
+  3.4 m/s. In the one wrong turn (tokyo/run1, TOW 188239) the car stands still at
+  the latch.
+- **Whole runs:** nagoya/run1 turns 4 s and Data14 5 s after the latch. `--out` of
+  tokyo/run2 and Data19, forward starts, is byte-identical to the check before.
 
-This looked only at the first start of each run; the replay above covers the
-others. The rest of this section records
-the first version.
+The two checks before it are gone. The second one, a rebuilt regression
+(`5d9f49b`), [failed the replay](reverse_start_replay_holdout_results.md). The
+rest of this section records the first (#697, `894ccc1`), which failed its
+frozen holdout on a wrong flip.
 
 The check tested the direction with a regression. Over each interval of at
 least 0.5 s since the last stop, it paired two numbers:

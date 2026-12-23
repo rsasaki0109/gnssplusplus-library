@@ -1483,32 +1483,33 @@ TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionTestNeedsAStationarySamp
     EXPECT_EQ(h.offLatchTime(), h.onLatchTime());
 }
 
-// Reverse-start check (Config::heading_latch_direction_regression). After a
+// Reverse-start check (Config::heading_latch_direction_check). After a
 // 3 s static window the body moves along +X (direction > 0) or -X (< 0) of
 // the filter's own pre-motion attitude R0, with a speed-change rate that
-// varies over time (0.6 +- 0.4 m/s^2, period 2 s) so the regression has
-// spread; with constant_rate the rate is fixed and it has none. GNSS fixes
+// varies over time (0.9 +- 0.4 m/s^2, period 2 s), or not at all with
+// constant_rate. GNSS fixes
 // at 10 Hz give the velocity along R0 * (direction * speed, 0, 0).
-class LatchRegressionHarness {
+class LatchDirectionCheckHarness {
 public:
-    LatchRegressionHarness(double direction, bool constant_rate,
-                           void (*tune)(LooseCouplingProcessor::Config&) = nullptr)
-        : direction_(direction), constant_rate_(constant_rate) {
+    LatchDirectionCheckHarness(double direction, bool constant_rate,
+                               void (*tune)(LooseCouplingProcessor::Config&) = nullptr,
+                               double mean_rate = 0.9)
+        : direction_(direction), constant_rate_(constant_rate), mean_rate_(mean_rate) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         off_ = std::make_unique<LooseCouplingProcessor>(config);
-        config.heading_latch_direction_regression = true;
+        config.heading_latch_direction_check = true;
         if (tune != nullptr) tune(config);
         on_ = std::make_unique<LooseCouplingProcessor>(config);
     }
 
     double rate(double moving_s) const {
-        return constant_rate_ ? 0.6 : 0.6 + 0.4 * std::sin(2.0 * M_PI * moving_s / 2.0);
+        return constant_rate_ ? mean_rate_ : mean_rate_ + 0.4 * std::sin(2.0 * M_PI * moving_s / 2.0);
     }
     double speed(double moving_s) const {
-        if (constant_rate_) return 0.6 * moving_s;
-        return 0.6 * moving_s + 0.4 * (1.0 - std::cos(2.0 * M_PI * moving_s / 2.0)) * 2.0 / (2.0 * M_PI);
+        if (constant_rate_) return mean_rate_ * moving_s;
+        return mean_rate_ * moving_s + 0.4 * (1.0 - std::cos(2.0 * M_PI * moving_s / 2.0)) * 2.0 / (2.0 * M_PI);
     }
 
     // Runs for duration_s of motion and records each processor's body +X
@@ -1562,11 +1563,14 @@ public:
     LooseCouplingProcessor& on() { return *on_; }
     double offLatchCourseDeg() const { return off_latch_course_deg_; }
     double onLatchCourseDeg() const { return on_latch_course_deg_; }
-    double trueBodyXCourseDeg() const { return true_body_x_course_deg_; }
+    double errorDeg(const LooseCouplingProcessor& processor) const {
+        return angleDiffDeg(bodyXCourseDeg(processor), true_body_x_course_deg_);
+    }
 
 private:
     double direction_;
     bool constant_rate_;
+    double mean_rate_;
     std::unique_ptr<LooseCouplingProcessor> off_, on_;
     Eigen::Vector3d position_enu_ = Eigen::Vector3d::Zero();
     double off_latch_course_deg_ = std::numeric_limits<double>::quiet_NaN();
@@ -1574,101 +1578,119 @@ private:
     double true_body_x_course_deg_ = 0.0;
 };
 
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionDefaultsOff) {
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckDefaultsOff) {
     const LooseCouplingProcessor::Config config;
-    EXPECT_FALSE(config.heading_latch_direction_regression);
-    EXPECT_EQ(config.heading_latch_regression_min_interval_s, 0.5);
-    EXPECT_EQ(config.heading_latch_regression_min_pairs, 4);
-    EXPECT_EQ(config.heading_latch_regression_flip_slope, -0.5);
-    EXPECT_EQ(config.heading_latch_regression_min_slope, -2.0);
-    EXPECT_EQ(config.heading_latch_regression_reset_speed_mps, 0.5);
-    EXPECT_EQ(config.heading_latch_regression_horizon_s, 20.0);
+    EXPECT_FALSE(config.heading_latch_direction_check);
     const LooseCouplingProcessor processor{config};
-    EXPECT_EQ(processor.latchDirectionRegressionFlipCount(), 0U);
-    EXPECT_TRUE(std::isnan(processor.lastLatchDirectionRegressionSlope()));
+    EXPECT_EQ(processor.latchDirectionCheckFlipCount(), 0U);
+    EXPECT_TRUE(std::isnan(processor.lastLatchDirectionLlr()));
 }
 
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionFlipsAReverseStart) {
-    LatchRegressionHarness h(-1.0, /*constant_rate=*/false);
-    h.run(25.0);  // past the 20 s horizon of the deferred decision
-    ASSERT_TRUE(h.off().isHeadingAligned());
-    ASSERT_TRUE(h.on().isHeadingAligned());
-    // Off: the course of travel, 180 deg from the body heading.
-    EXPECT_NEAR(std::abs(LatchRegressionHarness::angleDiffDeg(LatchRegressionHarness::bodyXCourseDeg(h.off()),
-                                                              h.trueBodyXCourseDeg())),
-                180.0, 2.0);
-    // On: the body heading, after one 180 deg turn.
-    EXPECT_NEAR(LatchRegressionHarness::angleDiffDeg(LatchRegressionHarness::bodyXCourseDeg(h.on()),
-                                                     h.trueBodyXCourseDeg()),
-                0.0, 2.0);
-    EXPECT_EQ(h.on().latchDirectionRegressionFlipCount(), 1U);
-    EXPECT_LT(h.on().lastLatchDirectionRegressionSlope(), -0.5);
-    EXPECT_EQ(h.off().latchDirectionRegressionFlipCount(), 0U);
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckFlipsAReverseStart) {
+    for (const bool constant_rate : {false, true}) {
+        LatchDirectionCheckHarness h(-1.0, constant_rate);
+        h.run(15.0);
+        ASSERT_TRUE(h.off().isHeadingAligned());
+        ASSERT_TRUE(h.on().isHeadingAligned());
+        // Off: the course of travel, 180 deg from the body heading.
+        EXPECT_NEAR(std::abs(h.errorDeg(h.off())), 180.0, 2.0);
+        // On: the body heading, after one 180 deg turn.
+        EXPECT_NEAR(h.errorDeg(h.on()), 0.0, 2.0);
+        EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 1U);
+        EXPECT_GT(h.on().lastLatchDirectionLlr(), 8.0);
+        EXPECT_EQ(h.off().latchDirectionCheckFlipCount(), 0U);
+    }
 }
 
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionIgnoresAnImplausibleSlope) {
-    // The reverse start above has a slope near -1; with the lower limit above
-    // that, the same slope counts as bad data and nothing flips.
-    LatchRegressionHarness h(-1.0, /*constant_rate=*/false,
-                             [](LooseCouplingProcessor::Config& c) {
-                                 c.heading_latch_regression_min_slope = -0.6;
-                             });
-    h.run(25.0);
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckKeepsAForwardStart) {
+    LatchDirectionCheckHarness h(1.0, /*constant_rate=*/false);
+    h.run(15.0);
     ASSERT_TRUE(h.on().isHeadingAligned());
-    EXPECT_LT(h.on().lastLatchDirectionRegressionSlope(), -0.6);
-    EXPECT_EQ(h.on().latchDirectionRegressionFlipCount(), 0U);
-}
-
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionKeepsAForwardStart) {
-    LatchRegressionHarness h(1.0, /*constant_rate=*/false);
-    h.run(25.0);  // past the 20 s horizon of the deferred decision
-    ASSERT_TRUE(h.on().isHeadingAligned());
-    EXPECT_GT(h.on().lastLatchDirectionRegressionSlope(), 0.5);
-    EXPECT_EQ(h.on().latchDirectionRegressionFlipCount(), 0U);
-    EXPECT_NEAR(LatchRegressionHarness::angleDiffDeg(LatchRegressionHarness::bodyXCourseDeg(h.on()),
-                                                     h.trueBodyXCourseDeg()),
-                0.0, 2.0);
+    EXPECT_LT(h.on().lastLatchDirectionLlr(), -3.0);
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 0U);
     // With nothing flipped, the whole state is identical to the option off.
     EXPECT_EQ(h.off().state().nominal.attitude_body_to_enu.coeffs(),
               h.on().state().nominal.attitude_body_to_enu.coeffs());
     EXPECT_EQ((h.off().state().covariance - h.on().state().covariance).norm(), 0.0);
 }
 
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionDefersAndThenFlips) {
-    // Too few intervals at the latch: the decision waits until the horizon,
-    // in the same motion segment, and then turns the heading once.
-    LatchRegressionHarness h(-1.0, /*constant_rate=*/false, [](LooseCouplingProcessor::Config& c) {
-        c.heading_latch_regression_min_pairs = 12;
-        c.heading_latch_regression_horizon_s = 6.0;
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckWaitsForEvidence) {
+    // A higher bar than the latch epoch can clear: latched on the course of
+    // travel first, then turned to the body heading.
+    LatchDirectionCheckHarness h(-1.0, /*constant_rate=*/false, [](LooseCouplingProcessor::Config& c) {
+        c.heading_latch_direction_check_config.reverse_llr = 14.0;
     });
-    h.run(12.0);
-    ASSERT_TRUE(h.on().isHeadingAligned());
-    // Latched on the course of travel, like the option off...
-    EXPECT_NEAR(LatchRegressionHarness::angleDiffDeg(h.onLatchCourseDeg(), h.offLatchCourseDeg()), 0.0, 1e-6);
-    // ...then turned to the body heading by the deferred decision.
-    EXPECT_EQ(h.on().latchDirectionRegressionFlipCount(), 1U);
-    EXPECT_LT(h.on().lastLatchDirectionRegressionSlope(), -0.5);
-    EXPECT_NEAR(LatchRegressionHarness::angleDiffDeg(LatchRegressionHarness::bodyXCourseDeg(h.on()),
-                                                     h.trueBodyXCourseDeg()),
-                0.0, 2.0);
-    // Only once: the yaw sigma is back at the latch sigma.
-    const int yaw = fusion_index::ATTITUDE + 2;
-    EXPECT_LT(std::sqrt(h.on().state().covariance(yaw, yaw)) * 180.0 / M_PI, 10.0);
+    h.run(15.0);
+    EXPECT_NEAR(LatchDirectionCheckHarness::angleDiffDeg(h.onLatchCourseDeg(), h.offLatchCourseDeg()), 0.0, 1e-6);
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 1U);
+    EXPECT_NEAR(h.errorDeg(h.on()), 0.0, 2.0);
 }
 
-TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionRegressionNeedsSpeedRateSpread) {
-    // A constant speed-change rate gives no spread: no decision, no flip,
-    // even though the start is reversed.
-    LatchRegressionHarness h(-1.0, /*constant_rate=*/true, [](LooseCouplingProcessor::Config& c) {
-        c.heading_latch_regression_horizon_s = 6.0;
-    });
-    h.run(12.0);
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckLeavesAWeakSteadyStartUndecided) {
+    // A steady 0.5 m/s^2 could also be a wrong zero level (sigma 0.3 m/s^2),
+    // which is too likely to turn the heading.
+    LatchDirectionCheckHarness h(-1.0, /*constant_rate=*/true, nullptr, /*mean_rate=*/0.5);
+    h.run(35.0);
     ASSERT_TRUE(h.on().isHeadingAligned());
-    EXPECT_EQ(h.on().latchDirectionRegressionFlipCount(), 0U);
-    EXPECT_TRUE(std::isnan(h.on().lastLatchDirectionRegressionSlope()));
-    EXPECT_NEAR(LatchRegressionHarness::angleDiffDeg(LatchRegressionHarness::bodyXCourseDeg(h.on()),
-                                                     LatchRegressionHarness::bodyXCourseDeg(h.off())),
-                0.0, 1e-6);
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 0U);
+    EXPECT_GT(h.on().lastLatchDirectionLlr(), 0.0);
+    EXPECT_LT(h.on().lastLatchDirectionLlr(), 8.0);
+}
+
+// Feeds DirectionEvidence one vehicle at 100 Hz IMU / 5 Hz GNSS: still for 3 s,
+// then body-x acceleration `accel` (sign: direction) and a yaw rate.
+DirectionEvidence::Decision directionOf(double accel, double yaw_rate, double level, double* llr = nullptr) {
+    DirectionEvidence evidence;
+    double speed = 0.0;  // along body +X
+    double heading = 0.0;  // counter-clockwise from east
+    auto decision = DirectionEvidence::Decision::PENDING;
+    for (int i = 1; i <= 1500 && decision == DirectionEvidence::Decision::PENDING; ++i) {
+        const GNSSTime time(2200, 100000.0 + i * 0.01);
+        const bool moving = i > 300;
+        const double a = moving ? accel : 0.0;
+        const double w = moving ? yaw_rate : 0.0;
+        evidence.addImu(time, Eigen::Vector3d(a + level, speed * w + level, 9.8), Eigen::Vector3d(0.0, 0.0, w), 0.01);
+        speed += a * 0.01;
+        heading += w * 0.01;
+        if (i % 20 != 0) continue;
+        evidence.addVelocity(time, speed * Eigen::Vector2d(std::cos(heading), std::sin(heading)), 0.05);
+        if (i == 500) {
+            const double travel = heading + (speed < 0.0 ? M_PI : 0.0);
+            evidence.latch(M_PI / 2.0 - travel);
+        }
+        if (i >= 500) {
+            if (llr != nullptr) *llr = evidence.llr();
+            decision = evidence.decide();
+        }
+    }
+    return decision;
+}
+
+TEST(DirectionEvidenceTest, TellsReverseFromForwardDespiteAnUnknownLevel) {
+    for (const double level : {-0.4, 0.0, 0.4}) {
+        for (const double yaw_rate : {-0.2, 0.0, 0.2}) {
+            EXPECT_EQ(directionOf(0.8, yaw_rate, level), DirectionEvidence::Decision::FORWARD);
+            EXPECT_EQ(directionOf(-0.8, yaw_rate, level), DirectionEvidence::Decision::REVERSE);
+        }
+    }
+}
+
+TEST(DirectionEvidenceTest, IsUndecidedWithoutAStandStill) {
+    DirectionEvidence evidence;
+    for (int i = 1; i <= 400; ++i) {
+        const GNSSTime time(2200, 100000.0 + i * 0.1);
+        evidence.addImu(time, Eigen::Vector3d(-1.0, 0.0, 9.8), Eigen::Vector3d::Zero(), 0.1);
+        evidence.addVelocity(time, Eigen::Vector2d(5.0, 0.0), 0.05);
+        if (i == 10) evidence.latch(M_PI / 2.0);
+        if (i < 10) continue;
+        EXPECT_EQ(evidence.llr(), 0.0);
+        if (evidence.decide() == DirectionEvidence::Decision::UNDECIDED) {
+            EXPECT_EQ(i, 310);  // the 30 s horizon
+            EXPECT_FALSE(evidence.pending());
+            return;
+        }
+    }
+    FAIL() << "no decision at the horizon";
 }
 
 // velocity_consistency_v10: consider_attitude_and_biases_before_heading_latch.
