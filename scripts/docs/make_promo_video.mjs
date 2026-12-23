@@ -2,14 +2,17 @@
 // Vertical promo videos (1080x1920, for X / Shorts). The default story (~27 s)
 // shows three demo pages: radio propagation along a route, the street-level
 // visibility map and the spoofing lab. --story logcheck (~23 s) shows the log
-// check page on the log of a phone taken over by false signals. Runs them on the assembled site in headless Chromium with
-// a paused page clock, steps it one frame at a time, adds captions over a
+// check page on the log of a phone taken over by false signals, --story
+// simulator (~27 s) the signal simulator page: draw a route, make the data, add
+// a jammer or a spoofer. Runs them on the assembled site in headless Chromium
+// with a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
 //
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
-//   node scripts/docs/make_promo_video.mjs site out [--story logcheck] [ja|en ...]
+//   node scripts/docs/make_promo_video.mjs site out [--story logcheck|simulator] [ja|en ...]
 //
-// Writes out/promo_<lang>.mp4 or out/logcheck_<lang>.mp4 (frames are kept next
+// Writes out/promo_<lang>.mp4, out/logcheck_<lang>.mp4 or
+// out/simulator_<lang>.mp4 (frames are kept next
 // to it). The log check loads a few OpenStreetMap tiles with curl.
 // Needs ffmpeg on PATH. The videos are not committed; post them by hand.
 
@@ -25,7 +28,7 @@ const storyAt = argv.indexOf('--story');
 const story = storyAt >= 0 ? argv.splice(storyAt, 2)[1] : 'demos';
 const [siteArg, outArg, ...langArgs] = argv;
 if (!siteArg || !outArg) {
-  console.error('usage: make_promo_video.mjs <site dir> <out dir> [--story demos|logcheck] [ja|en ...]');
+  console.error('usage: make_promo_video.mjs <site dir> <out dir> [--story demos|logcheck|simulator] [ja|en ...]');
   process.exit(2);
 }
 const siteDir = resolve(siteArg);
@@ -43,6 +46,7 @@ const FADE = 0.3;
 const STORIES = {
   demos: { file: 'promo', scenes: ['prop', 'sky', 'spoof'], segments: ['intro', 'prop', 'sky', 'spoof', 'outro'] },
   logcheck: { file: 'logcheck', scenes: ['logDrop', 'logAttack', 'logBus'], segments: ['intro', 'drop', 'attack', 'bus', 'outro'] },
+  simulator: { file: 'simulator', scenes: ['simMake', 'simJam', 'simSpoof'], segments: ['intro', 'draw', 'make', 'drive', 'files', 'jam', 'spoof', 'outro'] },
 };
 if (!STORIES[story]) throw new Error(`unknown story ${story}`);
 const SEGMENTS = STORIES[story].segments;
@@ -83,6 +87,23 @@ const TEXT = {
     logOutroTitle: 'あなたのログも<br>調べられます',
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
+    simIntroTitle: 'GPS の信号データ、<br>機材なしで<br>作れます',
+    simIntroSub: '街の道をなぞるだけ',
+    simDrawTag: '① 道をなぞる',
+    simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
+    simMakeTag: '② 信号を作る',
+    simMakeCap: 'ビルの遮蔽と反射も計算<br>ぜんぶ<b class="y">ブラウザの中</b>で（早送り）',
+    simDriveTag: '③ 受信して、答え合わせ',
+    simDriveCap: '<b class="g">緑</b>: 本当の位置<br><b class="y">黄</b>: 受信機が出した位置',
+    simFilesTag: '④ ダウンロード',
+    simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
+    simJamTag: '妨害電波を足すと…',
+    simJamCap: '同じ道なのに<b class="r">測位できない</b>',
+    simSpoofTag: '偽の GPS 信号を足すと…',
+    simSpoofCap: '受信機は出発点の <b class="r">300 m 北</b>に<br>いると思いこむ',
+    simOutroTitle: '街を走る受信機の<br>信号データを作ろう',
+    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS L1 C/A。確認は付属のソフトウェア受信機のみ<br>電波として送信しないでください</small>',
+    simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
     outroTitle: 'ぜんぶブラウザで動く',
     outroSub: 'C++ の GNSS ライブラリを WebAssembly に<br>オープンソース <b>libgnss++</b>',
     url: 'rsasaki0109.github.io/gnssplusplus-library',
@@ -108,6 +129,23 @@ const TEXT = {
     logOutroTitle: 'Check your<br>own log',
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
+    simIntroTitle: 'Make GPS signal<br>data without<br>any hardware',
+    simIntroSub: 'Just draw a route through a city',
+    simDrawTag: '① Draw a route',
+    simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
+    simMakeTag: '② Make the signals',
+    simMakeCap: 'Buildings block and reflect them.<br>All <b class="y">in your browser</b> (sped up)',
+    simDriveTag: '③ Receive, then check',
+    simDriveCap: '<b class="g">Green</b>: true position<br><b class="y">Yellow</b>: what the receiver says',
+    simFilesTag: '④ Download',
+    simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
+    simJamTag: 'Add a jammer…',
+    simJamCap: 'Same street, <b class="r">no position</b>',
+    simSpoofTag: 'Add fake GPS signals…',
+    simSpoofCap: 'The receiver believes it is<br><b class="r">300 m north</b> of the start',
+    simOutroTitle: 'Make the signals<br>of a city drive',
+    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS L1 C/A, checked with its software receiver only<br>Do not transmit the signals</small>',
+    simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
     outroTitle: 'All in your browser',
     outroSub: 'A C++ GNSS library compiled to WebAssembly<br>Open source: <b>libgnss++</b>',
     url: 'rsasaki0109.github.io/gnssplusplus-library',
@@ -127,6 +165,8 @@ const CSS = `
 #promo-full small { font-size: 14px; color: #94a3b8; }
 #promo-file { position: fixed; left: 50%; z-index: 9600; padding: 12px 18px; border-radius: 12px; background: #e5e7eb; color: #0b1020;
   font-weight: 800; font-size: 17px; box-shadow: 0 12px 30px rgba(0,0,0,.6); white-space: nowrap; }
+#promo-tap { pointer-events: none; position: fixed; z-index: 9600; width: 44px; height: 44px; margin: -22px; border-radius: 50%; box-sizing: border-box;
+  border: 3px solid #facc15; background: rgba(250,204,21,.25); }
 #promo-data { position: fixed; left: 0; right: 0; bottom: 5px; z-index: 9900; text-align: center; font-size: 8.5px; color: #94a3b8; white-space: nowrap; }
 #promo-full { position: fixed; inset: 0; z-index: 9800; display: flex; flex-direction: column; justify-content: center;
   align-items: center; text-align: center; color: #fff; background: rgba(7,11,20,.78); padding: 30px; box-sizing: border-box; }
@@ -321,7 +361,144 @@ const scenes = {
     await record(page, `${outDir}/outro`, Math.round(3.6 * FPS));
     await page.close();
   },
+  // Hook, a tapped route, the run, the replay and the files.
+  async simMake() {
+    const page = await openSimulator('', T.simDrawTag, T.simDrawCap);
+    await layoutSimulator(page, ['#map', '#route-note'], T.simDrawTag, T.simDrawCap);
+    await page.evaluate(() => { document.querySelector('#route-note').style.cssText = 'font-size:20px;font-weight:700;text-align:center;margin:22px 0;color:#e2e8f0'; });
+    const taps = await page.evaluate(async () => {
+      const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
+      const { route, lat: lat0, lon: lon0 } = SKY_SPOTS.marunouchi;
+      const box = document.querySelector('#map').getBoundingClientRect();
+      const k = 111320; // metres per degree, as in skymap.js; the map is 520 m wide
+      return route.map(([lat, lon]) => {
+        const [e, n] = [(lon - lon0) * k * Math.cos(lat0 * Math.PI / 180), (lat - lat0) * k];
+        return [box.x + (0.5 + e / 520) * box.width, box.y + (0.5 - n / 520) * box.height];
+      });
+    });
+    await full(page, `<h1>${T.simIntroTitle}</h1><p>${T.simIntroSub}</p>`);
+    await page.evaluate(() => {
+      document.querySelector('#promo-full').style.background = 'rgba(7,11,20,.9)';
+      const tap = document.createElement('div');
+      tap.id = 'promo-tap';
+      document.body.append(tap);
+    });
+    await record(page, `${outDir}/intro`, Math.round(2.8 * FPS));
+    await page.evaluate(() => document.querySelector('#promo-full').remove());
+    const at = taps.map((_, i) => 0.6 + i * 1.1); // seconds
+    // The first tap also clears the page's own example route.
+    await page.mouse.click(...taps[0]);
+    await record(page, `${outDir}/draw`, Math.round(4 * FPS), async (i) => {
+      const s = i / FPS;
+      const k = at.findIndex((v) => Math.round(v * FPS) === i);
+      if (k > 0) await page.mouse.click(...taps[k]);
+      const next = Math.min(taps.length - 1, Math.max(0, at.findIndex((v) => v >= s) < 0 ? taps.length - 1 : at.findIndex((v) => v >= s)));
+      const from = Math.max(0, next - 1);
+      const f = next === from ? 1 : Math.min(1, Math.max(0, (s - at[from] - 0.25) / 0.7));
+      const ease = f * f * (3 - 2 * f);
+      const last = at.filter((v) => v <= s).pop();
+      const pulse = last === undefined ? 0 : Math.max(0, 1 - (s - last) / 0.3);
+      await page.evaluate(([x, y, p]) => {
+        const tap = document.querySelector('#promo-tap');
+        tap.style.left = `${x}px`; tap.style.top = `${y}px`;
+        tap.style.transform = `scale(${1 - 0.35 * p})`;
+      }, [taps[from][0] + (taps[next][0] - taps[from][0]) * ease, taps[from][1] + (taps[next][1] - taps[from][1]) * ease, pulse]);
+    });
+    await page.evaluate(() => document.querySelector('#promo-tap').remove());
+    const before = await page.evaluate(() => document.querySelector('#map').toDataURL());
+    await runSimulator(page);
+    await layoutSimulator(page, ['#map', '#steps'], T.simMakeTag, T.simMakeCap);
+    // The run took longer than this: its steps are shown again, sped up.
+    await page.evaluate(async (before) => {
+      if (document.querySelector('#play').textContent.includes('⏸')) document.querySelector('#play').click();
+      const image = new Image();
+      image.src = before;
+      await image.decode();
+      const map = document.querySelector('#map');
+      const ctx = map.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(image, 0, 0, map.width, map.height);
+      document.querySelector('#steps').style.cssText = 'font-size:17px;line-height:2;margin:4px 0 0;padding-left:14px;white-space:nowrap';
+    }, before);
+    await record(page, `${outDir}/make`, Math.round(2.8 * FPS), (i) => page.evaluate((s) => {
+      [...document.querySelectorAll('#steps li')].forEach((li, k) => { li.className = s > (k + 1) * 0.55 ? 'done' : s > k * 0.55 ? 'running' : ''; });
+    }, i / FPS));
+    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simDriveTag, T.simDriveCap);
+    await replay(page, 'drive', 6);
+    await layoutSimulator(page, ['#files'], T.simFilesTag, T.simFilesCap);
+    await page.evaluate(() => { document.querySelector('#files').style.cssText = 'font-size:17px;margin-top:20px'; });
+    await record(page, `${outDir}/files`, Math.round(2.8 * FPS));
+    await page.close();
+  },
+  async simJam() {
+    const page = await openSimulator('&x=chirp&js=45', T.simJamTag, T.simJamCap);
+    await runSimulator(page);
+    await layoutSimulator(page, ['#map', '#verdict'], T.simJamTag, T.simJamCap);
+    await replay(page, 'jam', 3.2);
+    await page.close();
+  },
+  async simSpoof() {
+    // From the south, so that the false position is on the map too.
+    const page = await openSimulator('&x=spoof&r=35.680391,139.764352;35.681279,139.764498;35.681871,139.765065', T.simSpoofTag, T.simSpoofCap);
+    await runSimulator(page);
+    await layoutSimulator(page, ['#map', '#verdict'], T.simSpoofTag, T.simSpoofCap);
+    await replay(page, 'spoof', 4);
+    await full(page, `<h1>${T.simOutroTitle}</h1><p>${T.simOutroSub}</p><div class="url">${T.url}<br>/app/simulator.html</div>`);
+    await page.evaluate(() => { document.querySelector('#promo-full').style.background = 'rgba(7,11,20,.94)'; });
+    await record(page, `${outDir}/outro`, Math.round(3.6 * FPS));
+    await page.close();
+  },
 };
+
+/** simulator.html at the Marunouchi example, staged with the map alone. */
+async function openSimulator(hash, tag, cap) {
+  const page = await open(`simulator.html#lang=${lang}&spot=marunouchi&s=20${hash}`);
+  await pump(page, () => !document.querySelector('#run').disabled);
+  await stage(page, ['#map'], tag, cap);
+  await page.evaluate((data) => {
+    const note = document.createElement('div');
+    note.id = 'promo-data';
+    note.textContent = data;
+    document.body.append(note);
+  }, T.simData);
+  await layoutSimulator(page, ['#map'], tag, cap);
+  return page;
+}
+
+async function runSimulator(page) {
+  await page.evaluate(() => document.querySelector('#run').click());
+  await pump(page, () => {
+    const status = document.querySelector('#status');
+    if (status.classList.contains('error')) throw new Error(status.textContent);
+    return !document.querySelector('#result').hidden && !document.querySelector('#run').disabled;
+  }, 300000);
+}
+
+/** Show these elements of the page, in this order, under the caption. */
+async function layoutSimulator(page, ids, tag, cap) {
+  await page.evaluate(({ ids, tag, cap }) => {
+    const st = document.querySelector('#promo-stage');
+    st.style.paddingTop = '132px';
+    for (const id of ids) st.append(document.querySelector(id));
+    for (const el of st.children) el.style.display = ids.includes(`#${el.id}`) ? '' : 'none';
+    document.querySelector('#map').style.cssText += ';height:404px;aspect-ratio:auto;flex:none';
+    document.querySelector('#verdict').style.margin = '2px 0';
+    document.querySelector('#verdict').style.padding = '8px 12px';
+    document.querySelector('#verdict').style.fontSize = '16px';
+    document.querySelector('#chart').style.height = '108px';
+    document.querySelector('#promo-cap').innerHTML = `<div class="tag">${tag}</div><div class="cap">${cap}</div>`;
+    window.dispatchEvent(new Event('resize'));
+  }, { ids, tag, cap });
+}
+
+/** The drive over so many seconds of video, then a moment at its end. */
+async function replay(page, name, seconds) {
+  await record(page, `${outDir}/${name}`, Math.round(seconds * FPS), (i) => page.evaluate((x) => {
+    const pos = document.querySelector('#pos');
+    pos.value = Math.round(Math.min(1, x) * pos.max);
+    pos.dispatchEvent(new Event('input'));
+  }, i / FPS / (seconds - 0.6)));
+}
 
 /** logcheck.html with a bundled log checked; window.promo.draw(second, showVerdict) draws it up to there. */
 async function openLog(name, tag, cap) {
