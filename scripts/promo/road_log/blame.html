@@ -41,8 +41,6 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 <div id="foot"></div>
 <script type="module">
 import * as THREE from 'three';
-import {GLTFLoader} from '/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
-import {mergeGeometries} from '/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js';
 import {EffectComposer} from '/node_modules/three/examples/jsm/postprocessing/EffectComposer.js';
 import {RenderPass} from '/node_modules/three/examples/jsm/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from '/node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -66,33 +64,16 @@ let sc;
 const glowTex=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const q=c.getContext('2d'),d=q.createImageData(w,h);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=4*(y*w+x);d.data[i]=d.data[i+1]=d.data[i+2]=255;d.data[i+3]=255*cl(f((x+.5)/w*2-1,1-(y+.5)/h))}
  q.putImageData(d,0,0);return new THREE.CanvasTexture(c)};
-const blob=glowTex(128,128,(x,y)=>Math.pow(cl(1-Math.hypot(x,y*2-1)),1.3)),
- shade=glowTex(128,256,(x,y)=>{const a=Math.max(0,Math.abs(x)-.55)/.45,b=Math.max(0,Math.abs(y*2-1)-.75)/.25;return Math.pow(cl(1-Math.hypot(a,b)),1.6)}),
- beam=glowTex(256,256,(x,y)=>{const w=.16+.62*y,l=c=>Math.exp(-Math.pow((x-c)/(w*.55),2));return .8*(l(-.2)+l(.2))*Math.pow(1-y,1.7)*cl(y*14)});
-// Body of the Khronos sample "Car Concept", with materials of our own: no
-// textures, hence no logos, and dark glass instead of an interior.
-const parts=await(async()=>{const g=(await new GLTFLoader().loadAsync('/blame/car.glb')).scene;g.updateMatrixWorld(true);const by={};
- const turn=new THREE.Matrix4().makeRotationZ(Math.PI).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2)).setPosition(0,-.24,.16);
- g.traverse(o=>{if(!o.isMesh||/Interior|License|Logo|Emblem|Engine/i.test(o.name+' '+(o.parent?.name||'')))return;const n=o.material.name||'';if(/Interior|Floormat|Dash|Panel Sides|License/.test(n))return;
-  const k=/^Paint 1/.test(n)?'paint':/^Paint 2/.test(n)?'trim':/Glass/.test(n)?'glass':/Rim|Disc|Hardware|Mirror/.test(n)?'metal':/Brakelight/.test(n)?'tail':/Headlight/.test(n)?'head':'dark';
-  const q=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();for(const a of Object.keys(q.attributes))if(a!=='position'&&a!=='normal')q.deleteAttribute(a);
-  q.morphAttributes={};q.applyMatrix4(o.matrixWorld).applyMatrix4(turn);(by[k]??=[]).push(q)});
- return Object.fromEntries(Object.entries(by).map(([k,v])=>[k,mergeGeometries(v)]))})();
+const blob=glowTex(128,128,(x,y)=>Math.pow(cl(1-Math.hypot(x,y*2-1)),1.3));
 const std=(color,roughness,metalness,o={})=>new THREE.MeshStandardMaterial({color,roughness,metalness,envMap:env,...o});
 function flat(G,w,l,y,z,map,color,opacity,add){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,l),new THREE.MeshBasicMaterial({map,color,transparent:true,opacity,depthWrite:false,blending:add?THREE.AdditiveBlending:THREE.NormalBlending}));m.position.set(0,y,z);m.renderOrder=2;G.add(m);return m}
-function car(ghost){const G=new THREE.Group();
- if(ghost){ // A see-through red outline: where the software believes the car is.
-  const q=mergeGeometries(Object.values(parts)),pre=new THREE.Mesh(q,new THREE.MeshBasicMaterial({colorWrite:false}));pre.renderOrder=3;
-  const m=new THREE.Mesh(q,new THREE.ShaderMaterial({transparent:true,depthFunc:THREE.LessEqualDepth,depthWrite:false,
-   vertexShader:'varying vec3 n,v,o;void main(){o=position;n=normalize(normalMatrix*normal);vec4 p=modelViewMatrix*vec4(position,1.);v=normalize(-p.xyz);gl_Position=projectionMatrix*p;}',
-   fragmentShader:'varying vec3 n,v,o;void main(){float f=1.-abs(dot(normalize(n),normalize(v)));float s=.85+.15*step(.5,fract(o.z*14.));vec3 c=mix(vec3(.62,.03,.06),vec3(1.,.30,.34),pow(f,1.4));gl_FragColor=vec4(c*s*(1.+.9*pow(f,3.)),.62+.38*f);}'}));m.renderOrder=4;G.add(pre,m);
-  flat(G,5,8,0,.17,blob,'#ff2f45',.2,true);
- }else{
-  const M={paint:std('#e9eef5',.28,.25,{envMapIntensity:1.15}),trim:std('#1b2230',.35,.5),glass:std('#05080e',.06,.6,{envMapIntensity:1.5}),metal:std('#8e98a8',.3,.9),dark:std('#0a0d13',.75,.1),
-   tail:new THREE.MeshBasicMaterial({color:new THREE.Color(4,.25,.3)}),head:new THREE.MeshBasicMaterial({color:new THREE.Color(3,3.2,3.6)})};
-  for(const k in parts)G.add(new THREE.Mesh(parts[k],M[k]));
-  flat(G,2.9,5.5,0,.16,shade,'#000309',.85);flat(G,15,34,18.4,.18,beam,'#cfe0ff',.3,true);const t=flat(G,4.5,4,-3.4,.17,blob,'#ff2030',.16,true);t.renderOrder=2}
- sc.add(G);return G}
+// A map pin standing on the position; it faces back along the track, to the camera.
+const pinShape=(()=>{const r=1.35,c=3.05,a=Math.asin(r/c),q=new THREE.Shape();q.moveTo(0,0);q.lineTo(r*Math.cos(a),c-r*Math.sin(a));q.absarc(0,c,r,-a,Math.PI+a,false);q.lineTo(0,0);
+ const h=new THREE.Path();h.absarc(0,c,.55,0,Math.PI*2,true);q.holes.push(h);
+ const g=new THREE.ExtrudeGeometry(q,{depth:.4,bevelEnabled:true,bevelThickness:.16,bevelSize:.12,bevelSegments:5,curveSegments:48});g.translate(0,0,-.2);g.rotateX(Math.PI/2);return g})();
+function pin(color,glow,light){const G=new THREE.Group();G.add(new THREE.Mesh(pinShape,std(color,.3,.1,{emissive:color,emissiveIntensity:light,envMapIntensity:.9})));
+ const ring=new THREE.Mesh(new THREE.RingGeometry(1.25,1.5,64),new THREE.MeshBasicMaterial({color:glow,transparent:true,opacity:.85,depthWrite:false}));ring.position.z=.2;ring.renderOrder=3;G.add(ring);
+ flat(G,8,8,0,.17,blob,glow,.45,true);sc.add(G);return G}
 async function world(name){
  const C=S.clips[name];sc=new THREE.Scene();sc.fog=new THREE.Fog('#16264c',90,620);
  sc.add(new THREE.HemisphereLight('#8fb0ff','#1c2740',1.1));const sun=new THREE.DirectionalLight('#cfe0ff',1.2);sun.position.set(-1,.6,1.3);sc.add(sun);
@@ -104,7 +85,7 @@ async function world(name){
  const [sw,se,nw,ne]=C.basemap,gg=new THREE.BufferGeometry();
  gg.setAttribute('position',new THREE.Float32BufferAttribute([...sw,0,...se,0,...nw,0,...ne,0],3));
  gg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));gg.setIndex([0,1,2,2,1,3]);
- // Asphalt grain and a pool of light around the cars.
+ // Asphalt grain and a pool of light around the pins.
  const gm=new THREE.MeshBasicMaterial({map:tx}),uC={value:new THREE.Vector3()};gm.onBeforeCompile=q=>{q.uniforms.uC=uC;
   q.vertexShader='varying vec3 wp;\n'+q.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nwp=position;');
   q.fragmentShader='varying vec3 wp;uniform vec3 uC;float h2(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}\nfloat ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}\n'
@@ -135,12 +116,12 @@ async function world(name){
   return{C,sc,uC,draw:t=>D.forEach(f=>f(t))}}
  const pair=(rows,a,b,z)=>{const h=ribbon(rows,b,.62,z,.95),k=ribbon(rows,a,.2,z+.02,.95),w=ribbon(rows,a,.8,z+.03,.95);return(t,o)=>{h(o?-1:t);k(o?-1:t);w(o?t:-1)}};
  const W={C,sc,uC,rT:pair(C.track,'#ffffff','#46536f',.05),rL:pair(C.localizer,'#ff4d60','#5e2032',.1),
-  T:car(false),L:car(true)};
+  T:pin('#f2f6ff','#cfe0ff',.45),L:pin('#ff3048','#ff2f45',.35)};
  const am=new THREE.MeshBasicMaterial({color:new THREE.Color(1.6,1.05,.25),transparent:true}),bar=new THREE.Mesh(new THREE.PlaneGeometry(1,.34),am);W.A=new THREE.Group();W.A.add(bar);
  const tri=new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(-1.5,.85),new THREE.Vector2(-1.5,-.85)]);const e1=new THREE.Mesh(new THREE.ShapeGeometry(tri),am),e2=e1.clone();e2.rotation.z=Math.PI;W.A.add(e1,e2);sc.add(W.A);
- // Double arrow from p to l, clear of both cars, grown to the fraction k.
+ // Double arrow from p to l, clear of both pins, grown to the fraction k.
  W.arrow=(p,l,k)=>{const dx=l[1]-p[1],dy=l[2]-p[2],D=Math.hypot(dx,dy),L=(D-3.4)*k;W.A.visible=k>0&&L>3.2;if(!W.A.visible)return;W.A.position.set((p[1]+l[1])/2,(p[2]+l[2])/2,.35);W.A.rotation.z=Math.atan2(dy,dx);bar.scale.x=L-2.8;e1.position.x=L/2;e2.position.x=-L/2};
- // Heading from our track, held while the car stands.
+ // Heading from our track, held while it stands.
  W.hd=t=>{const p=at(C.track,t,3);if(!p)return W.h||0;for(let d=.4;d<60;d+=.4){const q=at(C.track,t-d,3);if(!q)break;const x=p[1]-q[1],y=p[2]-q[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}
   for(let d=.4;d<60;d+=.4){const q=at(C.track,t+d,3);if(!q)break;const x=q[1]-p[1],y=q[2]-p[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}return 0};
  return W}
@@ -157,22 +138,22 @@ window.renderAt=t=>{
   const s=t<seg.b[0]?mix(START,1005,t/seg.b[0]):mix(1005,END,ease((t-seg.b[0])/3));
   const p=at(W.C.track,s,3),l=at(W.C.localizer,s);let h=0,n=0;const h0=W.hd(s);
   for(let i=-5;i<=5;i++){let x=W.hd(s+i*.3)-h0;x=Math.atan2(Math.sin(x),Math.cos(x));h+=x;n++}h=h0+h/n;
-  const f=[Math.sin(h),Math.cos(h)],D=Math.hypot(l[1]-p[1],l[2]-p[2]),k=ease((t-seg.b[0]+.1)/1.3);
-  W.T.position.set(p[1],p[2],0);W.T.rotation.z=-h;W.T.visible=t>=seg.b[0]+.25;W.L.position.set(l[1],l[2],.02);W.L.rotation.z=-h;
-  W.rL(s,false);W.rT(t>=seg.b[0]+.25?s:-1,false);
-  let tx=mix(l[1],(p[1]+l[1])/2,k),ty=mix(l[2],(p[2]+l[2])/2,k),back=mix(13,13+D*1.5,k),up=mix(4.6,5+D*.95,k),look=9,lift=230;
+  const f=[Math.sin(h),Math.cos(h)],D=Math.hypot(l[1]-p[1],l[2]-p[2]),k=ease((t-seg.b[0]+.25)/1);
+  W.T.position.set(p[1],p[2],0);W.T.rotation.z=-h;W.T.visible=t>=seg.b[0]+.6;W.L.position.set(l[1],l[2],.02);W.L.rotation.z=-h;
+  W.rL(s,false);W.rT(t>=seg.b[0]+.6?s:-1,false);
+  let tx=mix(l[1],(p[1]+l[1])/2,k),ty=mix(l[2],(p[2]+l[2])/2,k),back=mix(23,14+D*1.45,k),up=mix(10,6+D*.92,k),look=9,lift=230;
   W.uC.value.set(tx,ty,1);
   cam.position.set(tx-f[0]*back,ty-f[1]*back,up);cam.lookAt(tx+f[0]*look,ty+f[1]*look,0);cam.setViewOffset(1080,1920,0,lift,1080,1920);cam.updateMatrixWorld();
   const a=ease((t-seg.b[0]-1.1)/.8)*(1-cl((t-seg.c[0])/.3));W.arrow(p,l,a);
   pass.scene=W.sc;post.render();
-  put($('tagL'),l[1],l[2],1.7,cl((t-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);put($('tagT'),p[1],p[2],1.7,cl((t-seg.b[0]-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);
+  put($('tagL'),l[1],l[2],4.7,cl((t-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);put($('tagT'),p[1],p[2],4.7,cl((t-seg.b[0]-.7)/.4)*(1-cl((t-seg.c[0])/.3)),-60);
   put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),110);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
  }
  for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
- $('foot').innerHTML=t<seg.b[0]?'赤 = 見本用に作った一般的な位置推定ソフトの出力。新宿を走った車の実データ<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :t<seg.c[0]?'白 = 基準局や車速の記録も使って計算し直した位置。正解との差は最大 0.7 m<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :t<seg.f[0]?'新宿を 35 分走った 1 回分。割合は時間。「信用できる」の 99% は正解から 1 m 以内（最大 1.35 m）<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :'屋外で GNSS を使うロボット・車両が対象です<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成（窓の明かりは演出）<br>走行データ: UrbanNav Dataset（Tokyo）<br>車: Car Concept（Eric Chadwick / DGG、CC BY 4.0）を加工';
+ $('foot').innerHTML=t<seg.b[0]?'赤 = 見本用に作った一般的な位置推定ソフトの出力。新宿で集めた実データ<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.c[0]?'白 = 基準局や車輪速の記録も使って計算し直した位置。正解との差は最大 0.7 m<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.f[0]?'新宿の 35 分、1 回分のデータ。割合は時間。「信用できる」の 99% は正解から 1 m 以内（最大 1.35 m）<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :'屋外で GNSS を使う機械が対象です。例のデータは車で集めたものです<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成（窓の明かりは演出）<br>データ: UrbanNav Dataset（Tokyo）';
 };
 window.READY=true;
 </script></body></html>

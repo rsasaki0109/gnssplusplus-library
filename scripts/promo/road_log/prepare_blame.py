@@ -15,7 +15,6 @@ import csv
 import json
 import math
 import sys
-import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +26,6 @@ from osm_map import draw  # noqa: E402
 
 TILESET = ("https://assets.cms.plateau.reearth.io/assets/60/2ddca9-285f-422c-b8e6-70661dfc6d49/13104_shinjuku-ku_pref_"
            "2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2_no_texture/tileset.json")
-CAR = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CarConcept/glTF-Binary/CarConcept.glb"  # CC BY 4.0
 CLIPS = {"street": (974.0, 1024.0), "all": (0.0, 1e9)}  # seconds from the log start
 ANTENNA_M, ZOOM, HALF_M = 2.0, 18, {"street": 330.0, "all": 1150.0}
 
@@ -42,8 +40,6 @@ def main():
     a = ap.parse_args()
     cache = a.out / "cache"
     cache.mkdir(parents=True, exist_ok=True)
-    if not (a.out / "car.glb").exists():
-        urllib.request.urlretrieve(CAR, a.out / "car.glb")
     osm = json.loads(a.osm.read_text())
     score = json.loads(a.score.read_text())
     graded = list(csv.DictReader(open(a.graded)))
