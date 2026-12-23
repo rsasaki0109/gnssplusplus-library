@@ -299,6 +299,58 @@ TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions
     for (std::size_t i = 69; i < guarded.miss_m.size(); ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
 }
 
+TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsRollAndPitch) {
+    // Ten minutes without a stop or a Doppler velocity: accelerating, braking and
+    // turning left and right, with 0.02 deg/s gyro bias that appears after the start.
+    const auto worst_tilt_deg = [](bool guard) {
+        LooseCouplingProcessor::Config config;
+        config.consider_attitude_and_biases_before_heading_latch = true;
+        config.max_position_update_nis_per_observation = 500.0;
+        config.prelatch_position_guard = guard;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        const Eigen::Vector3d gyro_bias = Eigen::Vector3d(0.02, -0.02, 0.0) * M_PI / 180.0;
+        double east = 0.0, north = 0.0, heading = 0.7, speed = 0.0, worst = 0.0;
+        for (int i = 0; i <= 60000; ++i) {
+            const double t = i * kDt;
+            const bool moving = t > 5.0;
+            const double accel = !moving ? 0.0 : t <= 15.0 ? 1.0 : 0.5 * std::sin(t / 7.0);
+            const double yaw_rate = t > 20.0 ? 0.1 * std::sin(t / 25.0) : 0.0;  // left positive
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, speed * yaw_rate, kGravity);
+            // Road vibration, so that the car does not look stationary.
+            if (moving) sample.accel_raw.z() += i % 2 == 0 ? 0.5 : -0.5;
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, yaw_rate);
+            if (moving) sample.gyro_raw_radps += gyro_bias;
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            heading -= yaw_rate * kDt;
+            east += speed * std::sin(heading) * kDt;
+            north += speed * std::cos(heading) * kDt;
+            if (i % 100 != 0 || t < 3.0) continue;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            solution.status = SolutionStatus::FIXED;
+            solution.position_covariance = 1e-4 * Eigen::Matrix3d::Identity();
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(east, north, 0.0);
+            processor.processGnssSolution(solution);
+            const Eigen::Vector3d up =
+                processor.state().nominal.attitude_body_to_enu.conjugate() * Eigen::Vector3d::UnitZ();
+            worst = std::max(worst, std::acos(std::min(1.0, up.z())) * 180.0 / M_PI);
+        }
+        EXPECT_FALSE(processor.isHeadingAligned());
+        return worst;
+    };
+    EXPECT_GT(worst_tilt_deg(false), 4.0);
+    EXPECT_LT(worst_tilt_deg(true), 1.5);
+}
+
 TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
     // Vehicle driving east, speeding up and braking, with the IMU turned 3 deg
     // clockwise: its heading is 93 deg.

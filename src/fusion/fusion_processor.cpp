@@ -38,6 +38,7 @@ constexpr double kPrelatchVelocitySigmaMps = 2.0;       // average over 1 s, not
 constexpr double kPrelatchGapVelocitySigmaMps = 10.0;   // average over a gap
 constexpr double kPrelatchUnknownVelocitySigmaMps = 20.0;
 constexpr double kPrelatchCoastAfterS = 1.5;          // one missed solution at 1 Hz
+constexpr double kPrelatchLevelTimeConstantS = 40.0;
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
 // Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
@@ -434,6 +435,29 @@ bool LooseCouplingProcessor::reanchorPositionFromFixedSolution(
     return last_gnss_position_correction_enu_.allFinite();
 }
 
+void LooseCouplingProcessor::levelBeforeHeadingLatch(const ImuSample& measured, double dt,
+                                                     ImuSample& propagated) {
+    if (!config_.prelatch_position_guard || heading_aligned_ || !prelatch_guard_acts_ ||
+        !have_prelatch_speed_) {
+        return;
+    }
+    // The specific force less the acceleration of a vehicle that drives along
+    // body x is gravity, whatever the heading. Critically damped
+    // proportional-integral correction of the tilt and the gyro bias.
+    const bool gap = state_.nominal.time - prelatch_position_time_ > kPrelatchCoastAfterS;
+    const double yaw_rate = measured.gyro_raw_radps.z() - state_.nominal.gyro_bias.z();
+    const Eigen::Vector3d gravity_body =
+        measured.accel_raw - state_.nominal.accel_bias -
+        Eigen::Vector3d(gap ? 0.0 : prelatch_acceleration_mps2_, prelatch_speed_mps_ * yaw_rate, 0.0);
+    const Eigen::Vector3d up_body =
+        state_.nominal.attitude_body_to_enu.conjugate() * Eigen::Vector3d::UnitZ();
+    Eigen::Vector3d error = gravity_body.normalized().cross(up_body);
+    error -= up_body * up_body.dot(error);
+    if (!error.allFinite()) return;
+    propagated.gyro_raw_radps += 2.0 / kPrelatchLevelTimeConstantS * error;
+    state_.nominal.gyro_bias -= dt / std::pow(kPrelatchLevelTimeConstantS, 2) * error;
+}
+
 void LooseCouplingProcessor::coastBeforeHeadingLatch(double dt) {
     if (!config_.prelatch_position_guard || heading_aligned_ || !have_prelatch_position_ ||
         state_.nominal.time - prelatch_position_time_ <=
@@ -487,6 +511,12 @@ void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& 
             prelatch_velocity_covariance_ +=
                 (position_covariance_enu + prelatch_position_covariance_) / (interval * interval);
         }
+        const double speed = prelatch_velocity_enu_.head<2>().norm();
+        prelatch_acceleration_mps2_ = have_prelatch_speed_ && !prelatch_after_gap_
+                                          ? (speed - prelatch_speed_mps_) / interval
+                                          : 0.0;
+        prelatch_speed_mps_ = speed;
+        have_prelatch_speed_ = true;
         prelatch_displacement_velocity_enu_ = displacement_velocity;
         have_prelatch_displacement_ = !prelatch_after_gap_;
         if (prelatch_guard_acts_) {
@@ -738,6 +768,8 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     if (config_.yaw_sigma_scale_enable) updateYawSigmaScale(sample_body_flu.time);
     if (config_.heading_hold_at_rest) updateHeadingHold(sample_body_flu);
     if (holding_heading_) propagated_sample.gyro_raw_radps.z() = state_.nominal.gyro_bias.z();
+
+    levelBeforeHeadingLatch(sample_body_flu, dt, propagated_sample);
 
     const Eigen::Vector3d specific_force_body = sample_body_flu.accel_raw - state_.nominal.accel_bias;
     const Eigen::Vector3d angular_rate_body = propagated_sample.gyro_raw_radps - state_.nominal.gyro_bias;

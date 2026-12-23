@@ -359,20 +359,29 @@ a heading the accelerometers cannot tell the speed, so it comes from the RTK pos
   else the last one that did stays. The stationarity test uses the same speed.
 - **Position.** When the filter is more than 10 m from two solutions in a row, or from the first one after a gap of over 3 s,
   it returns to the RTK position.
+- **Roll and pitch.** The accelerometers, less the forward and the centripetal acceleration (from that speed and the yaw rate),
+  give the direction of gravity without a heading. Tilt and gyro bias follow it with a time constant of 40 s. The IMU has to be
+  mounted along the driving direction.
 - **Gaps.** From 1.5 s after the last solution the position moves on at the last horizontal velocity.
 
 | 3D position error (m), medians over the inputs | Inputs | P50, before → after | P95 | P95 in GNSS gaps | P95 of RTK itself |
 | --- | --- | --- | --- | --- | --- |
-| No heading (28 of ROVE_01, 4 mislabelled) | 32 | 21.2 → 0.7 | 559 → 15 | 971 → 170 | 7.5 |
-| Doppler removed on purpose | 56 | 9.0 → 0.7 | 331 → 18 | 589 → 139 | 10.7 |
+| No heading (28 of ROVE_01, 4 mislabelled) | 32 | 21.2 → 0.7 | 559 → 15 | 971 → 169 | 7.5 |
+| Doppler removed on purpose | 56 | 9.0 → 0.7 | 331 → 19 | 589 → 139 | 10.7 |
 
+| Roll / pitch error (deg), medians over the inputs | Inputs | P50, before → after | P95 |
+| --- | --- | --- | --- |
+| No heading | 32 | 2.6 → 0.3 | 14.0 → 1.1 |
+| Doppler removed on purpose | 56 | 1.6 → 0.3 | 9.8 → 1.2 |
+
+- **The P95 of roll / pitch fell on all 88.** Before the levelling the option made it worse on 9 and 17 of them: the false
+  stand-stills it removes had also re-levelled the filter, by luck about right.
 - **P50 and P95 fell on all 32.** With the Doppler removed, P50 fell on all 56; P95 rose on Tokyo run1 (32 → 35 m) and
   Nagoya run3 (74 → 99 m).
 - **On the 52 inputs that latch, almost nothing changes:** P50 moves by at most 0.03 m, the heading P95 by about 0.1 deg.
 - **Long gaps stay long misses.** The largest error is 4.3 km, at the end of a gap of 7 minutes: nothing measures the car's turns.
   While RTK is within 50 m, 3 epochs of the 32 inputs are over 100 m off.
-- **It does not give a heading**, and the yaw sigma says so. Roll and pitch improve in the median, but P95 gets worse on 9 of the 32,
-  and they are off by several degrees.
+- **It does not give a heading**, and the yaw sigma says so.
 - **Correction.** The figures first published here left out the epochs without a GNSS solution (3-4 % of the output) and so
   missed the largest errors: that version reached 112 km in a gap. It took the jump between two coarse positions for the
   speed and carried it through the gap, and position updates overshot the velocity to hundreds of m/s.

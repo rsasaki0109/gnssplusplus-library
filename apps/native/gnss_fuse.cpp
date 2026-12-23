@@ -543,7 +543,7 @@ void printAdvancedUsage(const char* program_name) {
         << "                                not keep coming, the independent output filter takes its\n"
         << "                                velocity from the RTK positions, keeps it through gaps,\n"
         << "                                and returns to the RTK position when more than 10 m\n"
-        << "                                away. The attitude stays unusable without a heading.\n"
+        << "                                away. Roll and pitch follow gravity; no heading.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-label-check\n"
         << "                                For a rover file whose header labels signals wrongly:\n"
@@ -2018,17 +2018,18 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         return 1;
     }
 
+    const char* unusable = options.output_prelatch_guard
+                               ? "heading is not usable"
+                               : "attitude is not usable and the position can drift far from RTK "
+                                 "(--output-prelatch-guard limits both, but gives no heading)";
     if (rtk_imu.counters().output_filter_epochs > 0 &&
         rtk_imu.counters().output_filter_velocity_epochs == 0) {
         std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
-                     "attitude is not usable (--output-prelatch-guard keeps the position near RTK). Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
+                  << unusable << ". Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
     } else if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned()) {
-        std::cerr << "Warning: the heading was never aligned, so the attitude is not usable. "
+        std::cerr << "Warning: the heading was never aligned, so the " << unusable << ". "
                   << rtk_imu.counters().output_filter_velocity_epochs << " of "
-                  << rtk_imu.counters().output_filter_epochs << " epochs have a Doppler velocity"
-                  << (options.output_prelatch_guard
-                          ? ".\n"
-                          : ". The position can drift far from RTK; --output-prelatch-guard limits that.\n");
+                  << rtk_imu.counters().output_filter_epochs << " epochs have a Doppler velocity.\n";
     }
     signal_labels.warn(options.rover_path);
 
