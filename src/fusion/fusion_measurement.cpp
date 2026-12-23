@@ -1,5 +1,7 @@
 #include <libgnss++/fusion/fusion_measurement.hpp>
 
+#include <cmath>
+
 #include <libgnss++/fusion/attitude.hpp>
 
 namespace libgnss {
@@ -90,6 +92,31 @@ FusionMeasurementSystem buildNhcUpdate(const FusionState& state,
     system.covariance = Eigen::MatrixXd::Zero(2, 2);
     system.covariance(0, 0) = sigma_lateral_mps * sigma_lateral_mps;
     system.covariance(1, 1) = sigma_vertical_mps * sigma_vertical_mps;
+    return system;
+}
+
+FusionMeasurementSystem buildNhcUpdateWithMountingYaw(const FusionState& state,
+                                                      const Eigen::Vector3d& lever_arm_body,
+                                                      const Eigen::Vector3d& angular_rate_body,
+                                                      double mounting_yaw_rad, double sigma_lateral_mps,
+                                                      double sigma_vertical_mps) {
+    const auto plain =
+        buildNhcUpdate(state, lever_arm_body, angular_rate_body, sigma_lateral_mps, sigma_vertical_mps);
+    const Eigen::Matrix3d rotation = state.nominal.attitude_body_to_enu.toRotationMatrix();
+    const Eigen::Vector3d velocity_imu = rotation.transpose() * state.nominal.velocity_enu;
+    const Eigen::Vector3d velocity = velocity_imu + angular_rate_body.cross(lever_arm_body);
+    const double c = std::cos(mounting_yaw_rad), s = std::sin(mounting_yaw_rad);
+
+    FusionMeasurementSystem system = plain;
+    system.design_matrix = Eigen::MatrixXd::Zero(2, fusion_index::SIZE + 1);
+    system.design_matrix.leftCols<fusion_index::SIZE>() = plain.design_matrix;
+    // Vehicle-left velocity: v.y cos(m) - v.x sin(m).
+    system.design_matrix.block<1, 3>(0, fusion_index::VELOCITY) =
+        c * rotation.transpose().row(1) - s * rotation.transpose().row(0);
+    const Eigen::Matrix3d d_dtheta = attitude::skew(velocity_imu);
+    system.design_matrix.block<1, 3>(0, fusion_index::ATTITUDE) = c * d_dtheta.row(1) - s * d_dtheta.row(0);
+    system.design_matrix(0, fusion_index::SIZE) = -(velocity.y() * s + velocity.x() * c);
+    system.residuals(0) = -(velocity.y() * c - velocity.x() * s);
     return system;
 }
 

@@ -17,17 +17,15 @@ namespace {
 // matrices rather than ordinary small measurement variances.
 constexpr double kInnovationEigenvalueRelativeFloor = 1e-12;
 
-}  // namespace
-
-FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
-                                    Eigen::Matrix<double, 15, 15>& covariance,
-                                    const fusion_measurement::FusionMeasurementSystem& system,
-                                    double max_normalized_innovation_squared_per_observation,
-                                    unsigned consider_state_mask) {
+template <int N>
+FusionUpdateResult update(Eigen::Matrix<double, N, 1>& error_state, Eigen::Matrix<double, N, N>& covariance,
+                          const fusion_measurement::FusionMeasurementSystem& system,
+                          double max_normalized_innovation_squared_per_observation,
+                          unsigned consider_state_mask) {
     FusionUpdateResult result;
     const int m = static_cast<int>(system.residuals.size());
     result.observation_count = m;
-    if (m == 0 || system.design_matrix.rows() != m || system.design_matrix.cols() != fusion_index::SIZE ||
+    if (m == 0 || system.design_matrix.rows() != m || system.design_matrix.cols() != N ||
         system.covariance.rows() != m || system.covariance.cols() != m) {
         return result;
     }
@@ -42,7 +40,7 @@ FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
         return result;
     }
 
-    const Eigen::MatrixXd p_ht = covariance * H.transpose();  // 15 x m
+    const Eigen::MatrixXd p_ht = covariance * H.transpose();  // N x m
     Eigen::MatrixXd innovation_covariance = H * p_ht + R;      // m x m
     innovation_covariance = 0.5 * (innovation_covariance + innovation_covariance.transpose());
 
@@ -87,16 +85,16 @@ FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
     }
 
     // K = P H^T S^-1: solve S * K^T = (P H^T)^T for K^T, then transpose.
-    const Eigen::MatrixXd kt = innovation_inverse * p_ht.transpose();  // m x 15
+    const Eigen::MatrixXd kt = innovation_inverse * p_ht.transpose();  // m x N
     if (!kt.allFinite()) {
         result.rejected_by_invalid_innovation_covariance = true;
         return result;
     }
-    Eigen::MatrixXd K = kt.transpose();  // 15 x m
+    Eigen::MatrixXd K = kt.transpose();  // N x m
     if (consider_state_mask != kNoConsiderMask) {
         // Schmidt-Kalman consider states: no correction, the Joseph form below
         // keeps the covariance consistent for this suboptimal gain.
-        for (int i = 0; i < fusion_index::SIZE; ++i) {
+        for (int i = 0; i < N; ++i) {
             if ((consider_state_mask >> i) & 1u) {
                 K.row(i).setZero();
             }
@@ -106,13 +104,33 @@ FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
     error_state += K * v;
 
     const Eigen::MatrixXd i_kh =
-        Eigen::MatrixXd::Identity(fusion_index::SIZE, fusion_index::SIZE) - K * H;
+        Eigen::MatrixXd::Identity(N, N) - K * H;
     Eigen::MatrixXd updated_covariance = i_kh * covariance * i_kh.transpose() + K * R * K.transpose();
     updated_covariance = 0.5 * (updated_covariance + updated_covariance.transpose());
     covariance = updated_covariance;
 
     result.ok = true;
     return result;
+}
+
+}  // namespace
+
+FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
+                                    Eigen::Matrix<double, 15, 15>& covariance,
+                                    const fusion_measurement::FusionMeasurementSystem& system,
+                                    double max_normalized_innovation_squared_per_observation,
+                                    unsigned consider_state_mask) {
+    return update<15>(error_state, covariance, system, max_normalized_innovation_squared_per_observation,
+                      consider_state_mask);
+}
+
+FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 16, 1>& error_state,
+                                    Eigen::Matrix<double, 16, 16>& covariance,
+                                    const fusion_measurement::FusionMeasurementSystem& system,
+                                    double max_normalized_innovation_squared_per_observation,
+                                    unsigned consider_state_mask) {
+    return update<16>(error_state, covariance, system, max_normalized_innovation_squared_per_observation,
+                      consider_state_mask);
 }
 
 }  // namespace fusion_update

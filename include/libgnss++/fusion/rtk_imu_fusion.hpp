@@ -57,6 +57,8 @@ public:
         /// --output-heading-hold: Config::heading_hold_at_rest on the output
         /// filter alone.
         bool output_filter_heading_hold = false;
+        /// With output_filter_lateral_constraint: nhc_estimate_mounting_yaw.
+        bool output_filter_mounting_yaw = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;
@@ -160,6 +162,9 @@ public:
         Eigen::Matrix3d attitude_error_cov_rad2 = Eigen::Matrix3d::Zero();
         /// LooseCouplingProcessor::yawSigmaScale() of that filter; not applied above.
         double yaw_sigma_scale = 1.0;
+        /// Its mountingYawRad() and mountingYawSigmaRad().
+        double mounting_yaw_rad = 0.0;
+        double mounting_yaw_sigma_rad = 0.0;
     };
 
     /// rtk_config is the caller's RTK tuning; the fields that couple RTK to

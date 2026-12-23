@@ -302,6 +302,42 @@ Limits:
   Kong runs**, where the heading is tens of degrees wrong and the sigma 4-7 deg.
 - Yaw only; roll and pitch sigma are unchanged.
 
+## Yaw mounting angle (`gnss fuse --output-mounting-yaw`)
+
+`--output-lateral-constraint` takes the IMU for aligned with the vehicle, so its
+heading is close to that of the vehicle, not of the IMU. GNSS velocity against the
+accelerometer gives the IMU heading without that assumption, whenever the car speeds
+up, brakes or turns. The option (default off, needs the constraint) therefore adds
+the angle between the two as a constant state, starting from 0 with a sigma of 3 deg.
+
+The heading in `--attitude-csv` is then **that of the IMU**, and two columns are added,
+`mounting_yaw_deg` and `mounting_yaw_sigma_deg`. Heading of the vehicle =
+`yaw_deg - mounting_yaw_deg`. For later drives of the same installation, pass the angle
+at the end of a drive as the third value of `--imu-boresight-rpy-deg`: on Tokyo run2
+-0.81 deg given back leaves 0.03 deg.
+
+Same 30 runs and options as in the previous section, without → with:
+
+- **The angle, checked against the reference** (SmartPNT-POS, 14 runs, where the
+  reference has the axes of the IMU): 0.14 deg RMS from the course-minus-heading angle of
+  the reference, on mounts of up to 2.5 deg. The worst is 0.39 deg.
+- **The angle, repeated on the same installation:** Tokyo -0.89 / -0.81 / -0.81, Nagoya
+  -0.32 / -0.65 / -0.29, UrbanNav Tokyo 1.50 / 1.44, GREAT-MSF 2021 0.77 / 0.99 deg.
+- **Vehicle heading**, against the reference heading corrected by its own mounting angle,
+  27 runs outside Hong Kong: median error 21 % lower on average, p95 6 % lower.
+- **Position** of those runs: 3D p50 2 % lower, p90 1 % higher.
+
+Limits:
+
+- **No holdout.** All 30 runs were looked at.
+- **It takes minutes.** After 5 minutes the angle was still more than 1 deg from its final value
+  on 3 of the 27 runs (4.5 deg on GREAT-MSF 2020-10-29); the IMU heading is as wrong until then.
+- **The sigma of the angle is too small** (0.01-0.06 deg on SmartPNT-POS, against errors of 0.14 deg).
+- Hong Kong Harsh-Urban-1, unusable without the option, gets worse (3D p50 36 → 55 m); Medium-Urban-1
+  gets better (101 → 38 m), and is still unusable.
+- A reference on another IMU has its own mounting angle, so the raw error against it can grow
+  (PPC Tokyo, UrbanNav Tokyo, GREAT-MSF 2021).
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07

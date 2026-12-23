@@ -110,6 +110,28 @@ TEST(FusionMeasurementJacobianTest, NhcUpdate) {
     });
 }
 
+TEST(FusionMeasurementJacobianTest, NhcUpdateWithMountingYaw) {
+    const FusionState state = makeStressState();
+    const auto build = [](const FusionState& s, double mounting_yaw_rad) {
+        return fusion_measurement::buildNhcUpdateWithMountingYaw(s, kLeverArm, kAngularRateBody,
+                                                                 mounting_yaw_rad, 0.3, 0.2);
+    };
+    const auto plain = fusion_measurement::buildNhcUpdate(state, kLeverArm, kAngularRateBody, 0.3, 0.2);
+    const auto aligned = build(state, 0.0);
+    EXPECT_TRUE(aligned.residuals.isApprox(plain.residuals, 1e-12));
+    EXPECT_TRUE(aligned.design_matrix.leftCols(15).isApprox(plain.design_matrix, 1e-12));
+
+    constexpr double kMount = 0.2, kStep = 1e-6;
+    checkJacobian(state, [&](const FusionState& s) {
+        auto system = build(s, kMount);
+        system.design_matrix = system.design_matrix.leftCols(15).eval();
+        return system;
+    });
+    const Eigen::VectorXd numeric =
+        -(build(state, kMount + kStep).residuals - build(state, kMount - kStep).residuals) / (2.0 * kStep);
+    EXPECT_TRUE(build(state, kMount).design_matrix.col(15).isApprox(numeric, 1e-6));
+}
+
 TEST(FusionMeasurementJacobianTest, GnssPositionUpdateWithZeroLeverArm) {
     // Degenerate but common case (no lever-arm offset configured): the
     // attitude coupling block should vanish entirely.

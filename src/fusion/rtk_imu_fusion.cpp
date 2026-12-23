@@ -34,6 +34,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.heading_hold_at_rest = config.output_filter_heading_hold;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
+        output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;
         output_filter_config.nhc_require_heading_alignment = true;
         output_filter_config.nhc_sigma_vertical_mps = kUnconstrainedVelocitySigmaMps;
         output_filter_config.nhc_max_tilt_sigma_rad = M_PI / 180.0;
@@ -400,6 +401,8 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
                 fusion_index::ATTITUDE, fusion_index::ATTITUDE);
             result.yaw_sigma_scale = output_source.yawSigmaScale();
+            result.mounting_yaw_rad = output_source.mountingYawRad();
+            result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
         }
     }
     result.rtk = std::move(pos_solution);

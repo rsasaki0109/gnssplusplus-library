@@ -93,6 +93,12 @@ public:
         // one update. <= 0 disables this.
         double position_consider_attitude_above_nis_per_observation = 0.0;
         double nhc_sigma_lateral_mps = 0.3;
+        // Estimate the IMU's yaw mounting angle with the NHC instead of taking the
+        // IMU for aligned with the vehicle: the 16th state, constant, starting from
+        // 0 with this 1-sigma. The attitude is then that of the IMU; without it the
+        // NHC turns the yaw towards the course.
+        bool nhc_estimate_mounting_yaw = false;
+        double nhc_mounting_yaw_sigma_rad = 3.0 * 3.14159265358979323846 / 180.0;
         double nhc_sigma_vertical_mps = 0.2;
 
         // Alignment.
@@ -505,6 +511,10 @@ public:
      * corrections since the heading latch. 1 before it, or with
      * Config::yaw_sigma_scale_enable off. */
     double yawSigmaScale() const;
+    /** Heading of the IMU minus heading of the vehicle (rad, compass sense) and
+     * its 1-sigma; 0 and the prior without Config::nhc_estimate_mounting_yaw. */
+    double mountingYawRad() const { return mounting_yaw_rad_; }
+    double mountingYawSigmaRad() const { return std::sqrt(mounting_variance_rad2_); }
 
 private:
     Config config_;
@@ -605,6 +615,9 @@ private:
     bool nhcIntervalElapsed(const GNSSTime& time) const;
     bool nhc_applied_ = false;
     GNSSTime nhc_last_update_;
+    double mounting_yaw_rad_ = 0.0;
+    double mounting_variance_rad2_ = 0.0;
+    Eigen::Matrix<double, 15, 1> mounting_cross_covariance_ = Eigen::Matrix<double, 15, 1>::Zero();
     void updateYawSigmaScale(const GNSSTime& time);
     void resetYawSigmaScale();
     bool yaw_block_started_ = false;

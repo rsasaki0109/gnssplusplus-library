@@ -180,6 +180,9 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     rest_block_count_ = 0;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
     resetYawSigmaScale();
+    mounting_yaw_rad_ = 0.0;
+    mounting_variance_rad2_ = std::pow(config_.nhc_mounting_yaw_sigma_rad, 2);
+    mounting_cross_covariance_.setZero();
 }
 
 void LooseCouplingProcessor::realignOverPrelatchStandStill(const GNSSTime& time) {
@@ -289,8 +292,34 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
                            : fusion_update::kNoConsiderMask;
     constexpr int kYaw = fusion_index::ATTITUDE + 2;
     const double prior_yaw_variance = state_.covariance(kYaw, kYaw);
-    const auto result = fusion_update::applyDenseUpdate(error_state_, state_.covariance, system,
-                                                        max_nis_per_observation, consider_mask);
+    fusion_update::FusionUpdateResult result;
+    if (config_.nhc_estimate_mounting_yaw) {
+        constexpr int kSize = fusion_index::SIZE;
+        Eigen::Matrix<double, kSize + 1, 1> error = Eigen::Matrix<double, kSize + 1, 1>::Zero();
+        error.head<kSize>() = error_state_;
+        Eigen::Matrix<double, kSize + 1, kSize + 1> covariance;
+        covariance << state_.covariance, mounting_cross_covariance_, mounting_cross_covariance_.transpose(),
+            mounting_variance_rad2_;
+        fusion_measurement::FusionMeasurementSystem joint = system;
+        if (joint.design_matrix.cols() == kSize) {
+            joint.design_matrix.conservativeResize(Eigen::NoChange, kSize + 1);
+            joint.design_matrix.col(kSize).setZero();
+        }
+        // An update that may not move the yaw may not move the mounting angle either.
+        const unsigned mask = consider_mask == fusion_update::kNoConsiderMask ? consider_mask
+                                                                             : consider_mask | 1u << kSize;
+        result = fusion_update::applyDenseUpdate(error, covariance, joint, max_nis_per_observation, mask);
+        if (result.ok) {
+            error_state_ = error.head<kSize>();
+            state_.covariance = covariance.topLeftCorner<kSize, kSize>();
+            mounting_cross_covariance_ = covariance.topRightCorner<kSize, 1>();
+            mounting_variance_rad2_ = covariance(kSize, kSize);
+            mounting_yaw_rad_ += error(kSize);
+        }
+    } else {
+        result = fusion_update::applyDenseUpdate(error_state_, state_.covariance, system,
+                                                 max_nis_per_observation, consider_mask);
+    }
 
     if (result.ok) {
         if (yaw_block_started_ && consider_mask == fusion_update::kNoConsiderMask) {
@@ -385,6 +414,7 @@ bool LooseCouplingProcessor::reanchorPositionFromFixedSolution(
     state_.nominal.position_enu = target_position_enu;
     state_.covariance.block<3, 15>(fusion_index::POSITION, 0).setZero();
     state_.covariance.block<15, 3>(0, fusion_index::POSITION).setZero();
+    mounting_cross_covariance_.segment<3>(fusion_index::POSITION).setZero();
     state_.covariance.block<3, 3>(fusion_index::POSITION, fusion_index::POSITION) =
         reanchor_covariance;
     error_state_.segment<3>(fusion_index::POSITION).setZero();
@@ -438,6 +468,7 @@ bool LooseCouplingProcessor::reanchorVelocityFromGnssSolution(
     state_.nominal.velocity_enu = target_velocity_enu;
     state_.covariance.block<3, 15>(fusion_index::VELOCITY, 0).setZero();
     state_.covariance.block<15, 3>(0, fusion_index::VELOCITY).setZero();
+    mounting_cross_covariance_.segment<3>(fusion_index::VELOCITY).setZero();
     state_.covariance.block<3, 3>(fusion_index::VELOCITY,
                                   fusion_index::VELOCITY) = reanchor_covariance;
     error_state_.segment<3>(fusion_index::VELOCITY).setZero();
@@ -480,6 +511,7 @@ void LooseCouplingProcessor::inflateYawUncertainty() {
         state_.covariance(fusion_index::ATTITUDE + 2, fusion_index::ATTITUDE + 2);
     state_.covariance.row(fusion_index::ATTITUDE + 2).setZero();
     state_.covariance.col(fusion_index::ATTITUDE + 2).setZero();
+    mounting_cross_covariance_(fusion_index::ATTITUDE + 2) = 0.0;
     state_.covariance(fusion_index::ATTITUDE + 2, fusion_index::ATTITUDE + 2) =
         std::max(current_yaw_variance, yaw_sigma_rad * yaw_sigma_rad);
 }
@@ -604,6 +636,9 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     state_.nominal = mechanization::propagate(state_.nominal, propagated_sample, dt,
                                               Eigen::Vector3d(0.0, 0.0, -kStandardGravityMps2));
     state_.covariance = phi * state_.covariance * phi.transpose() + qd;
+    if (config_.nhc_estimate_mounting_yaw) {
+        mounting_cross_covariance_ = (phi * mounting_cross_covariance_).eval();
+    }
     state_.covariance = 0.5 * (state_.covariance + state_.covariance.transpose());
     // Before the latch the consider update never lowers the yaw variance, and
     // the gyro-bias variance keeps adding to it (on SmartPNT-POS Data16 the
@@ -688,9 +723,14 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         nhcTiltConverged() && nhcIntervalElapsed(sample_body_flu.time)) {
         nhc_applied_ = true;
         nhc_last_update_ = sample_body_flu.time;
-        const auto system = fusion_measurement::buildNhcUpdate(
-            state_, config_.lever_arm_body, angular_rate_body, config_.nhc_sigma_lateral_mps,
-            config_.nhc_sigma_vertical_mps);
+        const auto system =
+            config_.nhc_estimate_mounting_yaw
+                ? fusion_measurement::buildNhcUpdateWithMountingYaw(
+                      state_, config_.lever_arm_body, angular_rate_body, mounting_yaw_rad_,
+                      config_.nhc_sigma_lateral_mps, config_.nhc_sigma_vertical_mps)
+                : fusion_measurement::buildNhcUpdate(state_, config_.lever_arm_body, angular_rate_body,
+                                                     config_.nhc_sigma_lateral_mps,
+                                                     config_.nhc_sigma_vertical_mps);
         int unused_rejections = 0;  // NHC is always ungated (max_nis=0.0), never rejected.
         applyUpdateAndInject(system, 0.0, unused_rejections);
     }
@@ -918,6 +958,7 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
                 const double yaw_sigma_rad = config_.align_heading_sigma_deg * M_PI / 180.0;
                 state_.covariance.row(yaw).setZero();
                 state_.covariance.col(yaw).setZero();
+                mounting_cross_covariance_(yaw) = 0.0;
                 state_.covariance(yaw, yaw) = yaw_sigma_rad * yaw_sigma_rad;
                 if (velocity_solution_quality_ok &&
                     reanchorVelocityFromGnssSolution(antenna_velocity_enu, velocity_covariance_enu)) {
@@ -972,6 +1013,7 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
                 if (fusion_initialization::tryAlignHeading(state_, consensus_velocity_enu,
                                                            /*min_speed_mps=*/0.5, honest_sigma_deg)) {
                     heading_aligned_ = true;
+                    mounting_cross_covariance_.setZero();
                     velocity_nis_ema_ = 0.0;
                     consecutive_bad_heading_epochs_ = 0;
                     last_latch_direction_flipped_ = flip_direction;

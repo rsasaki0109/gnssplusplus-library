@@ -3,6 +3,7 @@
 #include <libgnss++/fusion/fusion_processor.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <random>
 #include <limits>
@@ -217,6 +218,56 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     const Eigen::Vector3d spaced = velocityVariance(true, 0.0, 10 * kDt);
     EXPECT_GT(spaced.minCoeff(), ungated.minCoeff());
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
+}
+
+TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
+    // Vehicle driving east, speeding up and braking, with the IMU turned 3 deg
+    // clockwise: its heading is 93 deg.
+    constexpr double kMount = 3.0 * M_PI / 180.0;
+    const auto drive = [](bool estimate) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.nhc_enable = true;
+        config.nhc_require_heading_alignment = true;
+        config.nhc_min_interval_s = 0.1;
+        config.nhc_estimate_mounting_yaw = estimate;
+        LooseCouplingProcessor processor(config);
+        double speed = 0.0, east = 0.0;
+        for (int i = 1; i <= 30000; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel * std::cos(kMount), accel * std::sin(kMount), kGravity);
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            east += speed * kDt;
+            if (i % 20 != 0 || !processor.isInitialized()) continue;
+            PositionSolution fix;
+            fix.time = sample.time;
+            fix.status = SolutionStatus::SPP;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0, east, 0.0);
+            fix.position_covariance = Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(0.0, speed, 0.0);
+            fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        const Eigen::Vector3d x = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+        return std::array<double, 3>{std::atan2(x.x(), x.y()) * 180.0 / M_PI,
+                                     processor.mountingYawRad() * 180.0 / M_PI,
+                                     processor.mountingYawSigmaRad() * 180.0 / M_PI};
+    };
+    const auto off = drive(false);
+    const auto on = drive(true);
+    EXPECT_LT(off[0], 92.0);  // pulled towards the course
+    EXPECT_EQ(off[1], 0.0);
+    EXPECT_NEAR(on[1], 3.0, 0.3);
+    EXPECT_NEAR(on[0], 93.0, 0.3);
+    EXPECT_LT(on[2], 1.0);
 }
 
 TEST(FusionProcessorSyntheticTest, YawSigmaScaleGrowsWithLastingGnssErrorsOnly) {

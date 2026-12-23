@@ -204,6 +204,7 @@ struct FuseOptions {
     std::optional<bool> independent_output_filter_choice;
     bool output_lateral_constraint = false;
     bool output_heading_hold = false;
+    bool output_mounting_yaw = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -529,6 +530,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                                vehicle stands still, instead of integrating the gyro,\n"
         << "                                and takes the yaw gyro bias from it.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-mounting-yaw        With --output-lateral-constraint: estimate the yaw angle\n"
+        << "                                between IMU and vehicle, which the constraint otherwise\n"
+        << "                                takes for 0. The heading is then that of the IMU; the\n"
+        << "                                run summary gives the angle. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
         << "                                against RTK float-reconvergence jumps corrupting attitude\n"
@@ -728,6 +733,8 @@ class AttitudeCsvWriter {
 public:
     /// Per-axis floor (deg) added in quadrature to the reported sigma only.
     Eigen::Vector3d sigma_floor_deg = Eigen::Vector3d::Zero();
+    /// --output-mounting-yaw: two more columns.
+    bool write_mounting_yaw = false;
 
     bool open(const std::string& path) {
         if (path.empty()) {
@@ -737,14 +744,16 @@ public:
         if (!file_.is_open()) {
             return false;
         }
-        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg\n";
+        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg"
+              << (write_mounting_yaw ? ",mounting_yaw_deg,mounting_yaw_sigma_deg\n" : "\n");
         return true;
     }
 
     /// attitude_error_cov_rad2: the filter's body-frame attitude error
     /// covariance (rad^2); written as 1-sigma roll/pitch/yaw in degrees.
     void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
-               const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale) {
+               const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale,
+               double mounting_yaw_rad = 0.0, double mounting_yaw_sigma_rad = 0.0) {
         if (!file_.is_open()) {
             return;
         }
@@ -758,6 +767,9 @@ public:
         for (int k = 0; k < 3; ++k) {
             file_ << "," << std::sqrt(std::max(rpy_cov(k, k), 0.0) +
                                        sigma_floor_deg(k) * sigma_floor_deg(k));
+        }
+        if (write_mounting_yaw) {
+            file_ << "," << mounting_yaw_rad * 180.0 / M_PI << "," << mounting_yaw_sigma_rad * 180.0 / M_PI;
         }
         file_ << "\n";
     }
@@ -994,6 +1006,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.fusion_config.yaw_sigma_scale_enable = true;
         } else if (arg == "--output-heading-hold") {
             options.output_heading_hold = true;
+        } else if (arg == "--output-mounting-yaw") {
+            options.output_mounting_yaw = true;
         } else {
             matched = false;
         }
@@ -1250,6 +1264,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             "--output-lateral-constraint needs the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
+    }
+
+    if (options.output_mounting_yaw && !options.output_lateral_constraint) {
+        argumentError("--output-mounting-yaw needs --output-lateral-constraint", argv[0]);
     }
 
     if (options.output_heading_hold && !options.independent_output_filter) {
@@ -1746,6 +1764,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.fusion_config = options.fusion_config;
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
+    rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
     rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
@@ -1772,6 +1791,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::Solution rtk_solution_log;
     AttitudeCsvWriter attitude_writer;
     attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
+    attitude_writer.write_mounting_yaw = options.output_mounting_yaw;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;
@@ -1887,7 +1907,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         if (epoch.has_output) {
             fused_solution.addSolution(epoch.output);
             attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu,
-                                  epoch.attitude_error_cov_rad2, epoch.yaw_sigma_scale);
+                                  epoch.attitude_error_cov_rad2, epoch.yaw_sigma_scale,
+                                  epoch.mounting_yaw_rad, epoch.mounting_yaw_sigma_rad);
         }
 
         if (options.verbose && (valid_solutions <= 5 || valid_solutions % 200 == 0)) {
@@ -2106,6 +2127,12 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << (rtk_imu.outputFilter().isHeadingAligned() ? "yes" : "no")
                       << ", converged: " << (rtk_imu.outputFilter().isHeadingConverged() ? "yes" : "no")
                       << ")\n";
+            if (options.output_mounting_yaw) {
+                constexpr double kDeg = 180.0 / M_PI;
+                std::cout << "IMU mounting yaw (IMU minus vehicle heading): "
+                          << rtk_imu.outputFilter().mountingYawRad() * kDeg << " deg, 1-sigma "
+                          << rtk_imu.outputFilter().mountingYawSigmaRad() * kDeg << " deg\n";
+            }
         } else {
             printIndependentOutputFilterOffReason(options);
         }

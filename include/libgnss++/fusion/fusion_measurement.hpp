@@ -69,5 +69,19 @@ FusionMeasurementSystem buildNhcUpdate(const FusionState& state,
                                        const Eigen::Vector3d& angular_rate_body,
                                        double sigma_lateral_mps, double sigma_vertical_mps);
 
+/**
+ * @brief buildNhcUpdate() for an IMU turned about its vertical axis against the
+ * vehicle, with that angle as the 16th state.
+ *
+ * mounting_yaw_rad is the angle from body +X to the vehicle's forward
+ * direction, counter-clockwise seen from above (compass heading of the IMU
+ * minus that of the vehicle).
+ */
+FusionMeasurementSystem buildNhcUpdateWithMountingYaw(const FusionState& state,
+                                                      const Eigen::Vector3d& lever_arm_body,
+                                                      const Eigen::Vector3d& angular_rate_body,
+                                                      double mounting_yaw_rad, double sigma_lateral_mps,
+                                                      double sigma_vertical_mps);
+
 }  // namespace fusion_measurement
 }  // namespace libgnss

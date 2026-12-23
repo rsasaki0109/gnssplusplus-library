@@ -762,6 +762,13 @@ heading P95 24-79 % lower on all five runs. One of the 15 usable development
 runs, with 13 minutes of badly wrong FLOAT positions, gets worse, so it is not
 the default. The RTK stream is unchanged.
 
+`gnss fuse --output-mounting-yaw` (default off, needs `--output-lateral-constraint`)
+estimates the yaw angle between IMU and vehicle. The heading is then that of the IMU, and
+the attitude CSV gets `mounting_yaw_deg` (IMU minus vehicle heading) and its sigma. On 14
+development runs with a comparable reference the angle was right to 0.14 deg RMS; it takes
+minutes to settle and has
+[no holdout yet](attitude_ppc_validation.md#yaw-mounting-angle-gnss-fuse---output-mounting-yaw).
+
 `gnss fuse --output-heading-hold` (default off) keeps the heading of the
 independent output filter while the vehicle stands still, instead of
 integrating the gyro, and measures the yaw gyro bias there. On 20 development

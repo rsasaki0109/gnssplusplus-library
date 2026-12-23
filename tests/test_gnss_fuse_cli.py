@@ -316,8 +316,9 @@ class GnssFuseCliTest(unittest.TestCase):
                     "--out", str(work / f"{tag}.pos"), "--attitude-csv", str(work / f"{tag}.csv"), *extra)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = (work / f"{tag}.csv").read_text(encoding="utf-8").splitlines()
+                mounting = ",mounting_yaw_deg,mounting_yaw_sigma_deg" if "--output-mounting-yaw" in extra else ""
                 self.assertEqual(lines[0], "gps_week,tow,roll_deg,pitch_deg,yaw_deg,"
-                                           "roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg")
+                                           "roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg" + mounting)
                 return [[float(v) for v in line.split(",")] for line in lines[1:]]
 
             plain = fuse("plain")
@@ -360,6 +361,16 @@ class GnssFuseCliTest(unittest.TestCase):
                 "--imu", str(fixture / "imu.csv"), "--output-lateral-constraint")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--output-lateral-constraint needs", result.stderr)
+            # The mounting angle needs that constraint and leaves the RTK stream alone.
+            mounted = fuse("mounted", "--output-lateral-constraint", "--output-mounting-yaw",
+                           "--rtk-pos-out", str(work / "mounted.rtk"))
+            self.assertEqual((work / "plain.rtk").read_bytes(), (work / "mounted.rtk").read_bytes())
+            self.assertEqual([row[:8] for row in mounted[:latch]], plain[:latch])
+            self.assertEqual(mounted[0][8:], [0.0, 3.0])
+            self.assertLess(mounted[-1][9], 3.0)
+            result = self.run_fuse("--output-mounting-yaw")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--output-mounting-yaw needs", result.stderr)
             # The heading hold acts after the latch only, on the output filter only.
             parked = fuse("parked", "--output-heading-hold", "--rtk-pos-out", str(work / "parked.rtk"))
             self.assertEqual((work / "plain.rtk").read_bytes(), (work / "parked.rtk").read_bytes())
