@@ -10,7 +10,8 @@
 // urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
 // street-level visibility map (gnss_city_visibility over PLATEAU buildings), the
 // radio propagation page (ray-traced paths, then GPS I/Q through the same
-// buildings -> receiver -> SPP / 3D-map-aided SPP) and
+// buildings -> receiver -> SPP / 3D-map-aided SPP), the signal simulator page
+// (a drive through the buildings -> reacquiring receiver -> SPP) and
 // the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
 // CLAS corrections on public samples (PPP_SAMPLES below), checked against
@@ -24,11 +25,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityTrackCommand, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
+  buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
   spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
+import { compareTracks, parseTruthCsv } from '../../web/js/simulatorview.js';
 import { canyonErrors, rms2d } from '../../web/js/canyon.js';
 import { parseSolution, parseVisibilityCsv, Q } from '../../web/js/formats.js';
 import { errorSummary, isFixQuality, referenceErrors } from '../../web/js/analysis.js';
@@ -381,6 +383,19 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   log(`Propagation signal check: SPP ${mean(sppOff).toFixed(1)} m, 3D-map-aided ${mean(mapOff).toFixed(1)} m (mean 2D)`);
   assert.ok(mean(mapOff) < 5, `map-aided ${mapOff}`);
   assert.ok(mean(sppOff) > 2 * mean(mapOff), `SPP ${sppOff} vs map-aided ${mapOff}`);
+
+  // Signal simulator page: 8 s of the demo route by car.
+  const drive = buildSimulatorCommands({
+    spot: 'marunouchi', points: trackJson.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), week: sky.times[k13].week,
+    tow: sky.times[k13].tow - 0.5, speed: 10, seconds: 8,
+    prns: trackJson.points[0].sky[0].satellites.filter((s) => s.id[0] === 'G').map((s) => Number(s.id.slice(1))),
+  });
+  files.set(drive.csvName, Buffer.from(drive.csv));
+  for (const cmd of [drive.sim, drive.rx, drive.spp]) await run(cmd);
+  const driven = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
+    { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+  log(`Simulated drive: ${driven.stats.n} fixes, off by ${driven.stats.mean.toFixed(1)} m on average, ${driven.stats.max.toFixed(1)} m at worst`);
+  assert.ok(driven.stats.n >= 12 && driven.stats.mean < 10, JSON.stringify(driven.stats));
 
   // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
   // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).

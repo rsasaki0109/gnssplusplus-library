@@ -4,9 +4,9 @@
 // its main picture and lays it out with the page title.
 //
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
-//   node scripts/docs/make_og_cards.mjs site pages/img
+//   node scripts/docs/make_og_cards.mjs site pages/img [name ...]
 //
-// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg and og-logcheck.jpg; the pages' og:image tags
+// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg and og-simulator.jpg; the pages' og:image tags
 // point at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
@@ -14,9 +14,9 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
 
-const [siteArg, outArg] = process.argv.slice(2);
+const [siteArg, outArg, ...names] = process.argv.slice(2);
 if (!siteArg || !outArg) {
-  console.error('usage: make_og_cards.mjs <site dir> <out dir>');
+  console.error('usage: make_og_cards.mjs <site dir> <out dir> [name ...]');
   process.exit(2);
 }
 const siteDir = resolve(siteArg);
@@ -79,12 +79,22 @@ const CARDS = [
     sub: 'スマホのログを置くだけ。妨害や偽信号の疑いを、時間と地図で表示',
     en: 'Was your GPS jammed or spoofed?',
   },
+  {
+    name: 'simulator',
+    url: 'simulator.html#lang=ja',
+    run: '#run:not([disabled])',
+    ready: () => !document.querySelector('#result').hidden,
+    shot: '#map',
+    title: 'GPS 信号<br>シミュレータ',
+    sub: '街の道をなぞるだけ。ビルの反射も妨害も入った信号データを、受信機なしで',
+    en: 'Draw a route, download its GPS signals',
+  },
 ];
 
 const browser = await chromium.launch();
 const options = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ja-JP' };
 const page = await browser.newPage(options);
-for (const card of CARDS) {
+for (const card of CARDS.filter((c) => !names.length || names.includes(c.name))) {
   const demo = await browser.newPage(options);
   const errors = [];
   demo.on('pageerror', (e) => errors.push(e));

@@ -139,7 +139,8 @@ gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out drive.bin \
     --track route.csv --track-speed 10 --track-height 40 --duration 20 \
     --gps-week 2324 --tow 187199.5 --truth-csv truth.csv \
     --city-model tests/fixtures/plateau/marunouchi_lod1.gml
-gnss signal-rx --iq drive.bin --gps-week 2324 --obs-out drive.obs --interval 0.5
+gnss signal-rx --iq drive.bin --gps-week 2324 --obs-out drive.obs --interval 0.5 \
+    --reacquire
 gnss spp --obs drive.obs --nav tests/fixtures/signal_sim/base.nav --out drive.pos \
     --elevation-mask-deg 5
 ```
@@ -155,17 +156,53 @@ gnss spp --obs drive.obs --nav tests/fixtures/signal_sim/base.nav --out drive.po
 - **Truth.** `--truth-csv` writes the true position every 0.1 s, in the
   reference CSV format of the PPC dataset.
 - **City.** A track that enters a building of the model is an error.
+- **Receiver.** `gnss signal-rx --reacquire` suits a drive.
+  - A channel ends when its C/N0 stays below 32 dB-Hz for 0.2 s, so that no
+    noise is written as a measurement. The satellites without a channel are
+    searched again every second.
+  - A stretch of lock without a subframe start takes its time of week from
+    another stretch of the same satellite. Its half-cycle is unknown, so it
+    has no L1C.
+  - The first epoch after a gap carries the loss-of-lock flag, and S1C
+    follows the signal.
+  - Without the option the receiver acquires once and tracks to the end.
 - **Not modelled.** The visible satellites are chosen at the start. A spoofer
   (`--spoof-llh`, `--spoof-offset`) keeps one fixed fake position.
   `--urban-canyon` is for a static receiver.
 
-The drive above (200 m, 45 dB-Hz, 39 epochs), received with
-`gnss signal-rx` and solved with `gnss spp`, against the true track:
+The drive above (200 m, 45 dB-Hz, 39 epochs), solved with `gnss spp`,
+against the true track:
 
-| Surroundings | 2D RMS | 2D 95% | 2D max |
+| Surroundings, receiver | 2D RMS | 2D 95% | 2D max |
 | --- | ---: | ---: | ---: |
 | Open sky (without `--city-model`) | 1.3 m | 2.5 m | 2.7 m |
-| Marunouchi buildings | 8.2 m | 13.4 m | 15.0 m |
+| Marunouchi buildings, without `--reacquire` | 8.2 m | 13.4 m | 15.0 m |
+| Marunouchi buildings, `--reacquire` | 13.3 m | 10.8 m | 76.3 m |
+
+The 76 m is one epoch: five satellites, one of them G13, which arrives only
+as a reflection with some 146 m of extra path. Five are too few for `gnss spp`
+to tell which one is wrong.
+
+### In the browser
+
+[`simulator.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+runs this pipeline in the page: pick a city, tap a route on the map, choose the
+speed and a jammer or a spoofer, and download the result.
+
+- **I/Q samples** as a [SigMF](https://sigmf.org) pair: `.sigmf-data` is the
+  sc8 file of `gnss signal-sim`, `.sigmf-meta` its sample rate, centre
+  frequency and start time.
+- **The rest:** true track, RINEX observations, the RINEX navigation file,
+  positions, the per-satellite conditions and the route of the command line.
+- **Heights** come from the city model, 1.5 m above the ground
+  (`gnss city-visibility --track-csv`).
+- **Limits.** Up to 30 s, because the receiver holds the capture in memory.
+  The ephemerides are those of 2024-07-23. Where few GPS satellites are in
+  view there may be no position; the data are valid all the same.
+
+Do not transmit the samples. Transmitting on the GPS frequencies is illegal in
+many countries: use the files as they are, over a cable, or in a shielded
+enclosure.
 
 ## Jamming
 

@@ -42,7 +42,10 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-Four demos in the browser:
+Five demos in the browser:
+[a GPS signal simulator](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+(draw a route through a city, download its I/Q samples, RINEX and true track, with jamming or spoofing;
+[guide](docs/signal_simulation.md#in-the-browser)),
 [street-level GNSS visibility map](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
 (satellites in view past the buildings of Shibuya, Shinjuku, Marunouchi
 and Umeda from PLATEAU, and of New York, London, Hong Kong and Singapore

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPS signal simulator: draw a route, download the data | libgnss++</title>
+  <meta name="description" content="Pick a city, draw a route between its buildings, add jamming or spoofing, and download GPS L1 I/Q samples (SigMF), RINEX observations and the true track. Runs in your browser with WebAssembly, free and open source.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="GPS 信号シミュレータ：道をなぞってデータを作る | libgnss++">
+  <meta property="og:description" content="街を選んで道をなぞると、ビルの遮蔽・反射入りの GPS 信号（I/Q）、RINEX、正解の軌跡ができる。妨害やスプーフィングも足せます。ブラウザだけで動き、無料です。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html">
+  <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-simulator.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/simulator_page.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS visibility map</a>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="logcheck.html" data-i18n="navLog">Check your log</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/signal_simulation/#in-the-browser" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">GPS signal simulator: draw a route, download the data</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <form id="form" class="controls" autocomplete="off">
+        <label><span data-i18n="placeLabel">Place</span> <select id="spot"></select></label>
+        <label><span data-i18n="hourLabel">Local time</span> <select id="hour"></select></label>
+        <label><span data-i18n="speedLabel">Speed</span> <select id="speed">
+          <option value="5" data-i18n="speedWalk">walking, 5 km/h</option>
+          <option value="15" data-i18n="speedBike">bicycle, 15 km/h</option>
+          <option value="36" data-i18n="speedCar">car, 36 km/h</option>
+          <option value="60" data-i18n="speedFast">car, 60 km/h</option>
+        </select></label>
+        <label><span data-i18n="secondsLabel">Length</span> <select id="seconds">
+          <option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option>
+        </select></label>
+        <label><span data-i18n="interferenceLabel">Interference</span> <select id="interference">
+          <option value="" data-i18n="intNone">none</option>
+          <option value="chirp" data-i18n="intChirp">jammer: sweep (chirp)</option>
+          <option value="noise" data-i18n="intNoise">jammer: noise</option>
+          <option value="cw" data-i18n="intCw">jammer: single tone</option>
+          <option value="spoof" data-i18n="intSpoof">spoofer: 300 m north</option>
+        </select></label>
+        <label id="jam-box" hidden><span data-i18n="jamLabel">Jammer strength</span>
+          <input type="range" id="jam" min="10" max="50" step="5"> <output id="jam-out"></output> dB</label>
+      </form>
+      <h2 data-i18n="mapTitle">Tap the map to draw your route</h2>
+      <div class="controls">
+        <button type="button" class="btn" id="undo" data-i18n="undo">Undo the last point</button>
+        <button type="button" class="btn" id="demo" data-i18n="demoRoute">Demo route</button>
+        <span class="note" id="route-note"></span>
+      </div>
+      <canvas class="map" id="map" aria-label="map"></canvas>
+      <div class="legend">
+        <span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyTruth">true track</span></span>
+        <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where the receiver says it is</span></span>
+        <span data-i18n="keySky"></span>
+      </div>
+      <div class="timebar" id="playbar" hidden>
+        <button type="button" class="btn" id="play"></button>
+        <input type="range" id="pos" min="0" step="1" value="0" aria-label="time">
+        <span class="clock small" id="pos-out"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <button type="button" class="btn primary" id="run" data-i18n="run">Make the data</button>
+      <ol class="steps" id="steps">
+        <li data-step="route" data-i18n="stepRoute"></li>
+        <li data-step="sim" data-i18n="stepSim"></li>
+        <li data-step="rx" data-i18n="stepRx"></li>
+        <li data-step="spp" data-i18n="stepSpp"></li>
+      </ol>
+      <div class="status" id="status" role="status"></div>
+      <div id="result" hidden>
+        <div class="verdict" id="verdict"></div>
+        <div id="chart-box">
+          <h2 data-i18n="chartTitle">Position error (horizontal)</h2>
+          <canvas class="chart" id="chart" aria-label="position error over time"></canvas>
+        </div>
+        <h2 style="margin-top:14px" data-i18n="filesTitle">Download</h2>
+        <table class="checks" id="files"></table>
+        <p class="note" data-i18n="filesNote"></p>
+        <div class="share">
+          <button type="button" class="btn" id="save-png" data-i18n="savePng">Save image</button>
+          <button type="button" class="btn" id="copy-link" data-i18n="copyLink">Copy link</button>
+          <a class="btn" id="post" target="_blank" rel="noreferrer" data-i18n="post">Post on X</a>
+        </div>
+        <details>
+          <summary data-i18n="cmdTitle">Same run on the command line</summary>
+          <pre class="cmdline" id="cmdline"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="warning"></p>
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

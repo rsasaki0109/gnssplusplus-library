@@ -106,7 +106,7 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
   solver output changes. `wasm/test/browser.mjs` then drives the assembled
   site in headless Chromium (Playwright 1.63.0) with the same wasm: every
   Post-process mode, Plot with map / error colouring / PNG, *Keep files
-  after reload*, and the `sky.html` / `prop.html` / `spoof.html` / `logcheck.html` showcase pages; it fails on page or console errors and on requests to other
+  after reload*, and the `sky.html` / `prop.html` / `spoof.html` / `logcheck.html` / `simulator.html` showcase pages; it fails on page or console errors and on requests to other
   sites than the map tile hosts. Run it locally with
   `node wasm/test/browser.mjs <site dir>` after `wasm/assemble_site.py`.
   With `--samples <dir>` both also run Galileo HAS (IDD and E6-B pages),

@@ -9,16 +9,16 @@ old docs address (`/quickstart/` → `/docs/quickstart/`).
 
 The page is self-contained: no requests to other sites. `img/*.jpg` are
 screenshots of the demo pages (`web/sky.html`, `prop.html`, `spoof.html`,
-`logcheck.html`) and
+`logcheck.html`, `simulator.html`) and
 of the GUI, taken from the assembled site at 1280 px wide.
 
 `img/og-*.jpg` are the link preview cards (1200×630, Open Graph and X
-`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html` and this
+`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html` and this
 page name in `og:image`. Remake them after a visible change to a demo:
 
 ```bash
 python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out build-wasm/site/app
-node scripts/docs/make_og_cards.mjs build-wasm/site pages/img
+node scripts/docs/make_og_cards.mjs build-wasm/site pages/img [name ...]   # all cards, or e.g. simulator
 ```
 
 `scripts/docs/make_promo_video.mjs` records a vertical promo video

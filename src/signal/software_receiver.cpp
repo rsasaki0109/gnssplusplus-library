@@ -7,6 +7,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace libgnss {
@@ -43,6 +44,28 @@ int samplesPerCodePeriod(double fs) {
     return static_cast<int>(std::llround(fs * kCodeEpochS));
 }
 
+/// Tracking epochs until the loops have settled.
+std::size_t settledEpochs(const SoftwareReceiverConfig& config) {
+    return static_cast<std::size_t>(std::llround((config.fll_pull_in_s + 0.1) / kCodeEpochS));
+}
+
+constexpr double kReacquireSearchHz = 750.0;
+constexpr std::size_t kLockWindow = 100;  // epochs of a lock check
+
+/// C/N0 (dB-Hz) from prompt I (signal) and Q (noise) of epochs [first, last).
+double promptCn0(const std::vector<TrackingEpoch>& ep, std::size_t first, std::size_t last) {
+    double sum_abs_i = 0.0;
+    double sum_q2 = 0.0;
+    for (std::size_t m = first; m < last; ++m) {
+        sum_abs_i += std::abs(ep[m].prompt_i);
+        sum_q2 += static_cast<double>(ep[m].prompt_q) * ep[m].prompt_q;
+    }
+    const double count = static_cast<double>(last - first);
+    const double ps = std::pow(sum_abs_i / count, 2.0);
+    const double pn = sum_q2 / count;
+    return pn > 0.0 ? 10.0 * std::log10(ps / pn / (2.0 * kCodeEpochS)) : 0.0;
+}
+
 }  // namespace
 
 SoftwareReceiver::SoftwareReceiver(const SoftwareReceiverConfig& config) : config_(config) {
@@ -58,6 +81,12 @@ AcquisitionResult SoftwareReceiver::acquire(const std::vector<std::complex<float
 
 std::vector<AcquisitionResult> SoftwareReceiver::acquire(
     const std::vector<std::complex<float>>& samples, const std::vector<int>& prns) const {
+    return acquireAround(samples, prns, 0.0, config_.doppler_search_hz);
+}
+
+std::vector<AcquisitionResult> SoftwareReceiver::acquireAround(
+    const std::vector<std::complex<float>>& samples, const std::vector<int>& prns,
+    double centre_hz, double search_hz) const {
     std::vector<AcquisitionResult> results(prns.size());
     for (std::size_t i = 0; i < prns.size(); ++i) {
         results[i].prn = prns[i];
@@ -92,7 +121,7 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
         }
     }
 
-    const int bins = static_cast<int>(std::floor(config_.doppler_search_hz / config_.doppler_step_hz));
+    const int bins = static_cast<int>(std::floor(search_hz / config_.doppler_step_hz));
     std::vector<std::vector<float>> power(prns.size(), std::vector<float>(un));
     std::vector<std::vector<float>> best_power(prns.size());
     // Highest power of each code phase over the Doppler bins, and its bin.
@@ -103,7 +132,7 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
     std::vector<std::complex<float>> spectrum(un);
     std::vector<std::complex<float>> corr(un);
     for (int b = -bins; b <= bins; ++b) {
-        const double doppler = b * config_.doppler_step_hz;
+        const double doppler = centre_hz + b * config_.doppler_step_hz;
         const double f = config_.if_hz + doppler;
         for (auto& p : power) {
             std::fill(p.begin(), p.end(), 0.0f);
@@ -182,6 +211,7 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
                 results[i].second_peak_to_noise = other / noise;
                 results[i].second_code_phase_samples = other_k;
                 results[i].second_doppler_hz =
+                    centre_hz +
                     max_bin[i][static_cast<std::size_t>(other_k)] * config_.doppler_step_hz;
             }
             if (config_.keep_code_profile) {
@@ -206,6 +236,11 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
 
 ChannelResult SoftwareReceiver::track(const std::vector<std::complex<float>>& samples,
                                       const AcquisitionResult& acq) const {
+    return trackFrom(samples, acq, 0);
+}
+
+ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>& samples,
+                                          const AcquisitionResult& acq, std::size_t start) const {
     ChannelResult out;
     out.prn = acq.prn;
     out.acquisition = acq;
@@ -226,6 +261,7 @@ ChannelResult SoftwareReceiver::track(const std::vector<std::complex<float>>& sa
     std::size_t block_start = static_cast<std::size_t>(std::ceil(acq.code_phase_samples));
     double rem_code = (static_cast<double>(block_start) - acq.code_phase_samples) *
                       kCaChipRateHz * (1.0 + acq.doppler_hz / f_l1) / fs;  // chips at block_start
+    block_start += start;
     double carr_phase = 0.0;        // NCO phase (cycles) at block_start
     double carr_freq = config_.if_hz + acq.doppler_hz;
     double carr_basis = carr_freq;
@@ -234,6 +270,8 @@ ChannelResult SoftwareReceiver::track(const std::vector<std::complex<float>>& sa
     std::complex<double> prev_prompt(0.0, 0.0);
     const std::size_t fll_epochs =
         static_cast<std::size_t>(std::llround(config_.fll_pull_in_s / kCodeEpochS));
+    const std::size_t settle = settledEpochs(config_);
+    int weak_windows = 0;
 
     while (true) {
         const double doppler = carr_freq - config_.if_hz;
@@ -277,6 +315,19 @@ ChannelResult SoftwareReceiver::track(const std::vector<std::complex<float>>& sa
         ep.prompt_i = static_cast<float>(p.real());
         ep.prompt_q = static_cast<float>(p.imag());
         out.epochs.push_back(ep);
+        if (config_.reacquire && out.epochs.size() >= settle + kLockWindow &&
+            (out.epochs.size() - settle) % kLockWindow == 0) {
+            const bool weak = promptCn0(out.epochs, out.epochs.size() - kLockWindow,
+                                        out.epochs.size()) < config_.lock_threshold_dbhz;
+            weak_windows = weak ? weak_windows + 1 : 0;
+            if (weak_windows == 2) {
+                // The signal may have gone part of the way through the window
+                // before: its noise would upset the bit synchronisation.
+                out.epochs.resize(out.epochs.size() -
+                                  std::min(out.epochs.size(), 3 * kLockWindow));
+                break;
+            }
+        }
 
         // Carrier loop.
         const std::size_t index = out.epochs.size();
@@ -317,24 +368,14 @@ ChannelResult SoftwareReceiver::track(const std::vector<std::complex<float>>& sa
 }
 
 void SoftwareReceiver::synchronise(ChannelResult& ch) const {
-    const std::size_t settle = static_cast<std::size_t>(
-        std::llround((config_.fll_pull_in_s + 0.1) / kCodeEpochS));
+    const std::size_t settle = settledEpochs(config_);
     const auto& ep = ch.epochs;
     if (ep.size() < settle + 40) {
         return;
     }
 
     // C/N0 from prompt I (signal) and Q (noise) once the PLL holds.
-    double sum_abs_i = 0.0;
-    double sum_q2 = 0.0;
-    for (std::size_t m = settle; m < ep.size(); ++m) {
-        sum_abs_i += std::abs(ep[m].prompt_i);
-        sum_q2 += static_cast<double>(ep[m].prompt_q) * ep[m].prompt_q;
-    }
-    const double count = static_cast<double>(ep.size() - settle);
-    const double ps = std::pow(sum_abs_i / count, 2.0);
-    const double pn = sum_q2 / count;
-    ch.cn0_dbhz = pn > 0.0 ? 10.0 * std::log10(ps / pn / (2.0 * kCodeEpochS)) : 0.0;
+    ch.cn0_dbhz = promptCn0(ep, settle, ep.size());
 
     // Bit sync: the most frequent prompt sign change modulo 20 ms.
     std::array<int, 20> hist{};
@@ -420,10 +461,110 @@ std::vector<ChannelResult> SoftwareReceiver::process(
             prns.push_back(prn);
         }
     }
+    if (config_.reacquire) {
+        return processReacquiring(samples, prns);
+    }
     std::vector<ChannelResult> results;
     for (const auto& acq : acquire(samples, prns)) {
         if (acq.detected) {
             results.push_back(track(samples, acq));
+        }
+    }
+    return results;
+}
+
+std::vector<ChannelResult> SoftwareReceiver::processReacquiring(
+    const std::vector<std::complex<float>>& samples, const std::vector<int>& prns) const {
+    const double fs = config_.sample_rate_hz;
+    const std::size_t search_step =
+        static_cast<std::size_t>(std::llround(std::max(config_.reacquire_interval_s, 0.1) * fs));
+    // One code period more than the correlations use.
+    const std::size_t search_length =
+        static_cast<std::size_t>(samplesPerCodePeriod(fs)) *
+        static_cast<std::size_t>(config_.acquisition_ms + 1);
+    const std::size_t settle = settledEpochs(config_);
+
+    std::vector<ChannelResult> results;
+    struct Known {
+        std::size_t end = 0;  // sample where its last channel ended
+        double doppler_hz = 0.0;
+    };
+    std::map<int, Known> known;  // PRNs tracked before
+    for (std::size_t start = 0; start + search_length <= samples.size(); start += search_step) {
+        const std::vector<std::complex<float>> slice(
+            samples.begin() + static_cast<std::ptrdiff_t>(start),
+            samples.begin() + static_cast<std::ptrdiff_t>(start + search_length));
+        std::vector<int> unseen;
+        std::vector<AcquisitionResult> found;
+        for (int prn : prns) {
+            const auto it = known.find(prn);
+            if (it == known.end()) {
+                unseen.push_back(prn);
+            } else if (it->second.end <= start) {
+                // The satellite's motion changes the Doppler by under 1 Hz/s, the
+                // receiver's by about 5 Hz per m/s.
+                found.push_back(
+                    acquireAround(slice, {prn}, it->second.doppler_hz, kReacquireSearchHz).front());
+            }
+        }
+        const auto fresh = acquire(slice, unseen);
+        found.insert(found.end(), fresh.begin(), fresh.end());
+        for (const auto& acq : found) {
+            if (!acq.detected) {
+                continue;
+            }
+            ChannelResult ch = trackFrom(samples, acq, start);
+            if (ch.epochs.size() < settle + kLockWindow) {
+                continue;  // a false peak, or a signal that left at once
+            }
+            known[acq.prn] = {
+                static_cast<std::size_t>(std::ceil(ch.epochs.back().code_epoch_s * fs)),
+                ch.epochs.back().carrier_hz - config_.if_hz};
+            results.push_back(std::move(ch));
+        }
+    }
+
+    // A stretch without a subframe start gets its time of week from the nearest
+    // one that has it: the Doppler carries the transmit time across the gap far
+    // better than the code period that has to be resolved.
+    const std::size_t count = results.size();
+    std::vector<bool> decoded(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        decoded[i] = results[i].frame_synced;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        ChannelResult& ch = results[i];
+        if (decoded[i]) {
+            continue;
+        }
+        double best_gap = std::numeric_limits<double>::infinity();
+        for (std::size_t j = 0; j < count; ++j) {
+            const ChannelResult& ref = results[j];
+            if (!decoded[j] || ref.prn != ch.prn) {
+                continue;
+            }
+            const bool earlier = ref.epochs.back().code_epoch_s < ch.epochs[settle].code_epoch_s;
+            const std::size_t m = earlier ? ref.epochs.size() - 1 : settle;
+            const std::size_t n = earlier ? settle : ch.epochs.size() - 1;
+            const double dt = ch.epochs[n].code_epoch_s - ref.epochs[m].code_epoch_s;
+            if (std::abs(dt) >= best_gap) {
+                continue;
+            }
+            const double doppler =
+                0.5 * (ref.epochs[m].carrier_hz + ch.epochs[n].carrier_hz) - config_.if_hz;
+            const double elapsed_ms = dt * (1.0 + doppler / constants::GPS_L1_FREQ) / kCodeEpochS;
+            if (std::abs(elapsed_ms - std::round(elapsed_ms)) > 0.2) {
+                continue;
+            }
+            best_gap = std::abs(dt);
+            const double ref_ms = static_cast<double>(m) - ref.subframe_start_ms;
+            double tow = ref.subframe_start_tow +
+                         (ref_ms + std::round(elapsed_ms) - static_cast<double>(n)) * kCodeEpochS;
+            tow = std::fmod(tow + 604800.0, 604800.0);
+            ch.subframe_start_ms = 0;
+            ch.subframe_start_tow = tow;
+            ch.frame_synced = true;
+            ch.tow_propagated = true;
         }
     }
     return results;
@@ -435,8 +576,7 @@ std::vector<ObservationData> SoftwareReceiver::observations(
         const ChannelResult* ch;
         std::size_t first;  // first epoch with a settled loop
     };
-    const std::size_t settle = static_cast<std::size_t>(
-        std::llround((config_.fll_pull_in_s + 0.1) / kCodeEpochS));
+    const std::size_t settle = settledEpochs(config_);
     std::vector<Usable> usable;
     for (const auto& ch : channels) {
         if (ch.frame_synced && ch.epochs.size() > settle + 2) {
@@ -492,6 +632,7 @@ std::vector<ObservationData> SoftwareReceiver::observations(
     const double first_rx = std::ceil((offset) / interval) * interval;
     const double last_rx = offset + capture_duration_s;
     std::vector<double> phase_offset(usable.size(), std::numeric_limits<double>::quiet_NaN());
+    std::map<int, std::size_t> last_stretch;  // per PRN, to flag a new lock
     const double lambda = constants::SPEED_OF_LIGHT / constants::GPS_L1_FREQ;
     for (long long k = 0;; ++k) {
         const double rx = first_rx + static_cast<double>(k) * interval;
@@ -534,11 +675,19 @@ std::vector<ObservationData> SoftwareReceiver::observations(
             obs.has_pseudorange = true;
             obs.pseudorange_observation_type = "C1C";
             obs.carrier_phase = phase;
-            obs.has_carrier_phase = true;
+            obs.has_carrier_phase = !ch.tow_propagated;
             obs.carrier_phase_observation_type = "L1C";
             obs.doppler = doppler;
             obs.has_doppler = true;
-            obs.snr = ch.cn0_dbhz;
+            obs.snr = config_.reacquire
+                          ? promptCn0(ch.epochs, std::max(usable[u].first, m >= 199 ? m - 199 : 0),
+                                      std::min(std::max(m + 1, usable[u].first + kLockWindow),
+                                               ch.epochs.size()))
+                          : ch.cn0_dbhz;
+            const auto previous = last_stretch.find(ch.prn);
+            obs.loss_of_lock = previous != last_stretch.end() && previous->second != u;
+            obs.lli = obs.loss_of_lock ? 1 : 0;
+            last_stretch[ch.prn] = u;
             obs.valid = true;
             epoch.addObservation(obs);
         }

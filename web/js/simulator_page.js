@@ -1,0 +1,491 @@
+// GPS signal simulator page (simulator.html, docs/signal_simulation.md#in-the-browser):
+// a route through a bundled city -> I/Q samples, RINEX, true track to download.
+
+import {
+  buildCityTrackCommand, buildCityVisibilityCommand, buildSimulatorCommands, sigmfMeta, SIM_INTERFERENCE, SIM_MAX_SECONDS,
+  SKY_NAV, SKY_SPOTS,
+} from './commands.js';
+import { parseSolution } from './formats.js';
+import {
+  $, $$, copyLink, currentLang, downloadCanvas, engineAvailable, postIntent, readHash, run, sample, setLanguage, setupLanguage,
+  shareCard, t, text, writeHash,
+} from './showcase.js';
+import { compareTracks, drawErrorChart, parseTruthCsv } from './simulatorview.js';
+import { drawSkyMap, parseCityGrid, timeIndexForHour, toLatLon, toLocal } from './skymap.js';
+
+const I18N = {
+  ja: {
+    pageTitle: 'GPS 信号シミュレータ：道をなぞってデータを作る | libgnss++',
+    navSky: '衛星見え方マップ', navProp: '電波伝搬', navSpoof: 'スプーフィング', navLog: 'ログ診断', navGui: 'フル機能 GUI', navDocs: 'しくみ',
+    title: 'GPS 信号シミュレータ：道をなぞってデータを作る',
+    lead: '街を選んで地図の道をなぞると、そこを走る受信機に届く GPS 信号を作ります。ビルの遮蔽と反射入り。妨害電波やスプーフィングも足せます。受信機も SDR も要りません。計算はすべてこのブラウザの中です。',
+    placeLabel: '場所', hourLabel: '現地時刻', speedLabel: '速さ', secondsLabel: '長さ', interferenceLabel: '妨害',
+    speedWalk: '歩き 5 km/h', speedBike: '自転車 15 km/h', speedCar: '車 36 km/h', speedFast: '車 60 km/h',
+    intNone: 'なし', intChirp: 'ジャマー：掃引（チャープ）', intNoise: 'ジャマー：雑音', intCw: 'ジャマー：単一の搬送波', intSpoof: 'スプーファー：北へ 300 m ずらす',
+    jamLabel: 'ジャマーの強さ',
+    mapTitle: '地図をタップして道をなぞる',
+    undo: '1点戻す', demoRoute: 'デモの経路',
+    routeLength: '経路 {len} m、走行 {s} 秒ぶん',
+    routeOne: '次の点をタップしてください',
+    routeShort: '経路 {len} m：この速さでは短すぎます。点を足してください',
+    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keySky: '地面の色：見える衛星の数（青緑は多い、赤は少ない）',
+    run: 'データを作る', running: '計算中…',
+    stepRoute: '1. 経路の高さと、見える衛星を調べる',
+    stepSim: '2. GPS L1 の信号（I/Q）を作る',
+    stepRx: '3. ソフトウェア受信機で受信（RINEX）',
+    stepSpp: '4. 測位して、正解と比べる',
+    loading: '{place} の建物を読み込み中…', ready: '「データを作る」を押すと、30 秒〜1 分ほどでできます', done: '{s} 秒でできました',
+    failed: 'エラー: {msg}', noEngine: 'WebAssembly の計算エンジンが見つかりません',
+    indoor: '経路が建物の中を通っています。道の上をなぞり直してください',
+    vOk: '水平誤差は平均 {mean} m、最大 {max} m', vOkSub: '{s} 秒の走行で {n} 回測位（衛星 {sats} 機ぶんの信号）',
+    vNone: '測位できませんでした', vNoneSky: '見えている GPS 衛星が足りません。時刻か経路を変えてみてください。データはそのまま使えます。',
+    vNoneJam: 'ジャマーが衛星の信号をかき消しました。妨害を受けたデータとして使えます。',
+    vSpoof: '受信機は本当の位置から平均 {mean} m 離れた場所にいると思い込みました', vSpoofSub: 'スプーファーの偽の位置は、出発点の北 300 m です',
+    chartTitle: '水平位置の誤差',
+    filesTitle: 'ダウンロード',
+    fIq: 'I/Q データ（SigMF、8 bit、2.048 MHz）', fMeta: 'I/Q の説明ファイル（SigMF）', fObs: '観測データ（RINEX 3）', fNav: '衛星の軌道（RINEX NAV）',
+    fTruth: '正解の軌跡（CSV、0.1 秒ごと）', fPos: '測位結果（.pos）', fJson: '衛星ごとの条件（JSON）', fRoute: '経路（CSV、コマンドの入力）',
+    filesNote: 'I/Q データは、同じ名前の 2 ファイルを同じフォルダに置くと、inspectrum など SigMF 対応のソフトで開けます。符号付き 8 bit の I/Q がそのまま並んだファイルです。',
+    savePng: '画像を保存', copyLink: 'リンクをコピー', copied: 'コピーしました', post: 'X に投稿',
+    cmdTitle: '同じ計算をコマンドラインで',
+    play: '▶ 再生', pause: '⏸ 停止',
+    warning: '電波として送信しないでください。GPS の周波数での送信は、多くの国で違法です。ファイルのまま使うか、ケーブル接続やシールド環境の中だけで使ってください。',
+    caveat: '前提：GPS L1 C/A のみ。衛星は 2024-07-23 の放送暦です。航法メッセージに軌道情報は入っていないので、測位には一緒に配る RINEX NAV を使います。建物は LOD1（箱型）、反射は 1 回だけです。確認したのは付属のソフトウェア受信機で、実機の受信機では試していません。',
+    credits: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工、海外は © OpenStreetMap contributors（ODbL）。軌道：IGS 放送暦。計算：libgnss++（オープンソース）。',
+    cardTitle: '{place}を走る GPS 信号を作った', cardSub: '{speed} km/h・{s} 秒・{int}',
+    cardLine: '水平誤差 平均 {mean} m / 最大 {max} m', cardNone: '測位できず',
+    cardPlateau: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工 ・ 計算：libgnss++', cardOsm: '建物：© OpenStreetMap contributors（ODbL）・ 計算：libgnss++',
+    postText: '{place}の道をなぞって、GPS の信号データ（I/Q）をブラウザで作った。{result}。ビルの反射も妨害も足せて無料 #GNSS #SDR',
+    postMean: '走った結果の測位誤差は平均 {mean} m',
+    sigmf: 'Simulated GPS L1 C/A, not a recording',
+  },
+  en: {
+    pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
+    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navGui: 'Full GUI', navDocs: 'How it works',
+    title: 'GPS signal simulator: draw a route, download the data',
+    lead: 'Pick a city and tap along a street: this page makes the GPS signals that reach a receiver driving there, blocked and reflected by the buildings, with a jammer or a spoofer if you like. No receiver or SDR needed. Everything is computed in your browser.',
+    placeLabel: 'Place', hourLabel: 'Local time', speedLabel: 'Speed', secondsLabel: 'Length', interferenceLabel: 'Interference',
+    speedWalk: 'walking, 5 km/h', speedBike: 'bicycle, 15 km/h', speedCar: 'car, 36 km/h', speedFast: 'car, 60 km/h',
+    intNone: 'none', intChirp: 'jammer: sweep (chirp)', intNoise: 'jammer: noise', intCw: 'jammer: single tone', intSpoof: 'spoofer: 300 m north',
+    jamLabel: 'Jammer strength',
+    mapTitle: 'Tap the map to draw your route',
+    undo: 'Undo the last point', demoRoute: 'Demo route',
+    routeLength: 'Route: {len} m, {s} s of driving',
+    routeOne: 'Tap the next point',
+    routeShort: 'Route: {len} m, too short at this speed. Add a point',
+    keyTruth: 'true track', keyFix: 'where the receiver says it is', keySky: 'ground colour: satellites in view (teal many, red few)',
+    run: 'Make the data', running: 'Computing…',
+    stepRoute: '1. Heights along the route, satellites in the sky',
+    stepSim: '2. Simulate the GPS L1 signal (I/Q)',
+    stepRx: '3. Software receiver (RINEX)',
+    stepSpp: '4. Position, compared with the truth',
+    loading: 'Loading the buildings of {place}…', ready: 'Press "Make the data": it takes about 30 s to 1 min', done: 'Done in {s} s',
+    failed: 'Error: {msg}', noEngine: 'The WebAssembly engine is missing',
+    indoor: 'The route goes through a building. Draw it along the street',
+    vOk: 'Off by {mean} m on average, {max} m at worst', vOkSub: '{n} fixes in a {s} s drive (signals of {sats} satellites)',
+    vNone: 'No position', vNoneSky: 'Too few GPS satellites in view. Try another time or route. The data are fine to use.',
+    vNoneJam: 'The jammer drowned the satellites. Use it as jammed data.',
+    vSpoof: 'The receiver believes it is {mean} m away from where it is', vSpoofSub: 'The spoofer\'s fake position is 300 m north of the start',
+    chartTitle: 'Position error (horizontal)',
+    filesTitle: 'Download',
+    fIq: 'I/Q samples (SigMF, 8 bit, 2.048 MHz)', fMeta: 'Description of the I/Q (SigMF)', fObs: 'Observations (RINEX 3)', fNav: 'Satellite orbits (RINEX NAV)',
+    fTruth: 'True track (CSV, every 0.1 s)', fPos: 'Positions (.pos)', fJson: 'Conditions per satellite (JSON)', fRoute: 'Route (CSV, input of the command)',
+    filesNote: 'Keep the two I/Q files, which share a name, in one folder: software that reads SigMF, such as inspectrum, opens them. The samples are plain interleaved signed 8-bit I/Q.',
+    savePng: 'Save image', copyLink: 'Copy link', copied: 'Copied', post: 'Post on X',
+    cmdTitle: 'Same run on the command line',
+    play: '▶ Play', pause: '⏸ Pause',
+    warning: 'Do not transmit these signals. Transmitting on the GPS frequencies is illegal in many countries. Use the files as they are, or over a cable or inside a shielded enclosure only.',
+    caveat: 'Assumptions: GPS L1 C/A only, with the broadcast ephemerides of 2024-07-23. The navigation message carries no orbits, so positioning needs the RINEX NAV file offered here. Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++, not with a hardware receiver.',
+    credits: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (elsewhere). Orbits: IGS broadcast ephemerides. Computation: libgnss++ (open source).',
+    cardTitle: 'GPS signals for a drive in {place}', cardSub: '{speed} km/h · {s} s · {int}',
+    cardLine: 'Off by {mean} m on average, {max} m at worst', cardNone: 'No position',
+    cardPlateau: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified · Computation: libgnss++', cardOsm: 'Buildings: © OpenStreetMap contributors (ODbL) · Computation: libgnss++',
+    postText: 'I drew a route through {place} and made its GPS signal data (I/Q) in the browser. {result}. Building reflections and jamming included, free #GNSS #SDR',
+    postMean: 'The fix is off by {mean} m on average',
+    sigmf: 'Simulated GPS L1 C/A, not a recording',
+  },
+};
+
+const SPEEDS = [5, 15, 36, 60];
+const SECONDS = [10, 20, 30];
+const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, route: null };
+const files = new Map(); // inputs of the tools
+const grids = new Map();
+let grid = null;
+let mapTransform = null;
+let busy = false;
+let result = null; // { duration, start, truth, fixes, stats, sats, commands, outputs: [{ label, name, blob }] }
+let at = 0; // index into result.truth
+let timer = null;
+let message = null; // [key, vars, error] shown in #status
+
+const spotName = () => SKY_SPOTS[state.spot][currentLang()];
+const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
+const routeOf = () => state.route || SKY_SPOTS[state.spot].route;
+
+function status(key, vars = {}, error = false) {
+  message = [key, vars, error];
+  $('#status').textContent = t(key, vars);
+  $('#status').classList.toggle('error', error);
+}
+
+function routeLength() {
+  const pts = routeOf().map((ll) => toLocal(grid, ...ll));
+  return pts.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+}
+
+const driveSeconds = () => Math.min(state.seconds, routeLength() / (state.speed / 3.6));
+const routeReady = () => routeOf().length >= 2 && driveSeconds() >= 3.2;
+
+function saveState() {
+  writeHash({
+    spot: state.spot, h: state.hour, v: state.speed, s: state.seconds, x: state.interference,
+    js: state.interference && state.interference !== 'spoof' ? state.jam : '',
+    r: state.route ? state.route.map((p) => p.map((x) => x.toFixed(6)).join(',')).join(';') : '',
+    lang: currentLang(),
+  });
+  $('#post').href = postIntent(postText());
+}
+
+function postText() {
+  if (!result) return '';
+  const { stats } = result;
+  const done = stats ? t('postMean', { mean: fmt(stats.mean) }) : t('cardNone');
+  return t('postText', { place: spotName(), result: done });
+}
+
+function drawMap() {
+  if (!grid) return;
+  const canvas = $('#map');
+  const k = timeIndexForHour(grid, state.hour, SKY_SPOTS[state.spot].tz);
+  const tr = drawSkyMap(canvas, grid, k, { metric: 'los' });
+  mapTransform = tr;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'rgba(7,11,22,0.6)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const line = (pts, color, width, dash = []) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    pts.forEach(([e, n], i) => (i ? ctx.lineTo(tr.px(e), tr.py(n)) : ctx.moveTo(tr.px(e), tr.py(n))));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  const dot = ([e, n], color, r) => {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(tr.px(e), tr.py(n), r, 0, 2 * Math.PI); ctx.fill();
+  };
+  const route = routeOf().map((ll) => toLocal(grid, ...ll));
+  line(route, 'rgba(248,250,252,0.75)', 2, [6, 4]);
+  if (!result) {
+    route.forEach((p, i) => dot(p, i ? '#f8fafc' : '#22c55e', i ? 4 : 6));
+    return;
+  }
+  const { truth, fixes } = result;
+  line(truth.map((p) => [p.e, p.n]), '#22c55e', 4);
+  for (const f of fixes) dot([f.e, f.n], 'rgba(250,204,21,0.75)', 3);
+  const now = truth[at];
+  const fix = fixes.find((f) => Math.abs(f.s - now.s) <= 0.3);
+  if (fix) {
+    line([[now.e, now.n], [fix.e, fix.n]], '#facc15', 1.5, [4, 3]);
+    dot([fix.e, fix.n], '#facc15', 7);
+  }
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  dot([now.e, now.n], '#22c55e', 7);
+  ctx.stroke();
+}
+
+function drawPanel() {
+  const len = grid ? Math.round(routeLength()) : 0;
+  $('#route-note').textContent = !grid ? '' : routeOf().length < 2 ? t('routeOne')
+    : routeReady() ? t('routeLength', { len, s: Math.floor(driveSeconds()) }) : t('routeShort', { len });
+  $('#undo').disabled = busy || !state.route;
+  $('#demo').disabled = busy;
+  $('#run').disabled = busy || !grid || !routeReady();
+  $('#run').textContent = t(busy ? 'running' : 'run');
+  $('#jam-box').hidden = !state.interference || state.interference === 'spoof';
+  $('#jam-out').textContent = state.jam;
+  $('#result').hidden = !result;
+  $('#playbar').hidden = !result;
+  if (!result) return;
+  $('#play').textContent = t(timer ? 'pause' : 'play');
+  $('#pos').max = String(result.truth.length - 1);
+  $('#pos').value = String(at);
+  $('#pos-out').textContent = `${result.truth[at].s.toFixed(1)} s`;
+  const { stats } = result;
+  const verdict = $('#verdict');
+  const words = stats ? { mean: fmt(stats.mean), max: fmt(stats.max), n: stats.n, s: result.duration, sats: result.sats } : {};
+  const jammed = state.interference && state.interference !== 'spoof';
+  const [head, sub, look] = !stats ? ['vNone', jammed ? 'vNoneJam' : 'vNoneSky', jammed ? 'alarm' : 'warn']
+    : state.interference === 'spoof' && stats.mean > 100 ? ['vSpoof', 'vSpoofSub', 'alarm'] : ['vOk', 'vOkSub', 'ok'];
+  verdict.className = `verdict ${look}`;
+  verdict.textContent = t(head, words);
+  const small = document.createElement('small');
+  small.textContent = t(sub, words);
+  verdict.append(small);
+  $('#chart-box').hidden = !stats;
+  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s });
+}
+
+function drawFiles() {
+  const table = $('#files');
+  table.replaceChildren();
+  if (!result) return;
+  for (const [i, f] of result.outputs.entries()) {
+    const row = table.insertRow();
+    row.insertCell().textContent = t(f.label);
+    const mb = f.blob.size / 1e6;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = i ? 'btn' : 'btn primary';
+    button.style.whiteSpace = 'nowrap';
+    button.dataset.file = f.name;
+    button.title = f.name;
+    button.textContent = `⬇ ${mb >= 1 ? `${mb.toFixed(0)} MB` : `${Math.max(1, Math.round(f.blob.size / 1e3))} kB`}`;
+    button.onclick = () => save(f);
+    row.insertCell().append(button);
+  }
+  $('#cmdline').textContent = result.commands;
+}
+
+function save({ name, blob }) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function draw() {
+  drawMap();
+  drawPanel();
+  saveState();
+}
+
+/** The settings changed: what was made no longer belongs to them. */
+function changed() {
+  setPlaying(false);
+  result = null;
+  for (const li of $$('#steps li')) li.className = '';
+  if (grid) status('ready');
+  drawFiles();
+  draw();
+}
+
+function setPlaying(on) {
+  clearInterval(timer);
+  timer = null;
+  if (on && result) {
+    if (at >= result.truth.length - 1) at = 0;
+    timer = setInterval(() => {
+      if (!result || at >= result.truth.length - 1) setPlaying(false);
+      else at += 1;
+      drawMap();
+      drawPanel();
+    }, 100); // the truth is every 0.1 s: real time
+  }
+  $('#play').textContent = t(timer ? 'pause' : 'play');
+}
+
+async function ensureFile(name) {
+  if (!files.has(name)) files.set(name, await sample(name));
+}
+
+function setBusy(on) {
+  busy = on;
+  for (const el of $$('#form select, #form input')) el.disabled = on;
+  drawPanel();
+}
+
+async function loadPlace() {
+  setBusy(true);
+  try {
+    grid = grids.get(state.spot) || null;
+    if (!grid) {
+      status('loading', { place: spotName() });
+      await ensureFile(SKY_NAV);
+      await ensureFile(SKY_SPOTS[state.spot].file);
+      const out = (await run(buildCityVisibilityCommand({ spot: state.spot }), files)).outputs;
+      grid = parseCityGrid(text(out.get(`${state.spot}_sky.json`)));
+      grids.set(state.spot, grid);
+    }
+    status('ready');
+  } catch (error) {
+    status('failed', { msg: error.message }, true);
+  } finally {
+    setBusy(false);
+    draw();
+  }
+}
+
+async function make() {
+  if (busy || !grid || !routeReady()) return;
+  changed();
+  setBusy(true);
+  const started = performance.now();
+  const step = (name, look) => { $(`#steps [data-step="${name}"]`).className = look; };
+  const steps = async (name, cmd, options) => {
+    step(name, 'running');
+    const r = await run(cmd, files, options);
+    step(name, 'done');
+    return r;
+  };
+  try {
+    const spot = SKY_SPOTS[state.spot];
+    const time = grid.times[timeIndexForHour(grid, state.hour, spot.tz)];
+    const job = buildCityTrackCommand({ spot: state.spot, route: routeOf(), start: time.utc.slice(0, 16) });
+    files.set(job.csvName, new Blob([job.csv]));
+    const track = JSON.parse(text((await steps('route', job.command)).outputs.get(`${state.spot}_track.json`)));
+    const prns = [...new Set(track.points.flatMap((p) => p.sky[0].satellites.map((s) => s.id)))]
+      .filter((id) => id[0] === 'G').map((id) => Number(id.slice(1)));
+    // The capture starts 0.5 s before the 6 s subframe the receiver needs.
+    const start = { week: time.week, tow: time.tow - 0.5 };
+    const cmds = buildSimulatorCommands({
+      spot: state.spot, points: track.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), ...start, prns,
+      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam,
+    });
+    files.set(cmds.csvName, new Blob([cmds.csv]));
+    const sim = await steps('sim', cmds.sim);
+    const iq = new Blob([sim.outputs.get('sim.bin')], { type: 'application/octet-stream' });
+    files.set('sim.bin', iq);
+    const rx = await steps('rx', cmds.rx, { okCodes: [0, 2] }); // 2: no satellite received
+    const obs = new Blob([rx.outputs.get('sim.obs')]);
+    files.set('sim.obs', obs);
+    let pos = null;
+    if (rx.exitCode === 0) {
+      // Exit code 1 also stands for "no valid solutions", an outcome here.
+      const spp = await steps('spp', cmds.spp, { okCodes: [0, 1] });
+      pos = spp.exitCode === 0 ? spp.outputs.get('sim.pos') : null;
+    }
+    step('spp', 'done');
+    const truth = parseTruthCsv(text(sim.outputs.get('sim_truth.csv')), grid);
+    const { fixes, stats } = compareTracks(truth, pos && parseSolution('sim.pos', text(pos)), start, grid);
+    const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.interference ? `-${state.interference}` : ''}`;
+    const utc = new Date(Date.parse(time.utc) - 500).toISOString();
+    const meta = sigmfMeta({ description: `${t('sigmf')}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
+    result = {
+      duration: cmds.duration,
+      truth,
+      fixes,
+      stats,
+      sats: JSON.parse(text(sim.outputs.get('sim_summary.json'))).satellites.length,
+      commands: [cmds.sim, cmds.rx, cmds.spp].map((c) => c.commandLine).join('\n'),
+      outputs: [
+        { label: 'fIq', name: `${name}.sigmf-data`, blob: iq },
+        { label: 'fMeta', name: `${name}.sigmf-meta`, blob: new Blob([`${JSON.stringify(meta, null, 2)}\n`]) },
+        { label: 'fTruth', name: `${name}-truth.csv`, blob: new Blob([sim.outputs.get('sim_truth.csv')]) },
+        { label: 'fObs', name: `${name}.obs`, blob: obs },
+        { label: 'fNav', name: SKY_NAV, blob: files.get(SKY_NAV) },
+        ...(pos ? [{ label: 'fPos', name: `${name}.pos`, blob: new Blob([pos]) }] : []),
+        { label: 'fJson', name: `${name}.json`, blob: new Blob([sim.outputs.get('sim_summary.json')]) },
+        { label: 'fRoute', name: cmds.csvName, blob: new Blob([cmds.csv]) },
+      ],
+    };
+    at = 0;
+    drawFiles();
+    status('done', { s: Math.round((performance.now() - started) / 1000) });
+  } catch (error) {
+    for (const li of $$('#steps li.running')) li.className = '';
+    if (/enters a building/.test(error.message)) status('indoor', {}, true);
+    else status('failed', { msg: error.message }, true);
+  } finally {
+    files.delete('sim.bin');
+    setBusy(false);
+    draw();
+    if (result) setPlaying(true);
+  }
+}
+
+function card() {
+  const { stats } = result;
+  const option = $('#interference').selectedOptions[0];
+  return shareCard({
+    title: t('cardTitle', { place: spotName() }),
+    subtitle: t('cardSub', { speed: state.speed, s: result.duration, int: state.interference ? option.textContent : 'GPS L1 C/A I/Q' }),
+    main: $('#map'),
+    lines: [stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone')],
+    credits: t(SKY_SPOTS[state.spot].source === 'osm' ? 'cardOsm' : 'cardPlateau'),
+    accent: '#22c55e',
+  });
+}
+
+// ---------------------------------------------------------------- boot
+const hash = readHash();
+setupLanguage(I18N, hash.lang);
+for (const [key, spot] of Object.entries(SKY_SPOTS)) $('#spot').append(new Option(spot[currentLang()], key));
+for (let h = 0; h < 24; h += 1) $('#hour').append(new Option(`${String(h).padStart(2, '0')}:00`, String(h)));
+const within = (value, list, fallback) => (list.includes(Number(value)) ? Number(value) : fallback);
+if (SKY_SPOTS[hash.spot]) state.spot = hash.spot;
+if (/^\d+$/.test(hash.h || '')) state.hour = Math.min(23, Number(hash.h));
+state.speed = within(hash.v, SPEEDS, state.speed);
+state.seconds = within(hash.s, SECONDS.filter((v) => v <= SIM_MAX_SECONDS), state.seconds);
+if (SIM_INTERFERENCE.includes(hash.x)) state.interference = hash.x;
+if (/^\d+$/.test(hash.js || '')) state.jam = Math.min(50, Math.max(10, Number(hash.js)));
+if (hash.r) {
+  const route = hash.r.split(';').map((p) => p.split(',').map(Number));
+  if (route.length >= 2 && route.length <= 50 && route.every((p) => p.length === 2 && p.every(Number.isFinite))) state.route = route;
+}
+const controls = { spot: String, hour: Number, speed: Number, seconds: Number, interference: String, jam: Number };
+for (const [key, type] of Object.entries(controls)) {
+  const el = $(`#${key}`);
+  el.value = String(state[key]);
+  el.addEventListener(key === 'jam' ? 'input' : 'change', () => {
+    state[key] = type(el.value);
+    if (key === 'spot') {
+      state.route = null;
+      grid = null;
+    }
+    changed();
+    if (key === 'spot') loadPlace();
+  });
+}
+$('#form').onsubmit = (event) => event.preventDefault();
+for (const button of $$('[data-lang]')) {
+  button.onclick = () => {
+    setLanguage(button.dataset.lang);
+    for (const option of $$('#spot option')) option.textContent = SKY_SPOTS[option.value][currentLang()];
+    if (message) status(...message);
+    drawFiles();
+    draw();
+  };
+}
+$('#map').addEventListener('click', (event) => {
+  if (!grid || !mapTransform || busy) return;
+  const rect = event.target.getBoundingClientRect();
+  const [e, n] = mapTransform.toLocal(event.clientX - rect.left, event.clientY - rect.top);
+  if (Math.hypot(e, n) > grid.radius_m) return;
+  // A tap after a run, or on the demo route, starts a new route.
+  state.route = [...(result ? [] : state.route || []), toLatLon(grid, e, n)].slice(0, 50);
+  changed();
+});
+$('#undo').onclick = () => {
+  if (!state.route) return;
+  state.route = state.route.length > 1 ? state.route.slice(0, -1) : null;
+  changed();
+};
+$('#demo').onclick = () => { state.route = null; changed(); };
+$('#run').onclick = () => make();
+$('#play').onclick = () => setPlaying(!timer);
+$('#pos').oninput = () => { setPlaying(false); at = Number($('#pos').value); drawMap(); drawPanel(); };
+$('#save-png').onclick = () => result && downloadCanvas(card(), `gnss-sim-${state.spot}.png`);
+$('#copy-link').onclick = async () => {
+  if (await copyLink()) {
+    $('#copy-link').textContent = t('copied');
+    setTimeout(() => { $('#copy-link').textContent = t('copyLink'); }, 1500);
+  }
+};
+window.addEventListener('resize', () => draw());
+
+(async () => {
+  if (!(await engineAvailable())) {
+    status('noEngine', {}, true);
+    return;
+  }
+  await loadPlace();
+})();

@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,8 @@ void printUsage(const char* program_name) {
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
         << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
+        << "  --reacquire                      For a moving receiver: stop measuring a satellite when\n"
+        << "                                   its signal is lost, and search again every second\n"
         << "  --notch                          Zero the frequencies where narrowband or swept\n"
         << "                                   interference stands out before acquisition\n"
         << "  --summary-json <path>            Write per-channel results, the interference and the\n"
@@ -117,6 +120,8 @@ Options parseArguments(int argc, char* argv[]) {
             }
         } else if (arg == "--spectrum-json" && i + 1 < argc) {
             o.spectrum_json_path = argv[++i];
+        } else if (arg == "--reacquire") {
+            o.rx.reacquire = true;
         } else if (arg == "--notch") {
             o.notch = true;
         } else if (arg == "--quiet") {
@@ -141,6 +146,20 @@ Options parseArguments(int argc, char* argv[]) {
         argumentError("--interval must be positive", argv[0]);
     }
     return o;
+}
+
+/// With --reacquire a PRN can have several stretches of lock: the first of
+/// each, which is all there is without it.
+std::vector<libgnss::signal::ChannelResult> firstStretches(
+    const std::vector<libgnss::signal::ChannelResult>& channels) {
+    std::set<int> seen;
+    std::vector<libgnss::signal::ChannelResult> first;
+    for (const auto& ch : channels) {
+        if (seen.insert(ch.prn).second) {
+            first.push_back(ch);
+        }
+    }
+    return first;
 }
 
 }  // namespace
@@ -171,7 +190,7 @@ int main(int argc, char* argv[]) {
         libgnss::signal::SoftwareReceiver receiver(o.rx);
         const auto channels = receiver.process(samples);
         const auto epochs = receiver.observations(channels, duration);
-        const auto spoofing = libgnss::signal::assessSpoofing(channels);
+        const auto spoofing = libgnss::signal::assessSpoofing(firstStretches(channels));
 
         libgnss::io::RINEXReader::RINEXHeader header;
         header.version = 3.04;
