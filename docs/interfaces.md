@@ -1333,7 +1333,8 @@ wrong FIX epochs more (both seen before the mean was added). Correct FIX epochs,
 - `gnss live`: no run loses. Data16 goes from 2876 to 3183, against 3185 without the preset's
   options.
 - `gnss solve`: GICI 4.1 loses 2.8 % at 0.9 and gains 5 % at 0.85; GICI 3.3 gets 2 wrong epochs.
-- Rule and value were chosen on these runs. There is no result on unused data.
+- Rule and value were chosen on these runs. A [frozen holdout](smartpnt_phase_fit_holdout.md) on
+  five unused recordings was undecided: the check acted once, with no effect on wrong FIX.
 
 ### RTK fixes from few satellites
 

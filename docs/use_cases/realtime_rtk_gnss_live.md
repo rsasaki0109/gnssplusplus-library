@@ -291,8 +291,9 @@ of the correct ones
 Without the last two options the preset passed a [frozen holdout](../gici_hold_fix_holdout.md)
 on GICI, after three runs had to be repeated (1604 to 985, +3.2 %). Those two were added
 later, for a 1 Hz run (SmartPNT-POS Data16) that lost 22 % of its correct FIX and now loses
-none. They were chosen on the runs of this table and have
-[no result on unused data](../interfaces.md#a-right-hold-that-the-nis-check-ends-hold-fix-update-nis-max-phase-fit).
+none. They were chosen on the runs of this table. A
+[frozen holdout](../smartpnt_phase_fit_holdout.md) of the last one was undecided: on five unused
+recordings it acted once.
 The table is from after a [fix of the replay streams](../realtime_stress.md#epochs-with-more-than-64-msm-cells), the holdout
 from before. The run that loses most is PPC Nagoya run 2, 6 %. Most of the wrong FIX left on
 GICI are due to the [reference](../reference_phase_check.md). The preset does not remove all wrong FIX,
