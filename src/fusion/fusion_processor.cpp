@@ -51,6 +51,8 @@ constexpr double kTrackCoarseVelocitySigmaMps = 3.0;  // with a position that is
 constexpr double kTrackVelocityGateMps = 3.0;
 constexpr int kTrackVelocityGateEpochs = 10;
 constexpr int kTrackReanchorEpochs = 10;
+constexpr double kGrossPositionHoldS = 30.0;
+constexpr double kPrelatchRestBiasSigmaRadps = 0.1 * M_PI / 180.0;  // what a rest leaves; the bias drifts
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
 // Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
@@ -199,6 +201,8 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     v_long_ = 0.0;
     v_long_valid_ = false;
     holding_heading_ = false;
+    measuring_rest_bias_ = false;
+    gross_position_ = false;
     yaw_rate_window_.clear();
     yaw_rate_window_sum_ = 0.0;
     rest_block_sum_ = 0.0;
@@ -487,8 +491,7 @@ void LooseCouplingProcessor::coastBeforeHeadingLatch(double dt) {
 void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& solution,
                                                         const Eigen::Vector3d& antenna_position_enu,
                                                         const Eigen::Matrix3d& position_covariance_enu) {
-    const bool doppler_is_old =
-        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
+    const bool doppler_is_old = dopplerIsOld(solution.time);
     if (solution.has_velocity) {
         if (doppler_is_old) prelatch_doppler_start_ = solution.time;
         have_prelatch_doppler_ = true;
@@ -730,13 +733,21 @@ void LooseCouplingProcessor::updateHeadingHold(const ImuSample& sample_body_flu)
         yaw_rate_window_.pop_front();
     }
     const double mean_rate = yaw_rate_window_sum_ / static_cast<double>(yaw_rate_window_.size());
-    holding_heading_ = heading_aligned_ &&
-                       std::abs(mean_rate - state_.nominal.gyro_bias.z()) <= config_.heading_hold_max_rate_radps &&
-                       gnssSpeedGateAllowsZupt() && detectStationary();
+    const bool at_rest =
+        (heading_aligned_ || (config_.heading_from_positions && config_.prelatch_position_guard &&
+                              dopplerIsOld(sample_body_flu.time))) &&
+        std::abs(mean_rate - state_.nominal.gyro_bias.z()) <= config_.heading_hold_max_rate_radps &&
+        gnssSpeedGateAllowsZupt() && detectStationary();
+    holding_heading_ = at_rest && heading_aligned_;
+    measuring_rest_bias_ = at_rest;
+}
+
+bool LooseCouplingProcessor::dopplerIsOld(const GNSSTime& time) const {
+    return !have_prelatch_doppler_ || time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
 }
 
 void LooseCouplingProcessor::observeYawGyroBiasAtRest(const ImuSample& sample_body_flu) {
-    if (!holding_heading_) {
+    if (!measuring_rest_bias_) {
         rest_block_sum_ = 0.0;
         rest_block_count_ = 0;
         return;
@@ -745,6 +756,26 @@ void LooseCouplingProcessor::observeYawGyroBiasAtRest(const ImuSample& sample_bo
     rest_block_sum_ += sample_body_flu.gyro_raw_radps.z();
     ++rest_block_count_;
     if (rest_block_count_ < 2 || sample_body_flu.time - rest_block_start_ < kRestBlockS) return;
+    if (!heading_aligned_) {
+        // Consider updates leave the biases alone, so this one is made by hand.
+        // Without it the first velocities after the latch move a bias that the
+        // rest has shown.
+        const int i = fusion_index::GYRO_BIAS + 2;
+        const double prior = state_.covariance(i, i);
+        const double measured = std::pow(config_.heading_hold_bias_sigma_radps, 2);
+        const double posterior =
+            std::min(prior, std::max(prior * measured / (prior + measured),
+                                     std::pow(kPrelatchRestBiasSigmaRadps, 2)));
+        state_.nominal.gyro_bias.z() += prior / (prior + measured) *
+                                        (rest_block_sum_ / rest_block_count_ - state_.nominal.gyro_bias.z());
+        const double keep = std::sqrt(posterior / prior);
+        state_.covariance.row(i) *= keep;
+        state_.covariance.col(i) *= keep;
+        mounting_cross_covariance_(i) *= keep;
+        rest_block_sum_ = 0.0;
+        rest_block_count_ = 0;
+        return;
+    }
     fusion_measurement::FusionMeasurementSystem system;
     system.design_matrix = Eigen::MatrixXd::Zero(1, fusion_index::SIZE);
     system.design_matrix(0, fusion_index::GYRO_BIAS + 2) = 1.0;
@@ -892,7 +923,13 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
                                                      config_.nhc_sigma_lateral_mps,
                                                      config_.nhc_sigma_vertical_mps);
         int unused_rejections = 0;  // NHC is always ungated (max_nis=0.0), never rejected.
-        applyUpdateAndInject(system, 0.0, unused_rejections);
+        // A gross position corrects the velocity but not the attitude. The
+        // constraint would turn the attitude to that velocity all the same.
+        const bool velocity_is_doubtful =
+            config_.heading_from_positions && config_.prelatch_position_guard && gross_position_ &&
+            state_.nominal.time - gross_position_time_ < kGrossPositionHoldS &&
+            dopplerIsOld(state_.nominal.time);
+        applyUpdateAndInject(system, 0.0, unused_rejections, velocity_is_doubtful);
     }
 }
 
@@ -1062,8 +1099,7 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
         have_prelatch_doppler_ = true;
         prelatch_doppler_time_ = solution.time;
     }
-    const bool doppler_is_old =
-        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
+    const bool doppler_is_old = dopplerIsOld(solution.time);
     if (!added || !doppler_is_old) {
         if (!doppler_is_old) track_far_epochs_ = 0;
         processGnssSolutionImpl(solution);
@@ -1163,10 +1199,13 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
             config_.position_reanchor_after_gnss_gap_s > 0.0 && have_position_update_time_ &&
             (solution.time - last_position_update_time_) >
                 config_.position_reanchor_after_gnss_gap_s;
+        const bool gross = positionInnovationIsGross(position_system);
+        gross_position_ = gross;
+        if (gross) gross_position_time_ = solution.time;
         auto position_result = applyUpdateAndInject(
             position_system,
             config_.max_position_update_nis_per_observation,
-            position_consecutive_gate_rejections_, positionInnovationIsGross(position_system));
+            position_consecutive_gate_rejections_, gross);
         // Only a consecutive run of trusted FIXED rejections is eligible for
         // the deterministic position re-anchor. SPP/FLOAT rejects must not
         // consume the patience budget or leave a stale budget armed for the

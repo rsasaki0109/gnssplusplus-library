@@ -361,13 +361,19 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
     };
     // Pulls away at 5 s into turns, with position jumps of `jump_m` every other second.
     // `wrong_fix`: the positions drift at 25 m/s from 60 to 65 s, then stay coarse.
-    const auto drive = [](bool enable, double jump_m, bool wrong_fix = false) {
+    // `gap_after_miss`: soon after the latch, at 21 s, a coarse position is 20 m to the side; the next comes at 31 s.
+    const auto drive = [](bool enable, double jump_m, bool wrong_fix = false, bool gap_after_miss = false) {
         LooseCouplingProcessor::Config config;
         config.consider_attitude_and_biases_before_heading_latch = true;
         config.max_position_update_nis_per_observation = 500.0;
         config.heading_latch_direction_check = true;
         config.prelatch_position_guard = true;
         config.heading_from_positions = enable;
+        config.position_consider_attitude_above_nis_per_observation = 9.0;
+        config.nhc_enable = gap_after_miss;
+        config.nhc_require_heading_alignment = true;
+        config.nhc_sigma_vertical_mps = 100.0;
+        config.nhc_min_interval_s = 0.1;
         config.lever_arm_body = Eigen::Vector3d(-1.0, 0.5, 1.0);
         LooseCouplingProcessor processor(config);
         const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
@@ -404,10 +410,17 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
                 solution.status = SolutionStatus::SPP;
                 solution.position_covariance = 25.0 * Eigen::Matrix3d::Identity();
             }
+            if (gap_after_miss && t > 21.5 && t < 30.5) continue;
+            const double miss = gap_after_miss && t > 20.5 && t < 21.5 ? 20.0 : 0.0;
+            if (miss > 0.0) {
+                solution.status = SolutionStatus::SPP;
+                solution.position_covariance = Eigen::Matrix3d::Identity();
+            }
             const Eigen::Vector3d lever_enu(-std::sin(heading) - 0.5 * std::cos(heading),
                                             -std::cos(heading) + 0.5 * std::sin(heading), 1.0);
             solution.position_ecef =
-                origin + to_ecef * (Eigen::Vector3d(east + jump - drift, north, 0.0) + lever_enu);
+                origin + to_ecef * (Eigen::Vector3d(east + jump - drift + miss * std::cos(heading),
+                                                    north - miss * std::sin(heading), 0.0) + lever_enu);
             processor.processGnssSolution(solution);
             if (!processor.isHeadingAligned()) continue;
             if (result.latch_time == 0.0) result.latch_time = t;
@@ -437,6 +450,11 @@ TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
     const Result drifted = drive(true, 0.0, true);
     EXPECT_LT(drifted.worst_tilt_deg, 1.0);
     EXPECT_LT(drifted.worst_heading_deg, 2.0);
+    // Nor does the lateral constraint turn the heading to the velocity that a wrong position left behind.
+    const Result missed = drive(true, 0.0, false, true);
+    EXPECT_EQ(missed.latches, 1u);
+    EXPECT_LT(missed.worst_heading_deg, 3.0);
+    EXPECT_LT(missed.worst_tilt_deg, 2.0);
 }
 
 TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
