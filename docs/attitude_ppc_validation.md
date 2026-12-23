@@ -121,7 +121,7 @@ runs; a floor cannot repair a calibration that does not hold.
 Nagoya run1 is the only reverse start among these runs. The opt-in
 `--heading-latch-direction-check` turns its heading 4 s after the latch: with
 `--output-lateral-constraint` and no boresight, 3D p90 is 5.4 m instead of
-65 m. The check has no independent holdout yet; see
+65 m. The check failed its holdout (no wrong turn, 80 % found); see
 [reverse starts](imu_fusion.md#reverse-starts). The tables on this page are
 without it.
 

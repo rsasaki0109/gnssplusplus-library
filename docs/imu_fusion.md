@@ -374,7 +374,10 @@ The heading latch takes the GNSS course, the direction of travel. When the
 vehicle starts by reversing, body +X points the other way and the latch is
 180° off. nagoya/run1 starts like that: it backs out of a parking space.
 
-**Status: fixed on development data by an opt-in, not held out.**
+**Status: partly solved.** The opt-in
+[failed its holdout](reverse_start_replay_holdout_v2_results.md) on UrbanNav Hong
+Kong: none of 46 forward starts was turned wrongly, but only 37 of 46 mirrored
+(reverse) ones were turned; the other nine stayed undecided.
 `--heading-latch-direction-check` (off by default) compares "forward" and
 "reverse" by how well each explains the data since the last stand-still:
 
@@ -396,7 +399,7 @@ this one, now development data:
 | Plain, wrongly turned | 450 | 4 (0.9 %) | 1 (0.2 %) |
 | Mirrored (reverse), rightly turned | 450 | 302 (67 %) | 447 (99.3 %) |
 
-- **No independent evidence yet.** The thresholds were chosen on half of the
+- **Not independent evidence.** The thresholds were chosen on half of the
   runs, but the other half was looked at before the last changes of the method.
 - **Real reverse starts:** all 3 at hand are turned (nagoya/run1, Data14, Data12).
 - **A weak, steady reverse start is not turned:** below about 0.7 m/s² without a
