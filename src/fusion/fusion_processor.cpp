@@ -27,6 +27,8 @@ bool debugHeadingEnabled() {
 
 constexpr double kPrelatchRealignMinStandStillS = 2.0;  // as the 2 s static alignment window
 constexpr double kPrelatchRealignIntervalS = 1.0;
+constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
+constexpr double kRestBlockS = 1.0;
 constexpr size_t kZuptWindowSize = 20;      // 0.2 s at 100 Hz; reference's zupt_min_samples=5 is the floor.
 constexpr double kDefaultPositionSigmaM = 5.0;
 constexpr double kDefaultVelocitySigmaMps = 0.5;
@@ -165,6 +167,10 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     v_long_ = 0.0;
     v_long_valid_ = false;
     holding_heading_ = false;
+    yaw_rate_window_.clear();
+    yaw_rate_window_sum_ = 0.0;
+    rest_block_sum_ = 0.0;
+    rest_block_count_ = 0;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
 }
 
@@ -480,6 +486,42 @@ void LooseCouplingProcessor::updateHeadingHealthAndMaybeRecover(
     }
 }
 
+void LooseCouplingProcessor::updateHeadingHold(const ImuSample& sample_body_flu) {
+    const double rate = sample_body_flu.gyro_raw_radps.z();
+    yaw_rate_window_.emplace_back(sample_body_flu.time, rate);
+    yaw_rate_window_sum_ += rate;
+    while (sample_body_flu.time - yaw_rate_window_.front().first >= kHoldRateWindowS) {
+        yaw_rate_window_sum_ -= yaw_rate_window_.front().second;
+        yaw_rate_window_.pop_front();
+    }
+    const double mean_rate = yaw_rate_window_sum_ / static_cast<double>(yaw_rate_window_.size());
+    holding_heading_ = heading_aligned_ &&
+                       std::abs(mean_rate - state_.nominal.gyro_bias.z()) <= config_.heading_hold_max_rate_radps &&
+                       gnssSpeedGateAllowsZupt() && detectStationary();
+}
+
+void LooseCouplingProcessor::observeYawGyroBiasAtRest(const ImuSample& sample_body_flu) {
+    if (!holding_heading_) {
+        rest_block_sum_ = 0.0;
+        rest_block_count_ = 0;
+        return;
+    }
+    if (rest_block_count_ == 0) rest_block_start_ = sample_body_flu.time;
+    rest_block_sum_ += sample_body_flu.gyro_raw_radps.z();
+    ++rest_block_count_;
+    if (rest_block_count_ < 2 || sample_body_flu.time - rest_block_start_ < kRestBlockS) return;
+    fusion_measurement::FusionMeasurementSystem system;
+    system.design_matrix = Eigen::MatrixXd::Zero(1, fusion_index::SIZE);
+    system.design_matrix(0, fusion_index::GYRO_BIAS + 2) = 1.0;
+    system.residuals =
+        Eigen::VectorXd::Constant(1, rest_block_sum_ / rest_block_count_ - state_.nominal.gyro_bias.z());
+    system.covariance = Eigen::MatrixXd::Constant(1, 1, std::pow(config_.heading_hold_bias_sigma_radps, 2));
+    int unused_rejections = 0;  // ungated: the rate condition of the hold is the gate
+    applyUpdateAndInject(system, 0.0, unused_rejections);
+    rest_block_sum_ = 0.0;
+    rest_block_count_ = 0;
+}
+
 void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) {
     if (!initialized_) {
         static_window_.push_back(sample_body_flu);
@@ -500,8 +542,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     // The sample the mechanization sees; the stationarity test below keeps the
     // measured one.
     ImuSample propagated_sample = sample_body_flu;
-    holding_heading_ = config_.heading_hold_at_rest && heading_aligned_ && gnssSpeedGateAllowsZupt() &&
-                       detectStationary();
+    if (config_.heading_hold_at_rest) updateHeadingHold(sample_body_flu);
     if (holding_heading_) propagated_sample.gyro_raw_radps.z() = state_.nominal.gyro_bias.z();
 
     const Eigen::Vector3d specific_force_body = sample_body_flu.accel_raw - state_.nominal.accel_bias;
@@ -587,6 +628,8 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         direction_evidence_.addImu(sample_body_flu.time, sample_body_flu.accel_raw,
                                    sample_body_flu.gyro_raw_radps, dt);
     }
+
+    if (config_.heading_hold_at_rest) observeYawGyroBiasAtRest(sample_body_flu);
 
     if (config_.zupt_enable && gnssSpeedGateAllowsZupt() && detectStationary()) {
         const auto system = fusion_measurement::buildZuptUpdate(state_, config_.zupt_sigma_mps);

@@ -54,12 +54,18 @@ public:
         bool zupt_gnss_speed_gate_enable = true;
         double zupt_gnss_speed_gate_threshold_mps = 0.5;
 
-        // A parked vehicle does not turn: after the heading latch, while the
-        // ZUPT stationarity test holds, the measured yaw rate is not integrated
-        // and no update moves the yaw. The covariance is left alone, so the yaw
-        // sigma still grows and no information is claimed. False preserves
-        // existing users.
+        // A parked vehicle does not turn. After the heading latch, while the
+        // ZUPT stationarity test holds and the yaw rate averaged over 0.5 s is
+        // within heading_hold_max_rate_radps of the gyro bias:
+        //  - the measured yaw rate is not integrated and no update moves the
+        //    yaw; its covariance is left alone, so nothing is claimed for it;
+        //  - every second at rest gives one measurement of the yaw gyro bias.
+        // The rate condition matters: the ZUPT test alone also passes a car that
+        // creeps through a turn at 1 deg/s. The limit is not widened for an
+        // uncertain bias, which would learn such a turn as bias. False preserves existing users.
         bool heading_hold_at_rest = false;
+        double heading_hold_max_rate_radps = 0.05 * 3.14159265358979323846 / 180.0;
+        double heading_hold_bias_sigma_radps = 0.01 * 3.14159265358979323846 / 180.0;
 
         bool nhc_enable = false;  ///< off unless platform == vehicle (docs/design.md 3.8)
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
@@ -573,8 +579,15 @@ private:
 
     void initializeFromStaticWindow();
     bool detectStationary() const;
-    /// Config::heading_hold_at_rest applies to the sample being processed, up to the next one.
-    bool holding_heading_ = false;
+    // Config::heading_hold_at_rest.
+    void updateHeadingHold(const ImuSample& sample_body_flu);
+    void observeYawGyroBiasAtRest(const ImuSample& sample_body_flu);
+    bool holding_heading_ = false;  ///< from the sample being processed up to the next one
+    std::deque<std::pair<GNSSTime, double>> yaw_rate_window_;  // measured rate, the last 0.5 s
+    double yaw_rate_window_sum_ = 0.0;
+    GNSSTime rest_block_start_;
+    double rest_block_sum_ = 0.0;
+    int rest_block_count_ = 0;
     bool gnssSpeedGateAllowsZupt() const;
     /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
     bool nhcTiltConverged() const;

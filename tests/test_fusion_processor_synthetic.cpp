@@ -220,12 +220,11 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
 
 TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {
     // Drives along body +X for 10 s, turns with 0.1 rad/s in its last 2 s,
-    // stops, then stands for 30 s with a gyro bias of 0.3 deg/s that appeared
-    // at the stop.
+    // stops, then stands for 30 s with a gyro reading of `parked_rate_dps`.
     struct Course {
-        double latched, stopped, parked, yaw_variance_growth;
+        double latched, stopped, parked, yaw_variance_growth, bias_dps;
     };
-    const auto drive = [](bool hold) {
+    const auto drive = [](bool hold, double parked_rate_dps) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
@@ -249,7 +248,7 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
             ImuSample sample;
             sample.time = GNSSTime(2200, 100000.0 + t);
             sample.accel_raw = Eigen::Vector3d(accel, speed * rate, kGravity);
-            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? 0.3 * M_PI / 180.0 : 0.0));
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? parked_rate_dps * M_PI / 180.0 : 0.0));
             processor.processImuSample(sample);
             speed = std::max(0.0, speed + accel * kDt);
             heading += rate * kDt;
@@ -277,14 +276,24 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
         EXPECT_TRUE(processor.isHeadingAligned());
         result.parked = course();
         result.yaw_variance_growth = yawVariance() - stopped_variance;
+        result.bias_dps = processor.state().nominal.gyro_bias.z() * 180.0 / M_PI;
         return result;
     };
-    const Course off = drive(false);
-    const Course on = drive(true);
+    const Course off = drive(false, 0.04);
+    const Course on = drive(true, 0.04);  // a bias that appeared at the stop
     EXPECT_NEAR(on.stopped - on.latched, -0.2 * 180.0 / M_PI, 1.0);  // the turn is followed
-    EXPECT_GT(std::abs(off.parked - off.stopped), 1.0);              // drifts with the gyro
+    EXPECT_GT(std::abs(off.parked - off.stopped), 0.1);              // drifts with the gyro
     EXPECT_NEAR(on.parked, on.stopped, 1e-3);                        // held
     EXPECT_GT(on.yaw_variance_growth, 0.0);                          // and nothing claimed for it
+    EXPECT_NEAR(on.bias_dps, 0.04, 0.01);                            // but the bias is learned
+
+    // 0.5 deg/s passes the ZUPT test but is a creeping turn: neither held nor
+    // taken for a bias.
+    const Course creeping_off = drive(false, 0.5);
+    const Course creeping_on = drive(true, 0.5);
+    EXPECT_GT(std::abs(creeping_off.parked - creeping_off.stopped), 5.0);
+    EXPECT_NEAR(creeping_on.parked, creeping_off.parked, 0.5);
+    EXPECT_NEAR(creeping_on.bias_dps, creeping_off.bias_dps, 0.02);
 }
 
 TEST(FusionProcessorSyntheticTest, GrossPositionInnovationLeavesAttitudeAndBiases) {

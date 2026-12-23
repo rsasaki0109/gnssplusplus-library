@@ -199,43 +199,62 @@ Tried on Tokyo with the first version and not adopted:
 A parked car does not turn, but the filter keeps integrating the gyro and its
 bias error. On five PPC runs (all but nagoya run1) the heading moves 0.2-0.6 deg
 at a typical stop and up to 3.4 deg at the worst; on Tokyo run1 and run3 about
-40 % of the time outside the antenna beam (next section) starts at a stop. The
-gyro contributes 0.3-0.75 deg (RMS per stop), the filter's updates less except
-on Tokyo run2.
+40 % of the time outside the antenna beam (next section) starts at a stop.
 
-With the option (default off, output filter only) the measured yaw rate is not
-integrated and no update moves the yaw while the ZUPT stationarity test holds
-after the heading latch. The covariance is left alone, so the yaw sigma still
-grows as before.
+With the option (default off, output filter only), after the heading latch,
+while the ZUPT stationarity test holds **and** the yaw rate averaged over 0.5 s
+is within 0.05 deg/s of the gyro bias:
+
+- the measured yaw rate is not integrated and no update moves the yaw. Its
+  covariance is left alone, so the yaw sigma still grows as before;
+- every second at rest gives one measurement of the yaw gyro bias (0.01 deg/s).
+
+Both parts were added after a first version, which only held the yaw, made
+nagoya run2 worse (83.7 → 79.1 % in the beam, 3D p90 9.3 → 12.8 m):
+
+- The ZUPT test also passes a car that creeps through a turn at up to about
+  1 deg/s, and the hold lost that turn. The rate condition brings the beam
+  figure back to 84.2 %, but not the position.
+- The position error remained until the hold also measured the bias. That brings the 3D p90 back to 9.6 m.
+- Holding only when the yaw sigma is small was considered and not built: on
+  282 stops the hold helped more often than it hurt at every sigma level.
 
 Development figures, `--output-lateral-constraint` without → with the hold:
 
 | run | in the antenna beam (%) | heading p95, moving (deg) | 3D p90 (m) |
 | --- | --- | --- | --- |
-| tokyo run1 | 94.7 → 95.2 | 1.30 → 1.17 | 2.81 → 2.85 |
-| tokyo run2 | 96.9 → 97.7 | 1.41 → 1.21 | 1.65 → 1.64 |
-| tokyo run3 | 97.4 → 98.0 | 1.06 → 1.07 | 1.38 → 1.38 |
-| nagoya run2 | 83.7 → 79.1 | 3.24 → 3.46 | 9.33 → 12.84 |
-| nagoya run3 | 87.5 → 95.7 | 1.78 → 1.43 | 8.00 → 7.96 |
+| tokyo run1 | 94.7 → 99.3 | 1.30 → 1.05 | 2.81 → 2.81 |
+| tokyo run2 | 96.9 → 98.3 | 1.41 → 1.24 | 1.65 → 1.64 |
+| tokyo run3 | 97.4 → 99.8 | 1.06 → 0.94 | 1.38 → 1.38 |
+| nagoya run2 | 83.7 → 83.4 | 3.24 → 2.58 | 9.33 → 9.63 |
+| nagoya run3 | 87.5 → 96.9 | 1.78 → 1.26 | 8.00 → 7.99 |
 
 On 20 other runs (nagoya run1, UrbanNav Tokyo and Hong Kong, SmartPNT-POS; both
-sides also with `--heading-latch-direction-check`):
+sides also with `--heading-latch-direction-check`), geometric means of the
+ratio with / without the hold:
 
-- **Heading p95 over all epochs:** 22 % lower on average (geometric mean), better
-  on 16 runs, worse on one (Hong Kong Medium-Urban-1, 32 → 47 deg).
-- **Heading p95 while moving:** unchanged on average (ratio 1.01); 4 better, 7
-  worse by more than 5 %. The gain is at the stops.
-- **Position:** p50 and p90 are 3 % and 2 % higher on average, mostly from the Hong
-  Kong runs, whose errors are tens of metres either way.
+| | all 20 | 17 without Hong Kong |
+| --- | --- | --- |
+| heading p95, all epochs | 0.72 (15 better, 1 worse) | 0.65 (15 better, 0 worse) |
+| heading p95, moving | 0.96 (7 better, 2 worse) | 0.91 (6 better, 1 worse) |
+| 3D p50 / p90 | 1.03 / 1.01 | 1.00 / 0.99 |
+
+Better and worse count changes of more than 5 %. Hong Kong Medium-Urban-1 gets
+clearly worse: heading p95 32 → 67 deg, 3D p50 38 → 101 m. Its heading is
+already unusable without the hold.
+
+The heading sigma becomes too small on some runs: the share of moving epochs
+within 3 sigma falls from 48 to 14 % on SmartPNT Data03, 29 to 13 % on Data02
+and 12 to 1 % on Data14, where a constant heading offset of 0.9-2.3 deg dominates.
 
 Limits:
 
-- **No holdout.** This form was picked from six on these runs. Holding roll and
-  pitch as well raised the median position error by 2-4 cm on five of the six PPC runs.
-- **A wrong heading is held too.** Nagoya run1 latches backwards and then no longer
-  recovers by chance (33.8 → 0 % in the beam) unless
-  `--heading-latch-direction-check` turns it.
+- **No holdout.** The form and its limits were chosen on these runs.
+- **A wrong heading is held too.** Use it with `--heading-latch-direction-check`
+  where the car may start in reverse.
 - Not for a vehicle that is turned while it stands: a ferry, a turntable, a boat.
+- A bias error above 0.05 deg/s at the latch is not learned at rest; the filter
+  then behaves as without the option until its other updates have reduced it.
 
 ## Application: holding an antenna on a satellite
 

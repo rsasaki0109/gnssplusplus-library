@@ -757,8 +757,9 @@ the default. The RTK stream is unchanged.
 
 `gnss fuse --output-heading-hold` (default off) keeps the heading of the
 independent output filter while the vehicle stands still, instead of
-integrating the gyro. On 20 development runs the heading P95 over all epochs
-fell by 22 % on average, with no change while moving; it has
+integrating the gyro, and measures the yaw gyro bias there. On 20 development
+runs the heading P95 over all epochs fell by 28 % on average and by 4 % while
+moving, but one Hong Kong run got clearly worse; it has
 [no holdout yet](attitude_ppc_validation.md#heading-at-rest-gnss-fuse---output-heading-hold).
 Do not use it on a vehicle that is turned while it stands.
 
