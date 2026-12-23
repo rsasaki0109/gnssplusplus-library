@@ -747,12 +747,13 @@ than the observed error on the PPC runs (same page).
 
 `gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
 independent output filter that `--navi776-tc` turns on) feeds that filter zero
-sideways velocity after its heading latch, once roll and pitch are known to
-1 deg. It [failed its holdout](lateral_constraint_holdout_results.md) on another
-data set before that wait was added, so it stays opt-in; with the wait one of ten usable runs there still
-gets worse after bad GNSS. It cuts the heading P95 by 47-69 %
-on the five PPC runs that latch forwards (same page) and leaves the RTK stream
-unchanged.
+sideways velocity, once per 0.1 s, after its heading latch and once roll and
+pitch are known to 1 deg. A GNSS position beyond 3 sigma then corrects position
+and velocity only. Recommended for road vehicles: it
+[passed its second holdout](lateral_constraint_holdout_v2_results.md) with a
+heading P95 24-79 % lower on all five runs. One of the 15 usable development
+runs, with 13 minutes of badly wrong FLOAT positions, gets worse, so it is not
+the default. The RTK stream is unchanged.
 
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and

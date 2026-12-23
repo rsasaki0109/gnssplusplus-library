@@ -151,32 +151,32 @@ A car does not slide sideways. The independent output filter (the source of
 sideways-velocity measurement at every IMU sample once its heading is latched,
 which ties the heading to the direction of travel. Default off.
 
-The configuration was chosen on the Tokyo runs only and then run once on
-Nagoya. The boresight and floor are the leave-one-out values above, left as
-they were calibrated without the constraint.
+The first version diverged on five of ten usable runs of
+[another data set](lateral_constraint_holdout_results.md). The option now also
+waits until roll and pitch are known to 1 deg, updates once per 0.1 s, and does
+not let a GNSS position beyond 3 sigma correct the attitude and the biases. In
+that form it [passed a second holdout](lateral_constraint_holdout_v2_results.md)
+on five other runs. The PPC runs below were used to choose these settings, so
+they are development figures. Boresight and floor are the leave-one-out values
+above, calibrated without the constraint.
 
 | run | heading p50 | heading p95 | heading < 5° (%) | roll std | pitch std | 3D p90 (m) |
 | --- | --- | --- | --- | --- | --- | --- |
-| tokyo run1 | 0.90 → 0.57 | 5.98 → 1.95 | 94.1 → 99.7 | 0.24 → 0.22 | 0.25 → 0.22 | 5.90 → 5.33 |
-| tokyo run2 | 0.38 → 0.47 | 1.81 → 0.96 | 100.0 → 99.9 | 0.15 → 0.10 | 0.13 → 0.14 | 2.02 → 1.92 |
-| tokyo run3 | 0.49 → 0.50 | 3.84 → 1.21 | 96.2 → 99.9 | 0.20 → 0.14 | 0.20 → 0.19 | 1.44 → 1.34 |
-| nagoya run1 (held out) | 94.9 → 0.97 | 172 → 144 | 2.1 → 74.3 | 2.44 → 1.09 | 2.08 → 1.45 | 65.4 → 68.3 |
-| nagoya run2 (held out) | 1.60 → 0.54 | 8.11 → 3.91 | 87.1 → 96.2 | 0.39 → 0.21 | 0.29 → 0.25 | 18.9 → 8.7 |
-| nagoya run3 (held out) | 0.81 → 0.44 | 4.36 → 1.96 | 96.4 → 99.1 | 0.27 → 0.16 | 0.31 → 0.29 | 8.89 → 8.56 |
+| tokyo run1 | 0.90 → 0.45 | 5.98 → 1.31 | 94.1 → 100.0 | 0.24 → 0.13 | 0.25 → 0.14 | 5.90 → 2.83 |
+| tokyo run2 | 0.38 → 0.29 | 1.81 → 1.42 | 100.0 → 100.0 | 0.15 → 0.15 | 0.13 → 0.17 | 2.02 → 1.66 |
+| tokyo run3 | 0.49 → 0.42 | 3.84 → 1.06 | 96.2 → 100.0 | 0.20 → 0.14 | 0.20 → 0.15 | 1.44 → 1.39 |
+| nagoya run1 | 94.86 → 4.35 | 171.77 → 177.14 | 2.1 → 51.6 | 2.43 → 2.11 | 2.08 → 2.00 | 65.44 → 60.37 |
+| nagoya run2 | 1.60 → 0.51 | 8.11 → 3.24 | 87.1 → 97.4 | 0.39 → 0.23 | 0.29 → 0.17 | 18.94 → 9.43 |
+| nagoya run3 | 0.81 → 0.41 | 4.36 → 1.79 | 96.4 → 99.5 | 0.27 → 0.22 | 0.31 → 0.23 | 8.89 → 8.05 |
 
-- The position changes other than Nagoya run2 are within the noise floor
-  above; the claim is the heading.
-- **Nagoya run1 is not fixed.** It still latches backwards. With the
-  constraint the heading comes round after four to six minutes, for reasons
-  not studied; the first minutes are as wrong as before.
-- PPC Nagoya is a weak holdout. Its results without the constraint and with
-  the existing `--nhc` (below) were known before the choice, and both cities
-  are the same data set. On
-  [other vehicles](lateral_constraint_holdout_results.md) it diverged on five of
-  ten usable runs; it has since been made to wait for the tilt, which moves
-  the table above by at most 0.6 deg in heading p95. A vehicle that can move sideways must not use it.
+- **Nagoya run1 is not fixed.** It still latches backwards. The heading comes
+  round later than with the first version, which held it within 5 deg for
+  74.3 % of the moving epochs instead of 51.6 %.
+- **SmartPNT Data16 gets worse** (heading p95 2.68 → 9.09 deg), see the
+  [second contract](lateral_constraint_holdout_v2.md#development-evidence).
+- A vehicle that can move sideways must not use it.
 
-Tried on Tokyo and not adopted:
+Tried on Tokyo with the first version and not adopted:
 
 - **The existing `--nhc`** (sideways and vertical, all filters). Heading p95
   falls on all six runs, but pitch std rises 1.9-4.2 times on the five
@@ -207,13 +207,15 @@ pointing error (deg):
 
 | Run | Attitude | Attitude, `--output-lateral-constraint` | Course, receiver Doppler (`gnss vel-d`) | Course, reference velocity |
 |---|---|---|---|---|
-| Tokyo run1 | 73.5 % · 0.57 / 4.22 | 87.4 % · 0.47 / 2.15 | 54.4 % · 1.12 / 20.66 | 81.2 % · 0.68 / 2.73 |
-| Tokyo run2 | 92.8 % · 0.30 / 1.51 | 99.8 % · 0.34 / 0.85 | 51.1 % · 1.21 / 33.62 | 76.6 % · 0.73 / 2.60 |
-| Tokyo run3 | 85.4 % · 0.39 / 2.71 | 98.6 % · 0.42 / 0.94 | 55.2 % · 1.12 / 13.96 | 76.1 % · 0.57 / 2.74 |
-| Nagoya run1 | 0.2 % · 58.00 / 86.02 | 55.0 % · 1.08 / 75.59 | 46.4 % · 1.44 / 5.96 | 79.6 % · 0.53 / 2.59 |
-| Nagoya run2 | 57.9 % · 1.03 / 8.60 | 78.5 % · 0.86 / 3.34 | 35.6 % · 1.95 / 8.99 | 75.7 % · 0.84 / 6.36 |
-| Nagoya run3 | 56.2 % · 1.11 / 2.79 | 77.2 % · 0.95 / 1.97 | 37.0 % · 1.63 / 18.67 | 63.0 % · 1.05 / 3.30 |
+| Tokyo run1 | 73.5 % · 0.57 / 4.22 | 94.7 % · 0.43 / 1.27 | 54.4 % · 1.12 / 20.66 | 81.2 % · 0.68 / 2.73 |
+| Tokyo run2 | 92.8 % · 0.30 / 1.51 | 96.9 % · 0.22 / 1.09 | 51.1 % · 1.21 / 33.62 | 76.6 % · 0.73 / 2.60 |
+| Tokyo run3 | 85.4 % · 0.39 / 2.71 | 97.4 % · 0.33 / 0.96 | 55.2 % · 1.12 / 13.96 | 76.1 % · 0.57 / 2.74 |
+| Nagoya run1 | 0.2 % · 58.00 / 86.02 | 33.8 % · 2.67 / 84.70 | 46.4 % · 1.44 / 5.96 | 79.6 % · 0.53 / 2.59 |
+| Nagoya run2 | 57.9 % · 1.03 / 8.60 | 83.7 % · 0.80 / 2.30 | 35.6 % · 1.95 / 8.99 | 75.7 % · 0.84 / 6.36 |
+| Nagoya run3 | 56.2 % · 1.11 / 2.79 | 87.5 % · 0.88 / 1.45 | 37.0 % · 1.63 / 18.67 | 63.0 % · 1.05 / 3.30 |
 
+- The constraint is the current version; the first one gave 87.4, 99.8, 98.6,
+  55.0, 78.5 and 77.2 % in the beam.
 - With the constraint the attitude beats a course from survey-grade velocity
   on five runs; without it, on two. The level deck is a strong baseline on
   flat roads.
@@ -228,7 +230,8 @@ pointing error (deg):
 ## Video
 
 `scripts/promo/render_antenna_pointing.py` draws the Tokyo run2 drive of the
-table above (with the constraint), the best of the six; its docstring has the commands.
+table above; its docstring has the commands. The published clip was made with the
+first version of the constraint (99.8 % in the beam on that run).
 
 `scripts/promo/render_attitude.py` draws one run (`--attitude`,
 `--reference-csv`); for a whole run use `--speed 20 --trace-window-s 120

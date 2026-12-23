@@ -47,8 +47,9 @@ public:
         /// feeds the RTK filter or the closed-loop INS.
         bool independent_output_filter = false;
         /// --output-lateral-constraint: after its heading latch the output
-        /// filter takes zero sideways velocity at every IMU sample (a car
-        /// does not slide). Sideways only: the vertical half of the NHC
+        /// filter takes zero sideways velocity once per 0.1 s (a car does not
+        /// slide), when roll and pitch are known to 1 deg, and a GNSS position
+        /// beyond 3 sigma no longer corrects its attitude and biases. Sideways only: the vertical half of the NHC
         /// (fusion_config.nhc_enable) assumes the IMU frame is level with the
         /// direction of travel and tilts the pitch when it is not. The main
         /// ESKF, the closed-loop INS and the RTK stream are unchanged.
