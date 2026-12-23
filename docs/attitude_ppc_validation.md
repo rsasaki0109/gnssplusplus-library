@@ -260,6 +260,48 @@ Limits:
 - A bias error above 0.05 deg/s at the latch is not learned at rest; the filter
   then behaves as without the option until its other updates have reduced it.
 
+## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
+
+The reported yaw sigma is too small for two reasons, measured on 30 runs (14
+SmartPNT-POS, 6 PPC, 5 UrbanNav, 5 GREAT-MSF) with the three output-filter options on:
+
+- **A constant offset, 0.1-2.3 deg outside Hong Kong.** It is the mounting angle: on
+  the 22 runs without a boresight and outside Hong Kong the offset agrees with the
+  course-minus-heading angle of the reference alone (correlation 0.98; removing that
+  angle lowers the RMS from 0.79 to 0.17 deg). No sigma can come from the filter for
+  it; calibrate it with `--imu-boresight-rpy-deg`.
+- **GNSS errors that last for seconds**, which the filter takes for white noise. With
+  the offset removed, the moving errors still reach 1.8 times the reported sigma at
+  the 68 % level (median outside Hong Kong).
+
+The option (default off) deals with the second one. Over 20 s the yaw corrections
+should add up to about the variance they removed from the covariance. The ratio of the
+two, averaged with a 300 s memory and starting from 2 squared, scales the yaw sigma
+in `--attitude-csv`, never below 1. It needs no reference. Angles, positions and the
+filter covariance stay identical (checked on all 30 runs).
+
+Moving epochs within 1 / 2 / 3 sigma, **offset of each run removed** (a normal
+distribution gives 68 / 95 / 99.7 %):
+
+| Runs | Without | With |
+| --- | --- | --- |
+| SmartPNT-POS (14) | 65 / 85 / 93 % | 79 / 96 / 99 % |
+| PPC (6) | 30 / 55 / 71 % | 69 / 91 / 98 % |
+| GREAT-MSF (5) | 44 / 69 / 82 % | 74 / 93 / 98 % |
+| UrbanNav Tokyo (2) | 20 / 35 / 49 % | 50 / 76 / 88 % |
+| UrbanNav Hong Kong (3) | 9 / 16 / 21 % | 36 / 51 / 60 % |
+
+Limits:
+
+- **No holdout.** The block length, memory and start value were picked from 24
+  combinations on these runs. The choice matters little: 95-98 % within 3 sigma on
+  average outside Hong Kong for all of them.
+- **With the offset left in, only 74 % of the epochs outside Hong Kong lie within 3
+  sigma** (48 % without the option).
+- **Still too small on both UrbanNav Tokyo runs, and useless as a warning on two Hong
+  Kong runs**, where the heading is tens of degrees wrong and the sigma 4-7 deg.
+- Yaw only; roll and pitch sigma are unchanged.
+
 ## Application: holding an antenna on a satellite
 
 `gnss antenna-pointing` steers a simulated 2.5 deg (half-power) antenna at J07

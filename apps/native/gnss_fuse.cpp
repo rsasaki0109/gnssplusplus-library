@@ -439,6 +439,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                                slowly varying errors (mounting, vehicle flex); take the\n"
         << "                                floor from `gnss attitude-eval` on other drives of the\n"
         << "                                same vehicle (suggested_sigma_floor_deg). Default: 0,0,0\n"
+        << "  --attitude-yaw-sigma-scaling Multiply the yaw sigma in --attitude-csv by the factor\n"
+        << "                                (>= 1) by which the filter's own yaw corrections exceed\n"
+        << "                                what it expects of them; the filter is unchanged. Leaves\n"
+        << "                                out the mounting angle. Default: off\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -740,13 +744,14 @@ public:
     /// attitude_error_cov_rad2: the filter's body-frame attitude error
     /// covariance (rad^2); written as 1-sigma roll/pitch/yaw in degrees.
     void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
-               const Eigen::Matrix3d& attitude_error_cov_rad2) {
+               const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale) {
         if (!file_.is_open()) {
             return;
         }
         const auto angles = fluEnuQuaternionToNedEulerDeg(attitude_body_to_enu);
-        const Eigen::Matrix3d rpy_cov = libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(
+        Eigen::Matrix3d rpy_cov = libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(
             attitude_body_to_enu, attitude_error_cov_rad2);
+        rpy_cov(2, 2) *= yaw_sigma_scale * yaw_sigma_scale;
         file_ << time.week << "," << std::fixed << std::setprecision(3) << time.tow << ","
               << std::setprecision(4) << angles.roll_deg << "," << angles.pitch_deg << ","
               << angles.yaw_deg;
@@ -985,6 +990,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.independent_output_filter_choice = false;
         } else if (arg == "--output-lateral-constraint") {
             options.output_lateral_constraint = true;
+        } else if (arg == "--attitude-yaw-sigma-scaling") {
+            options.fusion_config.yaw_sigma_scale_enable = true;
         } else if (arg == "--output-heading-hold") {
             options.output_heading_hold = true;
         } else {
@@ -1439,7 +1446,8 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                                   fusion_processor.state().nominal.attitude_body_to_enu,
                                   fusion_processor.state().covariance.block<3, 3>(
                                       libgnss::fusion_index::ATTITUDE,
-                                      libgnss::fusion_index::ATTITUDE));
+                                      libgnss::fusion_index::ATTITUDE),
+                                  fusion_processor.yawSigmaScale());
         }
         ++processed_epochs;
     }
@@ -1547,7 +1555,8 @@ int runPositionSolutionFusion(
                 fusion_processor.state().nominal.time,
                 fusion_processor.state().nominal.attitude_body_to_enu,
                 fusion_processor.state().covariance.block<3, 3>(
-                    libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE));
+                    libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE),
+                fusion_processor.yawSigmaScale());
         }
         ++processed_epochs;
     }
@@ -1878,7 +1887,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         if (epoch.has_output) {
             fused_solution.addSolution(epoch.output);
             attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu,
-                                  epoch.attitude_error_cov_rad2);
+                                  epoch.attitude_error_cov_rad2, epoch.yaw_sigma_scale);
         }
 
         if (options.verbose && (valid_solutions <= 5 || valid_solutions % 200 == 0)) {

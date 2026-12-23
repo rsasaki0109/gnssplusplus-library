@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -216,6 +217,57 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     const Eigen::Vector3d spaced = velocityVariance(true, 0.0, 10 * kDt);
     EXPECT_GT(spaced.minCoeff(), ungated.minCoeff());
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
+}
+
+TEST(FusionProcessorSyntheticTest, YawSigmaScaleGrowsWithLastingGnssErrorsOnly) {
+    // Straight drive with an accelerating and braking speed; the GNSS velocity
+    // error across the track is white, or is kept for 5 s at a time.
+    struct Result { double scale; Eigen::Matrix<double, 15, 15> covariance; double yaw_x; };
+    const auto drive = [](bool enable, int epochs_per_error) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.yaw_sigma_scale_enable = enable;
+        LooseCouplingProcessor processor(config);
+        EXPECT_EQ(processor.yawSigmaScale(), 1.0);
+        std::mt19937 generator(7);
+        std::normal_distribution<double> noise(0.0, 0.1);
+        double speed = 0.0, east = 0.0, error = 0.0;
+        int epoch = 0;
+        for (int i = 1; i <= 60000; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            east += speed * kDt;
+            if (i % 20 != 0 || !processor.isInitialized()) continue;
+            if (epoch++ % epochs_per_error == 0) error = noise(generator);
+            PositionSolution fix;
+            fix.time = sample.time;
+            fix.status = SolutionStatus::SPP;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0, east, 0.0);
+            fix.position_covariance = Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(0.0, speed, error);
+            fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        return Result{processor.yawSigmaScale(), processor.state().covariance,
+                      processor.state().nominal.attitude_body_to_enu.z()};
+    };
+    const Result off = drive(false, 25);
+    const Result white = drive(true, 1);
+    const Result lasting = drive(true, 25);
+    EXPECT_EQ(off.scale, 1.0);
+    EXPECT_LT(white.scale, 1.5);
+    EXPECT_GT(lasting.scale, 2.0);
+    EXPECT_EQ(off.covariance, lasting.covariance);  // observes only
+    EXPECT_EQ(off.yaw_x, lasting.yaw_x);
 }
 
 TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {

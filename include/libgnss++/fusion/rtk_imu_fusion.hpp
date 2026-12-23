@@ -158,6 +158,8 @@ public:
         Eigen::Quaterniond attitude_body_to_enu = Eigen::Quaterniond::Identity();
         /// Body-frame attitude error covariance (rad^2) of the output filter.
         Eigen::Matrix3d attitude_error_cov_rad2 = Eigen::Matrix3d::Zero();
+        /// LooseCouplingProcessor::yawSigmaScale() of that filter; not applied above.
+        double yaw_sigma_scale = 1.0;
     };
 
     /// rtk_config is the caller's RTK tuning; the fields that couple RTK to

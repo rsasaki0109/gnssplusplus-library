@@ -67,6 +67,12 @@ public:
         double heading_hold_max_rate_radps = 0.05 * 3.14159265358979323846 / 180.0;
         double heading_hold_bias_sigma_radps = 0.01 * 3.14159265358979323846 / 180.0;
 
+        // Measure how far the yaw sigma is from the truth (yawSigmaScale()). The
+        // sum of the yaw corrections over 20 s should be as large as the variance
+        // they removed says; GNSS errors that last for seconds make it larger.
+        // Observes only: state and covariance stay as they are.
+        bool yaw_sigma_scale_enable = false;
+
         bool nhc_enable = false;  ///< off unless platform == vehicle (docs/design.md 3.8)
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
         // while heading is still unobserved. False preserves existing users.
@@ -495,6 +501,10 @@ public:
     /** Reverse-start check: log-likelihood ratio (positive: reverse) at its
      * most recent decision, NaN before one. */
     double lastLatchDirectionLlr() const { return last_latch_direction_llr_; }
+    /** Factor (>= 1) by which the yaw 1-sigma is too small, judged from the yaw
+     * corrections since the heading latch. 1 before it, or with
+     * Config::yaw_sigma_scale_enable off. */
+    double yawSigmaScale() const;
 
 private:
     Config config_;
@@ -595,6 +605,14 @@ private:
     bool nhcIntervalElapsed(const GNSSTime& time) const;
     bool nhc_applied_ = false;
     GNSSTime nhc_last_update_;
+    void updateYawSigmaScale(const GNSSTime& time);
+    void resetYawSigmaScale();
+    bool yaw_block_started_ = false;
+    GNSSTime yaw_block_start_;
+    double yaw_block_correction_rad_ = 0.0;        // sum of the corrections in the block
+    double yaw_block_variance_removed_rad2_ = 0.0;  // what the covariance expects of its square
+    double yaw_scale_weighted_sum_ = 0.0;
+    double yaw_scale_weight_ = 0.0;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
         int& consecutive_gate_rejections, bool consider_attitude_and_biases = false);

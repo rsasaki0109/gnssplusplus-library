@@ -28,6 +28,13 @@ bool debugHeadingEnabled() {
 constexpr double kPrelatchRealignMinStandStillS = 2.0;  // as the 2 s static alignment window
 constexpr double kPrelatchRealignIntervalS = 1.0;
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
+// Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
+// latch and its weight in blocks, and the most one block may count.
+constexpr double kYawScaleBlockS = 20.0;
+constexpr double kYawScaleMemoryS = 300.0;
+constexpr double kYawScalePrior = 2.0;
+constexpr double kYawScalePriorBlocks = 2.0;
+constexpr double kYawScaleMaxBlockRatio = 900.0;
 constexpr double kRestBlockS = 1.0;
 constexpr size_t kZuptWindowSize = 20;      // 0.2 s at 100 Hz; reference's zupt_min_samples=5 is the floor.
 constexpr double kDefaultPositionSigmaM = 5.0;
@@ -172,6 +179,7 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     rest_block_sum_ = 0.0;
     rest_block_count_ = 0;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
+    resetYawSigmaScale();
 }
 
 void LooseCouplingProcessor::realignOverPrelatchStandStill(const GNSSTime& time) {
@@ -223,6 +231,38 @@ bool LooseCouplingProcessor::gnssSpeedGateAllowsZupt() const {
     return last_gnss_velocity_speed_mps_ <= config_.zupt_gnss_speed_gate_threshold_mps;
 }
 
+void LooseCouplingProcessor::resetYawSigmaScale() {
+    yaw_block_started_ = false;
+    yaw_block_correction_rad_ = 0.0;
+    yaw_block_variance_removed_rad2_ = 0.0;
+    yaw_scale_weighted_sum_ = kYawScalePriorBlocks * kYawScalePrior * kYawScalePrior;
+    yaw_scale_weight_ = kYawScalePriorBlocks;
+}
+
+void LooseCouplingProcessor::updateYawSigmaScale(const GNSSTime& time) {
+    if (!heading_aligned_) {
+        resetYawSigmaScale();
+        return;
+    }
+    if (yaw_block_started_ && time - yaw_block_start_ < kYawScaleBlockS) return;
+    if (yaw_block_started_ && yaw_block_variance_removed_rad2_ > 0.0) {
+        const double fade = std::exp(-kYawScaleBlockS / kYawScaleMemoryS);
+        const double ratio = yaw_block_correction_rad_ * yaw_block_correction_rad_ /
+                             yaw_block_variance_removed_rad2_;
+        yaw_scale_weighted_sum_ = fade * yaw_scale_weighted_sum_ + std::min(ratio, kYawScaleMaxBlockRatio);
+        yaw_scale_weight_ = fade * yaw_scale_weight_ + 1.0;
+    }
+    yaw_block_started_ = true;
+    yaw_block_start_ = time;
+    yaw_block_correction_rad_ = 0.0;
+    yaw_block_variance_removed_rad2_ = 0.0;
+}
+
+double LooseCouplingProcessor::yawSigmaScale() const {
+    if (!yaw_block_started_ || !heading_aligned_) return 1.0;
+    return std::sqrt(std::max(1.0, yaw_scale_weighted_sum_ / yaw_scale_weight_));
+}
+
 void LooseCouplingProcessor::injectAndReset() {
     auto& nominal = state_.nominal;
     nominal.position_enu += error_state_.segment<3>(fusion_index::POSITION);
@@ -247,10 +287,16 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
             ? fusion_update::kConsiderAttitudeAndBiasesMask
             : holding_heading_ ? 1u << (fusion_index::ATTITUDE + 2)
                            : fusion_update::kNoConsiderMask;
+    constexpr int kYaw = fusion_index::ATTITUDE + 2;
+    const double prior_yaw_variance = state_.covariance(kYaw, kYaw);
     const auto result = fusion_update::applyDenseUpdate(error_state_, state_.covariance, system,
                                                         max_nis_per_observation, consider_mask);
 
     if (result.ok) {
+        if (yaw_block_started_ && consider_mask == fusion_update::kNoConsiderMask) {
+            yaw_block_correction_rad_ += error_state_(kYaw);
+            yaw_block_variance_removed_rad2_ += prior_yaw_variance - state_.covariance(kYaw, kYaw);
+        }
         injectAndReset();
         consecutive_gate_rejections = 0;
     } else if (result.rejected_by_innovation_gate ||
@@ -542,6 +588,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     // The sample the mechanization sees; the stationarity test below keeps the
     // measured one.
     ImuSample propagated_sample = sample_body_flu;
+    if (config_.yaw_sigma_scale_enable) updateYawSigmaScale(sample_body_flu.time);
     if (config_.heading_hold_at_rest) updateHeadingHold(sample_body_flu);
     if (holding_heading_) propagated_sample.gyro_raw_radps.z() = state_.nominal.gyro_bias.z();
 

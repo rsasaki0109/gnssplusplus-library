@@ -399,6 +399,7 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             result.attitude_body_to_enu = output_source.state().nominal.attitude_body_to_enu;
             result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
                 fusion_index::ATTITUDE, fusion_index::ATTITUDE);
+            result.yaw_sigma_scale = output_source.yawSigmaScale();
         }
     }
     result.rtk = std::move(pos_solution);

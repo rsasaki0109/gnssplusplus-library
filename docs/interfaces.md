@@ -745,6 +745,13 @@ positions unchanged); `gnss attitude-eval` suggests it as
 `suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
 than the observed error on the PPC runs (same page).
 
+`gnss fuse --attitude-yaw-sigma-scaling` (default off) multiplies the yaw sigma
+column by the factor (>= 1) by which the filter's yaw corrections exceed what its
+covariance expects of them. On 27 development runs outside Hong Kong the moving
+epochs within 3 sigma rose from 83 to 98 %, once the constant mounting offset is
+removed; it does not cover that offset, and has
+[no holdout yet](attitude_ppc_validation.md#yaw-sigma-from-the-yaw-corrections-gnss-fuse---attitude-yaw-sigma-scaling).
+
 `gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
 independent output filter that `--navi776-tc` turns on) feeds that filter zero
 sideways velocity, once per 0.1 s, after its heading latch and once roll and

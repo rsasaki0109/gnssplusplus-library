@@ -339,6 +339,13 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertEqual(f[:5], p[:5])
                 for k, floor in zip((5, 6, 7), (0.2, 0.3, 1.5)):
                     self.assertAlmostEqual(f[k], (p[k] ** 2 + floor ** 2) ** 0.5, delta=2e-4)
+            # The scaling only raises the yaw sigma, from the heading latch on.
+            scaled = fuse("scaled", "--attitude-yaw-sigma-scaling")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "scaled.pos").read_bytes())
+            self.assertEqual([row[:7] for row in scaled], [row[:7] for row in plain])
+            self.assertTrue(all(s[7] >= p[7] for s, p in zip(scaled, plain)))
+            self.assertEqual(scaled[0], plain[0])
+            self.assertGreater(scaled[-1][7], plain[-1][7])
             # The sideways constraint acts after the heading latch only, on the
             # output filter only (same RTK stream), and tightens the heading.
             fuse("rtk_plain", "--rtk-pos-out", str(work / "plain.rtk"))
