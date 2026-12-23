@@ -489,12 +489,14 @@ class RuntimeReceiverCases:
             self.assertEqual(replay.returncode, 0, msg=replay.stderr)
             self.assertIn("written_solutions=", replay.stdout)
     def test_live_low_cost_urban_preset_equals_its_options_and_yields_to_them(self) -> None:
-        def options(satellites, track, tolerance, nis, epochs, misfit):
+        def options(satellites, track, tolerance, nis, epochs, misfit, fit):
             return ("--min-fix-satellites", satellites, "--max-fixed-carrier-track", track,
                     "--hold-fix-new-pair-tolerance", tolerance, "--hold-fix-max-update-nis-per-obs", nis,
-                    "--hold-fix-update-nis-min-epochs", epochs, "--hold-fix-misfit-reset-epochs", misfit)
+                    "--hold-fix-update-nis-min-epochs", epochs, "--hold-fix-misfit-reset-epochs", misfit,
+                    "--hold-fix-update-nis-max-phase-fit", fit)
 
-        tested, off = options("5", "0.3", "0.15", "5", "5", "5"), options("0", "0", "0", "0", "1", "0")
+        tested, off = (options("5", "0.3", "0.15", "5", "5", "5", "0.9"),
+                       options("0", "0", "0", "0", "1", "0", "0"))
         fixture = ROOT_DIR / "tests" / "fixtures" / "realtime_stress"
         with tempfile.TemporaryDirectory(prefix="gnss_live_low_cost_urban_") as temp_dir:
             def solve(*arguments):

@@ -128,6 +128,7 @@ struct LiveConfig {
     int hold_fix_misfit_reset_epochs = 0;
     bool hold_fix_misfit_reset_epochs_set = false;
     double hold_fix_update_nis_max_phase_fit = 0.0;
+    bool hold_fix_update_nis_max_phase_fit_set = false;
     bool hold_fix_new_pair_tolerance_cycles_set = false;
     double hold_fix_max_update_nis_per_observation = 0.0;
     bool hold_fix_max_update_nis_per_observation_set = false;
@@ -867,12 +868,14 @@ void applyRTKTuningPreset(LiveConfig& config) {
             return;
         case RTKTuningPreset::LOW_COST_URBAN:
             // low-cost plus the setup that passed docs/gici_hold_fix_holdout.md; keep the values as tested.
+            // The misfit reset and the phase fit were added later (docs/interfaces.md).
             if (!config.min_fix_satellites_set) config.min_fix_satellites = 5;
             if (!config.max_fixed_carrier_track_m_set) config.max_fixed_carrier_track_m = 0.3;
             if (!config.hold_fix_new_pair_tolerance_cycles_set) config.hold_fix_new_pair_tolerance_cycles = 0.15;
             if (!config.hold_fix_max_update_nis_per_observation_set) config.hold_fix_max_update_nis_per_observation = 5.0;
             if (!config.hold_fix_update_nis_min_epochs_set) config.hold_fix_update_nis_min_epochs = 5;
             if (!config.hold_fix_misfit_reset_epochs_set) config.hold_fix_misfit_reset_epochs = 5;
+            if (!config.hold_fix_update_nis_max_phase_fit_set) config.hold_fix_update_nis_max_phase_fit = 0.9;
             [[fallthrough]];
         case RTKTuningPreset::LOW_COST:
             if (!config.ratio_threshold_set) config.ratio_threshold = 3.0;
@@ -1036,6 +1039,7 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.hold_fix_update_nis_min_epochs_set = true;
         } else if (arg == "--hold-fix-update-nis-max-phase-fit" && i + 1 < argc) {
             config.hold_fix_update_nis_max_phase_fit = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_update_nis_max_phase_fit_set = true;
         } else if (arg == "--hold-fix-misfit-reset-epochs" && i + 1 < argc) {
             config.hold_fix_misfit_reset_epochs = libgnss_apps::optionInt(arg, argv[++i]);
             config.hold_fix_misfit_reset_epochs_set = true;
