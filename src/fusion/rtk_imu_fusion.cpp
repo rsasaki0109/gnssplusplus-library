@@ -29,6 +29,8 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     const RtkImuFusionProcessor::Config& config) {
     libgnss::LooseCouplingProcessor::Config output_filter_config = config.fusion_config;
     output_filter_config.consider_attitude_and_biases_before_heading_latch = true;
+    output_filter_config.heading_latch_direction_regression =
+        config.output_filter_direction_regression;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_require_heading_alignment = true;
