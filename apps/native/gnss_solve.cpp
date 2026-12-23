@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <libgnss++/algorithms/carrier_track.hpp>
+#include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/algorithms/integrity_consensus.hpp>
 #include <array>
 #include <libgnss++/algorithms/fix_recovery_guard.hpp>
@@ -250,6 +251,7 @@ struct SolveConfig {
     double max_fixed_doppler_consensus_age_s = 0.0;
     double max_fixed_carrier_track_m = 0.0;
     double max_fixed_carrier_track_drift_mps = 0.03;
+    double min_fix_agreement = 0.0;
     double max_position_jump_min_m = 0.0;
     double max_position_jump_rate_mps = 0.0;
     double max_float_spp_divergence_m = 0.0;
@@ -1525,6 +1527,11 @@ void printAdvancedUsage(const char* program_name) {
         << "  --max-fixed-carrier-track-drift <m/s>\n"
         << "                             Growth of that limit with the time since that FIX,\n"
         << "                             up to 0.2 m (default: 0.03)\n"
+        << "  --min-fix-agreement <0..1>\n"
+        << "                             Report as FLOAT a FIX with which less than this share of the\n"
+        << "                             satellites in view agrees in both carrier phase and code,\n"
+        << "                             those the filter dropped as outliers included; it does not\n"
+        << "                             feed back into the filter (default: 0, disabled)\n"
         << "  --max-pos-jump-min <v>     Min adaptive AR fix jump in meters (default: 0)\n"
         << "  --max-pos-jump-rate <v>    Max adaptive AR fix jump rate in m/s\n"
         << "                             (default: 0, disabled)\n"
@@ -2241,6 +2248,13 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.max_fixed_carrier_track_m = libgnss_apps::optionDouble(arg, argv[++i]);
             if (!(config.max_fixed_carrier_track_m >= 0.0)) {
                 argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+            }
+            continue;
+        }
+        if (arg == "--min-fix-agreement" && i + 1 < argc) {
+            config.min_fix_agreement = libgnss_apps::optionDouble(arg, argv[++i]);
+            if (!(config.min_fix_agreement >= 0.0 && config.min_fix_agreement <= 1.0)) {
+                argumentError("--min-fix-agreement must be 0..1", argv[0]);
             }
             continue;
         }
@@ -3415,6 +3429,9 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         if (config.causal) {
             argumentError("--combined cannot be used with --realtime", argv[0]);
         }
+        if (config.min_fix_agreement > 0.0) {
+            argumentError("--combined cannot use --min-fix-agreement", argv[0]);
+        }
         if (config.enable_fix_recovery) {
             argumentError("--combined cannot use --fix-recovery", argv[0]);
         }
@@ -4195,6 +4212,12 @@ int main(int argc, char* argv[]) {
         std::vector<libgnss::CarrierDisplacement::Step> carrier_steps;
         Eigen::Vector3d carrier_track_position = Eigen::Vector3d::Zero();
         int carrier_track_demoted_epochs = 0;
+        // --min-fix-agreement: times of the FIX to report as FLOAT
+        const bool check_fix_agreement =
+            config.min_fix_agreement > 0.0 &&
+            rtk_config.position_mode != libgnss::RTKProcessor::RTKConfig::PositionMode::MOVING_BASE;
+        std::vector<libgnss::GNSSTime> disagreeing_fixes;
+        int fix_agreement_demoted_epochs = 0;
         libgnss::PositionSolution last_fixed_output;
         bool have_last_fixed_output = false;
         libgnss::PositionSolution last_guard_output;
@@ -4996,6 +5019,11 @@ int main(int argc, char* argv[]) {
                 carrier_steps.push_back(
                     carrier_displacement.update(rover_obs, nav_data, carrier_track_position));
             }
+            if (check_fix_agreement && pos_solution.isFixed() &&
+                libgnss::satelliteAgreement(rover_obs, aligned_base_obs, nav_data, base_position,
+                                            pos_solution.position_ecef) < config.min_fix_agreement) {
+                disagreeing_fixes.push_back(pos_solution.time);
+            }
             if (!integrity_gate) {
                 record_output(pos_solution);
             }
@@ -5266,6 +5294,22 @@ int main(int argc, char* argv[]) {
                 });
         }
 
+        auto disagreeing = disagreeing_fixes.begin();
+        for (auto& output : solution.solutions) {  // both in time order
+            while (disagreeing != disagreeing_fixes.end() &&
+                   timeDiffSeconds(*disagreeing, output.time) < -kExactTimeToleranceSeconds) {
+                ++disagreeing;
+            }
+            if (disagreeing == disagreeing_fixes.end()) {
+                break;
+            }
+            if (output.isFixed() &&
+                std::abs(timeDiffSeconds(*disagreeing, output.time)) <= kExactTimeToleranceSeconds) {
+                output.status = libgnss::SolutionStatus::FLOAT;
+                ++fix_agreement_demoted_epochs;
+            }
+        }
+
         if (config.max_fixed_carrier_track_m > 0.0 &&
             rtk_config.position_mode !=
                 libgnss::RTKProcessor::RTKConfig::PositionMode::MOVING_BASE) {
@@ -5327,6 +5371,10 @@ int main(int argc, char* argv[]) {
                       << " fix_unconfirmed=" << combine_stats.fix_unconfirmed << std::endl;
         }
         std::cout << "  skipped rover epochs: " << skipped_rover_epochs << std::endl;
+        if (check_fix_agreement) {
+            std::cout << "  FIX few satellites agree with, reported as FLOAT: "
+                      << fix_agreement_demoted_epochs << std::endl;
+        }
         if (config.max_fixed_carrier_track_m > 0.0) {
             std::cout << "  FIX off the carrier track, reported as FLOAT: "
                       << carrier_track_demoted_epochs << std::endl;

@@ -100,6 +100,25 @@ class CityRtkCliTest(unittest.TestCase):
         self.assertGreater(tp / max(tp + fp, 1), 0.9)
         self.assertTrue(all(0.0 <= v <= 1.0 for v in detected.values()))
 
+    def test_min_fix_agreement_demotes_only_the_status(self) -> None:
+        def solve(*options: object) -> tuple[list[list[str]], str]:
+            pos = self.dir / "agreement.pos"
+            result = run(SOLVE, "--rover", self.dir / "rover.obs", "--base", self.dir / "base.obs", "--nav", NAV,
+                         "--out", pos, "--no-kml", "--preset", "odaiba", *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line.split() for line in pos.read_text().splitlines() if line[:1] != "%"], result.stdout
+
+        (plain, _), (checked, stdout) = solve(), solve("--min-fix-agreement", 0.9)
+        self.assertEqual([row[:8] for row in checked], [row[:8] for row in plain])
+        demoted = sum(a[8] == "4" and b[8] == "3" for a, b in zip(plain, checked))
+        kept = sum(row[8] == "4" for row in checked)
+        self.assertGreater(min(demoted, kept), 0)  # reflections in some epochs, none in others
+        self.assertIn(f"FIX few satellites agree with, reported as FLOAT: {demoted}", stdout)
+        files = ("--rover", "r.obs", "--base", "b.obs", "--nav", "n.nav")
+        self.assertIn("--min-fix-agreement must be 0..1", run(SOLVE, *files, "--min-fix-agreement", -1).stderr)
+        self.assertIn("--combined cannot use --min-fix-agreement",
+                      run(SOLVE, *files, "--combined", "--min-fix-agreement", 0.5).stderr)
+
     def test_route_through_a_building_is_refused(self) -> None:
         result = run(SIM, "--nav", NAV, *CITY, "--route", "-30,90;60,0", "--start", 2324, 187200,
                      "--duration", 5, "--out-dir", self.dir / "bad")

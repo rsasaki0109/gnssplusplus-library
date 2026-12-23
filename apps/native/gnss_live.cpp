@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <libgnss++/algorithms/carrier_track.hpp>
+#include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/rtk_validation.hpp>
 #include <libgnss++/algorithms/spp.hpp>
@@ -155,6 +156,7 @@ struct LiveConfig {
     double max_fixed_carrier_track_m = 0.0;
     bool max_fixed_carrier_track_m_set = false;
     double max_fixed_carrier_track_drift_mps = 0.03;
+    double min_fix_agreement = 0.0;
     ModeChoice mode = ModeChoice::KINEMATIC;
     int rover_ubx_baud = 115200;
     RTKTuningPreset preset = RTKTuningPreset::NONE;
@@ -816,6 +818,10 @@ void printUsage(const char* argv0) {
         << "  --max-fixed-carrier-track-drift <m/s>\n"
         << "                            Growth of that limit with the time since that FIX, up to 0.2 m\n"
         << "                            (default: 0.03)\n"
+        << "  --min-fix-agreement <0..1> Causal output guard (default: 0, off): write as FLOAT a FIX with which\n"
+        << "                            less than this share of the satellites in view agrees in both carrier\n"
+        << "                            phase and code, those the filter dropped as outliers included.\n"
+        << "                            Same rule as gnss_solve (shared implementation)\n"
         << "  --quiet                    Suppress per-epoch prints\n"
         << "  --verbose                  Print per-epoch solve details\n"
         << "  -h, --help                 Show this help\n";
@@ -1084,6 +1090,8 @@ LiveConfig parseArguments(int argc, char** argv) {
             config.max_fixed_carrier_track_m_set = true;
         } else if (arg == "--max-fixed-carrier-track-drift" && i + 1 < argc) {
             config.max_fixed_carrier_track_drift_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--min-fix-agreement" && i + 1 < argc) {
+            config.min_fix_agreement = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--kinematic-post-filter") {
             config.kinematic_post_filter = true;
         } else if (arg == "--quiet") {
@@ -1156,6 +1164,9 @@ LiveConfig parseArguments(int argc, char** argv) {
     }
     if (!(config.max_fixed_carrier_track_m >= 0.0)) {
         argumentError("--max-fixed-carrier-track must be >= 0", argv[0]);
+    }
+    if (!(config.min_fix_agreement >= 0.0 && config.min_fix_agreement <= 1.0)) {
+        argumentError("--min-fix-agreement must be 0..1", argv[0]);
     }
     if (!(config.max_fixed_carrier_track_drift_mps >= 0.0)) {
         argumentError("--max-fixed-carrier-track-drift must be >= 0", argv[0]);
@@ -1852,6 +1863,9 @@ int main(int argc, char** argv) {
         libgnss::CarrierTrackCheck carrier_track_check(config.max_fixed_carrier_track_m,
                                                        config.max_fixed_carrier_track_drift_mps);
         size_t carrier_track_demoted_epochs = 0;
+        const bool check_fix_agreement =
+            config.min_fix_agreement > 0.0 && config.mode != ModeChoice::MOVING_BASE;
+        size_t fix_agreement_demoted_epochs = 0;
         size_t nav_event_updates = 0;
         size_t station_position_updates = 0;
         Eigen::Vector3d rover_seed = Eigen::Vector3d::Zero();
@@ -2133,6 +2147,14 @@ int main(int argc, char** argv) {
                     kinematic_post_filter.accept(solution);
                 }
             }
+            // Before the carrier track: a FIX demoted here must not anchor it. A held base epoch
+            // carries the rover's time but is older; the check needs its own time.
+            if (check_fix_agreement && write_epoch && solution.isFixed() &&
+                libgnss::satelliteAgreement(rover_obs, hold_ok ? lower_base_obs : aligned_base_obs, nav_data,
+                                            base_position, solution.position_ecef) < config.min_fix_agreement) {
+                solution.status = libgnss::SolutionStatus::FLOAT;
+                ++fix_agreement_demoted_epochs;
+            }
             if (carrier_track_enabled) {
                 carrier_track_check.advance(carrier_displacement.update(
                     rover_obs, nav_data, solution.isValid() ? solution.position_ecef : rover_seed));
@@ -2282,6 +2304,9 @@ int main(int argc, char** argv) {
                   << " format=" << outputFormatString(config.output_format);
         if (config.kinematic_post_filter) {
             std::cout << " post_filter_dropped_epochs=" << post_filter_dropped_epochs;
+        }
+        if (check_fix_agreement) {
+            std::cout << " fix_agreement_demoted_epochs=" << fix_agreement_demoted_epochs;
         }
         if (carrier_track_enabled) {
             std::cout << " carrier_track_demoted_epochs=" << carrier_track_demoted_epochs;

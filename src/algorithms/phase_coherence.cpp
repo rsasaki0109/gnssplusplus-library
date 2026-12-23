@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -13,7 +14,9 @@ namespace libgnss {
 namespace {
 
 constexpr double kTwoPi = 6.283185307179586;
-constexpr int kMinSatellites = 3;
+constexpr std::size_t kMinSatellites = 3;
+constexpr double kPhaseAgreesCycles = 0.15;
+constexpr double kCodeAgreesM = 3.0;
 constexpr double kGridStepM = 0.03;
 
 /// Satellite position at transmission; false without an ephemeris.
@@ -36,19 +39,28 @@ double rangeWithSagnac(const Vector3d& satellite, const Vector3d& receiver) {
                constants::SPEED_OF_LIGHT;
 }
 
-}  // namespace
+/// Rover - base differences of one signal of one satellite, less the ranges.
+struct Difference {
+    SatelliteId satellite;
+    double cycles = 0.0;
+    double code_m = 0.0;
+    double wavelength_m = 0.0;
+    Vector3d los = Vector3d::Zero();
+};
 
-PhaseCoherence::PhaseCoherence(const ObservationData& rover, const ObservationData& base,
-                               const NavigationData& nav, const Vector3d& base_ecef,
-                               const Vector3d& near, double elevation_mask_deg)
-    : near_(near) {
-    const Vector3d up = near.normalized();
+/// By signal, only those with at least kMinSatellites.
+std::vector<std::vector<Difference>> differences(const ObservationData& rover,
+                                                 const ObservationData& base,
+                                                 const NavigationData& nav,
+                                                 const Vector3d& base_ecef, const Vector3d& at,
+                                                 double elevation_mask_deg) {
+    const Vector3d up = at.normalized();
     const double min_sin = std::sin(elevation_mask_deg * kTwoPi / 360.0);
     const auto usable = [](const Observation& o) {
         return o.has_carrier_phase && o.has_pseudorange &&
                o.satellite.system != GNSSSystem::GLONASS;
     };
-    std::map<std::pair<GNSSSystem, SignalType>, std::vector<Row>> by_signal;
+    std::map<std::pair<GNSSSystem, SignalType>, std::vector<Difference>> by_signal;
     for (const auto& r : rover.observations) {
         if (!usable(r)) {
             continue;
@@ -57,31 +69,46 @@ PhaseCoherence::PhaseCoherence(const ObservationData& rover, const ObservationDa
             base.observations.begin(), base.observations.end(), [&](const Observation& o) {
                 return o.satellite == r.satellite && o.signal == r.signal && usable(o);
             });
-        const double wavelength = signalWavelengthMeters(r);
+        Difference d;
+        d.satellite = r.satellite;
+        d.wavelength_m = signalWavelengthMeters(r);
         Vector3d sat_rover;
         Vector3d sat_base;
-        if (b == base.observations.end() || !(wavelength > 0.0) ||
+        if (b == base.observations.end() || !(d.wavelength_m > 0.0) ||
             !transmitPosition(nav, r, rover.time, sat_rover) ||
             !transmitPosition(nav, *b, base.time, sat_base)) {
             continue;
         }
-        const Vector3d los = (sat_rover - near).normalized();
-        if (los.dot(up) < min_sin) {
+        d.los = (sat_rover - at).normalized();
+        if (d.los.dot(up) < min_sin) {
             continue;
         }
-        Row row;
-        row.cycles = (r.carrier_phase - b->carrier_phase) -
-                     (rangeWithSagnac(sat_rover, near) - rangeWithSagnac(sat_base, base_ecef)) /
-                         wavelength;
-        row.slope = los / wavelength;
-        by_signal[{r.satellite.system, r.signal}].push_back(row);
+        const double range = rangeWithSagnac(sat_rover, at) - rangeWithSagnac(sat_base, base_ecef);
+        d.cycles = (r.carrier_phase - b->carrier_phase) - range / d.wavelength_m;
+        d.code_m = (r.pseudorange - b->pseudorange) - range;
+        by_signal[{r.satellite.system, r.signal}].push_back(d);
     }
-    for (auto& [signal, rows] : by_signal) {
-        if (rows.size() < kMinSatellites) {
-            continue;
+    std::vector<std::vector<Difference>> out;
+    for (auto& [signal, group] : by_signal) {
+        if (group.size() >= kMinSatellites) {
+            out.push_back(std::move(group));
         }
-        for (auto& row : rows) {
+    }
+    return out;
+}
+
+}  // namespace
+
+PhaseCoherence::PhaseCoherence(const ObservationData& rover, const ObservationData& base,
+                               const NavigationData& nav, const Vector3d& base_ecef,
+                               const Vector3d& near, double elevation_mask_deg)
+    : near_(near) {
+    for (const auto& group : differences(rover, base, nav, base_ecef, near, elevation_mask_deg)) {
+        for (const auto& d : group) {
+            Row row;
             row.signal = signals_;
+            row.cycles = d.cycles;
+            row.slope = d.los / d.wavelength_m;
             rows_.push_back(row);
         }
         ++signals_;
@@ -167,6 +194,44 @@ PhaseCoherence::Peak PhaseCoherence::search(const Vector3d& center, double radiu
     const Peak coarse =
         searchGrid(center, static_cast<int>(std::lround(radius_m / kGridStepM)), kGridStepM);
     return searchGrid(coarse.ecef, 2, 0.01);
+}
+
+double satelliteAgreement(const ObservationData& rover, const ObservationData& base,
+                          const NavigationData& nav, const Vector3d& base_ecef,
+                          const Vector3d& position, double elevation_mask_deg) {
+    struct Votes {
+        int signals = 0;
+        int phase = 0;
+        int code = 0;
+    };
+    std::map<SatelliteId, Votes> satellites;
+    for (const auto& group :
+         differences(rover, base, nav, base_ecef, position, elevation_mask_deg)) {
+        std::complex<double> sum;
+        std::vector<double> codes;
+        for (const auto& d : group) {
+            sum += std::polar(1.0, kTwoPi * d.cycles);
+            codes.push_back(d.code_m);
+        }
+        const auto middle = codes.begin() + static_cast<std::ptrdiff_t>(codes.size() / 2);
+        std::nth_element(codes.begin(), middle, codes.end());
+        for (const auto& d : group) {
+            const double cycles = d.cycles - std::arg(sum) / kTwoPi;
+            Votes& votes = satellites[d.satellite];
+            ++votes.signals;
+            votes.phase += std::abs(cycles - std::round(cycles)) < kPhaseAgreesCycles ? 1 : 0;
+            votes.code += std::abs(d.code_m - *middle) < kCodeAgreesM ? 1 : 0;
+        }
+    }
+    if (satellites.empty()) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const auto agreeing =
+        std::count_if(satellites.begin(), satellites.end(), [](const auto& entry) {
+            const Votes& v = entry.second;
+            return 2 * v.phase > v.signals && 2 * v.code > v.signals;
+        });
+    return static_cast<double>(agreeing) / static_cast<double>(satellites.size());
 }
 
 }  // namespace libgnss
