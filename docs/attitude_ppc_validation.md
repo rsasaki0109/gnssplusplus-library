@@ -352,23 +352,32 @@ all 32 such inputs at hand the fused position then left the RTK position, by up 
 - **Runaway velocity.** Coarse positions that jump push the velocity to 50-80 m/s; the positions after them are then
   rejected as outliers.
 
-The option acts until the heading latch, and only when no Doppler velocity has come for 3 s. The speed for the stationarity
-test comes from the last two positions. After two solutions in a row more than 10 m from the filter, position
-and velocity are set from the last two solutions.
+The option acts until the heading latch, unless Doppler velocities have kept coming for 3 s without a gap of over 3 s. Without
+a heading the accelerometers cannot tell the speed, so it comes from the RTK positions:
 
-| 3D position error (m) | Inputs | Median of P50, before → after | Median of P95 | P95 of RTK itself |
-| --- | --- | --- | --- | --- |
-| No heading (28 of ROVE_01, 4 mislabelled) | 32 | 20.8 → 1.1 | 576 → 10.8 | 7.6 |
-| Doppler removed on purpose | 56 | 7.6 → 1.1 | 289 → 13.1 | 10.8 |
-| Heading latched | 52 | unchanged | unchanged | |
+- **Velocity and stand-stills.** The velocity is set from the last two positions if it agrees with the one before within 10 m/s,
+  else the last one that did stays. The stationarity test uses the same speed.
+- **Position.** When the filter is more than 10 m from two solutions in a row, or from the first one after a gap of over 3 s,
+  it returns to the RTK position.
+- **Gaps.** From 1.5 s after the last solution the position moves on at the last horizontal velocity.
 
-- **P50 and P95 fell on all 32.** With the Doppler removed, P50 fell on all 56; P95 rose on two, Tokyo run1 (30 → 35 m) and
+| 3D position error (m), medians over the inputs | Inputs | P50, before → after | P95 | P95 in GNSS gaps | P95 of RTK itself |
+| --- | --- | --- | --- | --- | --- |
+| No heading (28 of ROVE_01, 4 mislabelled) | 32 | 21.2 → 0.7 | 559 → 15 | 971 → 170 | 7.5 |
+| Doppler removed on purpose | 56 | 9.0 → 0.7 | 331 → 18 | 589 → 139 | 10.7 |
+
+- **P50 and P95 fell on all 32.** With the Doppler removed, P50 fell on all 56; P95 rose on Tokyo run1 (32 → 35 m) and
   Nagoya run3 (74 → 99 m).
-- **Single epochs still go far:** the largest error is 229 m in the median and 16 km at worst.
-- **It does not give a heading**, and the yaw sigma says so. Roll and pitch improve but are off by several degrees.
-- **Development figures.** The 56 are the 30 development runs and the 26 inputs of the last holdout. The thresholds were not
-  tuned: 5, 10 and 20 m and one or two epochs did about equally well on six drives. The 3 s rule was added because a first version
-  made UrbanNav HK Medium-Urban-1 worse (heading P50 5 → 27 deg).
+- **On the 52 inputs that latch, almost nothing changes:** P50 moves by at most 0.03 m, the heading P95 by about 0.1 deg.
+- **Long gaps stay long misses.** The largest error is 4.3 km, at the end of a gap of 7 minutes: nothing measures the car's turns.
+  While RTK is within 50 m, 3 epochs of the 32 inputs are over 100 m off.
+- **It does not give a heading**, and the yaw sigma says so. Roll and pitch improve in the median, but P95 gets worse on 9 of the 32,
+  and they are off by several degrees.
+- **Correction.** The figures first published here left out the epochs without a GNSS solution (3-4 % of the output) and so
+  missed the largest errors: that version reached 112 km in a gap. It took the jump between two coarse positions for the
+  speed and carried it through the gap, and position updates overshot the velocity to hundreds of m/s.
+- **Development figures.** The 56 are the 30 development runs and the 26 inputs of the last holdout; the design was changed on
+  them several times, so expect less on other drives.
 - **What did not work:** resetting the tilt covariance at each stand-still, alone, made P50 7-9 times worse on five drives.
 - The figures replay the recorded inputs of the output filter, which reproduces the output of `gnss fuse` to 0.1 mm.
 

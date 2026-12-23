@@ -791,7 +791,7 @@ aligned. Correcting the header is better if you can
 `gnss fuse --output-prelatch-guard` (default off) keeps the position of the
 independent output filter near the RTK position while there is neither a heading
 nor a Doppler velocity. On 32 development inputs that never got a heading the median P95
-position error fell from 576 to 11 m; on 52 that did, nothing changed
+position error fell from 559 to 15 m; on 52 that did, almost nothing changed
 ([details](attitude_ppc_validation.md#without-a-heading-gnss-fuse---output-prelatch-guard)).
 The attitude stays unusable without a heading. It has not been tested on a holdout.
 

@@ -226,6 +226,7 @@ TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions
     EXPECT_FALSE(LooseCouplingProcessor::Config().prelatch_position_guard);
     struct Drive {
         std::vector<double> miss_m;
+        double gap_error_m;
         std::size_t reanchors;
         int zupts;
     };
@@ -240,29 +241,39 @@ TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions
         double position = 0.0;
         double speed = 0.0;
         Drive result{};
-        for (int i = 0; i <= 8000; ++i) {
+        for (int i = 0; i <= 10800; ++i) {
             const double t = i * kDt;
+            // From 80 s a gap of 20 s with an accelerometer error, as from a wrong tilt.
+            const bool blind = t > 80.0 && t < 100.0;
             const double accel = t > 5.0 && t <= 15.0 ? 1.0 : 0.0;
             position += speed * kDt;
             speed += accel * kDt;
             ImuSample sample;
             sample.time = start + t;
-            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.accel_raw = Eigen::Vector3d(accel, blind ? 0.5 : 0.0, kGravity);
             sample.gyro_raw_radps.setZero();
             processor.processImuSample(sample);
             if (i % 100 != 0 || t < 3.0) continue;
+            if (blind) {
+                const Eigen::Vector3d truth =
+                    origin + processor.ecefToLocalEnuRotation().transpose() * Eigen::Vector3d(0.0, position, 0.0);
+                result.gap_error_m = (processor.toAntennaPositionSolution().position_ecef - truth).norm();
+                continue;
+            }
             PositionSolution solution;
             solution.time = sample.time;
             solution.num_satellites = 10;
-            // Three coarse positions 300 m off at 60 s.
-            const bool coarse = t >= 60.0 && t < 63.0;
+            // Three coarse positions 300 m off at 60 s; at 70 s two that jump on, then a gap.
+            if (t >= 72.0 && t < 76.0) continue;
+            const bool coarse = (t >= 60.0 && t < 63.0) || (t >= 70.0 && t < 72.0);
+            const double jump = !coarse ? 0.0 : t < 70.0 ? 300.0 : t < 71.0 ? 300.0 : 700.0;
             solution.status = coarse ? SolutionStatus::SPP : SolutionStatus::FIXED;
             solution.position_covariance = (coarse ? 25.0 : 1e-4) * Eigen::Matrix3d::Identity();
             const Eigen::Matrix3d to_ecef =
                 processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
                                         : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
             // North, while the unobserved yaw of the filter starts at another heading.
-            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position + (coarse ? 300.0 : 0.0), 0.0);
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position + jump, 0.0);
             processor.processGnssSolution(solution);
             result.miss_m.push_back(
                 (processor.toAntennaPositionSolution().position_ecef - solution.position_ecef).norm());
@@ -281,7 +292,11 @@ TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions
     for (std::size_t i = 25; i < 57; ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
     // Back on track three solutions after the coarse ones.
     EXPECT_GT(guarded.reanchors, 0u);
-    for (std::size_t i = 63; i < guarded.miss_m.size(); ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+    for (std::size_t i = 63; i < 67; ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+    // The first solution after the gap (76 s) is taken at once, and the jumps left no velocity.
+    EXPECT_GT(plain.gap_error_m, 50.0);
+    EXPECT_LT(guarded.gap_error_m, 5.0);
+    for (std::size_t i = 69; i < guarded.miss_m.size(); ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
 }
 
 TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {

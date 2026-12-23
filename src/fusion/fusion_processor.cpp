@@ -33,6 +33,12 @@ constexpr double kPrelatchMaxPositionIntervalS = 3.0;  // longer: average speed 
 constexpr double kPrelatchDopplerAgeS = 3.0;
 constexpr double kPrelatchReanchorDistanceM = 10.0;
 constexpr int kPrelatchReanchorEpochs = 2;
+constexpr double kPrelatchVelocityAgreementMps = 10.0;  // about 1 g over the 1 s between two speeds
+constexpr double kPrelatchVelocitySigmaMps = 2.0;       // average over 1 s, not the present speed
+constexpr double kPrelatchGapVelocitySigmaMps = 10.0;   // average over a gap
+constexpr double kPrelatchUnknownVelocitySigmaMps = 20.0;
+constexpr double kPrelatchCoastAfterS = 1.5;          // one missed solution at 1 Hz
+constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
 // Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
 // latch and its weight in blocks, and the most one block may count.
@@ -428,31 +434,68 @@ bool LooseCouplingProcessor::reanchorPositionFromFixedSolution(
     return last_gnss_position_correction_enu_.allFinite();
 }
 
+void LooseCouplingProcessor::coastBeforeHeadingLatch(double dt) {
+    if (!config_.prelatch_position_guard || heading_aligned_ || !have_prelatch_position_ ||
+        state_.nominal.time - prelatch_position_time_ <=
+            (prelatch_guard_acts_ ? kPrelatchCoastAfterS : kPrelatchCoastAfterDopplerS)) {
+        return;
+    }
+    // Without a heading the accelerometers only add an error that grows with
+    // the square of the time: keep the last horizontal velocity instead.
+    Eigen::Vector3d velocity = prelatch_guard_acts_ ? prelatch_velocity_enu_ : state_.nominal.velocity_enu;
+    velocity.z() = 0.0;
+    state_.nominal.position_enu += (velocity - state_.nominal.velocity_enu) * dt;
+    state_.nominal.velocity_enu = velocity;
+}
+
 void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& solution,
                                                         const Eigen::Vector3d& antenna_position_enu,
                                                         const Eigen::Matrix3d& position_covariance_enu) {
+    const bool doppler_is_old =
+        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
     if (solution.has_velocity) {
+        if (doppler_is_old) prelatch_doppler_start_ = solution.time;
         have_prelatch_doppler_ = true;
         prelatch_doppler_time_ = solution.time;
     }
-    prelatch_guard_acts_ =
-        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
+    // A lone velocity does not repair the filter: they have to keep coming.
+    prelatch_guard_acts_ = doppler_is_old ||
+                           prelatch_doppler_time_ - prelatch_doppler_start_ < kPrelatchDopplerAgeS;
+    prelatch_after_gap_ = false;
+    prelatch_new_velocity_ = false;
     const double interval = have_prelatch_position_ ? solution.time - prelatch_position_time_ : 0.0;
     if (have_prelatch_position_ && interval < kPrelatchMinPositionIntervalS) return;
-    have_prelatch_displacement_ =
-        have_prelatch_position_ && interval <= kPrelatchMaxPositionIntervalS;
-    if (have_prelatch_displacement_) {
-        prelatch_velocity_enu_ = (antenna_position_enu - prelatch_position_enu_) / interval;
-        prelatch_velocity_covariance_ =
-            (position_covariance_enu + prelatch_position_covariance_) / (interval * interval) +
-            Eigen::Matrix3d::Identity();  // 1 m/s: average speed, not the present one
-    }
-    if (prelatch_guard_acts_ && have_prelatch_position_) {
-        has_gnss_velocity_ = true;
-        // After a gap nothing says that the vehicle stands still.
-        last_gnss_velocity_speed_mps_ = have_prelatch_displacement_
-                                            ? prelatch_velocity_enu_.head<2>().norm()
-                                            : std::numeric_limits<double>::infinity();
+    if (have_prelatch_position_) {
+        prelatch_new_velocity_ = true;
+        prelatch_after_gap_ = interval > kPrelatchMaxPositionIntervalS;
+        const Eigen::Vector3d displacement_velocity =
+            (antenna_position_enu - prelatch_position_enu_) / interval;
+        // A jump of a coarse position is not a speed: it has to agree with the
+        // one before, after a gap with the last velocity kept. Else that one
+        // stays, with a wide covariance.
+        const Eigen::Vector3d& before =
+            prelatch_after_gap_ ? prelatch_velocity_enu_ : prelatch_displacement_velocity_enu_;
+        const bool plausible =
+            (prelatch_after_gap_ || have_prelatch_displacement_) &&
+            (displacement_velocity - before).norm() <= kPrelatchVelocityAgreementMps;
+        const double sigma = !plausible            ? kPrelatchUnknownVelocitySigmaMps
+                             : prelatch_after_gap_ ? kPrelatchGapVelocitySigmaMps
+                                                   : kPrelatchVelocitySigmaMps;
+        prelatch_velocity_covariance_ = Eigen::Matrix3d::Identity() * sigma * sigma;
+        if (plausible) {
+            prelatch_velocity_enu_ = displacement_velocity;
+            prelatch_velocity_covariance_ +=
+                (position_covariance_enu + prelatch_position_covariance_) / (interval * interval);
+        }
+        prelatch_displacement_velocity_enu_ = displacement_velocity;
+        have_prelatch_displacement_ = !prelatch_after_gap_;
+        if (prelatch_guard_acts_) {
+            has_gnss_velocity_ = true;
+            // After a gap nothing says that the vehicle stands still.
+            last_gnss_velocity_speed_mps_ = prelatch_after_gap_
+                                                ? std::numeric_limits<double>::infinity()
+                                                : displacement_velocity.head<2>().norm();
+        }
     }
     prelatch_position_enu_ = antenna_position_enu;
     prelatch_position_covariance_ = position_covariance_enu;
@@ -460,19 +503,9 @@ void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& 
     have_prelatch_position_ = true;
 }
 
-void LooseCouplingProcessor::reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
-                                                   const Eigen::Matrix3d& position_covariance_enu) {
-    const Eigen::Vector3d miss =
-        antenna_position_enu - state_.nominal.position_enu -
-        state_.nominal.attitude_body_to_enu.toRotationMatrix() * config_.lever_arm_body;
-    if (!prelatch_guard_acts_ || miss.norm() <= kPrelatchReanchorDistanceM) {
-        prelatch_far_epochs_ = 0;
-        return;
-    }
-    if (++prelatch_far_epochs_ < kPrelatchReanchorEpochs || !have_prelatch_displacement_ ||
-        !reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) {
-        return;
-    }
+void LooseCouplingProcessor::setPrelatchVelocity() {
+    // Position updates alone overshoot the velocity while the tilt and the
+    // heading are uncertain: a state a few metres off can carry hundreds of m/s.
     state_.nominal.velocity_enu = prelatch_velocity_enu_;
     state_.covariance.block<3, 15>(fusion_index::VELOCITY, 0).setZero();
     state_.covariance.block<15, 3>(0, fusion_index::VELOCITY).setZero();
@@ -480,6 +513,23 @@ void LooseCouplingProcessor::reanchorPrelatchIfFar(const Eigen::Vector3d& antenn
     state_.covariance.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY) =
         prelatch_velocity_covariance_;
     error_state_.segment<3>(fusion_index::VELOCITY).setZero();
+}
+
+void LooseCouplingProcessor::reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
+                                                   const Eigen::Matrix3d& position_covariance_enu) {
+    const Eigen::Vector3d miss =
+        antenna_position_enu - state_.nominal.position_enu -
+        state_.nominal.attitude_body_to_enu.toRotationMatrix() * config_.lever_arm_body;
+    if (miss.norm() <= kPrelatchReanchorDistanceM) {
+        prelatch_far_epochs_ = 0;
+        return;
+    }
+    // After a gap the state is dead reckoning without a heading: the first
+    // position is better.
+    if ((++prelatch_far_epochs_ < kPrelatchReanchorEpochs && !prelatch_after_gap_) ||
+        !reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) {
+        return;
+    }
     prelatch_far_epochs_ = 0;
     position_consecutive_gate_rejections_ = 0;
     last_gnss_position_update_applied_ = true;
@@ -701,6 +751,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     state_.nominal = mechanization::propagate(state_.nominal, propagated_sample, dt,
                                               Eigen::Vector3d(0.0, 0.0, -kStandardGravityMps2));
     state_.covariance = phi * state_.covariance * phi.transpose() + qd;
+    coastBeforeHeadingLatch(dt);
     if (config_.nhc_estimate_mounting_yaw) {
         mounting_cross_covariance_ = (phi * mounting_cross_covariance_).eval();
     }
@@ -963,7 +1014,12 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
         }
     }
 
-    if (guard) reanchorPrelatchIfFar(antenna_position_enu, position_covariance_enu);
+    if (guard && prelatch_guard_acts_) {
+        if (prelatch_new_velocity_) setPrelatchVelocity();
+        reanchorPrelatchIfFar(antenna_position_enu, position_covariance_enu);
+    } else {
+        prelatch_far_epochs_ = 0;
+    }
 
     if (solution.has_velocity) {
         const Eigen::Vector3d antenna_velocity_enu = r_e2n * solution.velocity_ecef;

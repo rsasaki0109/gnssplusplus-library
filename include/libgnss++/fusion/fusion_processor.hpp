@@ -336,15 +336,21 @@ public:
         bool consider_attitude_and_biases_before_heading_latch = false;
 
         // Keep the filter near the GNSS positions while the heading is not
-        // latched and no GNSS velocity has come for 3 s. Two parts:
+        // latched, unless GNSS velocities have kept coming for 3 s without a gap
+        // of over 3 s. Four parts:
         //  - the speed for the ZUPT speed gate comes from the last two
         //    positions. Without it the gate stays open (or
         //    holds an old value), and the IMU test alone calls a smoothly
         //    driving car stationary about a third of the time: false zero
         //    velocities and false re-alignments;
-        //  - after two solutions in a row that the updated state misses by more
-        //    than 10 m, position and velocity are set from the last two
-        //    positions.
+        //  - the velocity is set from the last two positions, if it agrees with
+        //    the one before within 10 m/s, else to the last that did;
+        //  - when the updated state misses two solutions in a row, or the first
+        //    one after a gap of over 3 s, by more than 10 m, the position is set
+        //    to the solution;
+        //  - from 1.5 s after the last solution the state moves on at the last
+        //    horizontal velocity, not by the accelerometers.
+        //    While GNSS velocities kept coming, from 10 s on.
         // Nothing changes from the latch on. False preserves existing users.
         bool prelatch_position_guard = false;
 
@@ -550,6 +556,8 @@ private:
     void realignOverPrelatchStandStill(const GNSSTime& time);
     void updatePrelatchDisplacement(const PositionSolution& solution, const Eigen::Vector3d& antenna_position_enu,
                                     const Eigen::Matrix3d& position_covariance_enu);
+    void coastBeforeHeadingLatch(double dt);
+    void setPrelatchVelocity();
     void reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
                                const Eigen::Matrix3d& position_covariance_enu);
     Eigen::Vector3d prelatch_still_gyro_sum_ = Eigen::Vector3d::Zero();
@@ -563,6 +571,9 @@ private:
     // two (Config::prelatch_position_guard).
     bool have_prelatch_position_ = false;
     bool have_prelatch_displacement_ = false;
+    bool prelatch_new_velocity_ = false;  // from the present solution
+    bool prelatch_after_gap_ = false;         // the present solution is the first after a gap
+    Eigen::Vector3d prelatch_displacement_velocity_enu_ = Eigen::Vector3d::Zero();
     GNSSTime prelatch_position_time_;
     Eigen::Vector3d prelatch_position_enu_ = Eigen::Vector3d::Zero();
     Eigen::Matrix3d prelatch_position_covariance_ = Eigen::Matrix3d::Zero();
@@ -572,6 +583,7 @@ private:
     bool have_prelatch_doppler_ = false;
     bool prelatch_guard_acts_ = false;
     GNSSTime prelatch_doppler_time_;
+    GNSSTime prelatch_doppler_start_;  // of a series without a gap of over 3 s
     std::size_t prelatch_reanchor_count_ = 0;
     std::size_t prelatch_yaw_variance_caps_ = 0;
     Eigen::Vector3d last_angular_rate_body_ = Eigen::Vector3d::Zero();
