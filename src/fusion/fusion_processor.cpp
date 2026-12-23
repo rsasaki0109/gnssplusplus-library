@@ -230,10 +230,12 @@ void LooseCouplingProcessor::injectAndReset() {
 
 fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
     const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
-    int& consecutive_gate_rejections) {
-    // Schmidt-Kalman consider update while the yaw is unobservable (default off).
+    int& consecutive_gate_rejections, bool consider_attitude_and_biases) {
+    // Schmidt-Kalman consider update while the yaw is unobservable (default off),
+    // or when the caller asks for it.
     const unsigned consider_mask =
-        (config_.consider_attitude_and_biases_before_heading_latch && !heading_aligned_)
+        (consider_attitude_and_biases ||
+         (config_.consider_attitude_and_biases_before_heading_latch && !heading_aligned_))
             ? fusion_update::kConsiderAttitudeAndBiasesMask
             : fusion_update::kNoConsiderMask;
     const auto result = fusion_update::applyDenseUpdate(error_state_, state_.covariance, system,
@@ -251,6 +253,18 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
         }
     }
     return result;
+}
+
+bool LooseCouplingProcessor::positionInnovationIsGross(
+    const fusion_measurement::FusionMeasurementSystem& system) const {
+    const double limit = config_.position_consider_attitude_above_nis_per_observation;
+    if (!(limit > 0.0)) return false;
+    const Eigen::MatrixXd innovation_covariance =
+        system.design_matrix * state_.covariance * system.design_matrix.transpose() +
+        system.covariance;
+    const double nis = system.residuals.dot(innovation_covariance.ldlt().solve(system.residuals));
+    // An indefinite or non-finite covariance is not evidence of a good position.
+    return !(nis >= 0.0 && nis <= limit * static_cast<double>(system.residuals.size()));
 }
 
 bool LooseCouplingProcessor::floatPositionConsistentWithCoarse(
@@ -657,7 +671,7 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
         auto position_result = applyUpdateAndInject(
             position_system,
             config_.max_position_update_nis_per_observation,
-            position_consecutive_gate_rejections_);
+            position_consecutive_gate_rejections_, positionInnovationIsGross(position_system));
         // Only a consecutive run of trusted FIXED rejections is eligible for
         // the deterministic position re-anchor. SPP/FLOAT rejects must not
         // consume the patience budget or leave a stale budget armed for the

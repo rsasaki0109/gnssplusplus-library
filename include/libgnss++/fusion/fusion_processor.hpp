@@ -64,6 +64,12 @@ public:
         // angle) lasts longer than an IMU sample, so an update per sample
         // counts the same evidence many times. <= 0 updates at every sample.
         double nhc_min_interval_s = 0.0;
+        // A GNSS position whose normalized innovation squared per observation
+        // exceeds this corrects position and velocity only; attitude and
+        // biases are considered, not updated. A wrong FLOAT that claims 0.1 m
+        // and is tens of metres off otherwise turns the heading by 10 deg in
+        // one update. <= 0 disables this.
+        double position_consider_attitude_above_nis_per_observation = 0.0;
         double nhc_sigma_lateral_mps = 0.3;
         double nhc_sigma_vertical_mps = 0.2;
 
@@ -545,7 +551,10 @@ private:
     GNSSTime nhc_last_update_;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
-        int& consecutive_gate_rejections);
+        int& consecutive_gate_rejections, bool consider_attitude_and_biases = false);
+    /// True if the position innovation is above
+    /// config_.position_consider_attitude_above_nis_per_observation.
+    bool positionInnovationIsGross(const fusion_measurement::FusionMeasurementSystem& system) const;
     bool floatPositionConsistentWithCoarse(const GNSSTime& time,
                                            const Eigen::Vector3d& antenna_position_enu,
                                            const Eigen::Matrix3d& position_covariance_enu) const;

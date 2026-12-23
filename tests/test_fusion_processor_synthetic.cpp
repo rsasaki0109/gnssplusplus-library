@@ -218,6 +218,57 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
 }
 
+TEST(FusionProcessorSyntheticTest, GrossPositionInnovationLeavesAttitudeAndBiases) {
+    // Drives east, then takes one position that claims 0.1 m and is off sideways.
+    const auto stateAfter = [](double offset_m, double consider_above_nis) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.1;
+        config.zupt_enable = false;
+        config.position_consider_attitude_above_nis_per_observation = consider_above_nis;
+        LooseCouplingProcessor processor(config);
+        GNSSTime time(2200, 100000.0);
+        PositionSolution solution;
+        solution.status = SolutionStatus::FLOAT;
+        solution.num_satellites = 10;
+        solution.position_ecef = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        solution.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        const Eigen::Vector3d start = solution.position_ecef;
+        double distance = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i < 1000; ++i) {
+            const double accel = i >= 100 ? 1.0 : 0.0;
+            ImuSample sample;
+            sample.time = time;
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            distance += speed * kDt;
+            time = time + kDt;
+            if (i % 100 == 99) {
+                Eigen::Vector3d offset(distance, i == 999 ? offset_m : 0.0, 0.0);
+                solution.time = time;
+                solution.position_ecef = start;
+                if (processor.isOriginSet()) {
+                    solution.position_ecef +=
+                        processor.ecefToLocalEnuRotation().transpose() * offset;
+                }
+                processor.processGnssSolution(solution);
+            }
+        }
+        return processor.state().nominal;
+    };
+    const auto good = stateAfter(0.0, 9.0);
+    const auto plain = stateAfter(40.0, 0.0);
+    const auto held = stateAfter(40.0, 9.0);
+    // The plain update turns the vehicle; the held one moves the position only.
+    EXPECT_GT(plain.attitude_body_to_enu.angularDistance(good.attitude_body_to_enu), 0.05);
+    EXPECT_LT(held.attitude_body_to_enu.angularDistance(good.attitude_body_to_enu), 0.01);
+    EXPECT_GT(held.position_enu.y() - good.position_enu.y(), 1.0);
+    // A consistent position is untouched by the setting.
+    EXPECT_TRUE(stateAfter(0.0, 0.0).position_enu == good.position_enu);
+}
+
 TEST(FusionProcessorSyntheticTest, FixedPositionGateReanchorsPositionOnly) {
     LooseCouplingProcessor::Config config;
     config.align_static_window_s = 0.1;
