@@ -152,7 +152,7 @@ window.renderAt=t=>{
  for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
  $('foot').innerHTML=t<seg.b[0]?'赤 = 見本用に作った一般的な位置推定ソフトの出力。新宿で集めた実データ<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
   :t<seg.c[0]?'白 = 基準局や車輪速の記録も使って計算し直した位置。正解との差は最大 0.7 m<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
-  :t<seg.f[0]?'新宿の 35 分、1 回分のデータ。割合は時間。「信用できる」の 99% は正解から 1 m 以内（最大 1.35 m）<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
+  :t<seg.f[0]?'新宿の 35 分間のデータ。割合は時間。「信用できる」の 99% は正解から 1 m 以内（最大 1.35 m）<br>UrbanNav Tokyo ／ © OpenStreetMap contributors ／ 建物: PLATEAU を加工'
   :'屋外で GNSS を使う機械が対象です。例のデータは車で集めたものです<br>地図: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>建物: 3D都市モデル PLATEAU（国土交通省）を加工して作成（窓の明かりは演出）<br>データ: UrbanNav Dataset（Tokyo）';
 };
 window.READY=true;
