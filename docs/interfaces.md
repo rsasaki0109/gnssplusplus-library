@@ -1253,8 +1253,8 @@ in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline
 - The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
   wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
 - **`gnss live --preset low-cost-urban`** is `low-cost` with `--min-fix-satellites 5`,
-  `--max-fixed-carrier-track 0.3`, this option at 0.15, the NIS hold check and
-  `--hold-fix-misfit-reset-epochs 5`. An option given beside it wins. `gnss solve` and `gnss replay` do not have it.
+  `--max-fixed-carrier-track 0.3`, this option at 0.15, the NIS hold check,
+  `--hold-fix-misfit-reset-epochs 5` and `--hold-fix-update-nis-max-phase-fit 0.9`. An option given beside it wins. `gnss solve` and `gnss replay` do not have it.
 - All these runs had been looked at before. On unused data (GICI, Shanghai, 10 Hz, 8 runs;
   [frozen holdout](gici_hold_fix_holdout.md)) all three options together passed in
   `gnss live`: wrong FIX rate 3.23 to 1.95 %, correct FIX +3.2 %. In `gnss solve` they
@@ -1292,6 +1292,48 @@ three options of the preset, without and with this one:
   resetting them removed the evidence.
 - The rule was made and chosen on the first two data sets. GICI was only run afterwards,
   but it had been used for the other options, so this is no frozen holdout.
+
+### A right hold that the NIS check ends (`--hold-fix-update-nis-max-phase-fit`)
+
+Opt-in in `gnss solve` ([origin](rtk_hold_fix_phase_fit.md)) and `gnss live`, at 0.9 part of
+`gnss live --preset low-cost-urban` (figures elsewhere in these docs are without it;
+`RTKConfig::hold_fix_update_nis_max_phase_fit`, default `0` = off, output byte-identical).
+A high NIS says that hold and observations disagree, not which of them is wrong. On
+SmartPNT-POS Data16 a few cycle slips raised it to 30 at TOW 375766. The hold, 4-10 cm from
+the reference, was ended, and with a LAMBDA ratio near 1 no FIX came back for five minutes.
+
+With this option the hold goes on if its position fits the carrier phases: the mean cosine of
+the phase residuals, without integers, over at least 10 pairs is at least the given value.
+Two things are new, for use with the other options of that preset:
+
+- With `--hold-fix-update-nis-min-epochs` above 1 the mean of the fit since the hold was first
+  spared counts. On Data16 one epoch of 0.899 after eight of 0.90-0.94 ended the hold otherwise.
+- `--hold-fix-misfit-reset-epochs` acts on a spared hold too, so the ambiguity that raised the
+  NIS starts again while the FIX goes on.
+
+**Use 0.9, not the 0.5 of the origin.** Of the holds the check ended on 29 urban runs
+(`gnss live` and `gnss solve`, reference known), by their phase fit:
+
+| Phase fit | holds ended | within 0.2 m | more than 0.5 m off |
+|---|---|---|---|
+| 0.9 and more | 73 | 69 | 0 |
+| less, or fewer than 10 pairs | 121 | 66 | 14 |
+
+At 0.5 a hold 0.37 m off is spared on Tokyo run 2, and on GICI 3.2 `gnss solve` gets 454
+wrong FIX epochs more (both seen before the mean was added). Correct FIX epochs, and wrong ones (> 0.5 m) that the reference does not
+[explain](reference_phase_check.md), with all other options of `low-cost-urban`:
+
+| 29 runs | `gnss live --preset low-cost` | `gnss solve --preset odaiba` |
+|---|---|---|
+| without | 161667 / 374 | 157698 / 499 |
+| 0.85 | 162770 / 374 | 160816 / 495 |
+| **0.9** | **162671 / 374** | **159044 / 495** |
+| 0.95 | 161679 / 374 | 158160 / 499 |
+
+- `gnss live`: no run loses. Data16 goes from 2876 to 3183, against 3185 without the preset's
+  options.
+- `gnss solve`: GICI 4.1 loses 2.8 % at 0.9 and gains 5 % at 0.85; GICI 3.3 gets 2 wrong epochs.
+- Rule and value were chosen on these runs. There is no result on unused data.
 
 ### RTK fixes from few satellites
 

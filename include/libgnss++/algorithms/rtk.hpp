@@ -441,8 +441,9 @@ public:
         /// each ambiguity whose pair the last n or more hold fixes in a row left
         /// out although it was known well enough. Such a float has settled away
         /// from the integers and keeps the LAMBDA ratio near 1, so the FIX could
-        /// not come back. Nothing is touched while the hold lasts: a pair that
-        /// does not fit is also the sign of a wrong hold. 0 (default) = off.
+        /// not come back. Nothing is touched while the hold lasts, unless
+        /// hold_fix_update_nis_max_phase_fit spared it: a pair that does not fit
+        /// is also the sign of a wrong hold. 0 (default) = off.
         int hold_fix_misfit_reset_epochs = 0;
 
         /// Reject a hold-fix candidate ("hold_fix_update_nis") when the float
@@ -475,8 +476,10 @@ public:
         /// maximum within +-0.10 m of the hold position) is below this value, or
         /// unknown because fewer than 10 pairs are usable. A NIS spike from bad
         /// measurements leaves a correct hold phase-consistent; a hold that
-        /// overwrote a stale float does not fit. 0 (default) keeps the NIS-only
-        /// rejection bit-for-bit.
+        /// overwrote a stale float does not fit. With hold_fix_update_nis_min_epochs
+        /// above 1 the mean of the fit since the hold was first spared counts, and
+        /// hold_fix_misfit_reset_epochs acts on a spared hold too. 0 (default) keeps
+        /// the NIS-only rejection bit-for-bit.
         double hold_fix_update_nis_max_phase_fit = 0.0;
 
         /// Minimum number of non-reference satellites in the fixed DD set of an
@@ -1790,11 +1793,14 @@ private:
     // Consecutive epochs whose float update NIS per observation exceeded
     // hold_fix_max_update_nis_per_observation (hold_fix_update_nis_min_epochs).
     int hold_nis_exceeded_epochs_ = 0;
+    // Phase fits of the hold since then (hold_fix_update_nis_max_phase_fit), for their mean.
+    double hold_phase_fit_sum_ = 0.0;
+    int hold_phase_fit_epochs_ = 0;
     // (satellite, frequency) -> hold fixes in a row that left its pair out for
     // not being near an integer (hold_fix_misfit_reset_epochs).
     std::map<std::pair<SatelliteId, int>, int> hold_misfit_epochs_;
     // Ambiguities updateBias re-initializes at the next epoch: the misfits of a
-    // hold that the NIS limit ended.
+    // hold that exceeded the NIS limit.
     std::set<std::pair<SatelliteId, int>> hold_misfit_resets_;
     int holdEligibleFixCount() const {
         return std::max(consecutive_fix_count_, nis_suspended_hold_run_);

@@ -161,6 +161,8 @@ void RTKProcessor::reset() {
     consecutive_fix_count_ = 0;
     nis_suspended_hold_run_ = 0;
     hold_nis_exceeded_epochs_ = 0;
+    hold_phase_fit_sum_ = 0.0;
+    hold_phase_fit_epochs_ = 0;
     hold_misfit_epochs_.clear();
     hold_misfit_resets_.clear();
     consecutive_float_count_ = 0;
