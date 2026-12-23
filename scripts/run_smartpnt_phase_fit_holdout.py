@@ -29,7 +29,11 @@ for _day, _rovers in (("Data11_20221230", "124"), ("Data12_20230104", "12")):
                                                        "antenna; the IMU and the lever arm of this manifest are not "
                                                        "used and not valid for this rover",
                                             contract="docs/smartpnt_phase_fit_holdout.md")
+        if _rover == "2":   # the solution is that of the ROVE_01 antenna, exported at the ROVE_02 one
+            HOLDOUT[f"{_day}_r{_rover}"]["truth_point_tolerance_m"] = 1.0
 conversion.RUNS.update(HOLDOUT)
+# IMU to antenna, from the comment in README.xml of both folders.
+ROVE_02_LEVER_ARM = [0.488, -0.284, 0.187]
 ARMS = {"without": ["--hold-fix-update-nis-max-phase-fit", "0"], "with": []}
 WRONG_M, LARGE_M, EVENT_GAP_S = 0.5, 2.0, 10.0
 
@@ -102,6 +106,10 @@ def main() -> int:
         return out / "smartpnt" / conversion.output_name(name)
 
     def prepare(name: str) -> dict:
+        if conversion.RUNS[name]["rover"] == "ROVE_02":
+            header, _ = conversion.parse_truth(raw(name) / conversion.RUNS[name]["truth"])
+            if header["sensor_lever_arm"] != ROVE_02_LEVER_ARM:
+                raise SystemExit(f"{name}: the reference is not at the ROVE_02 antenna: {header['sensor_lever_arm']}")
         if not data(name).with_name(data(name).name + ".manifest.json").exists():
             conversion.convert(name, raw(name), out)
         if not (out / f"{name}_rtcm" / "manifest.json").exists():

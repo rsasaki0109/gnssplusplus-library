@@ -67,3 +67,8 @@ python3 scripts/run_smartpnt_phase_fit_holdout.py --raw-root <raw> --counting-bu
 
 The script was tried on Data16 only, one of the 29 runs, and gave the known 2876 and 3183
 correct FIX epochs.
+
+**Changed before any solver ran:** the first start stopped in the conversion, which wants the
+reference at the antenna it was computed for. For `ROVE_02` it was computed at the `ROVE_01`
+antenna and exported 1 m to the side, at the lever arm the dataset's README gives for `ROVE_02`.
+The script now checks that lever arm instead. Data, scoring and gates are unchanged.
