@@ -2,13 +2,14 @@
 
 Pushed before any of the data below is downloaded. It tests
 [`--output-heading-from-positions`](attitude_ppc_validation.md#a-heading-from-positions-gnss-fuse---output-heading-from-positions)
-as of `2034ad3` on input **without Doppler**, the case it was made for, against the guard it
+as of `d5364d5` on input **without Doppler**, the case it was made for, against the guard it
 builds on (`--output-prelatch-guard`). One decision, once; it is recorded whatever it is.
 
 ## Arms
 
-`gnss_fuse` built from `2034ad3`, SHA256
-`7f739fa40be8fe7ea5377c6963f0cc1a6cf77b22427fed5483aac640613ca209`. Both arms read the same
+`gnss_fuse` built from `d5364d5`, SHA256
+`fa92c0f6aaf4afe69b8be7edbf4477c3c8edb657b0689c9afb1aa3c5305067a4`. (The first version of this page
+named `2034ad3`; [why it was replaced](#on-the-development-inputs).) Both arms read the same
 files, with every Doppler observation of the rover blanked by
 `scripts/analysis/strip_rinex_doppler.py`, so that both have the same RTK positions, and use
 
@@ -84,19 +85,25 @@ truth, the IMU and the observation files only.
 
 ### On the development inputs
 
-The same binary, rule and Doppler removal on the 84 inputs used in development: **fail**, because of
-one wrong latch. The limits were written before this table was made and were not changed for it.
+The same binary, rule and Doppler removal on the 84 inputs used in development: **pass**. The
+binary first named here, `2034ad3`, **failed** because of one wrong heading. It was replaced before
+any file of the holdout was downloaded; the data, the arms and the rule are unchanged, and the
+limits were written before either result.
 
-| 80 usable inputs | guard | positions | limit |
-| --- | ---: | ---: | --- |
-| heading latched | 0 | 80 | at least 80 % |
-| heading p50 / p95, median (deg) | - | 0.08 / 0.65 | 1.0 / 3.0 |
-| heading p95 at most 5 deg | - | 71 of 80 | at least 70 % |
-| position p50 / p95, median (m) | 0.49 / 13.3 | 0.37 / 5.0 | ratio of p95 0.62, at most 0.90 |
-| position worse | - | 4 of 80 | at most 20 % |
-| roll and pitch p95, median (deg) | 0.94 | 0.25 | ratio 0.27, at most 1.0 |
+| 80 usable inputs | guard | `2034ad3` | `d5364d5` | limit |
+| --- | ---: | ---: | ---: | --- |
+| heading latched | 0 | 80 | 80 | at least 80 % |
+| heading p50 / p95, median (deg) | - | 0.08 / 0.65 | 0.08 / 0.64 | 1.0 / 3.0 |
+| heading p95 at most 5 deg | - | 71 | 80 | at least 70 % |
+| position p50 / p95, median (m) | 0.49 / 13.3 | 0.37 / 5.0 | 0.37 / 4.9 | ratio of p95 0.63, at most 0.90 |
+| position worse | - | 4 | 5 | at most 20 % |
+| roll and pitch p95, median (deg) | 0.94 | 0.25 | 0.24 | ratio 0.25, at most 1.0 |
+| roll and pitch worse | - | 0 | 1 | at most 20 % |
 
-- **The wrong latch:** `HKMediumUrban1`, one of the four inputs that are not usable (guard p50 10.2 m).
-  Heading p50 90 deg, p95 173 deg; position p50 10.2 to 52.9 m.
-- **What may still change:** until the first data file is downloaded, the binary may be replaced by one that
-  fixes this, with its commit and SHA256 given here. The data, the arms and the rule stay.
+- **The wrong heading:** `HKMediumUrban1`, one of the four inputs that are not usable (guard p50 10.2 m).
+  Heading p50 90 deg and p95 173 deg before, 2.8 and 8.8 deg now. The latch was right; later a position
+  far off changed the velocity, and the lateral constraint turned the heading to it.
+- **The fix** was developed on these same inputs, so this table does not test it. The holdout does.
+- **Position still worse than the guard** on 5: `nagoya_run3` (p95 96 to 145 m), `Shinjuku_trimble` (50 to
+  64 m), `nd_20240720_data00` with both IMUs (84 to 97 m), `MSF_20201027_campus01` (3.6 to 5.5 m).
+- **From the first download on nothing changes any more.**

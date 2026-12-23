@@ -426,12 +426,16 @@ neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (
   braking and pitched by 9 deg, and the coarse positions of the next minutes gave no velocity to undo it (position P95 91 m,
   now 9 m; roll / pitch P95 13 deg, now 1.5 deg). The changes made the position P95 worse by over 2 m on 5 of the 56 (at most
   33 → 43 m) and better on 9.
+- **Corrected again:** a position far off leaves the attitude alone but moves the velocity, and the lateral constraint then
+  turned the heading to that velocity (HKMediumUrban1: 90 deg off). Until the next good position, 30 s at most, the constraint
+  now leaves heading and gyro bias alone, and a rest before the latch measures the yaw gyro bias. With Doppler taken out of
+  the rover files, the inputs with a heading P95 over 5 deg went from 11 to 2 of 84. The figures above are from before this.
 - **What did not work:** returning sooner after a long gap helped several drives but left `20240720_data00` with the i300
   reversed by 180 deg.
 - **Two Hong Kong drives stay without a heading** (HKMediumUrban1, HKHarshUrban1): too few positions agree.
   These figures reuse RTK positions solved with Doppler. With Doppler taken out of the rover file as well, both
-  latch, and HKMediumUrban1 latches **wrong** ([rule and result](heading_from_positions_holdout.md#on-the-development-inputs)).
-- **On the 52 inputs that latch from Doppler nothing changes** (P50 within 0.3 mm).
+  latch: heading P50 / P95 2.8 / 8.8 and 2.9 / 23 deg ([all inputs](heading_from_positions_holdout.md#on-the-development-inputs)).
+- **On inputs that latch from Doppler little changes**: the option acts only while the Doppler is older than 3 s.
 - **It needs ten intervals at 3 m/s or more**, so a short or slow drive gets no heading.
 - **Development figures.** The conditions were chosen on these inputs; there was no holdout.
 
