@@ -5,6 +5,7 @@ because its rover files have no Doppler, so the heading never latched. This one 
 drives. **Binary, flags, arms, thresholds and scorer are those of the [first contract](heading_trust_holdout.md)**,
 including its changed rule of three installations. Each option gets one decision, recorded whatever it is; there is
 no third attempt on these drives.
+**Result: [pass for both](heading_trust_holdout_v2_results.md).**
 
 ## What has been seen
 

@@ -750,7 +750,7 @@ column by the factor (>= 1) by which the filter's yaw corrections exceed what it
 covariance expects of them. On 27 development runs outside Hong Kong the moving
 epochs within 3 sigma rose from 83 to 98 %, once the constant mounting offset is
 removed; it does not cover that offset, and has
-[no holdout yet](attitude_ppc_validation.md#yaw-sigma-from-the-yaw-corrections-gnss-fuse---attitude-yaw-sigma-scaling).
+[passed its holdout](heading_trust_holdout_v2_results.md).
 
 `gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
 independent output filter that `--navi776-tc` turns on) feeds that filter zero
@@ -767,7 +767,7 @@ estimates the yaw angle between IMU and vehicle. The heading is then that of the
 the attitude CSV gets `mounting_yaw_deg` (IMU minus vehicle heading) and its sigma. On 14
 development runs with a comparable reference the angle was right to 0.14 deg RMS; it takes
 minutes to settle and has
-[no holdout yet](attitude_ppc_validation.md#yaw-mounting-angle-gnss-fuse---output-mounting-yaw).
+[passed its holdout](heading_trust_holdout_v2_results.md).
 
 `gnss fuse --output-heading-hold` (default off) keeps the heading of the
 independent output filter while the vehicle stands still, instead of
