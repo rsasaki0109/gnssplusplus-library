@@ -757,8 +757,8 @@ the default. The RTK stream is unchanged.
 
 `gnss fuse --heading-latch-direction-regression` (default off) checks at the
 heading latch whether the vehicle is reversing and then takes the opposite
-course. It fixed both reverse starts at hand and turned none of 20 forward
-starts ([details](imu_fusion.md#reverse-starts)); not held out yet.
+course. Not recommended: it [failed its check](reverse_start_replay_holdout_results.md)
+on 450 starts (4 wrong turns, 67 % of the reverse starts found).
 
 `scripts/promo/render_attitude.py` turns the same two files into a video (3D
 chase view with the heading-uncertainty fan, attitude indicator, compass and

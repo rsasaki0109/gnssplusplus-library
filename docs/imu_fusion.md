@@ -374,7 +374,10 @@ The heading latch takes the GNSS course, the direction of travel. When the
 vehicle starts by reversing, body +X points the other way and the latch is
 180° off. nagoya/run1 starts like that: it backs out of a parking space.
 
-**Status: fixed by an opt-in, not yet held out.**
+**Status: not fixed.** The rebuilt opt-in
+[failed a replay of 450 starts](reverse_start_replay_holdout_results.md): it turned
+4 forward starts the wrong way and only 67 % of the mirrored (reverse) ones the
+right way.
 `--heading-latch-direction-regression` (off by default) is the rebuilt check.
 The first version (#697, `894ccc1`) failed its frozen holdout on a wrong flip
 and was removed. The rebuilt one differs in two rules:
@@ -405,7 +408,8 @@ The nagoya/run1 value without the options has the leave-one-out boresight of
 where both were run (SmartPNT-POS and UrbanNav Tokyo). On Data14 the decision
 comes 13 s after the latch, at the first stop; until then the heading is wrong.
 
-Two reverse starts are too few for a default. The rest of this section records
+This looked only at the first start of each run; the replay above covers the
+others. The rest of this section records
 the first version.
 
 The check tested the direction with a regression. Over each interval of at
@@ -483,7 +487,7 @@ Data11 and Data12 use the lever arm of their
     - **Data13:** its IMU file had duplicate records at the start. On the
       fixed conversion (#699) the slope is 0.74, and the run does not flip.
 - **Removed, then rebuilt** with the rules at the top of this section. The
-  rebuilt check still needs its own holdout on new data.
+  rebuilt check failed too, see there.
 
 ## Validation snapshot (PPC Tokyo/Nagoya, `--preset low-cost`)
 
