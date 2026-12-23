@@ -371,7 +371,7 @@ bool RTCMProcessor::decodeEphemerisMessage(const RTCMMessage& message, Navigatio
         }
         Ephemeris eph;
         eph.satellite = SatelliteId(GNSSSystem::BeiDou, prn);
-        const int bdt_week = static_cast<int>(u(13));
+        int bdt_week = static_cast<int>(u(13));
         const uint8_t sva = static_cast<uint8_t>(u(4));
         eph.ura = sva;
         eph.sv_accuracy = uraMetersFromIndex(sva);
@@ -404,6 +404,12 @@ bool RTCMProcessor::decodeEphemerisMessage(const RTCMMessage& message, Navigatio
         eph.health = static_cast<uint16_t>(svh);
         eph.sv_health = static_cast<double>(svh);
 
+        // Some casters count toe on from the week before (week 906, 626400 s).
+        // The orbit model takes the seconds of the toe's own week.
+        while (eph.toes >= 604800.0) {
+            eph.toes -= 604800.0;
+            ++bdt_week;
+        }
         eph.week = static_cast<uint16_t>(bdt_week);
         eph.toe = GNSSTime(bdt_week + kBdtWeekOffset, eph.toes) + kBdtToGpstSeconds;
         eph.toc = GNSSTime(bdt_week + kBdtWeekOffset, toc) + kBdtToGpstSeconds;

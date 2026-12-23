@@ -2202,6 +2202,43 @@ TEST_F(RTCMProcessorTest, BeiDou1042ClockEpochAcrossWeekBoundaryStaysNearToe) {
     EXPECT_NEAR(decoded.toc - input.toc, 0.0, 1e-6);
 }
 
+TEST_F(RTCMProcessorTest, BeiDouToeCountedFromTheWeekBeforeIsBroughtIntoItsWeek) {
+    // A recorded caster stream gave Sunday 06:00 as week 906, 626400 s.
+    const auto records = readMultiGnssRecords();
+    const Ephemeris* base = findRecord(records, GNSSSystem::BeiDou, 21);
+    ASSERT_NE(base, nullptr);
+    Ephemeris expected = *base;
+    expected.week = 907;
+    expected.toes = 21600.0;
+    expected.toe = GNSSTime(907 + 1356, 21600.0) + 14.0;
+    expected.toc = expected.toe;
+    Ephemeris sent = expected;
+    sent.week = 906;
+    sent.toes = 626400.0;
+
+    const Ephemeris decoded = encodeAndDecode(processor, sent, io::RTCMMessageType::RTCM_1042);
+    expectSameRepresentation(expected, decoded);
+    expectSameSatelliteState(expected, decoded);
+
+    // The same record in a RINEX file.
+    const auto path = std::filesystem::temp_directory_path() / "libgnss_test_beidou_long_toe.nav";
+    io::RINEXWriter writer;
+    io::RINEXReader::RINEXHeader header;
+    header.version = 3.04;
+    header.file_type = io::RINEXReader::FileType::NAVIGATION;
+    header.satellite_system = "M";
+    ASSERT_TRUE(writer.createNavigationFile(path.string(), header));
+    ASSERT_TRUE(writer.writeNavigationMessage(sent));
+    writer.close();
+    io::RINEXReader reader;
+    NavigationData nav;
+    ASSERT_TRUE(reader.open(path.string()) && reader.readNavigationData(nav));
+    reader.close();
+    std::filesystem::remove(path);
+    ASSERT_EQ(nav.ephemeris_data[expected.satellite].size(), 1U);
+    expectSameRepresentation(expected, nav.ephemeris_data[expected.satellite].front());
+}
+
 TEST_F(RTCMProcessorTest, Qzss1044RoundTripMatchesRinexRecord) {
     const auto records = readMultiGnssRecords();
     const Ephemeris* input = findRecord(records, GNSSSystem::QZSS, 2);
