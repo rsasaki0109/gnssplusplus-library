@@ -90,9 +90,9 @@ export function engineAvailable() {
 
 /**
  * Run one built command (commands.js) with its inputs from `files`
- * (name -> Blob). Resolves { exitCode, outputs: Map(name -> Uint8Array), log }.
+ * (name -> Blob). An exit code in `okCodes` is not an error. Resolves { exitCode, outputs: Map(name -> Uint8Array), log }.
  */
-export async function run(cmd, files, { onLine } = {}) {
+export async function run(cmd, files, { onLine, okCodes = [0] } = {}) {
   const inputs = cmd.inputs.map((name) => {
     if (!files.has(name)) throw new Error(`missing input ${name}`);
     return { name, data: files.get(name) };
@@ -102,7 +102,7 @@ export async function run(cmd, files, { onLine } = {}) {
     onLog: (stream, line) => { log.push(line); if (onLine) onLine(line); },
   });
   const result = await job.done;
-  if (result.exitCode !== 0) {
+  if (!okCodes.includes(result.exitCode)) {
     const reason = log.filter((l) => /error/i.test(l)).slice(-2).join(' ') || `exit code ${result.exitCode}`;
     throw new Error(`gnss ${cmd.commandLine.split(' ')[1]}: ${reason}`);
   }
@@ -171,6 +171,8 @@ export function shareCard({ title, subtitle, main, side, lines = [], credits = '
     const sh = sw * (side.height / side.width);
     ctx.drawImage(side, sideX, y, sw, sh);
     y += sh + 26;
+  } else {
+    y += 24;
   }
   ctx.fillStyle = '#f1f5f9';
   for (const [i, line] of lines.entries()) {

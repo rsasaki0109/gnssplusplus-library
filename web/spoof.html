@@ -39,6 +39,7 @@
       <div class="controls">
         <label><span data-i18n="placeLabel">Place</span> <select id="place"></select></label>
         <button type="button" class="btn" id="use-here" data-i18n="useHere">📍 Try it where you are</button>
+        <button type="button" class="btn" id="try-jam" data-i18n="tryJam">📡 Try jamming</button>
         <span class="note" id="here-note" hidden></span>
       </div>
       <form id="form" class="controls" autocomplete="off">
@@ -47,6 +48,17 @@
         <label><span data-i18n="power">Spoofer C/N0</span>
           <input type="range" name="spoofCn0" min="46" max="60" step="1" value="50"> <output name="powerOut">50</output> dB-Hz</label>
         <label><input type="checkbox" name="spoofOnly"> <span data-i18n="spoofOnly">Jam the real signals too</span></label>
+        <label><span data-i18n="jam">Jammer</span> <select name="jam">
+          <option value="" data-i18n="jamNone">off</option>
+          <option value="cw" data-i18n="jamCw">single tone</option>
+          <option value="chirp" data-i18n="jamChirp">sweep (chirp)</option>
+          <option value="noise" data-i18n="jamNoise">noise</option>
+        </select></label>
+        <span class="controls inline" id="jam-options" hidden>
+          <label data-i18n-title="jamPowerTitle"><span data-i18n="jamPower">Jammer strength</span>
+            <input type="range" name="jamJs" min="10" max="60" step="5" value="40"> <output name="jamOut">40</output> dB</label>
+          <label><input type="checkbox" name="notch"> <span data-i18n="notch">Notch filter</span></label>
+        </span>
         <button type="submit" class="btn primary" id="run" data-i18n="run">Run (about 10 s)</button>
       </form>
       <ol class="steps" id="steps">
@@ -84,6 +96,14 @@
       <h2 data-i18n="checksTitle">The receiver's spoofing checks</h2>
       <table class="checks" id="checks"></table>
 
+      <div id="spectrum-box" hidden>
+        <h2 style="margin-top:14px" data-i18n="spectrumTitle">Spectrum at the antenna</h2>
+        <canvas class="chart" id="spectrum"></canvas>
+        <p class="note" data-i18n="spectrumHint"></p>
+      </div>
+
+      <p class="note" id="no-channels" data-i18n="noChannels" hidden></p>
+      <div id="channel-charts">
       <h2 style="margin-top:14px" data-i18n="corrTitle">Acquisition correlation</h2>
       <div class="controls"><label>PRN <select id="prn"></select></label><span class="note" data-i18n="corrHint"></span></div>
       <canvas class="chart" id="corr"></canvas>
@@ -91,6 +111,7 @@
       <h2 style="margin-top:14px" data-i18n="cn0Title">C/N0 of every channel</h2>
       <canvas class="chart" id="cn0"></canvas>
       <p class="note" data-i18n="cn0Hint"></p>
+      </div>
 
       <div class="share">
         <button type="button" class="btn primary" id="save-png" data-i18n="savePng">Save image</button>

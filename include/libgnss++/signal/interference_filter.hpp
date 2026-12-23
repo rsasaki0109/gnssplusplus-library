@@ -52,5 +52,12 @@ InterferenceReport filterInterference(std::vector<std::complex<float>>& samples,
                                       double sample_rate_hz,
                                       const InterferenceFilterConfig& config = {});
 
+/// Mean power spectrum of the capture (Hann windows of `bins` samples over
+/// the same stretches as assessInterference()), from -fs/2 upwards in steps
+/// of fs / bins. White noise has its total power in every bin. Empty when the
+/// capture is shorter than one window.
+std::vector<double> powerSpectrum(const std::vector<std::complex<float>>& samples,
+                                  std::size_t bins = 256);
+
 }  // namespace signal
 }  // namespace libgnss

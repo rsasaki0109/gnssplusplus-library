@@ -33,7 +33,7 @@ import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
 import { roofTriangles } from '../js/prop_city.js';
-import { featuredChannel, offsetBetween, spoofVerdict } from '../js/spoofview.js';
+import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
 const root = new URL('../../', import.meta.url);
 const fixture = (path) => readFileSync(new URL(path, root));
@@ -1024,6 +1024,32 @@ test('spoofing demo: signal-sim with a spoofer -> signal-rx checks -> spp', () =
   assert.throws(() => buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', spoofCn0: 90 }), /Spoofer C\/N0/);
   assert.throws(() => buildSpoofCommands({ attack: false }), /navigation/);
   assert.equal(Object.keys(SPOOF_TARGETS).length, 4);
+});
+
+test('spoofing demo: jammers and the notch', () => {
+  const cw = buildSpoofCommands({ nav: 'n', attack: false, jam: 'cw', jamJs: '40' });
+  assert.match(cw.sim.commandLine, /--cn0-elevation-loss 10 --jam cw --jam-js 40 --jam-offset-hz 100000 --agc --summary-json/);
+  assert.match(cw.rx.commandLine, /--spectrum-json spoof_spectrum.json --quiet$/);
+  assert.ok(cw.rx.outputs.includes('spoof_spectrum.json'));
+  const chirp = buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', jam: 'chirp', jamJs: 30, notch: true });
+  assert.match(chirp.sim.commandLine, /--spoof-cn0 50 --jam chirp --jam-js 30 --agc/);
+  assert.match(chirp.rx.commandLine, /--notch/);
+  // The notch belongs to the jammer: without one the commands stay as they were.
+  assert.doesNotMatch(buildSpoofCommands({ nav: 'n', jam: '', notch: true }).rx.commandLine, /notch|spectrum/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', jam: 'laser' }), /unknown jammer/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', jam: 'cw', jamJs: 200 }), /J\/S/);
+
+  const v = jammingVerdict({
+    interference: { detected: true, excess_power_db: 21.5, peak_frequency_hz: 100000, notch: true },
+    channels: [{ prn: 5, frame_synced: true }, { prn: 6, frame_synced: false }],
+  });
+  assert.deepEqual(v, { detected: true, excessDb: 21.5, peakKhz: 100, notch: true, synced: 1 });
+  assert.equal(jammingVerdict({}).detected, false);
+  // Thermal noise (RMS 1 per component, times the scale, less the AGC drop) is 0 dB.
+  const s = spectrumOverNoise({ first_hz: -1024000, step_hz: 8000, input_db: [10 * Math.log10(2 * 256) - 20, 40] }, { scale: 16, agc_gain_drop_db: 20 });
+  assert.ok(Math.abs(s.input[0]) < 1e-9);
+  assert.deepEqual(s.khz, [-1024, -1016]);
+  assert.equal(s.notched, null);
 });
 
 test('spoofing demo at the visitor\'s own position: scene and offset targets', () => {

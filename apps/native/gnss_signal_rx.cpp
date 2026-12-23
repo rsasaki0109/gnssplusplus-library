@@ -1,6 +1,7 @@
 // GPS L1 C/A software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
 #include "cli_numbers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -22,6 +23,7 @@ struct Options {
     std::string obs_path;
     std::string summary_json_path;
     std::string profile_json_path;
+    std::string spectrum_json_path;
     libgnss::signal::SoftwareReceiverConfig rx;
     int bits = 8;
     double max_seconds = 0.0;
@@ -54,6 +56,8 @@ void printUsage(const char* program_name) {
         << "                                   spoofing checks as JSON\n"
         << "  --acq-profile-json <path>        Write each channel's acquisition correlation over the\n"
         << "                                   code phase (highest over Doppler, over the noise floor)\n"
+        << "  --spectrum-json <path>           Write the mean power spectrum of the samples, and of\n"
+        << "                                   what --notch leaves\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
 }
@@ -111,6 +115,8 @@ Options parseArguments(int argc, char* argv[]) {
                     o.rx.prns.push_back(prn);
                 }
             }
+        } else if (arg == "--spectrum-json" && i + 1 < argc) {
+            o.spectrum_json_path = argv[++i];
         } else if (arg == "--notch") {
             o.notch = true;
         } else if (arg == "--quiet") {
@@ -149,9 +155,18 @@ int main(int argc, char* argv[]) {
         auto samples = libgnss::signal::readIqFile(o.iq_path, o.bits, max_samples);
         const double duration = static_cast<double>(samples.size()) / o.rx.sample_rate_hz;
 
+        std::vector<double> spectrum_in;
+        std::vector<double> spectrum_out;
+        if (!o.spectrum_json_path.empty()) {
+            spectrum_in = libgnss::signal::powerSpectrum(samples);
+        }
         const auto interference =
             o.notch ? libgnss::signal::filterInterference(samples, o.rx.sample_rate_hz)
                     : libgnss::signal::assessInterference(samples, o.rx.sample_rate_hz);
+
+        if (!o.spectrum_json_path.empty() && o.notch) {
+            spectrum_out = libgnss::signal::powerSpectrum(samples);
+        }
 
         libgnss::signal::SoftwareReceiver receiver(o.rx);
         const auto channels = receiver.process(samples);
@@ -235,6 +250,28 @@ int main(int argc, char* argv[]) {
                 first = false;
             }
             js << "\n  ]\n}\n";
+        }
+
+        if (!o.spectrum_json_path.empty()) {
+            std::ofstream js(o.spectrum_json_path);
+            const auto write = [&js](const char* name, const std::vector<double>& power) {
+                js << ",\n  \"" << name << "\": [";
+                for (std::size_t k = 0; k < power.size(); ++k) {
+                    js << (k ? "," : "")
+                       << std::round(100.0 * std::log10(std::max(power[k], 1e-10))) / 10.0;
+                }
+                js << "]";
+            };
+            // Power per bin in dB over one count squared; white noise has its
+            // total power in every bin.
+            js << "{\n  \"first_hz\": " << -o.rx.sample_rate_hz / 2.0 << ",\n  \"step_hz\": "
+               << (spectrum_in.empty() ? 0.0
+                                       : o.rx.sample_rate_hz / static_cast<double>(spectrum_in.size()));
+            write("input_db", spectrum_in);
+            if (o.notch) {
+                write("notched_db", spectrum_out);
+            }
+            js << "\n}\n";
         }
 
         if (!o.quiet) {

@@ -457,6 +457,25 @@ try {
   assert.ok(Number(dup) >= 2, await text('#checks'));
   await shot('web_app_spoof.png');
 
+  // Jamming: one click takes the position away, the next one (the notch in
+  // the verdict) brings it back.
+  await page.click('#try-jam');
+  await page.waitForSelector('#retry-notch:not([disabled])', { timeout: 300000 });
+  const jamVerdict = await text('#verdict');
+  log(`spoof page, jammed: ${jamVerdict}`);
+  assert.match(jamVerdict, /Jamming detected: no position/);
+  assert.equal(await page.isVisible('#spectrum'), true);
+  assert.equal(await page.isVisible('#cn0'), false); // no satellite, no bars
+  await shot('web_app_jam.png');
+  await page.click('#retry-notch');
+  await page.waitForFunction(() => /position back/.test(document.querySelector('#verdict').textContent), null, { timeout: 300000 });
+  log(`spoof page, notched: ${await text('#verdict')}`);
+  assert.match(page.url(), /attack=0&j=cw&notch=1/);
+  await shot('web_app_jam_notch.png');
+  await page.selectOption('select[name=jam]', '');
+  await page.check('input[name=attack]');
+  assert.equal(await page.isVisible('#jam-options'), false);
+
   // ... and at the visitor's own position: never in the link, fix 3 km east.
   // The page takes the satellites of the current UTC hour. Pin it: at 08 h the mixed
   // signals leave no fix here (a valid outcome of the demo, not the one tested).
