@@ -293,7 +293,7 @@ distribution gives 68 / 95 / 99.7 %):
 
 Limits:
 
-- **No holdout.** The block length, memory and start value were picked from 24
+- **No holdout yet**; its [contract](heading_trust_holdout.md) is frozen. The block length, memory and start value were picked from 24
   combinations on these runs. The choice matters little: 95-98 % within 3 sigma on
   average outside Hong Kong for all of them.
 - **With the offset left in, only 74 % of the epochs outside Hong Kong lie within 3
@@ -329,7 +329,7 @@ Same 30 runs and options as in the previous section, without → with:
 
 Limits:
 
-- **No holdout.** All 30 runs were looked at.
+- **No holdout yet**; its [contract](heading_trust_holdout.md) is frozen. All 30 runs were looked at.
 - **It takes minutes.** After 5 minutes the angle was still more than 1 deg from its final value
   on 3 of the 27 runs (4.5 deg on GREAT-MSF 2020-10-29); the IMU heading is as wrong until then.
 - **The sigma of the angle is too small** (0.01-0.06 deg on SmartPNT-POS, against errors of 0.14 deg).
