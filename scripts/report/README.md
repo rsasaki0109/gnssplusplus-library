@@ -57,6 +57,23 @@ frames without a row close by.
 The estimated radius is optimistic: meant to hold for 95 % of the bridged
 epochs, it held for 76 %. Heading and height are not graded.
 
+### On a robot
+
+The first step also ran on a small wheeled robot (AgileX Scout-Mini, West
+Kowloon, Hong Kong; one hour, 3 km) from
+[FieldNav](https://github.com/Baoshan-Song/FieldNav), with 1 s data of the base
+station HKSC from the Hong Kong Lands Department (CSDI Portal):
+
+| Horizontal error against the reference | Median | Largest | Within 1 m |
+|---|---|---|---|
+| `gnss_spp`, no corrections | 5.0 m | 11.0 m | 0 % |
+| `gnss_solve --preset low-cost` | 0.29 m | 2.0 m | 99 % |
+
+These are the solutions as computed: grading and bridging were not run, and the
+offset between antenna and reference point (about 0.2 m) is included. The site is
+fairly open. Commands: `scripts/promo/road_log/prepare_robot.py`. Farm and
+construction machines are untested.
+
 ## 2. Check a localizer
 
 Compares a localizer with the usable positions, lists the places where it is off
