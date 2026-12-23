@@ -1,6 +1,7 @@
 // GPS L1 C/A baseband I/Q simulator: broadcast nav + static receiver -> sc8/sc16 file.
 #include "cli_numbers.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -31,7 +32,9 @@ struct Options {
     bool has_tow = false;
     int bits = 8;
     double scale = 0.0;
+    bool agc = false;
     bool quiet = false;
+    std::vector<std::string> jam_options;  ///< given without --jam so far
     std::string city_path;
     double geoid_height_m = 36.7;
     bool has_spoof_offset = false;
@@ -76,6 +79,14 @@ void printUsage(const char* program_name) {
         << "  --spoof-cn0 <dB-Hz>              C/N0 of every spoofed signal (default: 50)\n"
         << "  --spoof-delay-m <m>              Common extra path of the spoofed signals (default: 3000)\n"
         << "  --spoof-only                     Leave out the real signals (jammed)\n"
+        << "  --jam <noise|cw|chirp>           Add a jammer: noise over the whole band, one carrier, or\n"
+        << "                                   a carrier swept over --jam-bandwidth\n"
+        << "  --jam-js <dB>                    Jammer power over a satellite at --cn0 (default: 40)\n"
+        << "  --jam-offset-hz <Hz>             Carrier, or centre of the sweep, from L1 (default: 0)\n"
+        << "  --jam-bandwidth <Hz>             Width of the sweep (default: 1000000)\n"
+        << "  --jam-sweep-us <us>              Period of the sweep (default: 100)\n"
+        << "  --agc                            Automatic gain control: hold the RMS per component at\n"
+        << "                                   --scale, so that a strong jammer does not saturate\n"
         << "  --summary-json <path>            Write the simulated satellites as JSON\n"
         << "  --quiet                          Suppress stdout summary\n"
         << "  -h, --help                       Show this help\n";
@@ -217,6 +228,31 @@ Options parseArguments(int argc, char* argv[]) {
             o.sim.spoofer.delay_m = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--spoof-only") {
             o.sim.spoofer.suppress_authentic = true;
+        } else if (arg == "--jam" && i + 1 < argc) {
+            const std::string kind = argv[++i];
+            if (kind == "noise") {
+                o.sim.jammer.kind = libgnss::signal::JammerKind::Noise;
+            } else if (kind == "cw") {
+                o.sim.jammer.kind = libgnss::signal::JammerKind::Cw;
+            } else if (kind == "chirp") {
+                o.sim.jammer.kind = libgnss::signal::JammerKind::Chirp;
+            } else {
+                argumentError("--jam takes noise, cw or chirp", argv[0]);
+            }
+        } else if (arg == "--jam-js" && i + 1 < argc) {
+            o.sim.jammer.jammer_to_signal_db = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.jam_options.push_back(arg);
+        } else if (arg == "--jam-offset-hz" && i + 1 < argc) {
+            o.sim.jammer.frequency_offset_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.jam_options.push_back(arg);
+        } else if (arg == "--jam-bandwidth" && i + 1 < argc) {
+            o.sim.jammer.bandwidth_hz = libgnss_apps::optionDouble(arg, argv[++i]);
+            o.jam_options.push_back(arg);
+        } else if (arg == "--jam-sweep-us" && i + 1 < argc) {
+            o.sim.jammer.sweep_period_s = libgnss_apps::optionDouble(arg, argv[++i]) * 1e-6;
+            o.jam_options.push_back(arg);
+        } else if (arg == "--agc") {
+            o.agc = true;
         } else if (arg == "--no-noise") {
             o.sim.add_noise = false;
         } else if (arg == "--no-iono") {
@@ -256,6 +292,9 @@ Options parseArguments(int argc, char* argv[]) {
     if (o.sim.spoofer.suppress_authentic && !o.sim.spoofer.enabled) {
         argumentError("--spoof-only needs --spoof-llh or --spoof-offset", argv[0]);
     }
+    if (o.sim.jammer.kind == libgnss::signal::JammerKind::None && !o.jam_options.empty()) {
+        argumentError(o.jam_options.front() + " needs --jam", argv[0]);
+    }
     if (o.has_spoof_offset) {
         double lat = 0.0;
         double lon = 0.0;
@@ -265,6 +304,20 @@ Options parseArguments(int argc, char* argv[]) {
             o.sim.receiver_ecef + libgnss::enu2ecef(o.spoof_offset_enu, lat, lon);
     }
     return o;
+}
+
+const char* jammerName(libgnss::signal::JammerKind kind) {
+    switch (kind) {
+        case libgnss::signal::JammerKind::Noise:
+            return "noise";
+        case libgnss::signal::JammerKind::Cw:
+            return "cw";
+        case libgnss::signal::JammerKind::Chirp:
+            return "chirp";
+        case libgnss::signal::JammerKind::None:
+            break;
+    }
+    return "none";
 }
 
 }  // namespace
@@ -328,9 +381,29 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         const float scale = static_cast<float>(o.scale);
+        const double full_scale = o.bits == 8 ? 127.0 : 32767.0;
+        libgnss::signal::AutomaticGainControl agc(o.scale, o.sim.sample_rate_hz);
+        std::vector<std::complex<float>> scaled;
+        std::size_t saturated = 0;
         sim.generate([&](const std::complex<float>* s, std::size_t n) {
-            libgnss::signal::writeIqSamples(out, s, n, o.bits, scale);
+            float block_scale = scale;
+            if (o.agc) {
+                scaled.assign(s, s + n);
+                agc.apply(scaled.data(), n);
+                s = scaled.data();
+                block_scale = 1.0f;
+            }
+            for (std::size_t k = 0; k < n; ++k) {
+                if (std::max(std::abs(s[k].real()), std::abs(s[k].imag())) * block_scale > full_scale) {
+                    ++saturated;
+                }
+            }
+            libgnss::signal::writeIqSamples(out, s, n, o.bits, block_scale);
         });
+        const double saturated_fraction =
+            static_cast<double>(saturated) / static_cast<double>(sim.totalSamples());
+        // What the AGC took off the gain that suits thermal noise alone.
+        const double agc_drop_db = o.agc ? 20.0 * std::log10(o.scale / agc.gain()) : 0.0;
         out.close();
 
         if (!o.summary_json_path.empty()) {
@@ -339,6 +412,9 @@ int main(int argc, char* argv[]) {
                << ",\n  \"tow\": " << o.sim.start.tow << ",\n  \"duration_s\": " << o.sim.duration_s
                << ",\n  \"sample_rate_hz\": " << o.sim.sample_rate_hz << ",\n  \"if_hz\": " << o.sim.if_hz
                << ",\n  \"bits\": " << o.bits << ",\n  \"scale\": " << o.scale
+               << ",\n  \"saturated_fraction\": " << saturated_fraction
+               << ",\n  \"agc\": " << (o.agc ? "true" : "false")
+               << ",\n  \"agc_gain_drop_db\": " << agc_drop_db
                << ",\n  \"receiver_ecef\": [" << o.sim.receiver_ecef.x() << ", "
                << o.sim.receiver_ecef.y() << ", " << o.sim.receiver_ecef.z()
                << "],\n  \"satellites\": [";
@@ -378,6 +454,20 @@ int main(int argc, char* argv[]) {
                 }
                 js << "\n    ]}";
             }
+            const auto& jam = o.sim.jammer;
+            if (jam.kind != libgnss::signal::JammerKind::None) {
+                js << ",\n  \"jammer\": {\"kind\": \"" << jammerName(jam.kind)
+                   << "\", \"jammer_to_signal_db\": " << jam.jammer_to_signal_db
+                   << ", \"jammer_to_noise_db\": " << sim.jammerToNoiseDb();
+                if (jam.kind != libgnss::signal::JammerKind::Noise) {
+                    js << ", \"frequency_offset_hz\": " << jam.frequency_offset_hz;
+                }
+                if (jam.kind == libgnss::signal::JammerKind::Chirp) {
+                    js << ", \"bandwidth_hz\": " << jam.bandwidth_hz << ", \"sweep_period_s\": "
+                       << jam.sweep_period_s;
+                }
+                js << "}";
+            }
             js << "\n}\n";
         }
 
@@ -404,6 +494,19 @@ int main(int argc, char* argv[]) {
                 std::cout << "Spoofer: " << sim.spoofedSatellites().size() << " signals at "
                           << std::setprecision(1) << o.sim.spoofer.cn0_dbhz << " dB-Hz"
                           << (o.sim.spoofer.suppress_authentic ? ", real signals left out" : "") << "\n";
+            }
+            if (o.sim.jammer.kind != libgnss::signal::JammerKind::None) {
+                std::cout << "Jammer: " << jammerName(o.sim.jammer.kind) << ", J/S "
+                          << std::setprecision(1) << o.sim.jammer.jammer_to_signal_db
+                          << " dB, " << sim.jammerToNoiseDb() << " dB over the noise in the band\n";
+            }
+            if (o.agc) {
+                std::cout << "AGC: gain down " << std::setprecision(1) << agc_drop_db << " dB\n";
+            }
+            if (saturated_fraction >= 0.001) {
+                std::cout << "Warning: " << std::setprecision(1) << 100.0 * saturated_fraction
+                          << " % of the samples saturate sc" << o.bits
+                          << (o.agc ? " (lower --scale)" : " (use --agc or a lower --scale)") << "\n";
             }
         }
         return 0;

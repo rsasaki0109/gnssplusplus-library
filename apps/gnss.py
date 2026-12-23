@@ -309,7 +309,7 @@ COMMANDS = {
     "signal-sim": {
         "kind": "binary",
         "target": "gnss_signal_sim",
-        "summary": "Simulate GPS L1 C/A baseband I/Q samples for a static receiver from broadcast nav.",
+        "summary": "Simulate GPS L1 C/A baseband I/Q samples for a static receiver from broadcast nav, with an optional spoofer or jammer.",
     },
     "signal-rx": {
         "kind": "binary",
