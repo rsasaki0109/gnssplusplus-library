@@ -437,7 +437,9 @@ neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (
   latch: heading P50 / P95 2.8 / 8.8 and 2.9 / 23 deg ([all inputs](heading_from_positions_holdout.md#on-the-development-inputs)).
 - **On inputs that latch from Doppler little changes**: the option acts only while the Doppler is older than 3 s.
 - **It needs ten intervals at 3 m/s or more**, so a short or slow drive gets no heading.
-- **Development figures.** The conditions were chosen on these inputs; there was no holdout.
+- **The figures above are development figures.** The [holdout](heading_from_positions_holdout.md#result-fail) on nine other
+  drives **failed**: heading (P50 / P95 0.19 / 1.05 deg, 8 of 9 latched) and position met their limits, but roll and pitch got
+  worse on two of the nine, one more than allowed. The option stays off by default.
 
 ## Application: holding an antenna on a satellite
 

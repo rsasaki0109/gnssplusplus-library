@@ -146,3 +146,40 @@ Pushed after the download and the conversion, before the estimator ran on any of
 
 The SHA256 of the 60 converted files, rover files without Doppler, are in
 [`heading_from_positions_holdout.sha256`](heading_from_positions_holdout.sha256).
+
+## Result: fail
+
+Run once, on 2026-12-23, with the binary and the files named above. Four of the five points of *pass*
+hold; the last one, roll and pitch, does not.
+
+| 9 usable drives | guard | positions | limit | |
+| --- | ---: | ---: | --- | --- |
+| heading latched | 0 | 8 | at least 80 % | met |
+| heading p50 / p95, median (deg) | - | 0.19 / 1.05 | 1.0 / 3.0 | met |
+| heading p95 at most 5 deg | - | 8 of 8 | at least 70 % | met |
+| position p95, median (m) | 2.09 | 1.56 | ratio 0.72, at most 0.90 | met |
+| position worse | - | 1 of 9 | at most 20 % | met |
+| roll and pitch p95, median (deg) | 0.92 | 0.56 | ratio 0.82, at most 1.0 | met |
+| roll and pitch worse | - | **2 of 9 (22 %)** | at most 20 % | **not met** |
+
+| Drive | Heading p50 / p95 (deg) | Position p50 (m) | Position p95 (m) | Roll and pitch p95 (deg) |
+| --- | ---: | ---: | ---: | ---: |
+| 1.1 | 0.07 / 0.38 | 0.05 to 0.07 | 0.20 to 0.16 | 0.92 to 0.95 |
+| 1.2 | 0.12 / 1.16 | 0.07 to 0.11 | 0.25 to 0.18 | 0.64 to 0.39 |
+| 2.1 | 0.20 / 1.40 | 0.11 to 0.16 | 1.70 to 1.30 | **0.94 to 1.13** |
+| 2.2 | 0.17 / 0.41 | **0.28 to 0.35** | 2.73 to 2.52 | 0.77 to 0.56 |
+| 3.1 | 0.32 / 0.95 | 0.08 to 0.10 | 0.62 to 0.35 | 0.59 to 0.51 |
+| 3.2 | 0.34 / 1.38 | 0.26 to 0.21 | 18.1 to 5.4 | 0.98 to 0.43 |
+| 3.3 | 0.18 / 0.68 | 0.11 to 0.13 | 2.09 to 1.56 | 0.83 to 0.32 |
+| 4.2 | none | 1.53 to 1.53 | 40.3 to 40.3 | 5.13 to 5.13 |
+| 4.3 | 0.25 / 2.76 | 2.23 to 0.59 | 90.2 to 91.5 | **1.33 to 2.61** |
+
+- **No wrong heading** on any drive, and the RTK streams of the arms are identical everywhere.
+- **Position p50 rose by 2 to 8 cm** on 6 of the 8 latched drives, by more than the rule allows on one.
+- **`4.1`, `5.1` and `5.2` were not usable:** the RTK positions of both arms are about 400 km off. The
+  recorded ephemeris stream of that day gives the BeiDou reference time as 626,400 s of the week before,
+  beyond the end of a week. `gnss_convert` passed it on, and the orbit then comes out rotated by 7 deg.
+  The checks before the run did not look at the ephemerides. With the times brought back into
+  the week, a trial after the decision gave `4.1` an RTK error p50 of 0.07 m. That trial does not count, and
+  the decision stands.
+- **The holdout is spent.** These drives can serve development from here on, not another decision.
