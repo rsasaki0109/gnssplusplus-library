@@ -372,6 +372,9 @@ public:
         // good position, 30 s at most: that position has moved the velocity, and
         // the constraint would turn the heading to it. A rest before the latch
         // measures the yaw gyro bias (heading_hold_at_rest), to 0.1 deg/s.
+        // For 5 s after such a position the ones that are not FIXED weigh less:
+        // FLOAT ones get another 0.7 m (1.4 m in height), and those less than 1 s
+        // apart count together as one per second.
         bool heading_from_positions = false;
 
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
@@ -603,7 +606,10 @@ private:
     bool dopplerIsOld(const GNSSTime& time) const;
     bool measuring_rest_bias_ = false;
     bool gross_position_ = false;  // the last position; see position_consider_attitude_above_nis_per_observation
+    bool had_gross_position_ = false;
     GNSSTime gross_position_time_;
+    bool have_last_position_ = false;
+    GNSSTime last_position_time_;
     void levelBeforeHeadingLatch(const ImuSample& measured, double dt, ImuSample& propagated);
     void reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
                                const Eigen::Matrix3d& position_covariance_enu);

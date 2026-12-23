@@ -52,6 +52,9 @@ constexpr double kTrackVelocityGateMps = 3.0;
 constexpr int kTrackVelocityGateEpochs = 10;
 constexpr int kTrackReanchorEpochs = 10;
 constexpr double kGrossPositionHoldS = 30.0;
+constexpr double kFloatDoubtS = 5.0;           // after a gross position
+constexpr double kDoubtfulFloatSigmaM = 0.7;  // twice this in height
+constexpr double kPositionErrorTimeS = 1.0;   // positions closer than this share their error
 constexpr double kPrelatchRestBiasSigmaRadps = 0.1 * M_PI / 180.0;  // what a rest leaves; the bias drifts
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
@@ -203,6 +206,8 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     holding_heading_ = false;
     measuring_rest_bias_ = false;
     gross_position_ = false;
+    had_gross_position_ = false;
+    have_last_position_ = false;
     yaw_rate_window_.clear();
     yaw_rate_window_sum_ = 0.0;
     rest_block_sum_ = 0.0;
@@ -1162,8 +1167,24 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
     }
 
     const Eigen::Vector3d antenna_position_enu = r_e2n * (solution.position_ecef - origin_ecef_);
-    const Eigen::Matrix3d position_covariance_enu = regularizeCovariance3x3(
+    Eigen::Matrix3d position_covariance_enu = regularizeCovariance3x3(
         r_e2n * solution.position_covariance * r_e2n.transpose(), kDefaultPositionSigmaM);
+    // A gross position shows that the ones around it are not as good as they
+    // report. The filter would take their error for a tilt.
+    const double position_interval = have_last_position_ ? solution.time - last_position_time_ : 0.0;
+    have_last_position_ = true;
+    last_position_time_ = solution.time;
+    if (config_.heading_from_positions && config_.prelatch_position_guard && heading_aligned_ &&
+        !solution.isFixed() && had_gross_position_ &&
+        solution.time - gross_position_time_ < kFloatDoubtS && dopplerIsOld(solution.time)) {
+        if (solution.status == SolutionStatus::FLOAT) {
+            constexpr double kVariance = kDoubtfulFloatSigmaM * kDoubtfulFloatSigmaM;
+            position_covariance_enu += Eigen::Vector3d(kVariance, kVariance, 4.0 * kVariance).asDiagonal();
+        }
+        if (position_interval > 0.0 && position_interval < kPositionErrorTimeS) {
+            position_covariance_enu *= kPositionErrorTimeS / position_interval;
+        }
+    }
 
     if (config_.float_position_reanchor_after_rejections > 0 && !solution.isFixed() &&
         solution.status != SolutionStatus::FLOAT) {
@@ -1201,7 +1222,10 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
                 config_.position_reanchor_after_gnss_gap_s;
         const bool gross = positionInnovationIsGross(position_system);
         gross_position_ = gross;
-        if (gross) gross_position_time_ = solution.time;
+        if (gross) {
+            had_gross_position_ = true;
+            gross_position_time_ = solution.time;
+        }
         auto position_result = applyUpdateAndInject(
             position_system,
             config_.max_position_update_nis_per_observation,

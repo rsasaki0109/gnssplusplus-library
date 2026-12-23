@@ -430,7 +430,16 @@ neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (
   turned the heading to that velocity (HKMediumUrban1: 90 deg off). Until the next good position, 30 s at most, the constraint
   now leaves heading and gyro bias alone, and a rest before the latch measures the yaw gyro bias. With Doppler taken out of
   the rover files, the inputs with a heading P95 over 5 deg went from 11 to 2 of 84. The figures above are from before this.
-- **What did not work:** returning sooner after a long gap helped several drives but left `20240720_data00` with the i300
+- **Corrected a third time:** FLOAT positions that are metres off still report 0.1 m, ten times a second on GICI, and the filter
+  took their error for a tilt. For 5 s after a position far off, FLOAT positions now get another 0.7 m (1.4 m in height), and
+  positions that are not FIXED count at most once per second. On the two GICI drives where the option had made roll / pitch worse
+  than the guard alone, their P95 went from 1.13 to 1.05 deg on 2.1 (guard: 0.94) and from 2.61 to 0.97 deg on 4.3 (guard: 1.33).
+  Without Doppler in the rover files, on the 84 development inputs: position P95 better on 28 and worse on 15, roll / pitch P95
+  better on 8 and worse on 8, heading P95 better on 11 and worse on 10 and over 5 deg on 3 as before (`nagoya_run2` 2.4 → 6.1 and
+  HKMediumUrban1 8.6 → 28 deg got worse, one SmartPNT drive with a FSAS IMU 5.3 → 3.6 deg better). GICI is development data
+  since then; the holdout result stands.
+- **What did not work:** weighing every FLOAT position less brought 4.3 down as well, but turned the heading of other drives and
+  failed the synthetic drive. Returning sooner after a long gap helped several drives but left `20240720_data00` with the i300
   reversed by 180 deg.
 - **Two Hong Kong drives stay without a heading** (HKMediumUrban1, HKHarshUrban1): too few positions agree.
   These figures reuse RTK positions solved with Doppler. With Doppler taken out of the rover file as well, both
