@@ -116,13 +116,15 @@ against 1.96), so a floor fixed at the 1σ level stays short at 3σ on Tokyo
 run1. Nagoya roll stays poor because its offset does not transfer between
 runs; a floor cannot repair a calibration that does not hold.
 
-## Not attempted: reverse starts (Nagoya run1)
+## Reverse starts (Nagoya run1)
 
-Nagoya run1 is the only reverse start among these runs. The direction check
-of `docs/imu_fusion.md` ("Reverse starts") fixed it and then failed its
-frozen holdout, and that section sets the bar for a next version: new rules
-and a holdout on new data. A rule tuned on this one run cannot meet it, so
-none was added here.
+Nagoya run1 is the only reverse start among these runs. The opt-in
+`--heading-latch-direction-regression`, rebuilt after its first version failed a
+holdout, latches it the right way: with `--output-lateral-constraint` and no
+boresight, heading p95 2.38 deg, 98.7 % of the moving epochs within 5 deg, 3D
+p90 5.60 m. It has not been held out yet; see
+[reverse starts](imu_fusion.md#reverse-starts). The tables on this page are
+without it.
 
 ## Rejected: two changes at the heading latch
 
@@ -169,7 +171,8 @@ above, calibrated without the constraint.
 | nagoya run2 | 1.60 → 0.51 | 8.11 → 3.24 | 87.1 → 97.4 | 0.39 → 0.23 | 0.29 → 0.17 | 18.94 → 9.43 |
 | nagoya run3 | 0.81 → 0.41 | 4.36 → 1.79 | 96.4 → 99.5 | 0.27 → 0.22 | 0.31 → 0.23 | 8.89 → 8.05 |
 
-- **Nagoya run1 is not fixed.** It still latches backwards. The heading comes
+- **Nagoya run1 is not fixed by this option alone** ([reverse starts](#reverse-starts-nagoya-run1)).
+  It still latches backwards. The heading comes
   round later than with the first version, which held it within 5 deg for
   74.3 % of the moving epochs instead of 51.6 %.
 - **SmartPNT Data16 gets worse** (heading p95 2.68 → 9.09 deg), see the

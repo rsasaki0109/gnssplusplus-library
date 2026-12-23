@@ -193,7 +193,7 @@ stay, with a small and wrong covariance.
   `velocity_consistency_v5` flips nagoya/run1 correctly but also flips the
   correct forward latches on Odaiba and HK Deep-Urban-1, so it is not
   exposed in `gnss fuse`. A regression check fixed it on the development data
-  but failed its frozen holdout and was removed
+  but failed its frozen holdout; it is rebuilt as an opt-in
   ([reverse starts](#reverse-starts)).
 
 Fused `--out` 3D error, p50 / p90 (m), one run each, the same RTK flags
@@ -374,11 +374,39 @@ The heading latch takes the GNSS course, the direction of travel. When the
 vehicle starts by reversing, body +X points the other way and the latch is
 180° off. nagoya/run1 starts like that: it backs out of a parking space.
 
-**Status: not fixed.** The opt-in `--heading-latch-direction-regression`
-(#697) failed its frozen holdout and was removed from `gnss fuse` and
-`LooseCouplingProcessor` (its code is at `894ccc1`). A next version would be
-rebuilt, so the option was not kept. The rest of this section records what it
-did.
+**Status: fixed by an opt-in, not yet held out.**
+`--heading-latch-direction-regression` (off by default) is the rebuilt check.
+The first version (#697, `894ccc1`) failed its frozen holdout on a wrong flip
+and was removed. The rebuilt one differs in two rules:
+
+- **A flip needs a slope near −1:** from −2 to −0.5. Below −2 the intervals mix
+  both directions, so nothing is decided on them.
+- **A segment ends below 0.5 m/s** of GNSS speed (0.2 m/s before), the speed gate
+  of the stationary detector. A slow reverse followed by a forward start
+  no longer lands in one regression.
+
+Both values were set from these reasons, not scanned. Result on the 22 runs at
+hand, with `--navi776-tc --output-lateral-constraint` (all development data):
+
+| Runs | Slope | Flips |
+| --- | --- | --- |
+| Start in reverse: PPC nagoya/run1, SmartPNT-POS Data14 | −0.88, −1.07 | 2 of 2 |
+| Data15, the wrong flip of the first version | 1.01 (was −5.35) | none |
+| The other 19: PPC (5), UrbanNav Tokyo (2), SmartPNT-POS (12) | 0.55 to 1.04 | none |
+
+| Run | Heading p95 (deg) | `--out` 3D p50 / p90 (m) |
+| --- | --- | --- |
+| nagoya/run1, neither option → both | 172 → 2.4 | 2.03 / 65.4 → 0.21 / 5.6 |
+| Data14, neither option → both | 171 → 3.2 | 1,199 / 593,365 → 0.80 / 4.8 |
+
+The nagoya/run1 value without the options has the leave-one-out boresight of
+[the attitude page](attitude_ppc_validation.md); the one with them has none.
+`--out` is byte-identical with and without the check on the 15 forward runs
+where both were run (SmartPNT-POS and UrbanNav Tokyo). On Data14 the decision
+comes 13 s after the latch, at the first stop; until then the heading is wrong.
+
+Two reverse starts are too few for a default. The rest of this section records
+the first version.
 
 The check tested the direction with a regression. Over each interval of at
 least 0.5 s since the last stop, it paired two numbers:
@@ -454,9 +482,8 @@ Data11 and Data12 use the lever arm of their
       (a slow reverse just before).
     - **Data13:** its IMU file had duplicate records at the start. On the
       fixed conversion (#699) the slope is 0.74, and the run does not flip.
-- **Removed.** A next version needs different rules and its own holdout on new
-  data: accept a flip only for a slope near −1, and end a segment at a speed
-  minimum. So the option was removed rather than kept as an unused opt-in.
+- **Removed, then rebuilt** with the rules at the top of this section. The
+  rebuilt check still needs its own holdout on new data.
 
 ## Validation snapshot (PPC Tokyo/Nagoya, `--preset low-cost`)
 
