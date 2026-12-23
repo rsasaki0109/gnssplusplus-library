@@ -391,7 +391,7 @@ a heading the accelerometers cannot tell the speed, so it comes from the RTK pos
 - The figures replay the recorded inputs of the output filter, which reproduces the output of `gnss fuse` to 0.1 mm.
 
 `scripts/promo/render_lost_heading.py` shows the worst of these drives (18,000 km, mislabelled signals) without an option,
-with this one, and with `--output-doppler-label-check`, which also brings the heading back.
+with this one, and with the next one, which also gives a heading. `--output-doppler-label-check` brings the Doppler itself back.
 
 ## A heading from positions (`gnss fuse --output-heading-from-positions`)
 

@@ -2,13 +2,13 @@
 """Render a video of what a wrong label in a RINEX header does to `gnss fuse`, and of two options against it.
 
 Three runs over the same input files: without the options, with --output-prelatch-guard (position
-kept, no heading) and with --output-doppler-label-check (position and heading).
+kept, no heading) and with --output-heading-from-positions (position and heading).
 
     python3 scripts/promo/render_lost_heading.py --reference-csv <drive>/reference.csv \\
-        --before off --guard guard --check check --place "SmartPNT-MSF, 15 July 2024" \\
+        --before off --guard guard --course course --place "SmartPNT-MSF, 15 July 2024" \\
         --closeup 395:455:10 --output lost_heading.mp4
 
---before, --guard and --check are prefixes of <prefix>.pos and <prefix>.att.csv; --closeup is
+--before, --guard and --course are prefixes of <prefix>.pos and <prefix>.att.csv; --closeup is
 from:to:length, from and to in seconds after the first epoch.  Maps are north up and centred on the
 reference; all three zoom by the same rule, so that the estimate stays in view, down to the disc of
 the Earth (orthographic, seen from above the car).  Needs Pillow, NumPy and ffmpeg with libx264.
@@ -33,9 +33,9 @@ from render_attitude import CAR, LIGHT, rot_body_to_enu  # noqa: E402
 from render_montage import BG, FG, MUTED, ease, font, mix  # noqa: E402
 
 W, H, FPS = 1920, 1080, 30
-COLOURS = {"before": (255, 120, 90), "guard": (255, 196, 80), "check": (70, 225, 190)}
-LABELS = {"before": "BEFORE", "guard": "POSITION GUARD", "check": "LABEL CHECK"}
-FLAGS = {"before": "no option", "guard": "--output-prelatch-guard", "check": "--output-doppler-label-check"}
+COLOURS = {"before": (255, 120, 90), "guard": (255, 196, 80), "course": (70, 225, 190)}
+LABELS = {"before": "BEFORE", "guard": "POSITION GUARD", "course": "HEADING FROM POSITIONS"}
+FLAGS = {"before": "no option", "guard": "--output-prelatch-guard", "course": "--output-heading-from-positions"}
 TRUTH = (235, 240, 248)
 PANEL, EDGE = (15, 20, 30), (48, 56, 70)
 CW, MH, VH, SS = 640, 500, 230, 2   # column width, map and car view height, supersampling
@@ -80,8 +80,10 @@ class Data:
             pt, at = pos[:, 0] - self.t0, att[:, 1] - self.t0
             enu = (pos[:, 1:4] - self.origin) @ self.to_enu.T
             miss = np.linalg.norm(enu - self.truth[np.searchsorted(self.t, pt - 1e-3)], axis=1)
+            miss_att = np.abs(wrap(att[:, 2:5] - self.attitude[np.searchsorted(self.t, at - 1e-3)]))
             yaw = wrap(att[:, 4] - self.attitude[np.searchsorted(self.t, at - 1e-3), 2])
-            self.arms[name] = dict(pt=pt, enu=enu, miss=miss, at=at, att=att[:, 2:5], yaw=yaw, sigma=att[:, 7])
+            self.arms[name] = dict(pt=pt, enu=enu, miss=miss, at=at, att=att[:, 2:5], yaw=yaw, sigma=att[:, 7],
+                                   tilt=miss_att[:, :2].max(axis=1))
 
     def index(self, t: float) -> int:
         return int(np.clip(np.searchsorted(self.t, t + 1e-6) - 1, 0, len(self.t) - 1))
@@ -315,7 +317,7 @@ def why_frame(data: Data, scene: dict, k: float) -> Image.Image:
             centre(d, y + 24, code, font("bold", 52), faded(FG, a), x + 120)
     steps = ["Another band means another wavelength: the Doppler gives a wrong speed",
              "The satellites disagree, so nearly every epoch loses its velocity",
-             "Without a velocity the filter never learns which way the car is facing"]
+             "Without a velocity the filter does not learn which way the car is facing"]
     for i, text in enumerate(steps):
         a = ease(min(1.0, max(0.0, (now - 2.6 - 1.2 * i) / 0.6)))
         d.ellipse((330, 608 + 100 * i, 370, 648 + 100 * i), fill=faded(COLOURS["before"], a))
@@ -341,17 +343,18 @@ def end_frame(data: Data, scene: dict, k: float) -> Image.Image:
     rows = [("Position error, median", lambda n: metres(np.percentile(data.arms[n]["miss"], 50))),
             ("95 % of the time below", lambda n: metres(np.percentile(data.arms[n]["miss"], 95))),
             ("Largest", lambda n: metres(data.arms[n]["miss"].max())),
-            ("Heading error, median", heading)]
+            ("Heading error, median", heading),
+            ("Roll / pitch error, median", lambda n: f"{np.percentile(data.arms[n]['tilt'], 50):.1f}°")]
     for i, (label, value) in enumerate(rows):
-        a, y = ease(min(1.0, max(0.0, k * scene["length"] / 0.8 - 0.5 * i))), 300 + 135 * i
-        d.line((120, y - 14, 1800, y - 14), fill=faded(EDGE, a), width=2)
+        a, y = ease(min(1.0, max(0.0, k * scene["length"] / 0.8 - 0.5 * i))), 292 + 112 * i
+        d.line((120, y - 8, 1800, y - 8), fill=faded(EDGE, a), width=2)
         d.text((120, y + 26), label, font=font("bold", 34), fill=faded(FG, a))
         for x, name in zip(xs, LABELS):
             centre(d, y + 18, value(name), font("bold", 46), faded(COLOURS[name], a), x)
     centre(d, 868, "Best is to correct the header: that repairs the signals for RTK as well.", font("regular", 28), FG + (255,))
     centre(d, 922, f"{scene['place']}, {data.end / 60:.0f} minutes, against the reference of the dataset. A development drive, picked "
            "because it is the worst one.", font("regular", 22), MUTED + (255,))
-    centre(d, 956, "Both options are off by default. The position guard does not give a heading.", font("regular", 22), MUTED + (255,))
+    centre(d, 956, "Both options are off by default. The heading comes from the course between RTK positions.", font("regular", 22), MUTED + (255,))
     centre(d, 1010, "github.com/rsasaki0109/gnssplusplus-library", font("bold", 26), FG + (255,))
     return img
 
@@ -401,7 +404,7 @@ def main() -> int:
 
     scenes = [dict(kind="intro", length=INTRO_S, place=args.place),
               dict(kind="why", length=WHY_S),
-              drive(*args.closeup, "Pulling away", "The first metres tell the filter which way the car is facing, if it has a speed"),
+              drive(*args.closeup, "Pulling away", "Without a speed the heading stays unknown, unless the RTK positions show the course"),
               drive(args.closeup[1], data.end, LAPSE_S, "The rest of the drive", "Three estimates from the same files"),
               dict(kind="end", length=END_S, place=args.place)]
     _STATE.update(data=data, scenes=scenes, graticule=graticule(data))
