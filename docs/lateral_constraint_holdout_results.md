@@ -79,5 +79,5 @@ so the rule would still say fail.
   version without the wait (at most 0.07 deg on the five that latch forwards)
   and the 3D p90 by at most 0.04 m.
 
-A default-on needs a fix for the overconfidence and a new contract on unused
-data.
+The gyro-bias reading and the overconfidence were followed up: see the
+[second contract](lateral_constraint_holdout_v2.md#development-evidence).

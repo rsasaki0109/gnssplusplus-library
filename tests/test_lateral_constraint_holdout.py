@@ -35,6 +35,7 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(rule.decide([good] * 5 + [{**bad, "usable": False}], True), "pass")
         self.assertEqual(rule.decide([good] * 5, False), "fail")
         self.assertEqual(rule.decide([good] * 4, True), "undecided")
+        self.assertEqual(rule.decide([good] * 4, True, 4), "pass")
 
 
 if __name__ == "__main__":

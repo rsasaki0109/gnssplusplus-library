@@ -45,9 +45,9 @@ def classify(control: dict, candidate: dict) -> dict:
     }
 
 
-def decide(verdicts: list[dict], rtk_identical: bool) -> str:
+def decide(verdicts: list[dict], rtk_identical: bool, min_usable: int = MIN_USABLE) -> str:
     usable = [v for v in verdicts if v["usable"]]
-    if len(usable) < MIN_USABLE:
+    if len(usable) < min_usable:
         return "undecided"
     if not rtk_identical or any("worse" in (v["heading"], v["position"]) for v in usable):
         return "fail"
@@ -76,6 +76,7 @@ def main() -> int:
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--out-json", type=Path)
+    parser.add_argument("--min-usable", type=int, default=MIN_USABLE, help="v1 contract: 5, v2: 4")
     args = parser.parse_args()
     out, rtk_identical = {}, True
     for directory in sorted(p for p in args.data_root.iterdir() if (p / "reference.csv").exists()):
@@ -91,7 +92,7 @@ def main() -> int:
               f"<5deg {100 * c['heading_within_5deg']:5.1f}>{100 * d['heading_within_5deg']:5.1f} "
               f"pos p50 {c['p50_m']:8.3f}>{d['p50_m']:8.3f} p90 {c['p90_m']:9.2f}>{d['p90_m']:9.2f} "
               f"rtk={'same' if same else 'DIFFERENT'} {verdict}")
-    decision = decide([r["verdict"] for r in out.values()], rtk_identical)
+    decision = decide([r["verdict"] for r in out.values()], rtk_identical, args.min_usable)
     print("decision:", decision)
     if args.out_json:
         args.out_json.write_text(json.dumps({"decision": decision, "runs": out}, indent=2) + "\n", encoding="utf-8")
