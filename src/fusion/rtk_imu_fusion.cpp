@@ -251,7 +251,9 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             const auto& spp = rtk_processor_.currentSpp();
             output_input.has_velocity = spp.has_velocity && spp.velocity_ecef.allFinite() &&
                                         spp.velocity_covariance.allFinite();
+            ++counters_.output_filter_epochs;
             if (output_input.has_velocity) {
+                ++counters_.output_filter_velocity_epochs;
                 output_input.velocity_ecef = spp.velocity_ecef;
                 output_input.velocity_covariance = spp.velocity_covariance;
             }

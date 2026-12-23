@@ -1945,6 +1945,12 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         return 1;
     }
 
+    if (rtk_imu.counters().output_filter_epochs > 0 &&
+        rtk_imu.counters().output_filter_velocity_epochs == 0) {
+        std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
+                     "attitude is not usable. Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
+    }
+
     if (!options.quiet) {
         const auto& counters = rtk_imu.counters();
         std::cout << "GNSS half: RTK (--base " << options.base_path << ")\n";

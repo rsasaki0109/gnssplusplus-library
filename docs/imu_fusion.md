@@ -263,7 +263,9 @@ velocity, and the main filter, which takes it, drifts kilometres away.
 `--navi776-tc` turns the filter on when `--base` is given.
 `--no-independent-output-filter`, given
 anywhere, keeps `--out` from the main filter. Under `--navi776-tc` the run
-summary says whether the filter is on and, if not, why.
+summary says whether the filter is on and, if not, why. Without a Doppler
+velocity the heading of this filter never latches, so `gnss fuse` warns on
+stderr, also with `--quiet`, if no epoch had one (rover file without Doppler).
 
 Fused `--out` 3D error, p50 / p90 (m), one run each, `--preset low-cost
 --ratio 2.4 --max-subset-ar-drop-steps 18 --rtk-snr-weighting --no-arfilter

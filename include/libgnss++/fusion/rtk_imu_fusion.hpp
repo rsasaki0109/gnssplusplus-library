@@ -134,6 +134,10 @@ public:
         int tight_dd_nis_samples = 0;
         double tight_dd_nis_sum = 0.0;
         double tight_dd_nis_max = 0.0;
+        // Independent output filter: epochs handed over, and those among
+        // them with an epoch SPP Doppler velocity.
+        int output_filter_epochs = 0;
+        int output_filter_velocity_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.
         int ins_prior_eligible_epochs = 0;

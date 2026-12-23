@@ -9,6 +9,26 @@ import unittest
 from pathlib import Path
 
 
+def write_without_doppler(source: Path, target: Path) -> None:
+    """Copy a RINEX 3 observation file with its Doppler values blanked."""
+    codes: dict[str, list[str]] = {}
+    system, header, out = "", True, []
+    for line in source.read_text(encoding="latin-1").splitlines():
+        if header:
+            if "SYS / # / OBS TYPES" in line:
+                system = line[0] if line[0] != " " else system
+                codes.setdefault(system, []).extend(line[6:58].split())
+            header = "END OF HEADER" not in line
+        elif line[0] != ">":
+            row = line.ljust(3 + 16 * len(codes[line[0]]))
+            for i, code in enumerate(codes[line[0]]):
+                if code[0] == "D":
+                    row = row[:3 + 16 * i] + " " * 16 + row[19 + 16 * i:]
+            line = row.rstrip()
+        out.append(line)
+    target.write_text("\n".join(out) + "\n", encoding="latin-1")
+
+
 class GnssFuseCliTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -329,6 +349,16 @@ class GnssFuseCliTest(unittest.TestCase):
             identity = fuse("identity", "--imu-boresight-rpy-deg", "0,0,0")
             self.assertEqual((work / "plain.pos").read_bytes(), (work / "identity.pos").read_bytes())
             self.assertEqual(plain, identity)
+            # Without Doppler the heading cannot latch; that must not be silent.
+            command = ("--base", str(work / "base.obs"), "--nav", str(work / "base.nav"),
+                       "--imu", str(fixture / "imu.csv"), "--navi776-tc", "--quiet",
+                       "--out", str(work / "x.pos"), "--attitude-csv", str(work / "x.csv"))
+            self.assertNotIn("Doppler", self.run_fuse("--rover", str(work / "rover.obs"), *command).stderr)
+            write_without_doppler(work / "rover.obs", work / "nodoppler.obs")
+            result = self.run_fuse("--rover", str(work / "nodoppler.obs"), *command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("no epoch has a Doppler velocity", result.stderr)
+            self.assertGreater(float((work / "x.csv").read_text(encoding="utf-8").splitlines()[-1].split(",")[7]), 90.0)
             # A +1 degree pitch mount: the vehicle-frame pitch reads about 1 degree lower.
             tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
             shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked
