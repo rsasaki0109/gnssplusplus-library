@@ -42,18 +42,25 @@ All runs with every option of `--preset low-cost-urban` (`gnss solve`: the same 
 
 | Data | | wrong FIX epochs | not explained by the reference |
 |---|---|---|---|
-| GICI, 8 runs | `gnss live` | 986 (1.92 %) | **105 (0.20 %)** |
+| GICI, 8 runs | `gnss live` | 1358 (2.59 %) | **106 (0.20 %)** |
 | | `gnss solve` | 1584 (3.20 %) | **77 (0.16 %)** |
 | UrbanNav Tokyo, 4 runs | `gnss live` | 227 (0.83 %) | 150 (0.55 %) |
 | | `gnss solve` | 243 (0.83 %) | 163 (0.55 %) |
 | PPC, 6 runs | `gnss live` | 16 (0.04 %) | 16 (0.04 %) |
 | | `gnss solve` | 158 (0.45 %) | 158 (0.45 %) |
+| SmartPNT-POS, 11 runs, 1 Hz | `gnss live` | 246 (0.52 %) | **102 (0.22 %)** |
+| | `gnss solve` | 257 (0.56 %) | **101 (0.22 %)** |
 
-- **GICI:** see the [holdout](gici_hold_fix_holdout.md).
+- **GICI:** see the [holdout](gici_hold_fix_holdout.md). `gnss live` had 986 and 105 there; the
+  replay streams have since [got back lost BeiDou epochs](realtime_stress.md#epochs-with-more-than-64-msm-cells).
 - **UrbanNav:** the reference is wrong by 0.6-0.8 m in Shinjuku from TOW 283256 to 283289.
   Most of that has fewer than 16 phases. With `--min-phases 8`, chosen after seeing this,
   Shinjuku with the Trimble goes from 209 to 44 epochs in `gnss live` and from 171 to 40 in
   `gnss solve`.
+- **SmartPNT-POS:** more than half is put down to the reference: Data13 (TOW 367085-367149),
+  Data14 (440651-440750) and parts of Data17 and 18, by 0.6-1.4 m. What is left is mostly
+  `unclear`. The only stretch put down to the FIX is 4 s on Data11 in `gnss live`, 3.5 m off.
+  Only reference rows that claim a 3D sigma up to 0.10 m were used.
 - **PPC:** nothing is put down to the reference. The largest piece is a FIX 14 m off for
   22 s in `gnss solve` on Nagoya run 3 (TOW 554761-554782). It is `unclear`, because the
   search ends at the reference in only 1 of the 22 s, and never at the FIX.

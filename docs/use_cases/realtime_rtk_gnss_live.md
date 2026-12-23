@@ -284,14 +284,16 @@ of the correct ones
 
 | Data, against `low-cost --min-fix-satellites 5` | wrong FIX epochs | correct FIX epochs |
 |---|---|---|
-| GICI, Shanghai, 10 Hz, 8 runs | 1604 to 986 | +4.7 % |
+| GICI, Shanghai, 10 Hz, 8 runs | 1985 to 1358 | +5.0 % |
 | PPC (5 Hz) and UrbanNav Tokyo (5 and 10 Hz), 10 runs the options were chosen on | 643 to 243 | +3.0 % |
-| SmartPNT-POS, 1 Hz, 11 runs | 356 to 304 | +0.1 % |
+| SmartPNT-POS, 1 Hz, 11 runs | 309 to 246 | -0.3 % |
 
 Without the last option the preset passed a [frozen holdout](../gici_hold_fix_holdout.md)
 on GICI, after three runs had to be repeated (1604 to 985, +3.2 %). That option was added
-later, for a 1 Hz run that lost 22 % of its correct FIX; it now loses 3 %. At 1 Hz the
-gain is smaller, and the worst run loses 4 %. The preset does not remove all wrong FIX,
+later, for a 1 Hz run (SmartPNT-POS Data16) that lost 22 % of its correct FIX. The table is
+from after a [fix of the replay streams](../realtime_stress.md#epochs-with-more-than-64-msm-cells), the holdout
+from before. With it that run loses 10 %, the most of all 29. Most of the wrong FIX left on
+GICI are due to the [reference](../reference_phase_check.md). The preset does not remove all wrong FIX,
 and `gnss solve` does not have it: there the setup missed one gate of the holdout.
 
 ## Replay before you deploy
