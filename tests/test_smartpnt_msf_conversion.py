@@ -12,6 +12,10 @@ import convert_smartpnt_msf_to_ppc_layout as conv  # noqa: E402
 ROVE = """<ROVE><GNSS_OBSFile>ROVE_01.24O</GNSS_OBSFile><SINS_IMUType>{}</SINS_IMUType>
 <SINS_LeverArm_GNSS>{}</SINS_LeverArm_GNSS><SINS_RotAngle_IMU>{}</SINS_RotAngle_IMU></ROVE>"""
 README = """ <?xml version="1.0" encoding="UTF-8"?>
+<!--
+to ROVE_01:	0.0   -1.123  -0.123(Alloy)
+to ROVE_02: -0.512  -0.284 0.187(PwrPak7)
+-->
 <DataInfo><BASE>
 <ID>01</ID><GNSS_OBSFile>BASE_01.24O</GNSS_OBSFile><GNSS_BaseXYZ>1 2 3</GNSS_BaseXYZ>
 <ID>02</ID><GNSS_OBSFile>BASE_WUH200CHN.24o</GNSS_OBSFile><GNSS_BaseXYZ>4 5 6</GNSS_BaseXYZ>
@@ -27,9 +31,26 @@ class ReadmeTest(unittest.TestCase):
             readme.write_text(README, encoding="utf-8")
             self.assertEqual(conv.read_base(readme, "BASE_WUH200CHN.24o"), ([4.0, 5.0, 6.0], 0.121))
             self.assertEqual(conv.read_base(readme, "BASE_SGG.24o"), ([7.0, 8.0, 9.0], 0.0))
+            self.assertEqual(conv.antenna_from_100c(readme, "ROVE_01"), [0.0, -1.123, -0.123])
+            self.assertEqual(conv.antenna_from_100c(readme, "ROVE_02"), [-0.512, -0.284, 0.187])
             with self.assertRaises(ValueError):
                 conv.read_base(readme, "BASE_09.24O")
             self.assertEqual(conv.read_mount(readme, "I300"), ([0.5, -0.5, -0.1], [0.0, -90.0, 0.0]))
+
+    def test_doppler_share(self) -> None:
+        def types(*codes: str) -> str:
+            return ("G    3 " + " ".join(codes)).ljust(60) + "SYS / # / OBS TYPES\n" + " " * 60 + "END OF HEADER\n"
+
+        def epoch(satellites: int, doppler: str) -> str:
+            row = "".join(v.rjust(14) + "  " for v in ("20000000.000", doppler, "45.000"))
+            return "> 2024 07 09\n" + "".join(f"G{i:02d}{row}\n" for i in range(satellites))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.obs"
+            for codes, body, share in ((("C1C", "D1C", "S1C"), epoch(5, "-1.5") + epoch(4, "-1.5"), 0.5),
+                                       (("C1C", "D1C", "S1C"), epoch(9, ""), 0.0), (("C1C", "L1C", "S1C"), epoch(9, "1.0"), 0.0)):
+                path.write_text(types(*codes) + body, encoding="utf-8")
+                self.assertEqual(conv.doppler_epoch_share(path), share)
 
     def test_drive_name(self) -> None:
         self.assertEqual(conv.drive_name("Data01_20240719_100C_CAR_opensky"), "20240719_data01")
