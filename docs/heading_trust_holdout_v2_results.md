@@ -51,8 +51,27 @@ Main inputs (I300), control → sigma for the shares, control → mount for the 
 
 ## Two drives never got a heading
 
-On 12 July and the second drive of 15 July the heading did not latch in any arm, with either IMU, although RTK
-and Doppler are there; the yaw sigma stays near 180 deg for over 80 minutes. On the second one the fused position diverges
-by more than 1,000 km while the RTK position stays within metres. The options cannot cause this, as they act after
-the latch, and the rules only count these drives as not usable. **It is a serious failure of the output filter and
-is not explained yet.**
+On 12 July and the second drive of 15 July the heading did not latch in any arm, with either IMU. On the second one the
+fused position diverged by more than 1,000 km while the RTK position stayed within metres.
+
+**Explained after the decision, which is unchanged: the headers of these two rover files are wrong.** The BeiDou
+columns hold 7D, 2I, 7I, while the header says 2I, 7I, 7D; the ratio of phase to code range shows it. The Doppler was
+scaled with the wrong wavelength, the satellites disagreed, and the velocity solve refused all but about 20 epochs per
+drive. The latch needs three velocities in a row while driving. With only the header corrected
+(`convert_smartpnt_msf_to_ppc_layout.py --relabel-beidou`), or with the uncorrected file and
+`gnss fuse --output-doppler-label-check`, all four inputs latch:
+
+| Input | Heading error p50 / p95 (deg), label check | Header corrected | 3D error p90 (m), before → label check → corrected |
+| --- | --- | --- | --- |
+| 20240712_data00, ISA-100C | 0.06 / 0.37 | 0.07 / 0.31 | 18.26 → 1.86 → 1.33 |
+| 20240712_data00, I300 | 0.40 / 0.69 | 0.43 / 0.76 | 5.45 → 2.00 → 1.78 |
+| 20240715_data01, ISA-100C | 0.25 / 2.19 | 0.10 / 2.93 | over 1,000 km → 32.46 → 8.41 |
+| 20240715_data01, I300 | 0.22 / 1.85 | 0.49 / 1.74 | over 1,000 km → 26.36 → 6.09 |
+
+The heading here is that of the IMU, over epochs with a yaw sigma below 30 deg, so the mounting angle of the I300 is
+part of the error. Correcting the header is better for the position, as it also repairs the signals for RTK.
+These are development figures: the option was made on these drives. On the other 52 of 56 inputs (30 development
+runs, 26 of this holdout) it changes one, Data03, slightly, and without it all 56 are byte-identical to before.
+
+**Still open:** a drive that gets no heading for another reason can diverge in the same way. `gnss fuse` now
+warns about it, and about signals under a wrong label, but does not prevent it.

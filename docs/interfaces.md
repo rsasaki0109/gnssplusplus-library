@@ -780,6 +780,14 @@ recommended for road vehicles, together with `--output-lateral-constraint`; the
 holdout also had `--heading-latch-direction-check` on.
 Do not use it on a vehicle that is turned while it stands.
 
+`gnss fuse --output-doppler-label-check` (default off) is for a rover file whose
+RINEX header labels signals as another band. It solves the Doppler velocity of the
+independent output filter without the signals whose carrier phase contradicts their
+code range; the RTK stream is unchanged. `gnss fuse` warns when a signal looks
+mislabelled in at least half of its observations, and when the heading was never
+aligned. Correcting the header is better if you can
+([example](heading_trust_holdout_v2_results.md#two-drives-never-got-a-heading)).
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the
