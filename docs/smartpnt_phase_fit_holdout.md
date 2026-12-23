@@ -72,3 +72,30 @@ correct FIX epochs.
 reference at the antenna it was computed for. For `ROVE_02` it was computed at the `ROVE_01`
 antenna and exported 1 m to the side, at the lever arm the dataset's README gives for `ROVE_02`.
 The script now checks that lever arm instead. Data, scoring and gates are unchanged.
+
+## Result (2026-12-23): undecided
+
+The check spared a hold **once** in five recordings, where the contract asks for 5 events.
+The preset stays as it is.
+
+| Gate | Result | |
+|---|---|---|
+| G0 events, at least 5 | 1 | **fails** |
+| S1 unexplained wrong FIX, +5 at most | 83 to 83 | holds |
+| S2 wrong FIX above 2 m | 1 to 1 | holds |
+| S3 every recording keeps 99 % | lowest 100 % | holds |
+| B1 correct FIX, +0.1 % | 35661 to 35663 (+0.006 %) | fails |
+
+| Recording | events | correct FIX epochs | wrong | unexplained |
+|---|---|---|---|---|
+| Data11 `ROVE_01` | 0 | 3813 | 8 | 8 |
+| Data11 `ROVE_02` | 0 | 3783 | 2 | 2 |
+| Data11 `ROVE_04` | 0 | 3003 | 0 | 0 |
+| Data12 `ROVE_01` | 1 | 12797 to 12799 | 53 | 50 |
+| Data12 `ROVE_02` | 0 | 12265 | 23 | 23 |
+
+- S1 to S3 say little: with one event there was next to nothing the check could break.
+- What it does show: on these drives the check hardly ever acts, for good or bad. Its
+  gain on the 29 runs stays without confirmation on unused data.
+
+Record: [JSON](smartpnt_phase_fit_holdout.json).
