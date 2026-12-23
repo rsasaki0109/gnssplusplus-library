@@ -210,6 +210,7 @@ struct FuseOptions {
     bool output_mounting_yaw = false;
     bool output_doppler_label_check = false;
     bool output_prelatch_guard = false;
+    bool output_heading_from_positions = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -545,6 +546,13 @@ void printAdvancedUsage(const char* program_name) {
         << "                                and returns to the RTK position when more than 10 m\n"
         << "                                away. Roll and pitch follow gravity; no heading.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-from-positions\n"
+        << "                                Implies --output-prelatch-guard. Without Doppler, take the\n"
+        << "                                heading of the independent output filter from the course\n"
+        << "                                between FIXED or FLOAT positions once ten agree with the\n"
+        << "                                gyro at 3 m/s or more; the speed between them then stands\n"
+        << "                                in for the Doppler velocity. The RTK stream is unchanged.\n"
+        << "                                Default: off\n"
         << "  --output-doppler-label-check\n"
         << "                                For a rover file whose header labels signals wrongly:\n"
         << "                                solve the Doppler velocity of the independent output\n"
@@ -1026,6 +1034,9 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         } else if (arg == "--output-mounting-yaw") {
             options.output_mounting_yaw = true;
         } else if (arg == "--output-prelatch-guard") {
+            options.output_prelatch_guard = true;
+        } else if (arg == "--output-heading-from-positions") {
+            options.output_heading_from_positions = true;
             options.output_prelatch_guard = true;
         } else if (arg == "--output-doppler-label-check") {
             options.output_doppler_label_check = true;
@@ -1834,6 +1845,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
     rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
+    rtk_imu_config.output_filter_heading_from_positions = options.output_heading_from_positions;
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
@@ -2021,8 +2033,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     const char* unusable = options.output_prelatch_guard
                                ? "heading is not usable"
                                : "attitude is not usable and the position can drift far from RTK "
-                                 "(--output-prelatch-guard limits both, but gives no heading)";
-    if (rtk_imu.counters().output_filter_epochs > 0 &&
+                                 "(--output-prelatch-guard limits both, --output-heading-from-positions "
+                                 "can also give a heading)";
+    if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned() &&
         rtk_imu.counters().output_filter_velocity_epochs == 0) {
         std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
                   << unusable << ". Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
@@ -2218,6 +2231,13 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             if (options.output_prelatch_guard) {
                 std::cout << "Returns to the RTK position before the heading latch: "
                           << rtk_imu.outputFilter().prelatchReanchorCount() << "\n";
+            }
+            if (options.output_heading_from_positions) {
+                std::cout << "Heading latched from: "
+                          << (!rtk_imu.outputFilter().isHeadingAligned()               ? "nothing"
+                              : rtk_imu.outputFilter().positionHeadingLatchCount() > 0 ? "RTK positions"
+                                                                                       : "Doppler velocity")
+                          << "\n";
             }
             if (options.output_doppler_label_check) {
                 std::cout << "Doppler velocity solved without mislabelled signals: "

@@ -358,6 +358,15 @@ public:
         // Nothing changes from the latch on. False preserves existing users.
         bool prelatch_position_guard = false;
 
+        // Heading without a Doppler velocity; needs prelatch_position_guard.
+        // While that guard acts, the course between successive FIXED or FLOAT
+        // positions is compared with the heading that the gyro carries. Ten
+        // differences within 20 s, at 3 m/s or more and within 5 deg of their
+        // mean, latch the heading. Then the velocity from the last three
+        // positions stands in for the Doppler velocity, and after ten in a row
+        // that the state misses by more than 10 m it returns to the positions.
+        bool heading_from_positions = false;
+
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
         // vehicle moves forward. When true, DirectionEvidence compares the raw
@@ -407,6 +416,8 @@ public:
     std::size_t prelatchRealignCount() const { return prelatch_realign_count_; }
     /** @brief Position and velocity re-anchors before the latch (prelatch_position_guard). */
     std::size_t prelatchReanchorCount() const { return prelatch_reanchor_count_; }
+    /** @brief Headings latched from positions (heading_from_positions). */
+    std::size_t positionHeadingLatchCount() const { return track_latch_count_; }
     /** @brief IMU steps whose yaw variance was capped at the unknown-yaw level before the latch
      *  (consider_attitude_and_biases_before_heading_latch). */
     std::size_t prelatchYawVarianceCapCount() const { return prelatch_yaw_variance_caps_; }
@@ -562,6 +573,25 @@ private:
                                     const Eigen::Matrix3d& position_covariance_enu);
     void coastBeforeHeadingLatch(double dt);
     void setPrelatchVelocity();
+    void processGnssSolutionImpl(const PositionSolution& solution);
+    // Config::heading_from_positions.
+    struct TrackPoint {
+        GNSSTime time;
+        bool precise = false;  // FIXED or FLOAT
+        Eigen::Vector3d position_enu = Eigen::Vector3d::Zero();
+        Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+        double heading_rad = 0.0;  // of body x
+    };
+    bool addTrackPoint(const PositionSolution& solution);
+    void latchHeadingFromTrack();
+    void reanchorToTrackIfFar();
+    std::deque<TrackPoint> track_;  // the last three positions, about 1 s apart
+    std::deque<std::pair<GNSSTime, double>> track_offsets_;  // course minus heading
+    bool have_track_velocity_ = false;
+    Eigen::Vector3d track_velocity_enu_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d track_velocity_covariance_ = Eigen::Matrix3d::Zero();
+    int track_far_epochs_ = 0;
+    std::size_t track_latch_count_ = 0;
     void levelBeforeHeadingLatch(const ImuSample& measured, double dt, ImuSample& propagated);
     void reanchorPrelatchIfFar(const Eigen::Vector3d& antenna_position_enu,
                                const Eigen::Matrix3d& position_covariance_enu);

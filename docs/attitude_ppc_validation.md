@@ -381,7 +381,7 @@ a heading the accelerometers cannot tell the speed, so it comes from the RTK pos
 - **On the 52 inputs that latch, almost nothing changes:** P50 moves by at most 0.03 m, the heading P95 by about 0.1 deg.
 - **Long gaps stay long misses.** The largest error is 4.3 km, at the end of a gap of 7 minutes: nothing measures the car's turns.
   While RTK is within 50 m, 3 epochs of the 32 inputs are over 100 m off.
-- **It does not give a heading**, and the yaw sigma says so.
+- **It does not give a heading**, and the yaw sigma says so; [the next option](#a-heading-from-positions-gnss-fuse---output-heading-from-positions) does.
 - **Correction.** The figures first published here left out the epochs without a GNSS solution (3-4 % of the output) and so
   missed the largest errors: that version reached 112 km in a gap. It took the jump between two coarse positions for the
   speed and carried it through the gap, and position updates overshot the velocity to hundreds of m/s.
@@ -392,6 +392,36 @@ a heading the accelerometers cannot tell the speed, so it comes from the RTK pos
 
 `scripts/promo/render_lost_heading.py` shows the worst of these drives (18,000 km, mislabelled signals) without an option,
 with this one, and with `--output-doppler-label-check`, which also brings the heading back.
+
+## A heading from positions (`gnss fuse --output-heading-from-positions`)
+
+Without Doppler, the RTK positions still give the course. Over 2 s intervals above 3 m/s, FIXED positions that agree with their
+neighbours give it to 0.03 deg (median; 99 %: 1.6 deg), FLOAT ones to 0.23 deg (99 %: 11 deg). The option implies
+`--output-prelatch-guard` and adds:
+
+- **Latch.** Before the latch the gyro carries the heading but for a constant. Each interval of about 1 s between FIXED or FLOAT
+  positions gives that constant. Ten within 20 s, at 3 m/s or more and within 5 deg of their mean, latch the heading.
+- **Afterwards**, while there is no Doppler, the velocity from the last three positions replaces it. Without that the false
+  stand-stills come back.
+- **Return.** After ten such velocities in a row with the filter more than 10 m from RTK, it returns to the RTK position.
+
+| Medians over the inputs | No heading (32), guard → this option | Doppler removed (56), guard → this option | The same 50 latched drives, with Doppler → removed |
+| --- | --- | --- | --- |
+| Heading latched | 0 → 32 | 0 → 54 | 50 → 50 |
+| Heading error P50 / P95 (deg) | none → 0.22 / 1.02 | none → 0.30 / 1.63 | 0.28 / 1.21 → 0.30 / 1.63 |
+| Position error P50 (m) | 0.67 → 0.50 | 0.72 → 0.58 | 0.56 → 0.55 |
+| Position error P95 (m) | 15.0 → 8.4 | 18.6 → 16.0 | 8.7 → 13.3 |
+| Position error P95 in GNSS gaps (m) | 169 → 55 | 139 → 32 | |
+| Roll / pitch error P95 (deg) | 1.12 → 0.44 | 1.24 → 0.55 | 0.46 → 0.61 |
+
+- **On the 32 inputs without a heading**, no P50 or P95 of position, roll or pitch rose. The largest error fell from 4.3 km to 0.6 km.
+- **With the Doppler removed it can be worse than the guard alone.** The position P95 rose on 8 of 56, most on SmartPNT
+  `20240718_data02` with the i300 (18 → 91 m, roll / pitch P95 1.7 → 13 deg) and on `MSF_20211013` (21 → 47 m).
+- **Doppler stays better.** On 11 of the 54 the heading P95 is over 5 deg (up to 15 deg).
+- **Two Hong Kong drives stay without a heading** (HKMediumUrban1, HKHarshUrban1): too few positions agree.
+- **On the 52 inputs that latch from Doppler nothing changes** (P50 within 0.3 mm).
+- **It needs ten intervals at 3 m/s or more**, so a short or slow drive gets no heading.
+- **Development figures.** The conditions were chosen on these inputs; there was no holdout.
 
 ## Application: holding an antenna on a satellite
 

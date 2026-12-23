@@ -39,6 +39,15 @@ constexpr double kPrelatchGapVelocitySigmaMps = 10.0;   // average over a gap
 constexpr double kPrelatchUnknownVelocitySigmaMps = 20.0;
 constexpr double kPrelatchCoastAfterS = 1.5;          // one missed solution at 1 Hz
 constexpr double kPrelatchLevelTimeConstantS = 40.0;
+// Config::heading_from_positions.
+constexpr std::size_t kTrackLatchSamples = 10;
+constexpr double kTrackLatchWindowS = 20.0;
+constexpr double kTrackLatchMaxDeviationRad = 5.0 * M_PI / 180.0;
+constexpr double kTrackLatchMinSpeedMps = 3.0;
+constexpr double kTrackLatchTiltSigmaRad = 2.0 * M_PI / 180.0;  // the guard's levelling
+constexpr double kTrackVelocityAgreementMps = 5.0;
+constexpr double kTrackVelocitySigmaMps = 0.5;
+constexpr int kTrackReanchorEpochs = 10;
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
 // Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
@@ -898,7 +907,169 @@ bool LooseCouplingProcessor::nhcIntervalElapsed(const GNSSTime& time) const {
     return time - nhc_last_update_ >= config_.nhc_min_interval_s - kTimeToleranceS;
 }
 
+bool LooseCouplingProcessor::addTrackPoint(const PositionSolution& solution) {
+    const Eigen::Matrix3d r_e2n = ecefToEnuRotation(origin_lat_, origin_lon_);
+    if (!track_.empty()) {
+        const double age = solution.time - track_.back().time;
+        if (age < kPrelatchMinPositionIntervalS) return false;
+        if (age > kPrelatchMaxPositionIntervalS) track_.clear();
+    }
+    TrackPoint point;
+    point.time = solution.time;
+    point.precise = solution.isFixed() || solution.status == SolutionStatus::FLOAT;
+    point.position_enu = r_e2n * (solution.position_ecef - origin_ecef_);
+    point.covariance = regularizeCovariance3x3(
+        r_e2n * solution.position_covariance * r_e2n.transpose(), kDefaultPositionSigmaM);
+    const Eigen::Vector3d forward = state_.nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+    point.heading_rad = std::atan2(forward.x(), forward.y());
+    track_.push_back(point);
+    if (track_.size() > 3) track_.pop_front();
+
+    have_track_velocity_ = false;
+    if (track_.size() < 3 || !track_[0].precise || !track_[1].precise || !track_[2].precise) return true;
+    const double t1 = track_[1].time - track_[0].time;
+    const double t2 = track_[2].time - track_[1].time;
+    const Eigen::Vector3d v1 = (track_[1].position_enu - track_[0].position_enu) / t1;
+    const Eigen::Vector3d v2 = (track_[2].position_enu - track_[1].position_enu) / t2;
+    if ((v2 - v1).norm() > kTrackVelocityAgreementMps) return true;
+    // Carried on from the middle of the last interval to its end.
+    const double k = t2 / (t1 + t2);
+    track_velocity_enu_ = v2 + k * (v2 - v1);
+    track_velocity_covariance_ =
+        std::pow((1.0 + k) / t2, 2) * track_[2].covariance +
+        std::pow((1.0 + k) / t2 + k / t1, 2) * track_[1].covariance +
+        std::pow(k / t1, 2) * track_[0].covariance +
+        std::pow(kTrackVelocitySigmaMps, 2) * Eigen::Matrix3d::Identity();
+    have_track_velocity_ = true;
+    return true;
+}
+
+void LooseCouplingProcessor::latchHeadingFromTrack() {
+    const TrackPoint& before = track_[1];
+    const TrackPoint& now = track_[2];
+    if (config_.heading_latch_direction_check) {
+        direction_evidence_.addVelocity(
+            now.time, track_velocity_enu_.head<2>(),
+            std::sqrt(0.5 * (track_velocity_covariance_(0, 0) + track_velocity_covariance_(1, 1))));
+    }
+    // Before the latch the gyro carries the heading but for a constant. The
+    // course over the last interval against the heading in its middle gives
+    // that constant, in a turn as well.
+    while (!track_offsets_.empty() && now.time - track_offsets_.front().first > kTrackLatchWindowS) {
+        track_offsets_.pop_front();
+    }
+    const Eigen::Vector3d step = now.position_enu - before.position_enu;
+    if (step.head<2>().norm() / (now.time - before.time) < kTrackLatchMinSpeedMps) return;
+    const double turn = std::remainder(now.heading_rad - before.heading_rad, 2.0 * M_PI);
+    track_offsets_.emplace_back(
+        now.time, std::atan2(step.x(), step.y()) - before.heading_rad - 0.5 * turn);
+    if (track_offsets_.size() < kTrackLatchSamples) return;
+    double sum_sin = 0.0;
+    double sum_cos = 0.0;
+    for (const auto& offset : track_offsets_) {
+        sum_sin += std::sin(offset.second);
+        sum_cos += std::cos(offset.second);
+    }
+    const double mean = std::atan2(sum_sin, sum_cos);
+    for (const auto& offset : track_offsets_) {
+        if (std::abs(std::remainder(offset.second - mean, 2.0 * M_PI)) > kTrackLatchMaxDeviationRad) return;
+    }
+    const double heading = now.heading_rad + mean;
+    if (!fusion_initialization::tryAlignHeading(
+            state_, Eigen::Vector3d(std::sin(heading), std::cos(heading), 0.0),
+            /*min_speed_mps=*/0.5, config_.align_heading_sigma_deg)) {
+        return;
+    }
+    heading_aligned_ = true;
+    ++track_latch_count_;
+    track_offsets_.clear();
+    mounting_cross_covariance_.setZero();
+    velocity_nis_ema_ = 0.0;
+    consecutive_bad_heading_epochs_ = 0;
+    // The consider updates let the tilt covariance grow; the levelling did not
+    // let the tilt itself.
+    for (int axis = fusion_index::ATTITUDE; axis < fusion_index::ATTITUDE + 2; ++axis) {
+        state_.covariance.row(axis).setZero();
+        state_.covariance.col(axis).setZero();
+        state_.covariance(axis, axis) = std::pow(kTrackLatchTiltSigmaRad, 2);
+    }
+    state_.nominal.velocity_enu = track_velocity_enu_;
+    if (debugHeadingEnabled()) {
+        std::cerr << "[HEADING] LATCH_FROM_POSITIONS tow=" << now.time.tow
+                  << " heading_deg=" << heading * 180.0 / M_PI << "\n";
+    }
+    if (config_.heading_latch_direction_check) direction_evidence_.latch(heading);
+}
+
+void LooseCouplingProcessor::reanchorToTrackIfFar() {
+    const TrackPoint& now = track_.back();
+    const Eigen::Vector3d miss = now.position_enu - state_.nominal.position_enu -
+                                 state_.nominal.attitude_body_to_enu * config_.lever_arm_body;
+    if (miss.norm() <= kPrelatchReanchorDistanceM) {
+        track_far_epochs_ = 0;
+        return;
+    }
+    if (++track_far_epochs_ < kTrackReanchorEpochs ||
+        !reanchorPositionFromFixedSolution(now.position_enu, now.covariance)) {
+        return;
+    }
+    prelatch_velocity_enu_ = track_velocity_enu_;
+    prelatch_velocity_covariance_ = track_velocity_covariance_;
+    setPrelatchVelocity();
+    track_far_epochs_ = 0;
+    position_consecutive_gate_rejections_ = 0;
+    velocity_consecutive_gate_rejections_ = 0;
+    last_gnss_position_update_applied_ = true;
+    last_gnss_position_reanchored_ = true;
+}
+
 void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solution) {
+    if (!config_.heading_from_positions || !config_.prelatch_position_guard || !initialized_ ||
+        !solution.isValid()) {
+        processGnssSolutionImpl(solution);
+        return;
+    }
+    if (!heading_aligned_) {
+        processGnssSolutionImpl(solution);
+        const bool added = addTrackPoint(solution);
+        if (added && have_track_velocity_ && prelatch_guard_acts_ && !heading_aligned_) {
+            latchHeadingFromTrack();
+        }
+        return;
+    }
+
+    // After the latch the speed between positions stands in for the Doppler
+    // velocity: without one the stationarity test and the heading degrade.
+    const bool added = addTrackPoint(solution);
+    if (solution.has_velocity) {
+        have_prelatch_doppler_ = true;
+        prelatch_doppler_time_ = solution.time;
+    }
+    const bool doppler_is_old =
+        !have_prelatch_doppler_ || solution.time - prelatch_doppler_time_ > kPrelatchDopplerAgeS;
+    if (!added || !doppler_is_old) {
+        if (!doppler_is_old) track_far_epochs_ = 0;
+        processGnssSolutionImpl(solution);
+        return;
+    }
+    if (!have_track_velocity_) {
+        // Nothing says that the vehicle stands still.
+        has_gnss_velocity_ = true;
+        last_gnss_velocity_speed_mps_ = std::numeric_limits<double>::infinity();
+        if (track_.size() < 3) track_far_epochs_ = 0;
+        processGnssSolutionImpl(solution);
+        return;
+    }
+    PositionSolution with_velocity = solution;
+    const Eigen::Matrix3d r_n2e = ecefToEnuRotation(origin_lat_, origin_lon_).transpose();
+    with_velocity.has_velocity = true;
+    with_velocity.velocity_ecef = r_n2e * track_velocity_enu_;
+    with_velocity.velocity_covariance = r_n2e * track_velocity_covariance_ * r_n2e.transpose();
+    processGnssSolutionImpl(with_velocity);
+    reanchorToTrackIfFar();
+}
+
+void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& solution) {
     last_gnss_position_update_applied_ = false;
     last_gnss_position_reanchored_ = false;
     last_gnss_position_reanchor_refused_by_prefit_gate_ = false;

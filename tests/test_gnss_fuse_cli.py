@@ -382,6 +382,15 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("no epoch has a Doppler velocity", result.stderr)
             self.assertGreater(float((work / "x.csv").read_text(encoding="utf-8").splitlines()[-1].split(",")[7]), 90.0)
+            # The course between RTK positions can stand in for it, but not in this clip, which
+            # reaches 3 m/s for a few seconds only; the unit test and the docs have the effect.
+            loud = [a for a in command if a != "--quiet"] + ["--output-heading-from-positions"]
+            for name, source in (("nodoppler.obs", "nothing"), ("rover.obs", "Doppler velocity")):
+                result = self.run_fuse("--rover", str(work / name), *loud)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Heading latched from: {source}\n", result.stdout)
+                self.assertIn("Returns to the RTK position before the heading latch", result.stdout)
+                self.assertEqual("never aligned" in result.stderr, source == "nothing")
             # Signals under the wrong label: a warning if it is the header, and an
             # option that leaves them out when enough others remain.
             swapped = ("--rover", str(work / "swapped.obs"), *command)
