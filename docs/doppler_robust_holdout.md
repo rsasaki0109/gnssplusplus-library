@@ -81,7 +81,7 @@ Receivers of a drive are averaged, which hides that `Tunnel1@f9p` alone got wors
 
 ## Candidates on 2026-12-24
 
-The first two rows were checked on the files: GNSS, IMU and truth messages of the UrbanLoco bags (35 MB of 11.6 GB) and the SatRef station. Only `gnss solve` ran on them.
+The first two rows were checked on the files: GNSS, IMU and truth messages of the UrbanLoco bags (44 MB of 11.6 GB) and the SatRef station. Only `gnss solve` ran on them.
 The rest is from public pages and directory listings. The lever arms of TEX-CUP and ECMD were not read.
 
 | Set | Drives | Found | Against it |
