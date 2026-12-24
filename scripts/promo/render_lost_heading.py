@@ -52,6 +52,11 @@ def wrap(a):
     return (a + 180.0) % 360.0 - 180.0
 
 
+def nearest(times: np.ndarray, t: np.ndarray) -> np.ndarray:
+    i = np.clip(np.searchsorted(times, t), 1, len(times) - 1)
+    return i - (t - times[i - 1] < times[i] - t)
+
+
 def metres(v: float) -> str:
     return f"{v:.1f} m" if v < 10 else f"{v:.0f} m" if v < 1000 else f"{v / 1000:,.1f} km" if v < 1e4 else f"{v / 1000:,.0f} km"
 
@@ -76,12 +81,12 @@ class Data:
             pos = np.array([[float(v) for v in line.split()[1:5]] for line in open(stem + ".pos", encoding="utf-8")
                             if line[0] != "%"])
             att = np.genfromtxt(stem + ".att.csv", delimiter=",", skip_header=1)
-            pos, att = (a[np.isin(np.round(a[:, c], 2), np.round(ref[:, 0], 2))] for a, c in ((pos, 0), (att, 1)))
+            pos, att = (a[np.abs(ref[nearest(ref[:, 0], a[:, c]), 0] - a[:, c]) < 0.02] for a, c in ((pos, 0), (att, 1)))
             pt, at = pos[:, 0] - self.t0, att[:, 1] - self.t0
             enu = (pos[:, 1:4] - self.origin) @ self.to_enu.T
-            miss = np.linalg.norm(enu - self.truth[np.searchsorted(self.t, pt - 1e-3)], axis=1)
-            miss_att = np.abs(wrap(att[:, 2:5] - self.attitude[np.searchsorted(self.t, at - 1e-3)]))
-            yaw = wrap(att[:, 4] - self.attitude[np.searchsorted(self.t, at - 1e-3), 2])
+            miss = np.linalg.norm(enu - self.truth[nearest(self.t, pt)], axis=1)
+            miss_att = np.abs(wrap(att[:, 2:5] - self.attitude[nearest(self.t, at)]))
+            yaw = wrap(att[:, 4] - self.attitude[nearest(self.t, at), 2])
             self.arms[name] = dict(pt=pt, enu=enu, miss=miss, at=at, att=att[:, 2:5], yaw=yaw, sigma=att[:, 7],
                                    tilt=miss_att[:, :2].max(axis=1))
 
