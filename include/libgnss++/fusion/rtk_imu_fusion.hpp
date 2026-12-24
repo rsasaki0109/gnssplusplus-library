@@ -82,8 +82,12 @@ public:
 
         /// --output-doppler-robust: velocity of the independent output filter
         /// from spp_velocity::solveRobustVelocity(). An epoch it refuses gives
-        /// no velocity.
+        /// no velocity. Its small sigma leaves the filter surer of itself after an
+        /// outage, so Config::fixed_reanchor_after_outage_s comes with it.
         bool output_filter_robust_doppler = false;
+        /// --output-latch-tilt-limit: Config::latch_max_tilt_sigma_rad of the
+        /// output filter. --output-doppler-robust needs it: its velocity is tight.
+        double output_filter_latch_max_tilt_sigma_rad = 0.0;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

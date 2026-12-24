@@ -390,6 +390,19 @@ public:
         // least), per axis, where that is less than the reported one.
         bool velocity_sigma_from_imu = false;
 
+        /// Upper bound of the roll and pitch sigma at the heading latch from the
+        /// Doppler velocity; 0 = none. The consider updates before the latch let
+        /// that sigma grow without limit (hundreds of degrees in a long stop),
+        /// although gravity levels the attitude at every stand-still. The first
+        /// tight velocity after the latch can then turn the vehicle upside down.
+        double latch_max_tilt_sigma_rad = 0.0;
+
+        /// Re-anchor the position after 3 FIXED rejections in a row instead of
+        /// max_consecutive_gate_rejections once no position was accepted for
+        /// this long; 0 = off. After an outage the covariance can be far too
+        /// small for the drift, and a FLOAT in between restarts the count (at one).
+        double fixed_reanchor_after_outage_s = 0.0;
+
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
         // vehicle moves forward. When true, DirectionEvidence compares the raw

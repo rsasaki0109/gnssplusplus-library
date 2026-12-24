@@ -59,6 +59,7 @@ constexpr double kPositionErrorTimeS = 1.0;   // positions closer than this shar
 constexpr double kErrorTimeMovingS = 2.0;
 constexpr double kErrorTimeAtRestS = 60.0;
 constexpr double kErrorTimeRestSpeedMps = 0.5;
+constexpr int kOutageReanchorFixes = 3;  // Config::fixed_reanchor_after_outage_s
 // Config::velocity_sigma_from_imu: twice the scatter over the window.
 constexpr double kVelocityScatterWindowS = 5.0;
 constexpr double kVelocityScatterMinSpanS = 3.0;
@@ -1346,6 +1347,11 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
             position_system,
             config_.max_position_update_nis_per_observation,
             position_consecutive_gate_rejections_, gross);
+        const bool after_outage = config_.fixed_reanchor_after_outage_s > 0.0 && have_position_update_time_ &&
+            solution.time - last_position_update_time_ > config_.fixed_reanchor_after_outage_s;
+        const int patience = after_outage
+            ? std::min(kOutageReanchorFixes, config_.max_consecutive_gate_rejections)
+            : config_.max_consecutive_gate_rejections;
         // Only a consecutive run of trusted FIXED rejections is eligible for
         // the deterministic position re-anchor. SPP/FLOAT rejects must not
         // consume the patience budget or leave a stale budget armed for the
@@ -1354,7 +1360,7 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
             (position_result.rejected_by_innovation_gate ||
              position_result.rejected_by_invalid_innovation_covariance) &&
             solution.isFixed() && config_.max_consecutive_gate_rejections > 0 &&
-            position_consecutive_gate_rejections_ >= config_.max_consecutive_gate_rejections &&
+            position_consecutive_gate_rejections_ >= patience &&
             reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) {
             position_result.ok = true;
             position_consecutive_gate_rejections_ = 0;
@@ -1557,6 +1563,13 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
                                                            /*min_speed_mps=*/0.5, honest_sigma_deg)) {
                     heading_aligned_ = true;
                     mounting_cross_covariance_.setZero();
+                    const double max_tilt_variance = std::pow(config_.latch_max_tilt_sigma_rad, 2);
+                    for (int axis = fusion_index::ATTITUDE; axis < fusion_index::ATTITUDE + 2; ++axis) {
+                        if (max_tilt_variance <= 0.0 || state_.covariance(axis, axis) <= max_tilt_variance) continue;
+                        state_.covariance.row(axis).setZero();
+                        state_.covariance.col(axis).setZero();
+                        state_.covariance(axis, axis) = max_tilt_variance;
+                    }
                     velocity_nis_ema_ = 0.0;
                     consecutive_bad_heading_epochs_ = 0;
                     last_latch_direction_flipped_ = flip_direction;

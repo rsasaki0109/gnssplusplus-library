@@ -1601,13 +1601,15 @@ TEST(FusionProcessorSyntheticTest, DetectsAndFlagsAConsistentButWrongInitialHead
 class FloatGateRecoveryHarness {
 public:
     explicit FloatGateRecoveryHarness(int reanchor_after, double gap_reanchor_s = 0.0,
-                                      bool require_prefit_gate_pass = false) {
+                                      bool require_prefit_gate_pass = false,
+                                      int fixed_patience = 0, double fixed_outage_s = 0.0) {
         config_.align_static_window_s = 0.1;
         config_.zupt_enable = false;
         config_.nhc_enable = false;
         config_.lever_arm_body.setZero();
         config_.max_position_update_nis_per_observation = 9.0;
-        config_.max_consecutive_gate_rejections = 0;  // existing FIXED path off
+        config_.max_consecutive_gate_rejections = fixed_patience;  // 0: existing FIXED path off
+        config_.fixed_reanchor_after_outage_s = fixed_outage_s;
         config_.float_position_reanchor_after_rejections = reanchor_after;
         config_.position_reanchor_after_gnss_gap_s = gap_reanchor_s;
         config_.reanchor_requires_prefit_gate_pass = require_prefit_gate_pass;
@@ -1802,6 +1804,30 @@ TEST(FusionProcessorSyntheticTest, PostGapReanchorIgnoresCoarseClassAndAcceptedU
     h.skip(10.0);
     h.send(SolutionStatus::SPP, Eigen::Vector3d(500.0, 0.0, 0.0), 1.0);
     EXPECT_FALSE(h.processor().lastGnssPositionReanchored());
+}
+
+TEST(FusionProcessorSyntheticTest, FixedReanchorAfterAnOutageNeedsThreeRejections) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().fixed_reanchor_after_outage_s, 0.0);
+    const Eigen::Vector3d far(25.0, 0.0, 0.0);
+    for (const double outage_s : {0.0, 10.0}) {
+        FloatGateRecoveryHarness h(0, 0.0, false, 30, outage_s);
+        const auto rejected = [&](int fixes) {
+            for (int i = 0; i < fixes; ++i) {
+                h.send(SolutionStatus::FIXED, far, 0.1);
+                EXPECT_FALSE(h.processor().lastGnssPositionReanchored()) << outage_s << " " << i;
+            }
+        };
+        h.send(SolutionStatus::FLOAT, Eigen::Vector3d::Zero(), 0.1);
+        rejected(5);  // no outage: the ordinary patience
+        h.send(SolutionStatus::SPP, Eigen::Vector3d::Zero(), 5.0);  // accepted: the count is 0
+        h.skip(10.0);
+        rejected(1);
+        h.send(SolutionStatus::FLOAT, far, 0.1);  // not adopted; the count restarts with it
+        EXPECT_FALSE(h.processor().lastGnssPositionReanchored());
+        rejected(1);
+        h.send(SolutionStatus::FIXED, far, 0.1);
+        EXPECT_EQ(h.processor().lastGnssPositionReanchored(), outage_s > 0.0);
+    }
 }
 
 // velocity_consistency_v8 (l): reanchor_requires_prefit_gate_pass. Both
@@ -2245,11 +2271,12 @@ TEST(DirectionEvidenceTest, IsUndecidedWithoutAStandStill) {
 // biases. GNSS is exact; one fix per 0.1 s.
 class ConsiderBeforeLatchHarness {
 public:
-    explicit ConsiderBeforeLatchHarness(bool consider) {
+    explicit ConsiderBeforeLatchHarness(bool consider, double max_tilt_sigma_rad = 0.0) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         config.consider_attitude_and_biases_before_heading_latch = consider;
+        config.latch_max_tilt_sigma_rad = max_tilt_sigma_rad;
         processor_ = std::make_unique<LooseCouplingProcessor>(config);
     }
 
@@ -2290,6 +2317,7 @@ public:
                                   (after.gyro_bias - before.gyro_bias).norm() +
                                   (after.attitude_body_to_enu.coeffs() - before.attitude_body_to_enu.coeffs()).norm();
             const bool latched_in_call = !aligned_before && processor_->isHeadingAligned();
+            if (latched_in_call) latch_covariance_ = processor_->state().covariance;
             if (!aligned_before && !latched_in_call) {
                 ++updates_before_latch_;
                 max_change_before_latch_ = std::max(max_change_before_latch_, change);
@@ -2315,12 +2343,14 @@ public:
     int updatesAfterLatch() const { return updates_after_latch_; }
     double maxChangeBeforeLatch() const { return max_change_before_latch_; }
     double maxChangeAfterLatch() const { return max_change_after_latch_; }
+    const Eigen::Matrix<double, 15, 15>& latchCovariance() const { return latch_covariance_; }
 
 private:
     std::unique_ptr<LooseCouplingProcessor> processor_;
     int updates_before_latch_ = 0, updates_after_latch_ = 0;
     double max_change_before_latch_ = 0.0, max_change_after_latch_ = 0.0;
     double max_consider_variance_gain_ = 0.0;
+    Eigen::Matrix<double, 15, 15> latch_covariance_ = Eigen::Matrix<double, 15, 15>::Zero();
 };
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchDefaultsOff) {
@@ -2347,6 +2377,23 @@ TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchLeavesAttitudeAndBi
     // After the latch the same updates correct them again.
     ASSERT_GT(on.updatesAfterLatch(), 0);
     EXPECT_GT(on.maxChangeAfterLatch(), 1e-6);
+}
+
+TEST(FusionProcessorSyntheticTest, LatchTiltLimitBoundsRollAndPitchOnly) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().latch_max_tilt_sigma_rad, 0.0);
+    constexpr double kLimitRad = 1e-3;
+    ConsiderBeforeLatchHarness off(true), on(true, kLimitRad), loose(true, 100.0);
+    off.run();
+    on.run();
+    loose.run();
+    ASSERT_TRUE(on.processor().isHeadingAligned());
+    constexpr int kRoll = fusion_index::ATTITUDE, kYaw = kRoll + 2;
+    for (int axis = kRoll; axis < kYaw; ++axis) {
+        EXPECT_GT(off.latchCovariance()(axis, axis), 2.0 * kLimitRad * kLimitRad);
+        EXPECT_NEAR(on.latchCovariance()(axis, axis), kLimitRad * kLimitRad, 1e-12);
+    }
+    EXPECT_EQ(on.latchCovariance()(kYaw, kYaw), off.latchCovariance()(kYaw, kYaw));
+    EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());  // a limit above the sigma does nothing
 }
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchStillCorrectsPositionAndVelocity) {

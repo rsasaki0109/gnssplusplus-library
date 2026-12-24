@@ -38,6 +38,8 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.heading_from_positions = config.output_filter_heading_from_positions;
     output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
     output_filter_config.velocity_sigma_from_imu = config.output_filter_velocity_sigma_from_imu;
+    output_filter_config.latch_max_tilt_sigma_rad = config.output_filter_latch_max_tilt_sigma_rad;
+    if (config.output_filter_robust_doppler) output_filter_config.fixed_reanchor_after_outage_s = 10.0;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;

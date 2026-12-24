@@ -214,6 +214,7 @@ struct FuseOptions {
     bool output_mounting_yaw = false;
     bool output_doppler_label_check = false;
     bool output_doppler_robust = false;
+    bool output_latch_tilt_limit = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -644,9 +645,14 @@ void printAdvancedUsage(const char* program_name) {
         << "                                filter without the signals whose phase contradicts\n"
         << "                                their code range.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-tilt-limit    Take roll and pitch of the independent output filter for\n"
+        << "                                good to 3 deg (1-sigma) when the heading latches; the\n"
+        << "                                filter's own figure grows without limit before that.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
         << "                                down-weighted; epochs whose signals disagree give none.\n"
+        << "                                Implies --output-latch-tilt-limit.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
@@ -1151,6 +1157,9 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_doppler_label_check = true;
         } else if (arg == "--output-doppler-robust") {
             options.output_doppler_robust = true;
+            options.output_latch_tilt_limit = true;
+        } else if (arg == "--output-latch-tilt-limit") {
+            options.output_latch_tilt_limit = true;
         } else {
             matched = false;
         }
@@ -1454,9 +1463,9 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             argv[0]);
     }
 
-    if (options.output_doppler_robust && !options.independent_output_filter) {
+    if (options.output_latch_tilt_limit && !options.independent_output_filter) {
         argumentError(
-            "--output-doppler-robust needs the independent output filter "
+            "--output-doppler-robust and --output-latch-tilt-limit need the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -1998,6 +2007,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
     rtk_imu_config.output_filter_robust_doppler = options.output_doppler_robust;
+    constexpr double kLatchTiltSigmaRad = 3.0 * M_PI / 180.0;
+    rtk_imu_config.output_filter_latch_max_tilt_sigma_rad = options.output_latch_tilt_limit ? kLatchTiltSigmaRad : 0.0;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
     rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
