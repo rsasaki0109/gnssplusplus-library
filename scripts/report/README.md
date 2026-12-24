@@ -130,7 +130,8 @@ can be scored: 40 km, 9.1 h, 9 days from January to November 2025.
 - The archive has no surveyed base position, so one constant shift per day, taken from
   the A epochs, is removed. A constant error of the day would not show.
 - The first pass used the base's navigation file alone. From August on that file has no
-  Galileo or BeiDou and FIX was rare, so the rover's was joined to it for all runs.
+  Galileo or BeiDou, and the 12 runs solved that way had FIX on 0 to 74 % of the epochs,
+  so the rover's was joined to it for all runs.
 - The truth of 2025-03-14 is 18.0 s off (GPS time); the wheel speed shows the same, and
   it is corrected. The three runs of 2024-11-28 are left out: their files do not say
   which antenna is the front one.
