@@ -51,12 +51,12 @@ frames without a row close by.
 
 | Checked against the reference afterwards | |
 |---|---|
-| Usable epochs | 6,527 of 10,476 (62 %) |
+| Usable epochs | 5,307 of 10,476 (51 %) |
 | Usable epochs within 1 m | 100 % |
-| Median / largest horizontal error of usable epochs | 0.10 m / 0.96 m |
+| Median / largest horizontal error of usable epochs | 0.08 m / 0.76 m |
 
-The estimated radius is optimistic: meant to hold for 95 % of the bridged
-epochs, it held for 79 %. Heading and height are not graded.
+The estimated 95 % radius holds for 96 % of the bridged epochs. Heading and height
+are not graded.
 
 ### On a robot
 
@@ -81,27 +81,88 @@ python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu
 | Checked against the reference afterwards | Epochs | Median | Largest | Within 1 m |
 |---|---|---|---|---|
 | `gnss_spp`, no corrections | 3,730 | 5.0 m | 11.0 m | 0 % |
-| Usable epochs (A and D) | 2,767 of 3,730 (74 %) | 0.07 m | 0.83 m | 100 % |
+| Usable epochs (A and D) | 2,161 of 3,730 (58 %) | 0.05 m | 0.85 m | 100 % |
 
 Errors are at the antenna: the head of the reference file puts it 0.13 m ahead and
 0.17 m to the left of the reference point. Without that, the median reads 0.2 m.
 
-- The uncorrected median is 5.1 m at the usable epochs alone. Its track also runs
+- The uncorrected median is 5.0 m at the usable epochs alone. Its track also runs
   through a building for 20 epochs (outline from OpenStreetMap); no usable epoch does.
 - Only 12 % of the epochs are FIX in a stable run (0.02 m median); wheel and gyro
-  carry the rest (0.10 m), so the result depends on them.
-- The estimated 95 % radius holds for 98 % of the bridged epochs. This log leaves too
+  carry the rest (0.07 m), so the result depends on them.
+- The estimated 95 % radius holds for all bridged epochs. This log leaves too
   few moving epochs to calibrate it, and the script says so.
-- The solved epochs left out were within 1 m as well: the grading is cautious here.
-- Of the 963 unusable epochs, 537 have no wheel and gyro data.
+- Most of what is left out was fine: the grading is cautious here.
+- Of the 1,569 unusable epochs, 537 have no wheel and gyro data.
 
 This log led to three changes in `bridge_track.py`: the start heading (a robot
 turning on the spot got a wrong one, and epochs up to 62 m off were graded usable),
 the antenna offset to the side, and the gyro bias while standing. The last two were
 chosen by hiding a quarter of the FIX runs at a time, on this log and on the Shinjuku
-and Odaiba drives of UrbanNav, not by the reference. Against the reference they help
-on this log and in Shinjuku; in Odaiba one 90 s stop got worse (0.6 to 1.2 m).
+and Odaiba drives of UrbanNav, not by the reference.
 Farm and construction machines are untested.
+
+### On a second robot, a year in the forest
+
+A Clearpath Warthog, on tracks in winter and wheels in summer, in a boreal forest near
+Quebec City: [FoMo](https://fomo.norlab.ulaval.ca) (Boxan et al., IJRR 2026,
+[doi:10.1177/02783649261491481](https://doi.org/10.1177/02783649261491481),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); cut to 5 Hz here). The solver
+options are those of the first robot. All 39 runs that can be scored: 40 km, 9.1 h,
+9 days from January to November 2025.
+
+| Against the FoMo ground truth | Epochs | Median | 95 % | Largest | Within 1 m |
+|---|---|---|---|---|---|
+| Stable FIX (A) | 145,577 | 0.02 m | 0.12 m | 2.04 m | 99.9 % |
+| Bridged with wheel and gyro (D) | 11,144 | 0.12 m | 0.65 m | 4.95 m | 98.0 % |
+| Usable (A and D) | 156,721 | 0.02 m | 0.22 m | 4.95 m | 99.8 % |
+
+96.1 % of the driving time is usable, 89.2 % on stable FIX alone.
+
+- **The 1 m limit does not always hold here.** 24 of the 39 runs have every usable epoch
+  within 1 m, 15 do not. The worst is the "green" route on 2025-09-24, 94 %.
+- The estimated 95 % radius holds for 90 % of the bridged epochs.
+- The truth is not independent. It is Emlid Studio on this receiver and two more on the
+  same robot, and it is weak in the same places.
+- The archive has no surveyed base position, so one constant shift per day, taken from
+  the A epochs, is removed. A constant error of the day would not show.
+- The first pass used the base's navigation file alone. From August on that file has no
+  Galileo or BeiDou, and the 12 runs solved that way had FIX on 0 to 74 % of the epochs,
+  so the rover's was joined to it for all runs.
+- The truth of 2025-03-14 is 18.0 s off (GPS time); the wheel speed shows the same, and
+  it is corrected. The three runs of 2024-11-28 are left out: their files do not say
+  which antenna is the front one.
+
+```bash
+# gnss_data: the unpacked "GNSS Raw Logs" of the site; runs: the run folders of s3://fomo-dataset
+python3 scripts/report/fomo_eval.py cut --archive gnss_data --runs runs --out out
+for O in out/*; do
+  build/apps/gnss_solve --rover $O/rover.obs --base $O/base.obs --nav $O/nav.rnx --no-kml --preset urban \
+      --max-fixed-carrier-track 0.3 --fixed-covariance --rtk-reported-covariance spp-consistency \
+      --pos-uncertainty --out $O/track.pos
+  python3 scripts/report/fomo_imu.py --run runs/$(basename $O) --out $O/imu.csv
+  python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $O/rover.obs --out-dir $O
+  python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu.csv --out $O/track_bridged.csv
+done
+python3 scripts/report/fomo_eval.py score --runs runs --out out
+```
+
+This log changed how `bridge_track.py` estimates the radius, which was too small. The
+wheel scale may now change with the ground, the runs of FIX between gaps are hidden in
+turn to scale the noise, and the error of the FIX itself is added. Chosen against the
+truth of four of the days; the other logs were scored once, after the choice (their
+results with the old radius were known):
+
+| | Share of bridged epochs inside the 95 % radius | Usable epochs |
+|---|---|---|
+| FoMo, the four days used | 73 → 90 % | 99 → 95 % |
+| FoMo, the five other days | 84 → 90 % | 98 → 97 % |
+| UrbanNav Shinjuku (car) | 79 → 96 % | 62 → 51 % |
+| UrbanNav Odaiba (car) | 75 → 97 % | 83 → 71 % |
+| FieldNav (first robot) | 98 → 100 % | 74 → 58 % |
+
+The price is fewer usable epochs. On the five other days the epochs over 1 m only fell
+from 185 to 167; in Odaiba the largest error fell from 1.27 to 0.96 m.
 
 ## 2. Check a localizer
 
@@ -120,15 +181,15 @@ python3 scripts/report/score_localizer.py --graded $O/track_bridged.csv --locali
     --gnss-input $O/receiver.pos --imu $D/imu.csv --reference $D/reference.csv --out $O/score.json
 ```
 
-Result: 14 deviations, 7 from GNSS, 5 from the localizer, 2 unclear.
+Result: 11 deviations, 5 from GNSS, 4 from the localizer, 2 unclear.
 
 | Check against the reference | |
 |---|---|
-| Epochs flagged as off by > 1 m that are | 1,270 of 1,276 (99.5 %) |
-| Causes that match, where one was given | 12 of 12 |
-| Real > 1 m epochs that were flagged | 1,270 of 3,659 (35 %) |
+| Epochs flagged as off by > 1 m that are | 984 of 988 (99.6 %) |
+| Causes that match, where one was given | 9 of 9 |
+| Real > 1 m epochs that were flagged | 984 of 3,659 (27 %) |
 
-It cannot judge 38 % of the drive, and most of the missed epochs are there. This
+It cannot judge 49 % of the drive, and most of the missed epochs are there. This
 is one log; the rates will differ elsewhere.
 
 `render_localizer_report.py` and `print_pdf.mjs` turn the scores into a
