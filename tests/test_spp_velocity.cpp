@@ -204,7 +204,14 @@ TEST(SppVelocityTest, RobustVelocityRefusesSignalsThatDisagree) {
     std::vector<spp_velocity::DopplerObservation> four(observations.begin(), observations.begin() + 4);
     four.insert(four.end(), observations.begin(), observations.begin() + 4);
     EXPECT_FALSE(spp_velocity::solveRobustVelocity(four, position).ok);
-    EXPECT_TRUE(spp_velocity::solveRobustVelocity(observations, position).ok);
+    const auto six = spp_velocity::solveRobustVelocity(observations, position);
+    EXPECT_TRUE(six.ok);
+    // One satellite fewer says much less about the error of the others.
+    const std::vector<spp_velocity::DopplerObservation> five(observations.begin(), observations.begin() + 5);
+    const auto fewer = spp_velocity::solveRobustVelocity(five, position);
+    ASSERT_TRUE(fewer.ok);
+    // (1 + 2.5 / 1)^2 against (1 + 2.5 / 2)^2, times the loss of geometry; without the 0.1 m/s floor.
+    EXPECT_GT(fewer.velocity_covariance.trace() - 0.03, 2.4 * (six.velocity_covariance.trace() - 0.03));
     // Every signal off by another few m/s: no velocity fits them.
     const double offsets_mps[] = {4.0, -7.0, 9.0, -3.0, 6.0, -8.0};
     for (std::size_t i = 0; i < observations.size(); ++i) {

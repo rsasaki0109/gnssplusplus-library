@@ -285,6 +285,10 @@ bool LooseCouplingProcessor::gnssSpeedGateAllowsZupt() const {
     if (!config_.zupt_gnss_speed_gate_enable || !has_gnss_velocity_) {
         return true;
     }
+    if (config_.zupt_gnss_speed_max_age_s > 0.0 && heading_aligned_ &&
+        state_.nominal.time - last_gnss_velocity_time_ > config_.zupt_gnss_speed_max_age_s) {
+        if (rest_vibration_.learned()) return rest_vibration_.quiet();
+    }
     return last_gnss_velocity_speed_mps_ <= config_.zupt_gnss_speed_gate_threshold_mps;
 }
 
@@ -562,6 +566,7 @@ void LooseCouplingProcessor::updatePrelatchDisplacement(const PositionSolution& 
         if (prelatch_guard_acts_) {
             has_gnss_velocity_ = true;
             // After a gap nothing says that the vehicle stands still.
+            last_gnss_velocity_time_ = solution.time;
             last_gnss_velocity_speed_mps_ = prelatch_after_gap_
                                                 ? std::numeric_limits<double>::infinity()
                                                 : displacement_velocity.head<2>().norm();
@@ -931,6 +936,9 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     dd_transition_since_update_ = phi * dd_transition_since_update_;
 
     zupt_window_.push_back(sample_body_flu);
+    if (config_.zupt_gnss_speed_max_age_s > 0.0) {
+        rest_vibration_.addImu(sample_body_flu.time, sample_body_flu.accel_raw, sample_body_flu.gyro_raw_radps);
+    }
     while (zupt_window_.size() > kZuptWindowSize) {
         zupt_window_.pop_front();
     }
@@ -1199,6 +1207,7 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
     if (!use_velocity) {
         // Nothing says that the vehicle stands still.
         has_gnss_velocity_ = true;
+        last_gnss_velocity_time_ = solution.time;
         last_gnss_velocity_speed_mps_ = std::numeric_limits<double>::infinity();
         if (track_.size() < 3) track_far_epochs_ = 0;
         processGnssSolutionImpl(solution);
@@ -1249,6 +1258,74 @@ Eigen::Matrix3d LooseCouplingProcessor::loweredVelocityCovariance(const GNSSTime
     return scale.asDiagonal() * covariance_enu * scale.asDiagonal();
 }
 
+fusion_update::FusionUpdateResult LooseCouplingProcessor::applyGnssVelocity(
+    const PositionSolution& solution, const Eigen::Vector3d& antenna_velocity_enu,
+    const Eigen::Matrix3d& velocity_covariance_enu, bool& velocity_solution_quality_ok) {
+    // A velocity-only recovery is allowed only for an independently
+    // solved, finite/PSD Doppler covariance. regularizeCovariance3x3()
+    // is intentionally not the quality gate here: replacing a NaN or a
+    // grossly indefinite covariance with a fallback would turn an
+    // untrusted solution into an unconditional reset.
+    velocity_solution_quality_ok = solution.velocity_ecef.allFinite() &&
+        solution.velocity_covariance.allFinite();
+    if (velocity_solution_quality_ok) {
+        const Eigen::Matrix3d raw_velocity_covariance =
+            0.5 * (solution.velocity_covariance +
+                    solution.velocity_covariance.transpose());
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(
+            raw_velocity_covariance);
+        velocity_solution_quality_ok =
+            eig.info() == Eigen::Success && eig.eigenvalues().allFinite() &&
+            eig.eigenvalues().minCoeff() >= -1e-9;
+    }
+
+    auto velocity_system = fusion_measurement::buildGnssVelocityUpdate(
+        state_, antenna_velocity_enu, velocity_covariance_enu, config_.lever_arm_body,
+        last_angular_rate_body_);
+    const bool from_positions = config_.heading_from_positions && config_.prelatch_position_guard &&
+        dopplerIsOld(solution.time);
+    if (config_.velocity_sigma_from_imu && heading_aligned_ && !from_positions) {
+        velocity_system.covariance = loweredVelocityCovariance(
+            solution.time, velocity_system.residuals, velocity_covariance_enu);
+    }
+    const auto velocity_result = applyUpdateAndInject(
+        velocity_system, config_.max_velocity_update_nis_per_observation,
+        velocity_consecutive_gate_rejections_);
+    if (!velocity_result.ok &&
+        (velocity_result.rejected_by_innovation_gate ||
+         velocity_result.rejected_by_invalid_innovation_covariance) &&
+        velocity_solution_quality_ok &&
+        config_.max_consecutive_velocity_gate_rejections > 0 &&
+        velocity_consecutive_gate_rejections_ >=
+            config_.max_consecutive_velocity_gate_rejections &&
+        reanchorVelocityFromGnssSolution(
+            antenna_velocity_enu, velocity_covariance_enu)) {
+        velocity_consecutive_gate_rejections_ = 0;
+        last_gnss_velocity_reanchored_ = true;
+    }
+    return velocity_result;
+}
+
+void LooseCouplingProcessor::processGnssVelocity(const PositionSolution& velocity) {
+    if (!initialized_ || !origin_set_ || !heading_aligned_ || !velocity.has_velocity ||
+        !velocity.velocity_ecef.allFinite()) {
+        return;
+    }
+    const Eigen::Matrix3d r_e2n = ecefToEnuRotation(origin_lat_, origin_lon_);
+    const Eigen::Vector3d velocity_enu = r_e2n * velocity.velocity_ecef;
+    has_gnss_velocity_ = true;
+    last_gnss_velocity_speed_mps_ = velocity_enu.norm();
+    last_gnss_velocity_time_ = velocity.time;
+    rest_vibration_.addGnssSpeed(last_gnss_velocity_speed_mps_);
+    have_prelatch_doppler_ = true;
+    prelatch_doppler_time_ = velocity.time;
+    bool quality_ok = false;
+    applyGnssVelocity(velocity, velocity_enu,
+                      regularizeCovariance3x3(r_e2n * velocity.velocity_covariance * r_e2n.transpose(),
+                                              kDefaultVelocitySigmaMps),
+                      quality_ok);
+}
+
 void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& solution) {
     last_gnss_position_update_applied_ = false;
     last_gnss_position_reanchored_ = false;
@@ -1272,7 +1349,9 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
         const Eigen::Vector3d velocity_enu = r_e2n * solution.velocity_ecef;
         if (velocity_enu.allFinite()) {
             has_gnss_velocity_ = true;
+            last_gnss_velocity_time_ = solution.time;
             last_gnss_velocity_speed_mps_ = velocity_enu.norm();
+            rest_vibration_.addGnssSpeed(last_gnss_velocity_speed_mps_);
         }
     }
 
@@ -1443,48 +1522,9 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
         const Eigen::Matrix3d velocity_covariance_enu = regularizeCovariance3x3(
             r_e2n * solution.velocity_covariance * r_e2n.transpose(), kDefaultVelocitySigmaMps);
 
-        // A velocity-only recovery is allowed only for an independently
-        // solved, finite/PSD Doppler covariance. regularizeCovariance3x3()
-        // is intentionally not the quality gate here: replacing a NaN or a
-        // grossly indefinite covariance with a fallback would turn an
-        // untrusted solution into an unconditional reset.
-        bool velocity_solution_quality_ok = solution.velocity_ecef.allFinite() &&
-            solution.velocity_covariance.allFinite();
-        if (velocity_solution_quality_ok) {
-            const Eigen::Matrix3d raw_velocity_covariance =
-                0.5 * (solution.velocity_covariance +
-                        solution.velocity_covariance.transpose());
-            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(
-                raw_velocity_covariance);
-            velocity_solution_quality_ok =
-                eig.info() == Eigen::Success && eig.eigenvalues().allFinite() &&
-                eig.eigenvalues().minCoeff() >= -1e-9;
-        }
-
-        auto velocity_system = fusion_measurement::buildGnssVelocityUpdate(
-            state_, antenna_velocity_enu, velocity_covariance_enu, config_.lever_arm_body,
-            last_angular_rate_body_);
-        const bool from_positions = config_.heading_from_positions && config_.prelatch_position_guard &&
-            dopplerIsOld(solution.time);
-        if (config_.velocity_sigma_from_imu && heading_aligned_ && !from_positions) {
-            velocity_system.covariance = loweredVelocityCovariance(
-                solution.time, velocity_system.residuals, velocity_covariance_enu);
-        }
-        const auto velocity_result = applyUpdateAndInject(
-            velocity_system, config_.max_velocity_update_nis_per_observation,
-            velocity_consecutive_gate_rejections_);
-        if (!velocity_result.ok &&
-            (velocity_result.rejected_by_innovation_gate ||
-             velocity_result.rejected_by_invalid_innovation_covariance) &&
-            velocity_solution_quality_ok &&
-            config_.max_consecutive_velocity_gate_rejections > 0 &&
-            velocity_consecutive_gate_rejections_ >=
-                config_.max_consecutive_velocity_gate_rejections &&
-            reanchorVelocityFromGnssSolution(
-                antenna_velocity_enu, velocity_covariance_enu)) {
-            velocity_consecutive_gate_rejections_ = 0;
-            last_gnss_velocity_reanchored_ = true;
-        }
+        bool velocity_solution_quality_ok = false;
+        const auto velocity_result = applyGnssVelocity(solution, antenna_velocity_enu, velocity_covariance_enu,
+                                                       velocity_solution_quality_ok);
         // Post-latch health/recovery (yaw-covariance inflation only -- see
         // Config::heading_recovery_* doc comment) must run before the fresh-
         // latch attempt below, though in practice it only ever affects that

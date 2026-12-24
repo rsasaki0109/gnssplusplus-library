@@ -1830,6 +1830,69 @@ TEST(FusionProcessorSyntheticTest, FixedReanchorAfterAnOutageNeedsThreeRejection
     }
 }
 
+// Rest, drive, stop; then GNSS is lost and the car creeps off at 2 m/s, too
+// smoothly for the thresholds of the ZUPT test. Returns the speed at the end.
+double speedAfterCreepingWithoutGnss(double max_age_s, bool velocity_only_epochs, bool lose_rest_level = false) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_gnss_speed_max_age_s = max_age_s;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    for (int i = 0; i <= 3000; ++i) {
+        const double t = i * kDt;
+        const double accel = t > 5.0 && t <= 11.0 ? 1.0 : t > 11.0 && t <= 17.0 ? -1.0 : t > 20.0 && t <= 22.0 ? 1.0 : 0.0;
+        const bool moving = t > 5.0 && (t <= 17.0 || t > 20.0);
+        if (i == 500) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        const double vibration = (moving ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity + 0.02 * vibration);
+        sample.gyro_raw_radps = Eigen::Vector3d(0.001 * vibration, 0.0, 0.0);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || !processor.isInitialized()) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed + (lose_rest_level && !moving ? 0.3 : 0.0), 0.0, 0.0);
+        const Eigen::Vector3d position = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        if (t <= 18.0) {
+            fix.status = SolutionStatus::FIXED;
+            fix.num_satellites = 10;
+            fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+            fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        } else if (velocity_only_epochs) {
+            processor.processGnssVelocity(fix);
+        }
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return processor.state().nominal.velocity_enu.norm();
+}
+
+TEST(FusionProcessorSyntheticTest, AnOldGnssSpeedDoesNotStopACreepingCar) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().zupt_gnss_speed_max_age_s, 0.0);
+    EXPECT_LT(speedAfterCreepingWithoutGnss(0.0, false), 1.0);  // taken for a stand-still
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false), 2.0, 0.2);
+    // Without a level learned at rest the last speed still decides.
+    EXPECT_LT(speedAfterCreepingWithoutGnss(2.0, false, true), 1.0);
+}
+
+TEST(FusionProcessorSyntheticTest, VelocityWithoutAPositionCorrectsTheSpeed) {
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(0.0, true), 2.0, 0.1);
+    LooseCouplingProcessor processor{LooseCouplingProcessor::Config()};  // before the latch, or the first position, it is ignored
+    PositionSolution velocity;
+    velocity.has_velocity = true;
+    velocity.velocity_ecef = Eigen::Vector3d(1.0, 2.0, 3.0);
+    processor.processGnssVelocity(velocity);
+    EXPECT_TRUE(processor.state().nominal.velocity_enu.isZero());
+}
+
 // velocity_consistency_v8 (l): reanchor_requires_prefit_gate_pass. Both
 // re-anchors refuse a solution flagged float_prefit_gate_exceeded.
 TEST(FusionProcessorSyntheticTest, ReanchorPrefitGateDefaultsOffAndFlagIsIgnored) {

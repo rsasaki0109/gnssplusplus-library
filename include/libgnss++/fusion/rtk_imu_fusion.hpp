@@ -83,7 +83,9 @@ public:
         /// --output-doppler-robust: velocity of the independent output filter
         /// from spp_velocity::solveRobustVelocity(). An epoch it refuses gives
         /// no velocity. Its small sigma leaves the filter surer of itself after an
-        /// outage, so Config::fixed_reanchor_after_outage_s comes with it.
+        /// outage, so Config::fixed_reanchor_after_outage_s comes with it, and
+        /// Config::zupt_gnss_speed_max_age_s. Epochs without an RTK position
+        /// give a velocity alone (processGnssVelocity()).
         bool output_filter_robust_doppler = false;
         /// --output-latch-tilt-limit: Config::latch_max_tilt_sigma_rad of the
         /// output filter. --output-doppler-robust needs it: its velocity is tight.
@@ -178,6 +180,7 @@ public:
         // (output_filter_doppler_label_check).
         int output_filter_label_checked_epochs = 0;
         int output_filter_robust_doppler_epochs = 0;
+        int output_filter_velocity_only_epochs = 0;  // epochs without an RTK position
         int output_filter_float_covariance_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.

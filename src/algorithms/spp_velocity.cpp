@@ -293,6 +293,7 @@ DopplerVelocityResult solveRobustVelocity(const std::vector<DopplerObservation>&
     constexpr double kMaxDownweightedShare = 0.4;
     constexpr double kMaxScatter = 4.0;
     constexpr double kFloorMps = 0.1;
+    constexpr double kFewSatellitesFactor = 2.5;
     constexpr double kMinReciprocalCondition = 1e-12;
 
     DopplerVelocityResult result;
@@ -367,7 +368,9 @@ DopplerVelocityResult solveRobustVelocity(const std::vector<DopplerObservation>&
         return result;
     }
 
-    const Eigen::Matrix4d covariance = normal.inverse() * (scatter * scatter);
+    // Few satellites leave too little redundancy for the scatter to show the error.
+    const double doubt = 1.0 + kFewSatellitesFactor / (static_cast<double>(good_satellites.size()) - 4.0);
+    const Eigen::Matrix4d covariance = normal.inverse() * std::pow(scatter * doubt, 2);
     result.ok = true;
     result.velocity_ecef = x.head<3>();
     result.velocity_covariance =

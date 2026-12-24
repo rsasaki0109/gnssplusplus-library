@@ -652,6 +652,8 @@ void printAdvancedUsage(const char* program_name) {
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
         << "                                down-weighted; epochs whose signals disagree give none.\n"
+        << "                                Also uses epochs without an RTK position, and tells a\n"
+        << "                                stand-still by the vibration once GNSS is lost for 2 s.\n"
         << "                                Implies --output-latch-tilt-limit.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
@@ -2415,7 +2417,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             }
             if (options.output_doppler_robust) {
                 std::cout << "Robust Doppler velocity in " << counters.output_filter_robust_doppler_epochs << " of "
-                          << counters.output_filter_epochs << " epochs\n";
+                          << counters.output_filter_epochs << " epochs, and in "
+                          << counters.output_filter_velocity_only_epochs << " without an RTK position\n";
             } else if (options.output_doppler_label_check) {
                 std::cout << "Doppler velocity solved without mislabelled signals: "
                           << counters.output_filter_label_checked_epochs << " of "

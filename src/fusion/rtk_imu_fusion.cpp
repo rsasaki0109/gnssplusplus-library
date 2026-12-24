@@ -39,7 +39,10 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
     output_filter_config.velocity_sigma_from_imu = config.output_filter_velocity_sigma_from_imu;
     output_filter_config.latch_max_tilt_sigma_rad = config.output_filter_latch_max_tilt_sigma_rad;
-    if (config.output_filter_robust_doppler) output_filter_config.fixed_reanchor_after_outage_s = 10.0;
+    if (config.output_filter_robust_doppler) {
+        output_filter_config.fixed_reanchor_after_outage_s = 10.0;
+        output_filter_config.zupt_gnss_speed_max_age_s = 2.0;
+    }
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;
@@ -254,6 +257,22 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
         }
     }
     const bool rtk_valid = pos_solution.isValid();
+    if (!rtk_valid && config_.independent_output_filter && config_.output_filter_robust_doppler &&
+        output_filter_.isHeadingAligned()) {
+        // The line of sight does not need a better position than the filter's.
+        const auto velocity = libgnss::spp_velocity::solveRobustVelocityFromObservations(
+            rover_obs, nav_data, output_filter_.toPositionSolution().position_ecef,
+            config_.output_filter_doppler_label_check);
+        if (velocity.ok) {
+            libgnss::PositionSolution velocity_only;
+            velocity_only.time = rover_obs.time;
+            velocity_only.has_velocity = true;
+            velocity_only.velocity_ecef = velocity.velocity_ecef;
+            velocity_only.velocity_covariance = velocity.velocity_covariance;
+            output_filter_.processGnssVelocity(velocity_only);
+            ++counters_.output_filter_velocity_only_epochs;
+        }
+    }
     if (rtk_valid) {
         auto fusion_solution = pos_solution;
         if (config_.independent_output_filter) {

@@ -10,6 +10,7 @@
 
 #include <Eigen/Dense>
 
+#include <libgnss++/fusion/rest_vibration.hpp>
 #include <libgnss++/fusion/direction_evidence.hpp>
 #include <libgnss++/core/solution.hpp>
 #include <libgnss++/fusion/fusion_initialization.hpp>
@@ -53,6 +54,11 @@ public:
         // has ever been available, the legacy detector remains enabled.
         bool zupt_gnss_speed_gate_enable = true;
         double zupt_gnss_speed_gate_threshold_mps = 0.5;
+        // After the heading latch, a GNSS speed older than this no longer says
+        // whether the vehicle stands: the filter's own speed takes its place in
+        // the gate. The IMU test alone also passes a car that creeps smoothly
+        // through a car park. 0 = the last GNSS speed counts for ever.
+        double zupt_gnss_speed_max_age_s = 0.0;
 
         // A parked vehicle does not turn. After the heading latch, while the
         // ZUPT stationarity test holds and the yaw rate averaged over 0.5 s is
@@ -423,6 +429,9 @@ public:
     /** @brief Opportunistic GNSS position/velocity update. */
     void processGnssSolution(const PositionSolution& solution);
 
+    /** @brief GNSS velocity of an epoch without a position. Does nothing before the heading latch. */
+    void processGnssVelocity(const PositionSolution& velocity);
+
     struct TightlyCoupledDDResult {
         dd_imu_bridge::UpdateResult update;
         dd_imu_bridge::PartialARResult partial_ar;
@@ -612,6 +621,10 @@ private:
     void coastBeforeHeadingLatch(double dt);
     void setPrelatchVelocity();
     void processGnssSolutionImpl(const PositionSolution& solution);
+    fusion_update::FusionUpdateResult applyGnssVelocity(const PositionSolution& solution,
+                                                        const Eigen::Vector3d& antenna_velocity_enu,
+                                                        const Eigen::Matrix3d& velocity_covariance_enu,
+                                                        bool& velocity_solution_quality_ok);
     // Config::heading_from_positions.
     struct TrackPoint {
         GNSSTime time;
@@ -683,6 +696,8 @@ private:
     Eigen::Vector3d last_angular_rate_body_ = Eigen::Vector3d::Zero();
     bool has_gnss_velocity_ = false;
     double last_gnss_velocity_speed_mps_ = 0.0;
+    GNSSTime last_gnss_velocity_time_;
+    RestVibration rest_vibration_;  // Config::zupt_gnss_speed_max_age_s
     std::size_t zupt_updates_ = 0;
 
     // velocity_consistency_v6 gyro-bias seed for the next initialization.
