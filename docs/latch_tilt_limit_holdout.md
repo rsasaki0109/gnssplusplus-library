@@ -80,3 +80,12 @@ preset stays as it is.** Changes that are there with all three lever arms, lever
 - Step 1 and step 2 as above, unchanged. Step 2 only if step 1 passes; it is still unused.
 - The variant was made because of the one input that failed 30 deg. A pass of step 1 is therefore weak evidence, and step 2 decides.
 - Pass of step 2: both options join the preset. Otherwise the preset stays as it is.
+
+### Step 1 passes
+
+- **The divergence is gone:** `Data05_20201128` with the lever arm moved to the left ends at a position p95 of 0.09 m, moved to the right the heading p95 is 0.4 instead of 6.8 deg.
+- **No input is worse,** in any of the five measures and with any of the three lever arms. Only `Data05_20201128` is better, so no change is there with all three lever arms.
+- **HKMediumUrban1 is as without the limit** (heading p95 4.07 and 4.08 deg). Its loss came from dropping the correlations, not from the lower sigma.
+- 30 deg never applied, or changed no score, in 96 of the 222 runs.
+
+**Binary for step 2:** `gnss_fuse` of commit `aba3138`, SHA256 `323ff73a07c39adf111253d56f61ab4ceaa975722086e654b3abcb6958d17119`, run with `--sigma-deg 30 --keep-correlations`.
