@@ -36,6 +36,8 @@ from osm_map import cut, draw  # noqa: E402
 
 T0, T1, STEP = 101078 + 944, 101078 + 1012, 0.2  # GPS time of week
 SMOOTH_M = 0.7
+# Antenna from the point the truth describes, ahead and to the right: the lever arms in the head of the truth file.
+AHEAD_M, RIGHT_M = 0.13, -0.17
 SCALE, HALF_M, ZOOM, LEVEL_M = 3.0, 200.0, 19, 3.5
 WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
@@ -51,8 +53,15 @@ def truth(path, t0=T0 - 3, t1=T1 + 3):
     for line in open(path):
         f = line.split()
         if len(f) == 14 and f[0].isdigit() and t0 <= float(f[1]) <= t1:
-            out.append([float(x) for x in f[1:5]])
+            out.append([float(f[i]) for i in (1, 2, 3, 4, 8)])
     return np.array(out)
+
+
+def antenna(ref, t, flat):
+    """True antenna positions at t."""
+    at = flat(np.column_stack([np.interp(t, ref[:, 0], ref[:, i]) for i in (1, 2, 3)]))
+    h = np.interp(t, ref[:, 0], np.unwrap(np.radians(ref[:, 4])))
+    return at + AHEAD_M * np.column_stack([np.sin(h), np.cos(h)]) + RIGHT_M * np.column_stack([np.cos(h), -np.sin(h)])
 
 
 def footprints(pbf, bbox, enu):
@@ -133,7 +142,7 @@ def main():
 
     # The street shot.
     spp, ref = positions(a.spp), truth(a.truth)
-    flat, enu, street = clip("street", ref[len(ref) // 2, 1:], HALF_M, ZOOM, SCALE)
+    flat, enu, street = clip("street", ref[len(ref) // 2, 1:4], HALF_M, ZOOM, SCALE)
     t = np.arange(T0, T1 + 1e-6, STEP)
     good = [r for r in csv.DictReader(open(a.graded)) if r["grade"] in "AD" and T0 - 3 <= float(r["gps_tow"]) <= T1 + 3]
     spp = np.column_stack([spp[:, 0], flat(spp[:, 1:])])
@@ -141,7 +150,7 @@ def main():
     white = CubicSpline(ours[:, 0], ours[:, 1:])(t)
     red = np.stack([UnivariateSpline(spp[:, 0], c, s=len(spp) * SMOOTH_M ** 2)(t) for c in spp[:, 1:].T], 1)
     for name, x in (("without corrections", spp), ("solved again", ours)):
-        err = np.hypot(*(x[:, 1:] - np.stack([np.interp(x[:, 0], ref[:, 0], c) for c in flat(ref[:, 1:]).T], 1)).T)
+        err = np.hypot(*(x[:, 1:] - antenna(ref, x[:, 0], flat)).T)
         print(f"{name}: {len(x)} epochs, error median {np.median(err):.2f}, max {err.max():.2f} m")
     gap = np.hypot(*(red - white).T)
 
@@ -181,8 +190,7 @@ def main():
     ours = np.column_stack([[float(r["gps_tow"]) for r in good], enu([(r["lat_deg"], r["lon_deg"]) for r in good])])
 
     def error(t, p):
-        at = np.column_stack([np.interp(t, ref[:, 0], ref[:, i]) for i in (1, 2, 3)])
-        return np.hypot(*(p - flat(at)).T)
+        return np.hypot(*(p - antenna(ref, t, flat)).T)
 
     raw, new = error(spp[:, 0], flat(spp[:, 1:])), error(ours[:, 0], ours[:, 1:])
     same = np.isin(spp[:, 0].round(), ours[:, 0].round())

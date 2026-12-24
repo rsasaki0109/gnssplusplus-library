@@ -45,12 +45,12 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 <div class="s top" id="c2"><h1>車輪＋ジャイロを融合し、<br><span class="m"><b id="n2"></b> 倍に広げる。</span></h1></div>
 <div class="s top" id="c3"><h1>正解データと比べると、<br><span class="m">全点 1 m 以内。</span></h1><div class="plot" id="p2"></div></div>
 <div class="s" id="lg" style="top:1440px"><div class="lgd big"><b id="cnt"></b></div></div>
-<div class="s" id="lg2" style="top:1440px"><div class="lgd big"><div class="w"><b>5.2 m</b>GNSS 単独測位</div><div class="ar">→</div><div class="m"><b>0.23 m</b>RTK＋車輪＋ジャイロ</div></div></div>
+<div class="s" id="lg2" style="top:1440px"><div class="lgd big"><div class="w"><b>5.1 m</b>GNSS 単独測位</div><div class="ar">→</div><div class="m"><b>0.07 m</b>RTK＋車輪＋ジャイロ</div></div></div>
 <div id="full"></div>
 <div class="s" id="f" style="top:600px"><h1>フィジカルAIに、<br><span class="m">正しい位置</span>を。</h1>
  <div class="btn">オープンソース libgnss++</div>
  <p style="margin-top:44px;font-size:38px">github.com/rsasaki0109/gnssplusplus-library</p></div>
-<div id="cover"><h1>ロボットの GNSS 測位誤差</h1><div class="big2"><span class="w">5<small>m</small></span><i>→</i><span class="m">23<small>cm</small></span></div>
+<div id="cover"><h1>ロボットの GNSS 測位誤差</h1><div class="big2"><span class="w">5<small>m</small></span><i>→</i><span class="m">7<small>cm</small></span></div>
  <div class="plot" id="p1"></div><div class="chips"><span>RTK</span>+<span>車輪オドメトリ</span>+<span>ジャイロ</span></div></div>
 <div id="foot"></div>
 <script type="module">
@@ -187,7 +187,7 @@ function cover(t){
  cam.position.set(m[0]-f[0]*31*z,m[1]-f[1]*31*z,15*z);cam.lookAt(m[0],m[1],1.5);cam.setViewOffset(1080,1920,0,650,1080,1920);cam.updateMatrixWorld();pass.scene=W.sc;post.render();
  W.T.scale.setScalar(1);W.L.scale.setScalar(1);W.bm.visible=W.em.visible=true;
  for(const i of['a','a2','b','c1','c2','c3','f','lg','lg2','full','tagL','tagT','gap','flash'])$(i).style.opacity=0;
- $('foot').innerHTML='香港を走ったロボット 1 台、62 分間の水平誤差。数字は中央値<br>緑は誤差 1 m 以内と推定した 73% の時刻 ／ FieldNav';
+ $('foot').innerHTML='香港を走ったロボット 1 台、62 分間の水平誤差。数字は中央値<br>緑は誤差 1 m 以内と推定した 74% の時刻 ／ FieldNav';
 }
 window.renderAt=t=>{
  $('cover').style.opacity=t<COVER?1:0;if(t<COVER)return cover(t);
@@ -216,8 +216,8 @@ window.renderAt=t=>{
  }
  for(const i of['a','a2','b','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);if(t>=seg.c[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c3[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c3);$('p2r').setAttribute('width',96+904*ease((t-seg.c3[0]-.1)/1.2));$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
  $('foot').innerHTML=t<seg.b[0]?'赤 = 補正なしの GNSS の位置。香港を走ったロボットの実データ（早送り、平滑化）<br>建物の外観と高さは演出、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.4 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.f[0]?(t<seg.c2[0]?'黄 = FIX が 2 秒以上続いた位置（基準局を使用）。同じロボットの 62 分間':t<seg.c3[0]?'緑 = FIX の間をカルマンフィルタ＋後ろ向きスムーザでつなぎ、誤差 1 m 以内と推定した位置':'緑の 2,710 点は最大 0.98 m。数字は同じ時刻どうしの水平誤差の中央値')+'<br>FieldNav ／ © OpenStreetMap contributors'
+  :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.2 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
+  :t<seg.f[0]?(t<seg.c2[0]?'黄 = FIX が 2 秒以上続いた位置（基準局を使用）。同じロボットの 62 分間':t<seg.c3[0]?'緑 = FIX の間をカルマンフィルタ＋後ろ向きスムーザでつなぎ、誤差 1 m 以内と推定した位置':'緑の 2,767 点は最大 0.83 m。数字は同じ時刻どうしの水平誤差の中央値')+'<br>FieldNav ／ © OpenStreetMap contributors'
   :'屋外で GNSS を使う機械が対象です。「壁に突っ込んだ」のは記録された位置の話です<br>データ: FieldNav（香港）、香港地政総署 SatRef（CSDI Portal）<br>地図と建物: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>窓の明かりは演出';
 };
 window.READY=true;
