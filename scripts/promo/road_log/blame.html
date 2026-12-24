@@ -23,6 +23,7 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 #full{position:absolute;inset:0;background:#060a13;opacity:0}
 .w{color:#ff5d6c}.y{color:#ffe04d}
 .lgd{display:inline-flex;gap:80px;background:#0a1220e8;border-radius:30px;padding:20px 60px 26px;font-size:42px}.lgd b{display:block;font-size:96px;line-height:1.1;font-weight:900}
+.big{padding:16px 64px 24px;align-items:center;gap:44px}.big b{font-size:120px;font-variant-numeric:tabular-nums}.ar{font-size:80px;color:#93a1b8}#c1 h1,#c2 h1,#c3 h1{font-size:84px}
 .gap{position:absolute;transform:translate(-50%,-50%);font-size:120px;font-weight:900;color:#ffd25e;opacity:0;white-space:nowrap;text-shadow:0 0 30px #060a13,0 0 12px #060a13,0 0 60px #060a13;font-variant-numeric:tabular-nums}.gap small{font-size:64px;margin-left:8px}
 .btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
 </style>
@@ -35,8 +36,11 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 <div class="s top" id="a"><h1>このロボット、<br><span class="y">壁に突っ込みました。</span></h1></div>
 <div class="s top" id="a2"><h1>…という<br><span class="y">データ</span>が残りました。</h1></div>
 <div class="s top" id="b"><h1>本当は、<br><span class="m">壁の外</span>でした。</h1></div>
-<div class="s top" id="c"><h1>ログから計算し直し、<br><span class="m">使えるデータ</span>を選ぶ</h1></div>
-<div class="s" id="lg" style="top:1455px"><div class="lgd"><div class="m"><b id="okp"></b>信用できる</div><div class="w"><b id="ngp"></b>使わない</div></div></div>
+<div class="s top" id="c1"><h1>衛星だけで確かな位置は、<br><span class="y">たった <b id="n1"></b>%。</span></h1></div>
+<div class="s top" id="c2"><h1>車輪とジャイロでつなぎ、<br><span class="m"><b id="n2"></b> 倍に広げる。</span></h1></div>
+<div class="s top" id="c3"><h1>答え合わせすると、<br><span class="m"><b id="n3"></b>% すべてが 1 m 以内。</span></h1></div>
+<div class="s" id="lg" style="top:1440px"><div class="lgd big"><b id="cnt"></b></div></div>
+<div class="s" id="lg2" style="top:1440px"><div class="lgd big"><div class="w"><b>5.0 m</b>ふつうの GNSS</div><div class="ar">→</div><div class="m"><b>0.23 m</b>信用した位置</div></div></div>
 <div id="full"></div>
 <div class="s" id="f" style="top:600px"><h1>フィジカルAIに、<br><span class="m">正しい位置</span>を。</h1>
  <div class="btn">オープンソース libgnss++</div>
@@ -127,10 +131,11 @@ async function world(name){
   return t=>q.setDrawRange(0,6*T.filter(x=>x<=t+1e-6).length)};
  if(name==='all'){ // The whole drive from above, by whether the position can be used.
   sc.remove(sky);sc.background=new THREE.Color('#0a1226');sc.fog=null;const D=[];
-  for(const [ok,c] of[[false,'#ff3b50'],[true,'#35e8a4']]){const rows=[];C.track.forEach((r,i)=>{const n=C.track[i+1];if(r[3]===ok)rows.push(r);else if(rows.length&&rows.at(-1)[0]!==null)rows.push([null,r[1],r[2]])});
-   const seg=[];let cur=[];for(const r of rows)if(r[0]===null){seg.push(cur);cur=[]}else cur.push(r);seg.push(cur);
-   for(const q of seg)if(q.length>1){const k=sc.children.length;D.push(ribbon(q,c,ok?7:5.5,ok?2:1.5,1e9));const m=sc.children[k];m.renderOrder=ok?9:8;m.material.depthTest=false}}
-  return{C,sc,uC,draw:t=>D.forEach(f=>f(t))}}
+  // The route in red, then on it what satellites alone settle, then what wheel and gyro add.
+  const lay=(keep,c,w,z,o)=>{const seg=[];let cur=[];C.track.forEach(r=>{if(keep(r[3]))cur.push(r);else{if(cur.length)seg.push(cur.concat([r]));cur=[]}});seg.push(cur);
+   const fs=seg.filter(q=>q.length>1).map(q=>{const k=sc.children.length,f=ribbon(q,c,w,z,1e9),m=sc.children[k];m.renderOrder=o;m.material.depthTest=false;return f});return t=>fs.forEach(f=>f(t))};
+  D.push(lay(()=>true,'#c2283c',5,1.5,8),lay(g=>g===1,'#35e8a4',7,2,9),lay(g=>g===2,'#ffe04d',8.5,2.2,10));
+  return{C,sc,uC,draw:ts=>D.forEach((f,i)=>f(ts[i]))}}
  const pair=(rows,a,b,z)=>{const h=ribbon(rows,b,.62,z,.95),k=ribbon(rows,a,.2,z+.02,.95),w=ribbon(rows,a,.8,z+.03,.95);return(t,o)=>{h(o?-1:t);k(o?-1:t);w(o?t:-1)}};
  const W={C,sc,uC,rT:pair(C.track,'#ffffff','#46536f',.05),rL:pair(C.localizer,'#ff4d60','#5e2032',.1),
   T:pin('#f2f6ff','#cfe0ff',.45),L:pin('#ff3048','#ff2f45',.35)};
@@ -145,16 +150,17 @@ async function world(name){
   for(let d=.4;d<60;d+=.4){const q=at(C.track,t+d,3);if(!q)break;const x=q[1]-p[1],y=q[2]-p[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}return 0};
  return W}
 const W=await world('street'),V=await world('all'),END_ALL=V.C.track.at(-1)[0];
-const seg={a:[0,1.95],a2:[1.95,4.4],b:[4.4,8.4],c:[8.4,12.8],f:[12.8,16.6]};window.DURATION=16.6;
+const seg={a:[0,1.95],a2:[1.95,4],b:[4,7.6],c:[7.6,14.8],c1:[7.6,9.9],c2:[9.9,12.4],c3:[12.4,14.8],f:[14.8,18]};window.DURATION=18;
 const vis=(t,[a,b],f=.3)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
 function put(el,x,y,z,o,dy){const v=new THREE.Vector3(x,y,z).project(cam);el.style.left=cl((v.x+1)*540,el.offsetWidth/2+30,1050-el.offsetWidth/2)+'px';el.style.top=(1-v.y)*960+dy+'px';el.style.opacity=o}
-const pc=Math.round(100*S.usable[0]/S.usable[1]);$('okp').textContent=pc+'%';$('ngp').textContent=100-pc+'%';
+const [N1,N2]=S.usable.map(n=>100*n/S.usable[2]);$('n1').textContent=Math.round(N1);$('n2').textContent=Math.round(N2/N1);$('n3').textContent=Math.round(N2);
 // Log seconds: start, wall, end of the first shot, end of the second. The wall point and its direction come from the footprint.
 const HIT=1.6,T0=W.C.wall.t-7,T1=W.C.wall.t,T2=T1+8,T3=T1+13;
 // The street shot is brighter than the map: late dusk.
 W.sc.children.forEach(o=>{if(o.isHemisphereLight)o.intensity=2.6;if(o.isDirectionalLight)o.intensity=2.4});
 window.renderAt=t=>{
- if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2600,ease(u/4.6));V.draw(END_ALL*ease(cl((u-.2)/2.8)));V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
+ if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2560,ease(u/7.4)),v=ease((t-seg.c2[0]-.1)/1.7);V.draw([END_ALL,END_ALL*v,END_ALL*ease((u-.3)/1.3)]);
+  $('cnt').textContent=Math.round(mix(N1*ease((u-.3)/1.3),N2,v))+'%';$('cnt').style.color=v>0?'#4df0b4':'#ffe04d';V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
  else{
   const s=t<HIT?mix(T0,T1,t/HIT):t<seg.b[0]?mix(T1,T2,(t-HIT)/(seg.b[0]-HIT)):mix(T2,T3,ease((t-seg.b[0])/3.6));
   const p=at(W.C.track,s,3),l=at(W.C.localizer,s),dir=(rows)=>{const a=at(rows,s-1.2,3),b=at(rows,s+1.2,3);return Math.atan2(b[1]-a[1],b[2]-a[2])},h=dir(W.C.track),g=dir(W.C.localizer);
@@ -175,10 +181,10 @@ window.renderAt=t=>{
   const on=cl((t-seg.b[0]-.7)/.4);put($('tagL'),l[1],l[2],5,on,-50);put($('tagT'),p[1],p[2],0,on,225);
   put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),0);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
  }
- for(const i of['a','a2','b','c'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);if(t>=seg.c[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
+ for(const i of['a','a2','b','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);if(t>=seg.c[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c3[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
  $('foot').innerHTML=t<seg.b[0]?'赤 = 補正なしの GNSS の位置。香港を走ったロボットの実データ（早送り、平滑化）<br>建物の外観と高さは演出、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
   :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.4 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.f[0]?'同じロボットの 62 分間。割合は時間。「信用できる」位置はすべて正解から 1 m 以内<br>FieldNav ／ © OpenStreetMap contributors'
+  :t<seg.f[0]?(t<seg.c2[0]?'黄 = 衛星の信号だけで確かに解けた位置（基準局も使用）。同じロボットの 62 分間':t<seg.c3[0]?'緑 = 車輪とジャイロでつなぎ、誤差 1 m 以内とソフトが見積もった位置。正解は見ていない':'信用した 2,710 点、最大 0.98 m。数字は水平のズレの中央値')+'<br>FieldNav ／ © OpenStreetMap contributors'
   :'屋外で GNSS を使う機械が対象です。「壁に突っ込んだ」のは記録された位置の話です<br>データ: FieldNav（香港）、香港地政総署 SatRef（CSDI Portal）<br>地図と建物: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>窓の明かりは演出';
 };
 window.READY=true;

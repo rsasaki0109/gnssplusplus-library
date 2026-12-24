@@ -169,13 +169,14 @@ def main():
     _, enu, whole = clip("all", ecef(centre[0], centre[1], 3.0), WHOLE_HALF_M, 18, WHOLE_SCALE)
     line = []
     for r, p in zip(solved, enu(geodetic)):
-        ok = r["grade"] in "AD"
+        ok = {"A": 2, "D": 1}.get(r["grade"], 0)
         if not line or line[-1][3] != ok or math.dist(line[-1][1:3], p * WHOLE_SCALE) > WHOLE_SCALE:
             line.append([float(r["elapsed_s"]), *(p * WHOLE_SCALE).round(2).tolist(), ok])
     usable = sum(r["grade"] in "AD" for r in graded)
-    print(f"{usable} of {len(graded)} epochs usable")
+    fixed = sum(r["grade"] == "A" for r in graded)
+    print(f"{fixed} epochs from satellites alone, {usable} of {len(graded)} usable")
     (a.out / "scene.json").write_text(json.dumps(
-        {"usable": [usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
+        {"usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
 
 
 if __name__ == "__main__":
