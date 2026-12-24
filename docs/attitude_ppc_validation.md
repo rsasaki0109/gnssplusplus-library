@@ -430,14 +430,15 @@ alone. The gyro bias kept the sigma of its first value, 0.57 deg/s, which adds t
 The first velocities after the heading latch then turn the vehicle over. `--output-rest-level-covariance` sets the covariance with the values: tilt 1 deg and accelerometer bias 0.01 m/s² as
 after the first alignment, gyro bias 0.1 deg/s, correlations zero. The RTK stream is unchanged. Off by default and not in the preset.
 
-**523 starts after stops of 20 to 600 s** ([how they were cut](latch_tilt_limit_holdout.md#step-2-long-stands-replayed)), 90 s after moving off, preset without and with the option:
+**523 starts after stops of 20 to 600 s** ([how they were cut](latch_tilt_limit_holdout.md#step-2-long-stands-replayed)), 90 s after moving off, preset without and with the option. The table
+counts the 497 with positions and a first heading; the other 26 have neither or only one of them, with every option on this page:
 
 | | without | with |
 | --- | --- | --- |
 | roll and pitch p95 above 5 deg | 41 | 6 |
 | roll and pitch p95 above 10 deg | 28 | 1 |
-| heading p95 above 20 deg | 36 | 23 |
-| position p95 above 50 m | 35 | 31 |
+| heading p95 above 20 deg | 21 | 8 |
+| position p95 above 50 m | 12 | 8 |
 
 | 475 usable starts | mean ratio over the drives | better | worse |
 | --- | --- | --- | --- |
@@ -453,7 +454,7 @@ is better, `Data04_20220315` (position p95 0.85 > 0.11 m), and one worse, HKMedi
 with the lever arm as it is: over a whole run the start matters little.
 
 - **The price is a small tilt error on good starts.** The 95 worse ones lose 0.5 deg in the median and 2.7 deg at most; the median over all starts stays at 0.5 deg, that of
-  the heading p95 falls from 1.9 to 1.4 deg.
+  the heading p95 falls from 1.8 to 1.4 deg.
   Most of it comes from the [correlations at the first heading](#the-first-heading-turns-the-vehicle-not-its-covariance-gnss-fuse---output-latch-turn-covariance), not from the 1 deg.
 - **This is development data.** The option was written after looking at four of these starts, and the starts had been used for another decision before. It needs other data to be judged for the
   preset. By the count of step 1 of that rule it would fail, on HKMediumUrban1.
@@ -464,13 +465,13 @@ Before the first heading the output filter has some yaw, up to 180 deg off, and 
 turned the attitude and left these correlations along the old heading, so the first updates corrected the tilt the wrong way, by several deg in a second. The option turns the covariance of
 position and velocity with the attitude. The RTK stream is unchanged. Off by default and not in the preset.
 
-The same 523 starts as above; ratios and counts against the preset, 474 or 475 usable:
+The same 523 starts as above; the first three rows count the same 497, ratios and better / worse are against the preset, 474 or 475 usable:
 
 | | preset | `--output-rest-level-covariance` | both options | this option alone |
 | --- | --- | --- | --- | --- |
 | roll and pitch p95 above 10 deg | 28 | 1 | 1 | 14 |
-| heading p95 above 20 deg | 36 | 23 | 22 | 34 |
-| median heading p95 (deg) | 1.88 | 1.41 | 1.24 | 1.68 |
+| heading p95 above 20 deg | 21 | 8 | 7 | 19 |
+| median heading p95 (deg) | 1.84 | 1.36 | 1.19 | 1.61 |
 | position p95: ratio, better / worse | | 0.940, 22 / 17 | 0.913, 26 / 17 | 0.992, 16 / 12 |
 | heading p95: ratio, better / worse | | 0.714, 169 / 44 | 0.659, 188 / 24 | 0.879, 83 / 36 |
 | roll and pitch p95: ratio, better / worse | | 0.887, 100 / 95 | 0.849, 106 / 73 | 0.912, 90 / 69 |
@@ -483,7 +484,7 @@ The same 523 starts as above; ratios and counts against the preset, 474 or 475 u
   better on `Tunnel1` F9P (2.3 > 1.9 deg), worse on HKMediumUrban1 (1.2 > 1.4 deg); heading over all epochs worse on `MELC_20241114_1` u-blox (6.3 > 7.4 deg). HKMediumUrban1 no longer counts as
   worse in heading. The mean ratios of the five measures are 0.96 to 0.99 with the lever arm as it is.
 - **Tried and dropped:** tying the tilt error to the accelerometer bias that a levelling at rest cannot tell from it, for a bias of 0.03, 0.1 and 0.17 m/s². The median roll and pitch p95 rose
-  from 0.54 to 1.07, 1.28 and 1.56 deg, and 8 starts ran away with each. Moving the position with the antenna at the latch did not clearly help on the six starts tried.
+  from 0.53 to 1.06, 1.27 and 1.57 deg, and 8 starts ran away with each. Moving the position with the antenna at the latch did not clearly help on the six starts tried.
 - **Development data,** as above. Both options need other data before they can join the preset.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
