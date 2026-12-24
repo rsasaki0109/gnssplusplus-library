@@ -487,6 +487,43 @@ The same 523 starts as above; the first three rows count the same 497, ratios an
   from 0.53 to 1.06, 1.27 and 1.57 deg, and 8 starts ran away with each. Moving the position with the antenna at the latch did not clearly help on the six starts tried.
 - **Development data,** as above. Both options need other data before they can join the preset.
 
+## Waiting for a good first heading (`gnss fuse --output-latch-course-sigma`)
+
+The first heading is the mean of three courses from the Doppler velocity that agree within 10 deg, from 1 m/s on. On the same 523 starts, with both options above, 7 of 508 first headings are more
+than 20 deg off. Two are starts in reverse, which `--heading-latch-direction-check` turns within 20 s. The other five:
+
+- **Doppler velocity far off** (2, one start with two receivers): 12 m/s while the car did 4, and sinking at 12 m/s.
+- **Too slow** (2): 1 to 2 m/s with a velocity sigma of 0.4 to 0.8 m/s. Three such courses can agree by chance.
+- **In a turn** (1): 92 deg within the 3 s of the courses.
+
+`--output-latch-course-sigma <deg>` weights the courses of the last 10 s by speed over velocity sigma and waits until their mean is good to the given sigma. It takes them against the heading the
+gyro carries, so a turn does not matter, and leaves out velocities that climb or sink by more than 15 % of the speed and three sigma. The RTK stream is unchanged. Off by default and not in the
+preset. All arms with `--output-rest-level-covariance --output-latch-turn-covariance`:
+
+| | without | 3 deg | 5 deg | 8 deg |
+| --- | --- | --- | --- | --- |
+| starts with a heading within 90 s | 508 | 474 | 492 | 501 |
+| first heading more than 20 deg off | 7 | 0 | 0 | 1 (reverse) |
+| time to the first heading, median / 90 % (s) | 4 / 15 | 7 / 27 | 5 / 21 | 5 / 17 |
+| heading p95 above 20 deg, 465 starts with a heading in all | 4 | 0 | 1 | 0 |
+| starts that run away, against the preset | 1 | 0 | 1 | 0 |
+
+**8 deg** loses the least. A score that starts with the heading favours waiting; over the seconds with a heading in both, the heading p95 with 8 deg has a mean ratio of 0.93, 70 starts better and
+39 worse.
+
+**Whole runs with 8 deg,** 74 inputs with three lever arms, changes with all three against the two options without it:
+
+| | better | worse |
+| --- | --- | --- |
+| position p95 (m) | `hkstp_s_02` 10.2 > 6.3 | **`Tunnel1` F9P 27 > 2560** |
+| heading p95, moving (deg) | `nagoya_run2` 2.6 > 1.4, `Tunnel1` F9P 8.3 > 5.8, `hkstp_l_01` 8.1 > 5.3, `hkstp_s_01` 3.8 > 2.1, `hkstp_s_02` 5.6 > 3.1, `MELC_20241020_2` u-blox 4.9 > 3.9 | `MEL_20241020_1` u-blox 2.7 > 4.0 |
+| roll and pitch p95 (deg) | - | `hkstp_s_02` 0.7 > 2.8 |
+
+- **`Tunnel1` is not a matter of the start.** Its first heading is better. After 164 s without GNSS both arms are more than 2 km off, 40 times their own sigma. The first position after the tunnel then
+  falls on either side of the gate of `--max-position-nis` (500): without the option it is let in, with it 17 s of positions are refused. With a gate of 1000 both return at once
+  (p95 27 and 82 m), with one of 400 neither does (without the option 2279 m). The preset has this weakness after every long outage.
+- **Development data,** as above.
+
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
 The reported yaw sigma is too small for two reasons, measured on 30 runs (14
