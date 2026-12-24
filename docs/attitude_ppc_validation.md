@@ -310,51 +310,61 @@ signals that disagree with the others, and takes the sigma from their scatter. A
 agreement gives no velocity. Speed error p95 of the velocity alone: `hkstp_l_01` at rest 2.04 to 0.12 m/s, tokyo run1 moving 1.81 to 0.32,
 nagoya run2 moving 2.45 to 0.70.
 
-The first version sent two SmartPNT drives (`Data05`, `Data20`) off by tens of kilometres. The small sigma exposed two weaknesses of the filter, and the option now brings
-a remedy for each:
+Earlier versions sent two SmartPNT drives (`Data05`, `Data20`) off by tens of kilometres and made the position P95 worse on eight inputs. A small sigma
+exposes weaknesses of the filter that a large one hides. The option therefore brings a remedy for each of them:
 
 - **Roll and pitch sigma at the heading latch.** Before the latch it grows without limit, to hundreds of degrees, while the angles
   themselves were mostly within 0.5 deg. The first tight velocity then turned the vehicle upside down. It is now at most 3 deg at the latch
   (`--output-latch-tilt-limit`, also usable alone, but not evaluated alone).
 - **Return after an outage.** On `20240714_data00` FIXED positions good to 0.1 m were refused for 130 s. With no position accepted for 10 s, three refused FIXED ones in a row now
   move the filter there, instead of 30.
+- **Stand-still without GNSS.** The last GNSS speed decided for ever whether the ZUPT test may stop the car. If it was below 0.5 m/s, a car that crept on at
+  3 m/s through a stretch without GNSS was held at zero. When the speed is older than 2 s, the spread of accelerometer and gyro over 1 s now has to be below twice
+  its median at rest, learned on the same drive. On eight of the 13 inputs checked that passes at most 0.3 % of the time at 0.5 to 5 m/s; on
+  the noisy Hong Kong IMUs it passes 3 to 53 %.
+- **Few satellites.** With 5 to 9 the velocity error was 2 to 3 times what its sigma said. The sigma now grows by 1 + 2.5 / (satellites - 4).
+- **Epochs without an RTK position** give their Doppler velocity too. On three SmartPNT drives that was a quarter of those epochs.
 
 All 74 development inputs, `--preset vehicle-attitude` without > with the option:
 
 | | ratio | better | worse |
 | --- | ---: | ---: | ---: |
-| heading p95, moving | 0.91 | 8 | 2 |
-| heading p95, all epochs | 0.93 | 8 | 3 |
-| roll and pitch p95 | 0.96 | 2 | 0 |
-| position p50 | 0.95 | 6 | 0 |
-| position p95 | 0.92 | 23 | 8 |
+| heading p95, moving | 0.90 | 8 | 2 |
+| heading p95, all epochs | 0.92 | 9 | 3 |
+| roll and pitch p95 | 0.91 | 5 | 0 |
+| position p50 | 0.94 | 6 | 0 |
+| position p95 | 0.82 | 29 | 2 |
 
 Better and worse as in the table above. The heading gain is on the Hong Kong and Melbourne drives; elsewhere it hardly changes.
 
 | heading p95, all epochs (deg) | without | with | with, and `--output-heading-hold-steady-rate` |
 | --- | ---: | ---: | ---: |
-| `hkstp_l_01` | 13.9 | 3.3 | 2.6 |
-| HKHarshUrban1 | 11.9 | 8.0 | 5.5 |
-| `Tunnel1`, F9P | 9.0 | 3.2 | 3.5 |
-| HKMediumUrban1 | 4.6 | 3.3 | 2.4 |
-| HKDeepUrban1 | 4.3 | 3.6 | 2.4 |
+| `hkstp_l_01` | 13.9 | 3.7 | 2.6 |
+| HKHarshUrban1 | 11.9 | 6.3 | 3.1 |
+| `Tunnel1`, F9P | 9.0 | 3.2 | 3.9 |
+| HKMediumUrban1 | 4.6 | 4.0 | 2.9 |
+| HKDeepUrban1 | 4.3 | 1.8 | 1.2 |
 | `MEL_20241020_1` | 2.3 | 0.8 | 0.8 |
-| **`hkstp_s_02`** | 5.5 | 6.9 | 6.9 |
-| **`Tunnel1`, NovAtel** | 3.9 | 7.1 | 6.6 |
-| **nagoya run3** | 0.8 | 3.1 | 3.1 |
+| `Data16` | 1.4 | 0.5 | 0.5 |
+| **`hkstp_s_02`** | 5.5 | 6.8 | 6.8 |
+| **`Tunnel1`, NovAtel** | 3.9 | 9.5 | 8.0 |
+| **nagoya run3** | 0.8 | 3.1 | 3.2 |
 
-| position p95 (m), worse | without | with |
+| position p95 (m) | without | with |
 | --- | ---: | ---: |
-| `Tunnel1`, F9P | 40.6 | 102.2 |
-| `20240714_data00`, both IMUs | 9.4 / 9.9 | 21.2 / 21.5 |
-| `20240720_data00`, both IMUs | 14.3 / 13.5 | 15.9 / 19.7 |
-| `20240715_data01`, both IMUs | 10.3 / 10.2 | 12.4 / 12.6 |
-| `Data04` | 0.9 | 1.5 |
+| HKHarshUrban1 | 252 | 35 |
+| `Tunnel1`, NovAtel | 483 | 265 |
+| HKMediumUrban1 | 126 | 80 |
+| `Data16` | 50 | 8.2 |
+| HKDeepUrban1 | 37 | 11 |
+| `20240720_data00`, both IMUs | 14.3 / 13.5 | 10.3 / 10.2 |
+| **`Tunnel1`, F9P** | 41 | 80 |
+| **`Data04`** | 0.9 | 1.5 |
 
-- **Not solved:** the worse inputs. The large position errors looked at so far are in stretches without RTK or with RTK tens of metres off. On nagoya run3 the heading
-  is wrong by 3.4 deg during one stop. Neither cause is established.
+- **Not solved:** the inputs in bold. On `Tunnel1` there is no GNSS at all for 178 s and the result hangs on the IMU errors at the entry. On nagoya run3 the heading
+  is wrong by 3.4 deg during one stop; the cause is not established.
 - **Development figures only:** the option was designed and corrected on these inputs, there is no holdout, and it is not part of `--preset vehicle-attitude`.
-- The combination with `--output-heading-hold-steady-rate` was run on 17 of the 74 inputs.
+- The combination with `--output-heading-hold-steady-rate` was run on the 10 inputs of the heading table only.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
