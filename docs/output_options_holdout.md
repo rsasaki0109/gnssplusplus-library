@@ -102,5 +102,17 @@ results. The defaults change in neither case.
 
 ### On the development inputs
 
-The same binary and rule on the 56 inputs used in development: to be added here. The limits above were written and pushed
-before that result was known.
+The same binary and rule on the 56 inputs the options were developed on: **pass**, which is no evidence, because the options were chosen
+there. The limits were written and pushed (`84ed568`) before this was run. Every input counts as a drive here, although some share one.
+
+| 55 usable inputs | ratio | better | worse | limit |
+| --- | ---: | ---: | ---: | --- |
+| position p50 | 0.60 | 21 | 0 | ratio 1.0 |
+| position p95 | 0.33 | 49 | 2 | ratio 0.90, 11 worse for both |
+| roll and pitch p95 | 0.54 | 12 | 0 | ratio 1.0, 11 worse |
+| heading p95 | 0.56 | 15 | 0 | ratio 1.0, 11 worse |
+
+- **Position p95 worse** on one drive, `20240718_data01`, with both IMUs: 1.0 to 1.5 m.
+- **Not usable:** `HKMediumUrban1`, p50 31 and 10.1 m. `HKHarshUrban1` counts, but its p95 is still 252 m with the options.
+- **None** of the *fail at once* cases occurred.
+- **From the first download on nothing changes any more.**
