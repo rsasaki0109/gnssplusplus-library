@@ -44,6 +44,7 @@ SCALE, HALF_M, ZOOM, LEVEL_M = 3.0, 200.0, 19, 3.5
 WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
 EXAMPLE = 104172  # the hidden FIX shown
+GAP = 102144  # the last FIX before the stretch shown
 
 
 def positions(path, t0=T0 - 3, t1=T1 + 3):
@@ -116,6 +117,25 @@ def hidden_tests(graded, imu_file):
     return {"tests": tests, "radius": round(radius, 3), "answer": (np.array(fixes[k]) - pos[k]).round(3).tolist(),
             "path": np.column_stack([t[near] - EXAMPLE, pos[near] - pos[k]]).round(3).tolist(),
             "fixes": [[round(times[q] - EXAMPLE, 1), *(np.array(fixes[q]) - pos[k]).round(3).tolist()] for q in others]}
+
+
+def one_gap(graded, imu_file, error):
+    """The 95 % radius through a stretch without FIX: from the FIX before it alone, and from both sides."""
+    _, imu, _, fixes, times, (_, _, e, n) = bridge_track.load(graded, imu_file)
+    keys = sorted(fixes)
+    p = next(k for k in keys if times[k] == GAP)
+    q = keys[keys.index(p) + 1]
+    both, sig = bridge_track.smooth(imu, fixes, (e, n))
+    _, ahead = bridge_track.smooth(imu[:q], {k: v for k, v in fixes.items() if k <= p}, (e, n))
+    pick = np.arange(p, q, 10)
+    s = np.array([imu[k][0] for k in pick]) - GAP
+    radius = [bridge_track.RADIUS95 * np.hypot(x[pick], bridge_track.A_SIGMA) for x in (ahead, sig)]
+    length = float(np.hypot(*np.diff(both[p:q + 1], axis=0).T).sum())
+    real = [[round(t - GAP, 1), round(x, 3)] for t, x in error if GAP <= t <= times[q]]
+    print(f"gap of {times[q] - GAP:.0f} s, {length:.0f} m: radius up to {radius[0].max():.2f} m from one side, "
+          f"{radius[1].max():.2f} m from both; error up to {max(x for _, x in real):.2f} m")
+    return {"s": times[q] - GAP, "m": round(length, 1), "error": real,
+            "ahead": np.column_stack([s, radius[0]]).round(3).tolist(), "both": np.column_stack([s, radius[1]]).round(3).tolist()}
 
 
 def main():
@@ -226,7 +246,7 @@ def main():
     errors = {"raw": np.column_stack([spp[:, 0] - start, raw]).round(3).tolist(),
               "new": np.column_stack([ours[:, 0] - start, new, [float(r["radius_m"]) for r in good]]).round(3).tolist()}
     (a.out / "scene.json").write_text(json.dumps(
-        {"errors": errors, "hidden": hidden_tests(a.graded, a.imu), "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
+        {"errors": errors, "hidden": hidden_tests(a.graded, a.imu), "gap": one_gap(a.graded, a.imu, np.column_stack([ours[:, 0], new])), "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
 
 
 if __name__ == "__main__":
