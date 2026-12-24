@@ -325,44 +325,49 @@ exposes weaknesses of the filter that a large one hides. The option therefore br
 - **Few satellites.** With 5 to 9 the velocity error was 2 to 3 times what its sigma said. The sigma now grows by 1 + 2.5 / (satellites - 4).
 - **Epochs without an RTK position** give their Doppler velocity too. On three SmartPNT drives 23 to 35 % of those epochs have one.
 
+- **Position jumps.** On nagoya run3 a FIX ended 5 m of FLOAT error just before a stop. The correction kicked the velocity, the next Doppler
+  velocities took that kick for a tilt of 0.5 to 1 deg, and the heading turned by 3 deg over the next metres. A position far outside its expected error now corrects the position alone,
+  if a velocity is at most 1 s old. In a synthetic FLOAT that jumps by 5 m this cuts the tilt from 0.64 to 0.12 deg. In one that drifts off at 0.5 m/s it doubles
+  the tilt, from 0.12 to 0.24 deg, because the velocity is then wrong as well.
+
 All 74 development inputs, `--preset vehicle-attitude` without > with the option:
 
 | | ratio | better | worse |
 | --- | ---: | ---: | ---: |
-| heading p95, moving | 0.90 | 8 | 2 |
-| heading p95, all epochs | 0.92 | 9 | 3 |
-| roll and pitch p95 | 0.91 | 5 | 0 |
-| position p50 | 0.94 | 6 | 0 |
-| position p95 | 0.82 | 29 | 2 |
+| heading p95, moving | 0.89 | 8 | 2 |
+| heading p95, all epochs | 0.89 | 9 | 2 |
+| roll and pitch p95 | 0.86 | 5 | 0 |
+| position p50 | 0.94 | 8 | 0 |
+| position p95 | 0.81 | 30 | 2 |
 
 Better and worse as in the table above. The heading gain is on the Hong Kong and Melbourne drives; elsewhere it hardly changes.
 
 | heading p95, all epochs (deg) | without | with | with, and `--output-heading-hold-steady-rate` |
 | --- | ---: | ---: | ---: |
 | `hkstp_l_01` | 13.9 | 3.7 | 2.6 |
-| HKHarshUrban1 | 11.9 | 6.3 | 3.1 |
-| `Tunnel1`, F9P | 9.0 | 3.2 | 3.9 |
-| HKMediumUrban1 | 4.6 | 4.0 | 2.9 |
-| HKDeepUrban1 | 4.3 | 1.8 | 1.2 |
+| HKHarshUrban1 | 11.9 | 5.9 | 3.2 |
+| `Tunnel1`, F9P | 9.0 | 3.5 | 3.6 |
+| HKMediumUrban1 | 4.6 | 4.0 | 2.8 |
+| HKDeepUrban1 | 4.3 | 1.8 | 1.4 |
 | `MEL_20241020_1` | 2.3 | 0.8 | 0.8 |
 | `Data16` | 1.4 | 0.5 | 0.5 |
-| **`hkstp_s_02`** | 5.5 | 6.8 | 6.8 |
-| **`Tunnel1`, NovAtel** | 3.9 | 9.5 | 8.0 |
-| **nagoya run3** | 0.8 | 3.1 | 3.2 |
+| nagoya run3 | 0.8 | 0.7 | 0.7 |
+| **`hkstp_s_02`** | 5.5 | 6.9 | 6.9 |
+| **`Tunnel1`, NovAtel** | 3.9 | 7.4 | 6.8 |
 
 | position p95 (m) | without | with |
 | --- | ---: | ---: |
-| HKHarshUrban1 | 252 | 35 |
-| `Tunnel1`, NovAtel | 483 | 265 |
-| HKMediumUrban1 | 126 | 80 |
+| HKHarshUrban1 | 252 | 36 |
+| `Tunnel1`, NovAtel | 483 | 243 |
+| HKMediumUrban1 | 126 | 81 |
 | `Data16` | 50 | 8.2 |
-| HKDeepUrban1 | 37 | 11 |
+| HKDeepUrban1 | 37 | 10 |
 | `20240720_data00`, both IMUs | 14.3 / 13.5 | 10.3 / 10.2 |
-| **`Tunnel1`, F9P** | 41 | 80 |
+| **`Tunnel1`, F9P** | 41 | 60 |
 | **`Data04`** | 0.9 | 1.5 |
 
-- **Not solved:** the inputs in bold. On `Tunnel1` there is no GNSS at all for 178 s and the result hangs on the IMU errors at the entry. On nagoya run3 the heading
-  is wrong by 3.4 deg during one stop; the cause is not established.
+- **Not solved:** the inputs in bold. On `Tunnel1` there is no GNSS at all for 178 s and the result hangs on the IMU errors at the entry.
+  The heading of `hkstp_s_02` is off while it settles, in the first 50 s after the latch.
 - **Development figures only:** the option was designed and corrected on these inputs, there is no holdout, and it is not part of `--preset vehicle-attitude`.
 - The combination with `--output-heading-hold-steady-rate` was run on the 10 inputs of the heading table only.
 
