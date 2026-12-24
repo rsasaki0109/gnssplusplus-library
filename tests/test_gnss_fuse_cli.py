@@ -510,8 +510,13 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual((work / "rest.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             fuse("turn", "--output-latch-turn-covariance", "--rtk-pos-out", str(work / "turn.rtk"))
             self.assertEqual((work / "turn.rtk").read_bytes(), (work / "again.rtk").read_bytes())
-            for option in ("--output-rest-level-covariance", "--output-latch-turn-covariance"):
-                self.assertIn("--output-latch-turn-covariance need", self.run_fuse(option).stderr)
+            fuse("course", "--output-latch-course-sigma", "5", "--rtk-pos-out", str(work / "course.rtk"))
+            self.assertEqual((work / "course.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            for bad in ("0", "-1", "31", "nan"):
+                self.assertIn("must be above 0 and at most 30", self.run_fuse("--output-latch-course-sigma", bad).stderr)
+            for option in (("--output-rest-level-covariance",), ("--output-latch-turn-covariance",),
+                           ("--output-latch-course-sigma", "5")):
+                self.assertIn("need the independent output filter", self.run_fuse(*option).stderr)
             for bad in ("0", "-1", "91", "nan"):
                 self.assertIn("must be above 0 and at most 90", self.run_fuse("--output-latch-tilt-sigma", bad).stderr)
             self.assertIn("--output-latch-tilt-sigma need", self.run_fuse("--output-latch-tilt-sigma", "10").stderr)

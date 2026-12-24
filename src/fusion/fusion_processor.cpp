@@ -214,6 +214,7 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     error_state_.setZero();
     initialized_ = true;
     static_window_.clear();
+    course_offsets_.reset();
     prelatch_still_gyro_sum_.setZero();
     prelatch_still_accel_sum_.setZero();
     prelatch_still_count_ = 0.0;
@@ -1600,9 +1601,26 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
         if (!heading_aligned_) {
             double mean_course_rad = 0.0;
             double scatter_deg = 0.0;
-            if (heading_tracker_.ready(config_.align_heading_min_samples,
-                                      config_.align_heading_max_course_scatter_deg, &mean_course_rad,
-                                      &scatter_deg)) {
+            bool course_ready = false;
+            if (config_.heading_latch_max_course_sigma_deg > 0.0) {
+                const Eigen::Matrix3d covariance = r_e2n * solution.velocity_covariance * r_e2n.transpose();
+                const Eigen::Vector3d forward =
+                    state_.nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+                const double carried_heading_rad = std::atan2(forward.x(), forward.y());
+                course_offsets_.addSample(solution.time, antenna_velocity_enu,
+                                          std::sqrt(std::max(0.0, 0.5 * (covariance(0, 0) + covariance(1, 1)))),
+                                          carried_heading_rad, config_.align_velocity_threshold_mps);
+                double offset_rad = 0.0;
+                course_ready = course_offsets_.ready(
+                    config_.align_heading_min_samples, config_.heading_latch_max_course_sigma_deg,
+                    config_.align_heading_max_course_scatter_deg, &offset_rad, &scatter_deg);
+                mean_course_rad = carried_heading_rad + offset_rad;
+            } else {
+                course_ready = heading_tracker_.ready(config_.align_heading_min_samples,
+                                                      config_.align_heading_max_course_scatter_deg,
+                                                      &mean_course_rad, &scatter_deg);
+            }
+            if (course_ready) {
                 // Reconstruct a (direction-only) velocity vector from the
                 // tracker's consensus course so tryAlignHeading()'s existing
                 // math (target_heading = atan2(vx, vy)) can be reused

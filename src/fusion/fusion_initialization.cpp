@@ -278,5 +278,38 @@ bool HeadingAlignmentTracker::ready(int min_samples, double max_scatter_deg, dou
 
 void HeadingAlignmentTracker::reset() { samples_.clear(); }
 
+void CourseOffsetTracker::addSample(const GNSSTime& time, const Eigen::Vector3d& gnss_velocity_enu,
+                                    double sigma_mps, double carried_heading_rad, double min_speed_mps) {
+    constexpr double kWindowS = 10.0;
+    constexpr double kMinSigmaMps = 0.05;
+    constexpr double kMaxRoadSlope = 0.15;
+    while (!samples_.empty() && time - samples_.front().time > kWindowS) samples_.pop_front();
+    const double speed = gnss_velocity_enu.head<2>().norm();
+    if (!(speed >= min_speed_mps) || !(sigma_mps >= 0.0) || !std::isfinite(sigma_mps)) return;
+    const double sigma = std::max(sigma_mps, kMinSigmaMps);
+    if (!(std::abs(gnss_velocity_enu.z()) <= kMaxRoadSlope * speed + 3.0 * sigma)) return;
+    Sample sample;
+    sample.time = time;
+    sample.offset_rad = std::atan2(gnss_velocity_enu.x(), gnss_velocity_enu.y()) - carried_heading_rad;
+    sample.weight = std::pow(speed / sigma, 2);
+    samples_.push_back(sample);
+}
+
+bool CourseOffsetTracker::ready(int min_samples, double max_sigma_deg, double max_scatter_deg,
+                                double* offset_rad, double* sigma_deg) const {
+    if (static_cast<int>(samples_.size()) < std::max(1, min_samples)) return false;
+    double sum_sin = 0.0, sum_cos = 0.0, sum_weight = 0.0;
+    for (const auto& sample : samples_) {
+        sum_sin += sample.weight * std::sin(sample.offset_rad);
+        sum_cos += sample.weight * std::cos(sample.offset_rad);
+        sum_weight += sample.weight;
+    }
+    const double resultant = std::clamp(std::hypot(sum_sin, sum_cos) / sum_weight, 1e-12, 1.0);
+    const double scatter_deg = std::sqrt(-2.0 * std::log(resultant)) * 180.0 / M_PI;
+    *offset_rad = std::atan2(sum_sin, sum_cos);
+    *sigma_deg = 180.0 / M_PI / std::sqrt(sum_weight);
+    return *sigma_deg <= max_sigma_deg && scatter_deg <= max_scatter_deg;
+}
+
 }  // namespace fusion_initialization
 }  // namespace libgnss

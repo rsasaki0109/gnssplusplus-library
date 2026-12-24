@@ -162,5 +162,35 @@ private:
     std::deque<Sample> samples_;
 };
 
+/**
+ * @brief The course of a road vehicle against a heading that a gyro carries but
+ * whose origin is unknown, as a mean weighted by what each GNSS velocity can say.
+ *
+ * A course from speed v with sigma s has the sigma s / v. Taking the difference to
+ * the carried heading makes the samples of a turn agree.
+ */
+class CourseOffsetTracker {
+public:
+    /// Leaves out a velocity below min_speed_mps, and one that climbs or sinks
+    /// steeper than a road by more than three sigma. Drops samples older than 10 s.
+    void addSample(const GNSSTime& time, const Eigen::Vector3d& gnss_velocity_enu, double sigma_mps,
+                   double carried_heading_rad, double min_speed_mps);
+
+    /// True once min_samples give the offset to max_sigma_deg and scatter about it,
+    /// weighted alike, by no more than max_scatter_deg.
+    bool ready(int min_samples, double max_sigma_deg, double max_scatter_deg, double* offset_rad,
+               double* sigma_deg) const;
+
+    void reset() { samples_.clear(); }
+
+private:
+    struct Sample {
+        GNSSTime time;
+        double offset_rad = 0.0;
+        double weight = 0.0;  // 1 / rad^2
+    };
+    std::deque<Sample> samples_;
+};
+
 }  // namespace fusion_initialization
 }  // namespace libgnss

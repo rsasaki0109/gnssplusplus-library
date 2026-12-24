@@ -417,6 +417,12 @@ public:
         /// False (default) leaves their correlations with tilt and biases along the
         /// old heading: the first updates then correct the tilt the wrong way.
         bool heading_latch_turns_covariance = false;
+        /// Above 0, the heading latch from the Doppler velocity waits until the
+        /// velocities of the last 10 s give the course to this 1-sigma
+        /// (fusion_initialization::CourseOffsetTracker), and follows a turn by the
+        /// gyro. 0 (default) latches on align_heading_min_samples courses that
+        /// agree, however slow the vehicle and coarse the velocity.
+        double heading_latch_max_course_sigma_deg = 0.0;
 
         /// With a GNSS velocity at most 1 s old, a position above
         /// position_consider_attitude_above_nis_per_observation corrects the
@@ -765,6 +771,7 @@ private:
     // align_heading_*/heading_recovery_* doc comments and
     // fusion_initialization::HeadingAlignmentTracker).
     fusion_initialization::HeadingAlignmentTracker heading_tracker_;
+    fusion_initialization::CourseOffsetTracker course_offsets_;
     double velocity_nis_ema_ = 0.0;
     int consecutive_bad_heading_epochs_ = 0;
     int recovery_cooldown_remaining_epochs_ = 0;

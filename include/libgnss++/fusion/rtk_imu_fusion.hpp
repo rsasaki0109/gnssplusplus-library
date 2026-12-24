@@ -99,6 +99,9 @@ public:
         /// --output-latch-turn-covariance:
         /// Config::heading_latch_turns_covariance of the output filter.
         bool output_filter_latch_turn_covariance = false;
+        /// --output-latch-course-sigma:
+        /// Config::heading_latch_max_course_sigma_deg of the output filter.
+        double output_filter_latch_course_sigma_deg = 0.0;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

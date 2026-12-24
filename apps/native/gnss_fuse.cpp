@@ -219,6 +219,7 @@ struct FuseOptions {
     bool output_latch_tilt_keep_correlations = false;
     bool output_rest_level_covariance = false;
     bool output_latch_turn_covariance = false;
+    double output_latch_course_sigma_deg = 0.0;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -669,6 +670,12 @@ void printAdvancedUsage(const char* program_name) {
         << "                                When the first heading turns the attitude of the\n"
         << "                                independent output filter, turn the covariance of\n"
         << "                                position and velocity with it.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-course-sigma <deg>\n"
+        << "                                Take the first heading of the independent output\n"
+        << "                                filter only once the Doppler velocities of the last\n"
+        << "                                10 s give the course to this 1-sigma (above 0 to 30),\n"
+        << "                                and leave out those that climb or sink too steeply.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
@@ -1191,6 +1198,11 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_rest_level_covariance = true;
         } else if (arg == "--output-latch-turn-covariance") {
             options.output_latch_turn_covariance = true;
+        } else if (arg == "--output-latch-course-sigma") {
+            options.output_latch_course_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_latch_course_sigma_deg > 0.0 && options.output_latch_course_sigma_deg <= 30.0)) {
+                argumentError("--output-latch-course-sigma must be above 0 and at most 30 deg", argv[0]);
+            }
         } else if (arg == "--output-latch-tilt-sigma") {
             options.output_latch_tilt_limit = true;
             options.output_latch_tilt_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
@@ -1500,10 +1512,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             argv[0]);
     }
 
-    if ((options.output_rest_level_covariance || options.output_latch_turn_covariance) &&
+    if ((options.output_rest_level_covariance || options.output_latch_turn_covariance ||
+         options.output_latch_course_sigma_deg > 0.0) &&
         !options.independent_output_filter) {
         argumentError(
-            "--output-rest-level-covariance and --output-latch-turn-covariance need the independent output filter "
+            "--output-rest-level-covariance, --output-latch-turn-covariance and --output-latch-course-sigma "
+            "need the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -2056,6 +2070,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_robust_doppler = options.output_doppler_robust;
     rtk_imu_config.output_filter_rest_level_covariance = options.output_rest_level_covariance;
     rtk_imu_config.output_filter_latch_turn_covariance = options.output_latch_turn_covariance;
+    rtk_imu_config.output_filter_latch_course_sigma_deg = options.output_latch_course_sigma_deg;
     constexpr double kLatchTiltSigmaDeg = 3.0;
     if (options.output_latch_tilt_limit) {
         const double sigma_deg =

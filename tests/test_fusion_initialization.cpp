@@ -296,6 +296,77 @@ TEST(FusionInitializationTest, TryAlignHeadingCorrectsExistingYawTowardTrueCours
     EXPECT_TRUE(forward_enu.isApprox(Eigen::Vector3d(1.0, 0.0, 0.0), 1e-9));
 }
 
+// --- CourseOffsetTracker ----------------------------------------------------
+
+namespace {
+// Speed and course to ENU, with a climb.
+Eigen::Vector3d alongCourse(double speed, double course_deg, double up = 0.0) {
+    const double rad = course_deg * M_PI / 180.0;
+    return {speed * std::sin(rad), speed * std::cos(rad), up};
+}
+struct CourseResult { bool ready; double offset_deg; double sigma_deg; };
+CourseResult courseResult(const fusion_initialization::CourseOffsetTracker& tracker, double max_sigma_deg) {
+    double offset = 0.0, sigma = 0.0;
+    const bool ready = tracker.ready(/*min_samples=*/3, max_sigma_deg, /*max_scatter_deg=*/10.0, &offset, &sigma);
+    return {ready, offset * 180.0 / M_PI, sigma};
+}
+}  // namespace
+
+TEST(CourseOffsetTrackerTest, WaitsWhileTheVehicleIsSlowForItsVelocityError) {
+    fusion_initialization::CourseOffsetTracker slow, fast;
+    GNSSTime time(2100, 500.0);
+    for (int i = 0; i < 3; ++i, time = time + 1.0) {
+        slow.addSample(time, alongCourse(1.5, 40.0), 0.6, 0.0, 1.0);
+        fast.addSample(time, alongCourse(9.0, 40.0), 0.6, 0.0, 1.0);
+    }
+    EXPECT_FALSE(courseResult(slow, 5.0).ready);  // three equal courses, each good to 23 deg
+    const CourseResult result = courseResult(fast, 5.0);
+    EXPECT_TRUE(result.ready);
+    EXPECT_NEAR(result.offset_deg, 40.0, 1e-9);
+    EXPECT_NEAR(result.sigma_deg, 0.6 / 9.0 / std::sqrt(3.0) * 180.0 / M_PI, 1e-9);
+}
+
+TEST(CourseOffsetTrackerTest, FollowsATurnByTheCarriedHeading) {
+    fusion_initialization::CourseOffsetTracker tracker;
+    GNSSTime time(2100, 500.0);
+    // 30 deg/s through north: the courses spread over 120 deg, their offset is 70 deg.
+    for (int i = 0; i < 5; ++i, time = time + 1.0) {
+        const double carried_deg = 230.0 + 30.0 * i;
+        tracker.addSample(time, alongCourse(6.0, carried_deg + 70.0), 0.3, carried_deg * M_PI / 180.0, 1.0);
+    }
+    const CourseResult result = courseResult(tracker, 5.0);
+    EXPECT_TRUE(result.ready);
+    EXPECT_NEAR(result.offset_deg, 70.0, 1e-9);
+}
+
+TEST(CourseOffsetTrackerTest, LeavesOutImpossibleAndUselessVelocities) {
+    fusion_initialization::CourseOffsetTracker tracker;
+    GNSSTime time(2100, 500.0);
+    for (int i = 0; i < 4; ++i, time = time + 1.0) {
+        tracker.addSample(time, alongCourse(12.0, 135.0, -12.0), 2.8, 0.0, 1.0);  // sinks at 45 deg
+        tracker.addSample(time, alongCourse(0.5, 135.0), 0.01, 0.0, 1.0);         // too slow
+        tracker.addSample(time, alongCourse(9.0, 135.0), std::nan(""), 0.0, 1.0);
+    }
+    EXPECT_FALSE(courseResult(tracker, 30.0).ready);
+    for (int i = 0; i < 3; ++i, time = time + 1.0) tracker.addSample(time, alongCourse(9.0, 20.0, 1.0), 0.3, 0.0, 1.0);
+    EXPECT_NEAR(courseResult(tracker, 5.0).offset_deg, 20.0, 1e-9);
+}
+
+TEST(CourseOffsetTrackerTest, RefusesScatterAndForgets) {
+    fusion_initialization::CourseOffsetTracker tracker;
+    GNSSTime time(2100, 500.0);
+    for (const double course : {0.0, 60.0, -60.0}) {
+        tracker.addSample(time, alongCourse(9.0, course), 0.1, 0.0, 1.0);
+        time = time + 1.0;
+    }
+    EXPECT_FALSE(courseResult(tracker, 5.0).ready);
+    time = time + 10.0;
+    for (int i = 0; i < 3; ++i, time = time + 1.0) tracker.addSample(time, alongCourse(9.0, 5.0), 0.1, 0.0, 1.0);
+    EXPECT_TRUE(courseResult(tracker, 5.0).ready);  // the scattered ones are over 10 s old
+    tracker.reset();
+    EXPECT_FALSE(courseResult(tracker, 5.0).ready);
+}
+
 // --- HeadingAlignmentTracker ------------------------------------------------
 //
 // Regression tests for the PPC nagoya/run1 root cause: the old
