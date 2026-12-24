@@ -41,16 +41,16 @@ WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
 
 
-def positions(path):
+def positions(path, t0=T0 - 3, t1=T1 + 3):
     rows = np.array([[float(x) for x in line.split()[:5]] for line in open(path) if line[0] != "%"])
-    return rows[(rows[:, 1] >= T0 - 3) & (rows[:, 1] <= T1 + 3), 1:]
+    return rows[(rows[:, 1] >= t0) & (rows[:, 1] <= t1), 1:]
 
 
-def truth(path):
+def truth(path, t0=T0 - 3, t1=T1 + 3):
     out = []
     for line in open(path):
         f = line.split()
-        if len(f) == 14 and f[0].isdigit() and T0 - 3 <= float(f[1]) <= T1 + 3:
+        if len(f) == 14 and f[0].isdigit() and t0 <= float(f[1]) <= t1:
             out.append([float(x) for x in f[1:5]])
     return np.array(out)
 
@@ -166,7 +166,7 @@ def main():
     solved = [r for r in graded if r["lat_deg"]]
     geodetic = np.array([[float(r["lat_deg"]), float(r["lon_deg"])] for r in solved])
     centre = (geodetic.max(0) + geodetic.min(0)) / 2
-    _, enu, whole = clip("all", ecef(centre[0], centre[1], 3.0), WHOLE_HALF_M, 18, WHOLE_SCALE)
+    flat, enu, whole = clip("all", ecef(centre[0], centre[1], 3.0), WHOLE_HALF_M, 18, WHOLE_SCALE)
     line = []
     for r, p in zip(solved, enu(geodetic)):
         ok = {"A": 2, "D": 1}.get(r["grade"], 0)
@@ -175,8 +175,24 @@ def main():
     usable = sum(r["grade"] in "AD" for r in graded)
     fixed = sum(r["grade"] == "A" for r in graded)
     print(f"{fixed} epochs from satellites alone, {usable} of {len(graded)} usable")
+    # Horizontal error over the whole drive; the reference is used only here.
+    spp, ref = positions(a.spp, 0, 1e9), truth(a.truth, 0, 1e9)
+    good = [r for r in graded if r["grade"] in "AD"]
+    ours = np.column_stack([[float(r["gps_tow"]) for r in good], enu([(r["lat_deg"], r["lon_deg"]) for r in good])])
+
+    def error(t, p):
+        at = np.column_stack([np.interp(t, ref[:, 0], ref[:, i]) for i in (1, 2, 3)])
+        return np.hypot(*(p - flat(at)).T)
+
+    raw, new = error(spp[:, 0], flat(spp[:, 1:])), error(ours[:, 0], ours[:, 1:])
+    same = np.isin(spp[:, 0].round(), ours[:, 0].round())
+    print(f"error median: uncorrected {np.median(raw):.2f} m ({np.median(raw[same]):.2f} m at the usable epochs), "
+          f"usable {np.median(new):.2f} m, max {new.max():.2f} m")
+    start = float(graded[0]["gps_tow"])
+    errors = {"raw": np.column_stack([spp[:, 0] - start, raw]).round(3).tolist(),
+              "new": np.column_stack([ours[:, 0] - start, new]).round(3).tolist()}
     (a.out / "scene.json").write_text(json.dumps(
-        {"usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
+        {"errors": errors, "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
 
 
 if __name__ == "__main__":
