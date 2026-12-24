@@ -4,6 +4,7 @@
 import csv
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,7 @@ def simulate(folder, motion, seconds=300, right=0.0, slip=lambda t: 0.0):
 
 
 class BridgeTrackTest(unittest.TestCase):
-    def check(self, motion, limit=1.0, epochs=150, in_radius=0.0, **options):
+    def check(self, motion, limit=1.0, epochs=150, in_radius=0.0, tested=False, **options):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             truth = simulate(folder, motion, **options)
@@ -50,6 +51,11 @@ class BridgeTrackTest(unittest.TestCase):
                                   "--imu", str(folder / "imu.csv"), "--out", str(folder / "out.csv")], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             rows = list(csv.DictReader(open(folder / "out.csv")))
+        # 15 s of A out of every 60: at 1 Hz too, a run is hidden whole and not epoch by epoch.
+        found = re.search(r"(\d+) hidden runs of A", run.stdout)
+        self.assertTrue(found or not tested, run.stdout)
+        if found:
+            self.assertLessEqual(int(found[1]), len(truth) // 60 + 1)
         bridged = [r for r in rows if r["grade"] == "D"]
         self.assertGreater(len(bridged), epochs)
         inside = 0
@@ -78,7 +84,7 @@ class BridgeTrackTest(unittest.TestCase):
 
     def test_radius_holds_when_the_ground_changes(self):
         # Slip of 0 to 6 %, different in every stretch without GNSS.
-        self.check(lambda t: (1.0, 0.1 * math.sin(t / 7)), epochs=60, in_radius=0.95, seconds=600,
+        self.check(lambda t: (1.0, 0.1 * math.sin(t / 7)), epochs=60, in_radius=0.95, seconds=600, tested=True,
                    slip=lambda t: 0.03 + 0.03 * math.sin(t / 23))
 
 

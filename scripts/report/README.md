@@ -92,6 +92,8 @@ Errors are at the antenna: the head of the reference file puts it 0.13 m ahead a
   carry the rest (0.07 m), so the result depends on them.
 - The estimated 95 % radius holds for all bridged epochs. This log leaves too
   few moving epochs to calibrate it, and the script says so.
+- Without the reference: 48 runs of FIX hidden in turn, 46 inside the circle predicted
+  from wheel and gyro.
 - Most of what is left out was fine: the grading is cautious here.
 - Of the 1,569 unusable epochs, 537 have no wheel and gyro data.
 

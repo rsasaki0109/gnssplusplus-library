@@ -42,6 +42,9 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 <div class="s top" id="a"><h1>このロボット、<br><span class="y">壁に突っ込みました。</span></h1></div>
 <div class="s top" id="a2"><h1>でも、ログは<br><span class="y">「正常」</span>でした。</h1></div>
 <div class="s top" id="b"><h1>誤差の範囲を計算。<br><span class="m">円の外なら、疑う。</span></h1></div>
+<div class="s top" id="h1"><h1>答えが分かる場所を、<br><span class="y">わざと隠す。</span></h1></div>
+<div class="s top" id="h2"><h1><b id="nt"></b> 回テストして、<br><span class="m"><b id="ni"></b> 回、円の中。</span></h1></div>
+<div class="s" id="hp" style="top:460px"><div class="plot" style="position:relative;margin:auto;left:0;background:#0a1020;height:1000px;overflow:hidden" id="p4"></div></div>
 <div class="s top" id="c1"><h1>正解データなしで、<br><span class="m">全区間を判定。</span></h1></div>
 <div class="s top" id="c2"><h1>予想した誤差の中に、<br><span class="m">本当の誤差が収まる。</span></h1><div class="plot" id="p2"></div></div>
 <div class="s top" id="c3"><h1>4 つの実データで<br><span class="m">90〜100% 的中。</span></h1><div class="plot" id="p3"></div></div>
@@ -161,7 +164,7 @@ async function world(name){
   for(let d=.4;d<60;d+=.4){const q=at(C.track,t+d,3);if(!q)break;const x=q[1]-p[1],y=q[2]-p[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}return 0};
  return W}
 const W=await world('street'),V=await world('all'),END_ALL=V.C.track.at(-1)[0];
-const seg={a:[0,1.95],a2:[1.95,4],b:[4,7.6],c:[7.6,14.8],c1:[7.6,9.9],c2:[9.9,12.4],c3:[12.4,14.8],f:[14.8,18]};const COVER=1;window.DURATION=18+COVER;
+const seg={a:[0,1.95],a2:[1.95,4],b:[4,7.6],h1:[7.6,9.8],h2:[9.8,11.6],c:[11.6,18],c1:[11.6,13.4],c2:[13.4,15.6],c3:[15.6,18],f:[18,20.6]};const COVER=1;window.DURATION=20.6+COVER;
 const vis=(t,[a,b],f=.3)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
 function put(el,x,y,z,o,dy){const v=new THREE.Vector3(x,y,z).project(cam);el.style.left=cl((v.x+1)*540,el.offsetWidth/2+30,1050-el.offsetWidth/2)+'px';el.style.top=(1-v.y)*960+dy+'px';el.style.opacity=o}
 const N2=100*S.usable[1]/S.usable[2];
@@ -182,6 +185,24 @@ function plot(id,W0,H0,fs){
   `<g clip-path="url(#${id}c)"><path d="${runs.map(area).join('')}" fill="#4df0b4" fill-opacity=".5" stroke="#4df0b4" stroke-width="2"/><path d="${runs.map(q=>'M'+up(q,1)).join('')}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>`+
   `<rect x="${L}" y="${fs*.62}" width="24" height="24" rx="5" fill="#4df0b4"/>`+tx(L+38,fs+12,'予想した誤差の上限','start','#fff')+`<rect x="${L+fs*13}" y="${fs*.62+8}" width="34" height="7" rx="3" fill="#fff"/>`+tx(L+48+fs*13,fs+12,'実際の誤差','start','#fff')+'</svg>';
 }
+// Hide a FIX, predict it from wheel and gyro, look: one example to scale, then every test with its circle drawn as one.
+const Q=S.hidden,TIN=Q.tests.filter(q=>Math.hypot(...q)<=1).length;$('nt').textContent=Q.tests.length;$('ni').textContent=TIN;
+function hide(t){
+ const cx=500,cy=500,lab=(x,y,s,c,a='middle')=>`<text x="${x}" y="${y}" font-size="42" fill="${c}" text-anchor="${a}">${s}</text>`;let g='';
+ if(t<seg.h2[0]){
+  const u=t-seg.h1[0],k=mix(13,520,Math.pow(ease((u-.75)/.75),2)),X=x=>(cx+k*x).toFixed(1),Y=y=>(cy-k*y).toFixed(1),near=q=>Math.abs(q[1]*k)<900&&Math.abs(q[2]*k)<900;
+  const st=k>100?1:5;let gr='';for(let i=-60;i<=60;i+=st)if(Math.abs(i*k)<=500)gr+=`M${X(i)} 0V1000M0 ${Y(i)}H1000`;
+  g+=`<path d="${gr}" stroke="#22335c" stroke-width="2"/><path d="M${Q.path.map(q=>X(q[1])+' '+Y(q[2])).join('L')}" fill="none" stroke="#4df0b4" stroke-width="8" stroke-linejoin="round"/>`;
+  g+=Q.fixes.filter(near).map(q=>`<circle cx="${X(q[1])}" cy="${Y(q[2])}" r="12" fill="#ffe04d"/>`).join('');
+  const gone=ease((u-.35)/.3),o=ease((u-1.05)/.4),back=ease((u-1.55)/.2),[ax,ay]=Q.answer;
+  g+=`<circle cx="${cx}" cy="${cy}" r="${k*Q.radius*o}" fill="#4df0b4" fill-opacity=".28" stroke="#4df0b4" stroke-width="7"/>`;
+  g+=`<circle cx="${X(ax)}" cy="${Y(ay)}" r="${mix(12,20,back)}" fill="#ffe04d" opacity="${Math.max(1-gone,back)}"/><circle cx="${X(ax)}" cy="${Y(ay)}" r="${26+30*gone}" fill="none" stroke="#ffe04d" stroke-width="5" stroke-dasharray="10 8" opacity="${gone*(1-o)}"/>`;
+  if(o>0)g+=`<g opacity="${o}">`+lab(cx,cy-k*Q.radius-26,'車輪＋ジャイロの予想','#4df0b4')+'</g>';if(back>0)g+=`<g opacity="${back}">`+lab(+X(ax)-34,+Y(ay)-20,'隠した答え','#ffe04d','end')+'</g>';
+ }else{
+  const u=t-seg.h2[0],R0=235;g+=`<circle cx="${cx}" cy="${cy}" r="${R0}" fill="#4df0b4" fill-opacity=".22" stroke="#4df0b4" stroke-width="7"/>`+lab(cx,cy+R0+64,'95% の円','#4df0b4');
+  Q.tests.forEach((q,i)=>{const a=cl((u-.15-i*.02)/.12);if(a>0)g+=`<circle cx="${cx+R0*q[0]}" cy="${cy-R0*q[1]}" r="${mix(40,13,a)}" fill="${Math.hypot(...q)<=1?'#ffe04d':'#ff5d6c'}" opacity="${a*.9}"/>`});
+ }
+ $('p4').innerHTML='<svg width="1000" height="1000" style="font-family:inherit;font-weight:700">'+g+'</svg>'}
 plot('p1',1000,470,36);plot('p2',1000,900,36);
 // Share of bridged epochs whose true position is inside the 95 % circle; scripts/report/README.md.
 const COVER95=[['ロボット（香港）',100],['ロボット（カナダの森）',90],['新宿',96],['お台場',97]];
@@ -196,13 +217,14 @@ function cover(t){
  W.line(-1);W.rL(-1);W.rT(-1);W.A.visible=false;W.bm.visible=false;W.em.visible=false;W.disc.visible=W.rim.visible=W.dot.visible=false;W.rings.forEach(q=>q.visible=false);W.uC.value.set(m[0],m[1],1.6);
  cam.position.set(m[0]-f[0]*31*z,m[1]-f[1]*31*z,15*z);cam.lookAt(m[0],m[1],1.5);cam.setViewOffset(1080,1920,0,650,1080,1920);cam.updateMatrixWorld();pass.scene=W.sc;post.render();
  W.T.scale.setScalar(1);W.L.scale.setScalar(1);W.bm.visible=W.em.visible=true;
- for(const i of['a','a2','b','c1','c2','c3','f','lg','lg2','full','tagL','tagT','gap','flash'])$(i).style.opacity=0;
+ for(const i of['a','a2','b','h1','h2','hp','c1','c2','c3','f','lg','lg2','full','tagL','tagT','gap','flash'])$(i).style.opacity=0;
  $('foot').innerHTML='香港を走ったロボット 1 台、62 分間の実データ<br>RTK-FIX の間を車輪とジャイロでつないだ時刻を表示 ／ FieldNav';
 }
 window.renderAt=t=>{
  R.domElement.style.opacity=1;$('cover').style.opacity=t<COVER?1:0;if(t<COVER)return cover(t);
  t-=COVER;
- if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2560,ease(u/7.4)),v=ease((u-.3)/1.4);V.draw([END_ALL,END_ALL*v]);
+ if(t>=seg.h1[0]&&t<seg.c[0]){hide(t);for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}
+ else if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2560,ease(u/7.4)),v=ease((u-.2)/1);V.draw([END_ALL,END_ALL*v]);
   $('cnt').textContent=Math.round(N2*v)+'%';$('cnt2').textContent=(100-Math.round(N2*v))+'%';V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
  else{
   const s=t<HIT?mix(T0,T1,t/HIT):t<seg.b[0]?mix(T1,T2,(t-HIT)/(seg.b[0]-HIT)):mix(T2,T3,ease((t-seg.b[0])/3.6));
@@ -227,9 +249,10 @@ window.renderAt=t=>{
   const on=cl((t-seg.b[0]-.7)/.4);const early=t<seg.b[0];$('tagL').textContent=early?'測位成功 ／ 衛星 12 機以上':'GNSS 単独測位: 円の外';put($('tagL'),l[1],l[2],early?7:2.4,early?vis(t,seg.a2,.15):on,-50);put($('tagT'),p[1],p[2],0,on,165);
   put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),0);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
  }
- for(const i of['a','a2','b','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);if(t>=seg.c[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c2[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c2);$('p2r').setAttribute('width',112+888*ease((t-seg.c2[0]-.1)/1.3));bars(ease((t-seg.c3[0]-.1)/1));$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
- R.domElement.style.opacity=1-cl((t-seg.c2[0]-.1)/.3); // no map behind the charts
+ for(const i of['a','a2','b','h1','h2','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);$('hp').style.opacity=vis(t,[seg.h1[0],seg.h2[1]]);if(t>=seg.h1[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c2[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c2);$('p2r').setAttribute('width',112+888*ease((t-seg.c2[0]-.1)/1.3));bars(ease((t-seg.c3[0]-.1)/1));$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
+ R.domElement.style.opacity=t<seg.h1[0]?cl((seg.h1[0]-t)/.3):cl((t-seg.c[0])/.3)*(1-cl((t-seg.c2[0]-.1)/.3)); // no map behind the charts
  $('foot').innerHTML=t<seg.b[0]?'赤 = 補正なしの GNSS の位置。香港を走ったロボットの実データ（早送り、平滑化）<br>建物の外観と高さは演出、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
+  :t>=seg.h1[0]&&t<seg.c[0]?'黄 = RTK の FIX。いったん隠して車輪とジャイロで予想し、FIX と比べる。正解データは使わない<br>'+(t<seg.h2[0]?'マス目は 5 m、拡大後は 1 m ／ FieldNav':'円の大きさは毎回違うので、そろえて重ねた。FIX の区間を 1 つずつ数えて '+Q.tests.length+' 回 ／ FieldNav')
   :t<seg.c[0]?'緑の円 = 正解を使わずに計算した 95% の誤差範囲。黄色の点 = 正解の位置（答え合わせ用）<br>マス目は 1 m ／ FieldNav ／ © OpenStreetMap contributors'
   :t<seg.c2[0]?'緑 = 95% の誤差範囲が半径 1 m 以内と計算した時刻。香港を走ったロボット 1 台、62 分間<br>赤には、実は合っていた位置や、車輪の記録がない時刻も含む<br>FieldNav ／ © OpenStreetMap contributors'
   :t<seg.c3[0]?'RTK-FIX の間を車輪とジャイロでつないだ時刻だけを表示。上限 = 95% の範囲<br>予想に正解は使わず、後から答え合わせ ／ FieldNav'
