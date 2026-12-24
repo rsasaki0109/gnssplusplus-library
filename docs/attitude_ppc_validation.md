@@ -315,7 +315,7 @@ exposes weaknesses of the filter that a large one hides. The option therefore br
 
 - **Roll and pitch sigma at the heading latch.** Before the latch it grows without limit, to hundreds of degrees, while the angles
   themselves were mostly within 0.5 deg. The first tight velocity then turned the vehicle upside down. It is now at most 3 deg at the latch
-  (`--output-latch-tilt-limit`, also usable alone, evaluated alone only on [one drive](#how-much-of-a-gain-is-chance)).
+  (`--output-latch-tilt-limit`, also usable alone, [evaluated alone](latch_tilt_limit_holdout.md)).
 - **Return after an outage.** On `20240714_data00` FIXED positions good to 0.1 m were refused for 130 s. With no position accepted for 10 s, three refused FIXED ones in a row now
   move the filter there, instead of 30.
 - **Stand-still without GNSS.** The last GNSS speed decided for ever whether the ZUPT test may stop the car. If it was below 0.5 m/s, a car that crept on at
@@ -418,8 +418,8 @@ The ratios are without `Data05`, see below; with it the moved ones go down to 0.
   10 cm further right the heading p95 is 6 deg instead of 0.4. The car stands for 380 s before the heading is found. Meanwhile the sigma of roll and pitch grows to 213 deg, and the first
   corrections after the latch then tip the attitude by more than 100 deg. `--output-latch-tilt-limit` alone repairs both replays (position p95 0.09 m, heading 0.4 deg); it is part of
   `--output-doppler-robust`, but not of the preset.
-- **The state behind it is common.** On 46 of the 74 inputs the roll or pitch sigma of the preset exceeds 30 deg. Only this one was seen to diverge from it. Until the option is
-  in the preset, add `--output-latch-tilt-limit`, above all for a drive that starts with a long stand.
+- **The state behind it is common.** On 46 of the 74 inputs the roll or pitch sigma of the preset exceeds 30 deg. Only this one was seen to diverge from it. Add
+  `--output-latch-tilt-limit` for a drive that starts with a stand of minutes, but not in general: on ordinary starts it [costs heading accuracy](latch_tilt_limit_holdout.md).
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 

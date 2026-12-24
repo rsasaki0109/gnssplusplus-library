@@ -1,0 +1,52 @@
+# Rule for a limit on the tilt sigma at the heading latch
+
+`gnss fuse --preset vehicle-attitude` can [diverge after a long stand](attitude_ppc_validation.md#how-much-of-a-gain-is-chance): the sigma of roll and pitch grows without bound until the
+heading is found, and the first corrections then tip the attitude over. This page fixes what a limit on that sigma has to show before it joins the preset.
+**Written before any limit ran on the windows of step 2.** `--output-latch-tilt-limit` (3 deg) does not reach step 2.
+
+## Step 1: whole development runs
+
+The 74 development inputs, each with the lever arm as it is and moved by 10 cm to the left and to the right, preset without and with the limit. *Better* and *worse*: by more than 10 % and
+0.10 m (position p50), 0.30 m (p95), 0.50 deg (heading p95 above 1 m/s, and over all epochs) or 0.20 deg (roll and pitch p95). A change counts if it is there with all three lever arms.
+
+- `Data05_20201128` with the lever arm moved to the left no longer diverges: position p95 below 1 m.
+- For each of the five measures, not more inputs worse than better.
+
+This is development data and only decides whether step 2 is worth its one use.
+
+## Step 2: long stands, replayed
+
+`scripts/analysis/replay_long_stands.py` cuts every stand-still of 20 s or more that ends in a start out of the same runs, with up to 600 s before and 90 s after the vehicle moves off, and
+runs each alone as a cold start. Scored is only the part after moving off. Starts up to the first latch of the whole run are left out, they were used in the development:
+**523 windows on 43 drives** are left. The binary and its SHA256 are added here before the run. One run per limit value that is proposed for the preset, one decision.
+
+- **Usable window:** position p50 of at least one arm at most 10 m, and a latched heading in both. Bands as above.
+- **Fail at once,** on any window: with the limit, a position p95 more than 5 times and 50 m above that without; roll and pitch p95 more than 5 times and 10 deg above; epochs or the
+  heading latch lost.
+- **Undecided:** otherwise, if the output differs on fewer than 100 usable windows or 15 drives.
+- **Pass:** for position p50 and p95, heading p95 and roll and pitch p95 each, the geometric mean of the ratios over the drives is at most 1.01, and worse windows are not more than better
+  ones, or at most 2 % of the usable. Otherwise **fail**.
+
+Pass: the limit joins the preset. Otherwise the preset stays as it is.
+
+**Not independent.** The vehicles, sensors and places are those of the development, only the starts are new. A pass says that the limit does no harm at a start, which is all it acts on; it says
+nothing about other vehicles. The 20 to 600 s of standing are also shorter than the longest stands of the whole runs (1570 s).
+
+## `--output-latch-tilt-limit` (3 deg) fails step 1
+
+Inputs that change with all three lever arms, preset > with the limit, lever arm as it is:
+
+| | better | worse |
+| --- | --- | --- |
+| position p50 | - | - |
+| position p95 (m) | - | `Tunnel1` F9P 41 > 52, NovAtel 483 > 589, `hkstp_s_02` 10.3 > 11.4 |
+| heading p95, moving (deg) | `hkstp_l_01` 7.9 > 5.2, `hkstp_s_01` 3.9 > 2.4 | `MEL_20241020_1` 2.7 > 8.4, HKMediumUrban1 4.1 > 5.9, `hkstp_s_02` 5.6 > 7.2, `Tunnel1` F9P 9.1 > 10.1, `MELC_20241114_2` u-blox 2.3 > 3.2 |
+| heading p95, all epochs (deg) | `hkstp_s_01` 3.9 > 2.4 | HKMediumUrban1 4.2 > 6.2, `hkstp_s_02` 5.5 > 7.1, `Tunnel1` F9P 9.0 > 9.9 |
+| roll and pitch p95 (deg) | - | `Tunnel1` NovAtel 0.64 > 0.94 |
+
+- **It repairs the divergence** (position p95 0.09 m) and leaves the mean over all inputs alone: ratios 1.00 to 1.01.
+- **The harm is at the start.** The heading is worse mostly in the first 30 to 60 s after the latch.
+- **3 deg is too sure for some starts.** The roll or pitch is off by more than that just before the latch on two inputs: 11.5 deg on `MEL_20241020_1` and 3.6 deg on `hkstp_s_02`; the median
+  is 0.2 deg. In the epoch before the latch the sigma without the limit was 3 to 9 deg on six of the eight inputs in the table, which is
+  no fault to repair, 22 deg on `MEL_20241020_1` and 62 deg on HKMediumUrban1; the diverging run had 213 deg.
+- `--output-doppler-robust` contains the limit, and its two lasting losses, `Tunnel1` F9P and `hkstp_s_02`, are in this table as well. Whether they come from the limit was not tested.

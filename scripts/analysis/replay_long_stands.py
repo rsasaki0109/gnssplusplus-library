@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replay `gnss fuse` from long stand-stills to test --output-latch-tilt-limit.
 
-Draft of the rule for the option: not frozen yet, and not run on any window. Every stand-still of at least 20 s that
+Applies step 2 of docs/latch_tilt_limit_holdout.md. Every stand-still of at least 20 s that
 ends in a start is cut out of a run with the 90 s after it and replayed alone, as a cold start, without and with the
 option. Only the part after the vehicle moves off is scored. Windows up to the first heading latch of the whole run
 are left out: those starts were used in the development.
