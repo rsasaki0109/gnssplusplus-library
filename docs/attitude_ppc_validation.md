@@ -260,6 +260,46 @@ Limits:
 - A bias error above 0.05 deg/s at the latch is not learned at rest; the filter
   then behaves as without the option until its other updates have reduced it.
 
+### A stop test that does not need the gyro bias: `--output-heading-hold-steady-rate`
+
+On the UrbanV2X drive `hkstp_l_01` the hold was never on during a stop of 50 s, and the heading turned by 40 deg:
+
+- the Doppler velocity read 1.5 to 2.6 m/s at rest, so the speed gate of the ZUPT test (0.5 m/s) was shut;
+- the yaw gyro bias had gone wrong, to +0.6 deg/s where the gyro showed -0.14, and the hold needs the rate within 0.05 deg/s of the bias;
+- that IMU, as the one of the UrbanNav Hong Kong drives, has 0.5 deg/s of noise per sample. Its mean over 0.5 s scatters by 0.07 deg/s, so even with the
+  right bias the rate condition fails about half of the time;
+- for 25 s the car shook too much for the ZUPT test.
+
+The option (default off, implies `--output-heading-hold`) also takes the vehicle to be at rest when the means of the yaw rate over 1 s stayed within
+0.02 deg/s, or 4 sigma of their noise, for 5 s, and the GNSS speed is at most 3 m/s. The mean is then the bias, whatever the filter had.
+Against the truth of 45 development inputs (one IMU per SmartPNT-MSF drive), this test found 87-100 % of the time at rest, 66 % on `Data03`. Where it was wrong, the car was creeping: its
+rate was then within 0.05 deg/s of the bias nearly always, 0.29 at most.
+
+All 74 development inputs (the 56 and the 18 of the [last holdout](output_options_holdout_v2.md)), `--preset vehicle-attitude` without > with the option:
+
+| | ratio | better | worse |
+| --- | ---: | --- | --- |
+| heading p95, all epochs | 0.96 | 6 | 1 |
+| heading p95, moving | 0.98 | 5 | 1 |
+| roll and pitch p95 | 1.00 | 1 | 0 |
+| position p50 / p95 | 1.00 / 0.99 | 1 / 2 | 1 / 0 |
+
+| heading p95, all epochs (deg) | without | with |
+| --- | ---: | ---: |
+| `hkstp_l_01` | 13.9 | 2.1 |
+| HKHarshUrban1 | 11.9 | 5.4 |
+| HKMediumUrban1 | 4.6 | 2.7 |
+| HKDeepUrban1 | 4.3 | 3.1 |
+| nagoya run2 | 2.1 | 1.5 |
+| `Tunnel1`, F9P | 9.0 | 6.7 |
+| `Tunnel1`, NovAtel | 3.9 | 8.0 |
+
+Better and worse: by more than 10 % and 0.5 deg (heading), 0.2 deg (tilt), 0.1 / 0.3 m (position). The other inputs hardly change. The worse one has no GNSS for 178 s;
+both runs enter that gap with the same bias, within 0.005 deg/s of the truth, and drift apart inside it, so it does not speak against the test.
+
+- **Development figures only,** no holdout yet; the option is not part of `--preset vehicle-attitude`.
+- A turntable or a ferry that turns at a constant rate is taken for a bias, whatever the rate. The first 5 s of a stop are not covered.
+
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
 The reported yaw sigma is too small for two reasons, measured on 30 runs (14

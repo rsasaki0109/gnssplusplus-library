@@ -780,6 +780,12 @@ recommended for road vehicles, together with `--output-lateral-constraint`; the
 holdout also had `--heading-latch-direction-check` on.
 Do not use it on a vehicle that is turned while it stands.
 
+`gnss fuse --output-heading-hold-steady-rate` (default off) implies the option above and recognises a stop by 5 s of
+constant yaw rate at a GNSS speed below 3 m/s, also when the gyro is noisy, its bias estimate is wrong or the Doppler velocity
+is poor. On 74 development inputs the heading P95 over all epochs fell on 6 (one from 13.9 to 2.1 deg) and rose on 1
+([details](attitude_ppc_validation.md#a-stop-test-that-does-not-need-the-gyro-bias---output-heading-hold-steady-rate)).
+It has not been tested on a holdout and is not part of `--preset vehicle-attitude`.
+
 `gnss fuse --output-doppler-label-check` (default off) is for a rover file whose
 RINEX header labels signals as another band. It solves the Doppler velocity of the
 independent output filter without the signals whose carrier phase contradicts their
@@ -823,7 +829,7 @@ development inputs and rose on none
 ([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
 
 `gnss fuse --preset vehicle-attitude` sets the options from `--attitude-yaw-sigma-scaling` to the end of this section, except
-`--output-doppler-label-check`, with the RTK options they were tested with, and needs `--base`. As a whole it
+`--output-doppler-label-check` and `--output-heading-hold-steady-rate`, with the RTK options they were tested with, and needs `--base`. As a whole it
 [passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
 ([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
 
