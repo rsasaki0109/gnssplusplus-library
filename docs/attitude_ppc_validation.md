@@ -297,7 +297,7 @@ All 74 development inputs (the 56 and the 18 of the [last holdout](output_option
 Better and worse: by more than 10 % and 0.5 deg (heading), 0.2 deg (tilt), 0.1 / 0.3 m (position). The other inputs hardly change. The worse one has no GNSS for 178 s;
 both runs enter that gap with the same bias, within 0.005 deg/s of the truth, and drift apart inside it, so it does not speak against the test.
 
-- **Development figures only,** no holdout yet; the option is not part of `--preset vehicle-attitude`.
+- **Development figures only,** no holdout yet ([rule](heading_hold_steady_holdout.md), data still missing); the option is not part of `--preset vehicle-attitude`.
 - A turntable or a ferry that turns at a constant rate is taken for a bias, whatever the rate. The first 5 s of a stop are not covered.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
