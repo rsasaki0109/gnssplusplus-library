@@ -371,6 +371,31 @@ Better and worse as in the table above. The heading gain is on the Hong Kong and
 - **Development figures only:** the option was designed and corrected on these inputs, there is no holdout yet ([rule](doppler_robust_holdout.md), data still missing), and it is not part of `--preset vehicle-attitude`.
 - The combination with `--output-heading-hold-steady-rate` was run on the 10 inputs of the heading table only.
 
+### Antenna offset of the Hong Kong drives
+
+HKDeepUrban1, HKMediumUrban1 and HKHarshUrban1 are replayed everywhere in this documentation with a zero lever arm and scored at the point of the truth: a declared assumption, as
+their data set publishes no lever arm. It is wrong by about 0.6 m. `Tunnel1`, made in the same week, publishes an IMU to antenna offset of -0.56, 0, -0.07 m (forward, left, up,
+measured by hand to 0.1 m) for the same receiver, that is -0.56, 0, -0.21 m from the truth. The good FIXED positions of HKDeepUrban1 lie at -0.57, 0.01, -0.23 m and the five of
+HKMediumUrban1 at one heading at -0.57, 0.01, -0.20 m. HKHarshUrban1 has too few to tell; its forward median is the same.
+
+With that offset the median 3D error of the FIXED positions falls from 0.63 to 0.16 m (HKDeepUrban1) and 0.09 m (HKMediumUrban1). The fusion, zero > corrected:
+
+| | position p95 (m) | heading p95, all epochs (deg) | roll and pitch p95 (deg) |
+| --- | ---: | ---: | ---: |
+| HKDeepUrban1, preset | 36.9 > 39.1 | 4.3 > 4.8 | 1.18 > 1.24 |
+| with `--output-doppler-robust` | 10.5 > 9.6 | 1.8 > 1.8 | 0.68 > 0.74 |
+| HKMediumUrban1, preset | 126 > 123 | 4.6 > 4.2 | 1.13 > 1.15 |
+| with `--output-doppler-robust` | 81 > 78 | 4.0 > 4.1 | 0.96 > 0.96 |
+| HKHarshUrban1, preset | 252 > 399 | 11.9 > 18.8 | 1.30 > 1.41 |
+| with `--output-doppler-robust` | 36 > 36 | 5.9 > 5.5 | 0.75 > 0.75 |
+
+- **The conclusions on both options hold.** With the corrected inputs, the [rule for the Doppler option](doppler_robust_holdout.md) still finds every limit met on the 67 development
+  drives (city position p95 0.72 instead of 0.73), the [rule for the steady rate](heading_hold_steady_holdout.md) the same *undecided* (target heading 0.36 instead of 0.42).
+- **The preset is not stable on HKHarshUrban1.** Lever arms within the 0.1 m of the measurement give a position p95 of 251 to 400 m and a heading p95 of 11.6 to 18.8 deg. One figure of the
+  preset on that drive therefore says little. With `--output-doppler-robust` the same range is 35.9 to 36.1 m and 5.4 to 5.5 deg.
+- **Nothing was replaced.** Contracts, holdout results and the tables above keep the zero lever arm they were made with. For new work: `scripts/move_reference_to_antenna.py
+  --offset-flu=-0.56,0,-0.21` on the reference, and `--lever-arm -0.56,0,-0.07`.
+
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
 The reported yaw sigma is too small for two reasons, measured on 30 runs (14

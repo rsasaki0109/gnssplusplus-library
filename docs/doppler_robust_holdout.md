@@ -72,8 +72,8 @@ Receivers of a drive are averaged, which hides that `Tunnel1@f9p` alone got wors
   the heading of `hkstp_s_01` from better (3.87 to 3.03 deg) to worse (2.74 to 4.51), the position p95 of `hkstp_l_01` from equal to better.
 - **Estimated it is good to 0.13 m.** On 22 development inputs converted to the antenna, where the answer should be 0, 7 were accepted, all within 0.13 m.
 - **`HKDeepUrban1` was refused,** its sectors being 0.38 m apart, but its median says that the antenna is 0.57 m behind the point of the truth. The Hong Kong converter applies no
-  offset and says so. `Tunnel1@novatel`, from the same group with the same make of receiver, has a published -0.56 m. The replays of that set carry this error in all arms;
-  nothing is changed here.
+  offset and says so. `Tunnel1@novatel`, from the same group with the same make of receiver, has a published -0.56 m. The replays of that set carry this error in all arms.
+  [Corrected](attitude_ppc_validation.md#antenna-offset-of-the-hong-kong-drives), the development table above changes by less than 0.02 in every ratio and by one in two counts.
 - **The condition on the sectors was added on 2026-12-24,** before any arm ran. The first version compared the first and second half of the epochs, and accepted an offset of
   -4.1 m up for `HK-Data20190117`: a wrong FIX held through a stop at one heading, 315 of 320 epochs.
 - **It needs FIXED positions.** On six of the eight Hong Kong inputs there were 0 to 53 of them, and none was accepted. Drives of that kind without a
