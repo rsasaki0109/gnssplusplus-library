@@ -514,7 +514,7 @@ The existing `--min-fix-satellites 4` refuses them. Same 56 inputs, means in % o
 ### The error of a FLOAT for the output filter: `--output-float-covariance`
 
 After those options the fused position could still be far off. On `20240714_data00_100c` it was 1.1 m off after a gap of 38 s, took a
-FLOAT 15 m off at once, and then refused good ones: its P95 was 101 m. The RTK reports every FLOAT with a sigma of 0.1 m per axis
+FLOAT 15 m off at once, and then refused good ones: its P95 was 110 m. The RTK reports every FLOAT with a sigma of 0.1 m per axis
 ([why](rtk_float_covariance.md)); on that drive half of them were more than 2.9 m off and 5 % more than 32 m.
 
 The option changes the input of the independent output filter in two ways. The RTK stream stays the same, byte for byte.
@@ -530,22 +530,24 @@ The same 56 development inputs, `--output-lateral-constraint --heading-latch-dir
 
 | | `--navi776-tc` | + the two options and `--min-fix-satellites 4` | + `--output-float-covariance` |
 | --- | ---: | ---: | ---: |
-| Fused position P50, ratio | 1 | 0.73 (21 / 4) | 0.61 (28 / 1) |
-| Fused position P95, ratio | 1 | 0.69 (30 / 14) | 0.35 (50 / 2) |
-| Fused position P99, ratio | 1 | 0.67 (32 / 13) | 0.32 (45 / 8) |
-| Roll / pitch P95, ratio | 1 | 0.77 (11 / 1) | 0.51 (38 / 0) |
-| Heading P95, ratio | 1 | 0.87 (12 / 5) | 0.57 (26 / 2) |
-| `20240714_data00_100c`, position P95 (m) | 34.4 | 100.7 | 7.9 |
+| Fused position P50, ratio | 1 | 0.73 (22 / 4) | 0.61 (27 / 2) |
+| Fused position P95, ratio | 1 | 0.69 (25 / 14) | 0.37 (48 / 2) |
+| Fused position P99, ratio | 1 | 0.68 (31 / 14) | 0.35 (44 / 9) |
+| Roll / pitch P95, ratio | 1 | 0.78 (11 / 1) | 0.51 (37 / 0) |
+| Heading P95, ratio | 1 | 0.87 (12 / 4) | 0.57 (26 / 1) |
+| `20240714_data00_100c`, position P95 (m) | 43.4 | 110.4 | 10.6 |
 | UrbanNav Odaiba (m) | 22.8 | 22.0 | 2.7 |
-| UrbanNav Shinjuku (m) | 23.2 | 23.3 | 4.2 |
-| nagoya/run1 (m) | 21.0 | 22.9 | 3.7 |
-| HK Medium-Urban-1 (m) | 126 | 127 | 125 |
+| UrbanNav Shinjuku (m) | 24.0 | 23.7 | 7.7 |
+| nagoya/run1 (m) | 20.8 | 23.6 | 3.8 |
+| HK Medium-Urban-1 (m) | 129 | 127 | 125 |
 
-(These are replays of the output filter with the recorded RTK. They match `gnss fuse` to 0.1 mm on four inputs; the epochs scored
-differ slightly from the tables above.)
+(These are replays of the output filter with the recorded RTK, scored at the epochs that `gnss fuse` writes. They match it to 0.1 mm
+on six inputs. The first figures here counted the epochs without RTK at half weight; corrected on 2026-12-24.)
 
-- **Use it with the RTK options.** Alone, on six inputs, it helped Shinjuku (23 → 12 m) and nagoya/run2 (19 → 6 m), but nagoya/run3
-  went from 9 to 17 m and `20240714_data00_100c` from 34 to 54 m.
+`scripts/promo/render_float_trust.py` renders the Odaiba and Shinjuku drives before and after as a video.
+
+- **Use it with the RTK options.** Alone, on six inputs, it helped Shinjuku (24 → 12 m) and nagoya/run2 (19 → 6 m), but nagoya/run3
+  went from 9 to 17 m and `20240714_data00_100c` from 43 to 54 m.
 - **Worse:** `20240718_data01` (two receivers of one drive), P95 1.0 → 1.9 m.
 - **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off. A wrong FIX is still taken at 0.1 m.
 - Default off; development data only, and the two times were chosen on it.

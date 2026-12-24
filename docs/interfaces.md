@@ -813,7 +813,7 @@ add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for
 `gnss fuse --output-float-covariance` (default off) gives the independent output filter
 an estimated error of each FLOAT position instead of 0.1 m for all, and counts
 positions close in time, above all at rest, as one. The RTK stream is unchanged. With
-the three options above, the fused position P95 fell on 50 of 56 development inputs
+the three options above, the fused position P95 fell on 48 of 56 development inputs
 and rose on 2 ([details](navi776_techniques.md#the-error-of-a-float-for-the-output-filter---output-float-covariance)).
 
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
