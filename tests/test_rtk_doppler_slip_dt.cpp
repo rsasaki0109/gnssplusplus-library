@@ -95,7 +95,46 @@ Counts run(bool force_rejections, double drift_mps, int epochs) {
     return counts;
 }
 
+// 1 Hz, the ranges accelerate by 2 m/s^2 (as a rover pulling away; put on the
+// clock, so that every satellite sees it). `slip_epoch`: three cycles are lost there.
+int slipsWhileAccelerating(bool mean_doppler, int slip_epoch) {
+    const auto nav = constellation();
+    const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
+    RTKProcessor::RTKConfig config;
+    config.position_mode = RTKProcessor::RTKConfig::PositionMode::KINEMATIC;
+    config.elevation_mask = 5.0 * M_PI / 180.0;
+    config.doppler_slip_mean_doppler = mean_doppler;
+    RTKProcessor processor(config);
+    ProcessorConfig processor_config;
+    processor_config.elevation_mask = 5.0;
+    EXPECT_TRUE(processor.initialize(processor_config));
+    processor.setBasePosition(kBase);
+    int slips = 0;
+    for (int epoch = 0; epoch < 8; ++epoch) {
+        const double t = epoch;
+        const double bias = 30.0 + t * t;
+        auto rover = observations(nav, epochTime(t), kRover, bias, prns, 0.0, /*with_doppler=*/true);
+        auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0, /*with_doppler=*/true);
+        rover.receiver_position = kRover;
+        for (auto& obs : rover.observations) {
+            obs.carrier_phase += t * t / kWavelengthM;
+            obs.doppler -= 2.0 * t / kWavelengthM;
+            if (slip_epoch >= 0 && epoch >= slip_epoch) obs.carrier_phase += 3.0;
+        }
+        processor.processRTKEpoch(rover, base, nav);
+        slips += processor.getLastDebugTelemetry().doppler_slip_l1_count;
+    }
+    return slips;
+}
+
 }  // namespace
+
+TEST(RtkDopplerSlipDtTest, MeanDopplerDoesNotTakeAnAccelerationForASlip) {
+    EXPECT_FALSE(RTKProcessor::RTKConfig().doppler_slip_mean_doppler);
+    EXPECT_GT(slipsWhileAccelerating(false, -1), 30);
+    EXPECT_EQ(slipsWhileAccelerating(true, -1), 0);
+    EXPECT_GE(slipsWhileAccelerating(true, 5), 5);  // every satellite, in that epoch
+}
 
 TEST(RtkDopplerSlipDtTest, ConsistentDopplerDoesNotSlipWithClockDrift) {
     // Baseline: every epoch is remembered, the interval is the sample spacing.

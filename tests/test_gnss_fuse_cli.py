@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -391,6 +392,23 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertIn(f"Heading latched from: {source}\n", result.stdout)
                 self.assertIn("Returns to the RTK position before the heading latch", result.stdout)
                 self.assertEqual("never aligned" in result.stderr, source == "nothing")
+            # The closed-loop INS restarts from the Doppler velocity only where the two differ by more
+            # than the limit, and both options change nothing else.
+            rtk = {}
+            for limit in ("0", "1000", "0.01"):
+                extra = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk")]
+                result = self.run_fuse("--rover", str(work / "rover.obs"), *extra, "--tc-velocity-check", limit)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rtk[limit] = (work / "x.rtk").read_bytes()
+                found = re.search(r"restarted from the Doppler velocity: (\d+) epochs", result.stdout)
+                self.assertEqual(found is None, limit == "0")
+                if found:
+                    self.assertEqual(int(found.group(1)) > 0, limit == "0.01")
+            self.assertEqual(rtk["0"], rtk["1000"])
+            self.assertNotEqual(rtk["0"], rtk["0.01"])
+            result = self.run_fuse("--rover", "r", "--nav", "n", "--imu", "i", "--base", "b", "--out", "o",
+                                   "--tc-velocity-check", "2")
+            self.assertIn("--tc-velocity-check requires --tc-closed-loop", result.stderr)
             # Signals under the wrong label: a warning if it is the header, and an
             # option that leaves them out when enough others remain.
             swapped = ("--rover", str(work / "swapped.obs"), *command)

@@ -159,6 +159,8 @@ struct FuseOptions {
     bool tc_sequential_doppler_update = false;
     double tc_doppler_sigma_mps = 0.2;
     double tc_doppler_max_baseline_m = 0.0;
+    double tc_velocity_check_mps = 0.0;
+    bool rtk_doppler_slip_mean = false;
     // navi.776 C: constant GNSS-IMU time offset (s), applied to all IMU
     // timestamps right after load. Positive = IMU later.
     double imu_time_offset_s = 0.0;
@@ -649,6 +651,13 @@ void printAdvancedUsage(const char* program_name) {
         << "  --tc-doppler-max-baseline <m>\n"
         << "                                Build Doppler rows only while the float baseline is\n"
         << "                                at or below this many meters (default: 0 = no gate)\n"
+        << "  --tc-velocity-check <mps>    Restart the closed-loop INS from the epoch Doppler\n"
+        << "                                velocity when the RTK velocity state is further than\n"
+        << "                                this from it. Requires --tc-closed-loop. 0 = off\n"
+        << "                                (default)\n"
+        << "  --rtk-doppler-slip-mean      Test for cycle slips with the mean Doppler of both\n"
+        << "                                epochs. The Doppler of one epoch takes 0.4 m/s^2 at\n"
+        << "                                1 Hz for a slip. Default: off\n"
         << "  --navi776-tc                 Enable the validated navi.776 short-baseline combo:\n"
         << "                                closed loop + velocity states + Doppler rows\n"
         << "                                (sigma 0.5, 1000 m gate) + gated adaptive noise\n"
@@ -1183,6 +1192,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.tc_doppler_sigma_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--tc-doppler-max-baseline") {
             options.tc_doppler_max_baseline_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--tc-velocity-check") {
+            options.tc_velocity_check_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--rtk-doppler-slip-mean") {
+            options.rtk_doppler_slip_mean = true;
         } else if (arg == "--imu-time-offset") {
             options.imu_time_offset_s = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--imu-time-offset-score-start-epoch") {
@@ -1405,6 +1418,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     if (!std::isfinite(options.tc_ddpr_fde_threshold_m) ||
         options.tc_ddpr_fde_threshold_m < 0.0 || options.tc_ddpr_max_fde_removals < 0) {
         argumentError("DDPR FDE settings must be finite and non-negative", argv[0]);
+    }
+    if (!std::isfinite(options.tc_velocity_check_mps) || options.tc_velocity_check_mps < 0.0) {
+        argumentError("--tc-velocity-check must be finite and non-negative", argv[0]);
+    }
+    if (options.tc_velocity_check_mps > 0.0 && !options.tc_closed_loop) {
+        argumentError("--tc-velocity-check requires --tc-closed-loop (or --navi776-tc)", argv[0]);
     }
     if (options.cmc_ref_switch_epochs < 1) {
         argumentError("--cmc-ref-switch-epochs must be >= 1", argv[0]);
@@ -1769,6 +1788,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         options.tc_sequential_doppler_update;
     rtk_config.doppler_row_sigma_mps = options.tc_doppler_sigma_mps;
     rtk_config.doppler_row_max_baseline_m = options.tc_doppler_max_baseline_m;
+    rtk_config.doppler_slip_mean_doppler = options.rtk_doppler_slip_mean;
     rtk_config.ins_time_update_position_q_floor_m2 = options.tc_ins_position_q_floor_m2;
     rtk_config.cp_pr_fixed_gate_threshold_m = options.tc_cp_pr_threshold_m;
     rtk_config.cp_pr_fixed_gate_min_pairs = options.tc_cp_pr_min_pairs;
@@ -1845,6 +1865,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
     rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
+    rtk_imu_config.tc_velocity_check_mps = options.tc_velocity_check_mps;
     rtk_imu_config.output_filter_heading_from_positions = options.output_heading_from_positions;
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
@@ -2140,6 +2161,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << " max_abs_m=" << counters.tc_tdcp_residual_max_abs_m;
         }
         std::cout << "\n";
+        if (options.tc_velocity_check_mps > 0.0) {
+            std::cout << "Closed-loop INS restarted from the Doppler velocity: "
+                      << counters.tc_velocity_check_count << " epochs\n";
+        }
         const bool cp_pr_gate_active = options.tc_closed_loop;
         std::cout << "RTK CP-vs-PR fixed gate: " << (cp_pr_gate_active ? "on" : "off");
         if (cp_pr_gate_active) {

@@ -72,6 +72,12 @@ public:
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;
+        /// --tc-velocity-check: the closed-loop INS restarts at every epoch from
+        /// the RTK velocity state, which beyond the reach of the Doppler rows is
+        /// the INS velocity again, so its error grows without bound. When the two
+        /// differ by more than this (m/s) it restarts from the epoch SPP Doppler
+        /// velocity instead. 0: off.
+        double tc_velocity_check_mps = 0.0;
         /// --rtk-ins-prior: hand the main ESKF's predicted antenna position
         /// to RTKProcessor as the epoch's kinematic prior when the filter is
         /// initialized, anchored and heading-converged, subject to the two
@@ -116,6 +122,7 @@ public:
         int tc_cp_pr_rejected_count = 0;
         int tc_cp_pr_escalated_count = 0;
         int tc_ddpr_anchor_count = 0;
+        int tc_velocity_check_count = 0;  // restarts from the Doppler velocity
         // TDCP diagnostics.
         std::size_t tc_tdcp_candidate_count = 0;
         std::size_t tc_tdcp_residual_count = 0;

@@ -803,6 +803,12 @@ is no Doppler. All 32 of those inputs then got a heading (median error 0.2 deg, 
 ([details](attitude_ppc_validation.md#a-heading-from-positions-gnss-fuse---output-heading-from-positions)).
 It has not been tested on a holdout.
 
+`gnss fuse --navi776-tc --tc-velocity-check 2 --rtk-doppler-slip-mean` (both default off)
+keeps the closed-loop INS velocity near the Doppler velocity and does not take an
+acceleration for a cycle slip. Mostly for 1 Hz data and baselines over 1 km: on 56
+development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX rose on some
+([details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

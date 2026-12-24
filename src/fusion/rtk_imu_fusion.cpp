@@ -390,11 +390,18 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             if (bootstrap_ready && have_anchor && pos_solution.has_velocity &&
                 pos_solution.velocity_ecef.allFinite() &&
                 pos_solution.velocity_covariance.allFinite()) {
+                Eigen::Vector3d anchor_velocity_ecef = pos_solution.velocity_ecef;
+                const auto& spp = rtk_processor_.currentSpp();
+                if (config_.tc_velocity_check_mps > 0.0 && spp.has_velocity && spp.velocity_ecef.allFinite() &&
+                    (spp.velocity_ecef - anchor_velocity_ecef).norm() > config_.tc_velocity_check_mps) {
+                    anchor_velocity_ecef = spp.velocity_ecef;
+                    ++counters_.tc_velocity_check_count;
+                }
                 const libgnss::FusionState* bootstrap =
                     needs_bootstrap ? &fusion_processor_.state() : nullptr;
                 anchored = tc_closed_loop_processor_.reanchor(
                     anchor_position_ecef, anchor_position_covariance_ecef,
-                    pos_solution.velocity_ecef, pos_solution.velocity_covariance,
+                    anchor_velocity_ecef, pos_solution.velocity_covariance,
                     rover_obs.time, bootstrap);
             }
             if (!anchored) tc_closed_loop_processor_.invalidateInterval();

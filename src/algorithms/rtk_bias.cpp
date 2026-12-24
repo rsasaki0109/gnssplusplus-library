@@ -201,8 +201,11 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
         lock_count_l5_.erase(sat);  // Phase 18 Step 2: erase L5 lock count when sat dropped
         gf_l1l2_history_.erase(sat);
         gf_l1l5_history_.erase(sat);  // Phase 18 Step 5
+        doppler_history_l1_hz_.erase(sat);
         doppler_phase_history_l1_m_.erase(sat);
+        doppler_history_l2_hz_.erase(sat);
         doppler_phase_history_l2_m_.erase(sat);
+        doppler_history_l5_hz_.erase(sat);
         doppler_phase_history_l5_m_.erase(sat);  // Phase 18 Step 5
         code_phase_history_l1_m_.erase(sat);
         code_phase_history_l2_m_.erase(sat);
@@ -322,6 +325,15 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                 backward ? -doppler_base_dt_s : doppler_base_dt_s,
                 doppler_slip_threshold);
         };
+        // The Doppler of one end takes an acceleration a for a slip of a*dt^2/2,
+        // 1 m at 2 m/s^2 and 1 Hz. The mean of both ends leaves the jerk only.
+        const auto mean_doppler = [&](const std::map<SatelliteId, std::pair<double, double>>& history,
+                                      const SatelliteId& sat, double current_hz, bool rover) {
+            if (!rtk_config_.doppler_slip_mean_doppler) return current_hz;
+            const auto previous = history.find(sat);
+            if (previous == history.end()) return current_hz;
+            return 0.5 * (current_hz + (rover ? previous->second.first : previous->second.second));
+        };
         for (const auto& [sat, sd] : sat_data) {
             if (sd.has_l1 && sd.has_l1_doppler && sd.l1_wavelength > 0.0) {
                 const double sd_phase_m =
@@ -331,12 +343,13 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                     detect_doppler_slip(
                         previous->second,
                         sd_phase_m,
-                        sd.rover_l1_doppler,
-                        sd.base_l1_doppler,
+                        mean_doppler(doppler_history_l1_hz_, sat, sd.rover_l1_doppler, true),
+                        mean_doppler(doppler_history_l1_hz_, sat, sd.base_l1_doppler, false),
                         sd.l1_wavelength)) {
                     doppler_slips_l1.insert(sat);
                 }
                 doppler_phase_history_l1_m_[sat] = sd_phase_m;
+                doppler_history_l1_hz_[sat] = {sd.rover_l1_doppler, sd.base_l1_doppler};
             }
             if (sd.has_l2 && sd.has_l2_doppler && sd.l2_wavelength > 0.0) {
                 const double sd_phase_m =
@@ -346,12 +359,13 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                     detect_doppler_slip(
                         previous->second,
                         sd_phase_m,
-                        sd.rover_l2_doppler,
-                        sd.base_l2_doppler,
+                        mean_doppler(doppler_history_l2_hz_, sat, sd.rover_l2_doppler, true),
+                        mean_doppler(doppler_history_l2_hz_, sat, sd.base_l2_doppler, false),
                         sd.l2_wavelength)) {
                     doppler_slips_l2.insert(sat);
                 }
                 doppler_phase_history_l2_m_[sat] = sd_phase_m;
+                doppler_history_l2_hz_[sat] = {sd.rover_l2_doppler, sd.base_l2_doppler};
             }
             // Phase 18 Step 5: doppler-based slip detection on L5.
             if (rtk_config_.enable_l5 &&
@@ -363,12 +377,13 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                     detect_doppler_slip(
                         previous->second,
                         sd_phase_m,
-                        sd.rover_l5_doppler,
-                        sd.base_l5_doppler,
+                        mean_doppler(doppler_history_l5_hz_, sat, sd.rover_l5_doppler, true),
+                        mean_doppler(doppler_history_l5_hz_, sat, sd.base_l5_doppler, false),
                         sd.l5_wavelength)) {
                     doppler_slips_l5.insert(sat);
                 }
                 doppler_phase_history_l5_m_[sat] = sd_phase_m;
+                doppler_history_l5_hz_[sat] = {sd.rover_l5_doppler, sd.base_l5_doppler};
             }
         }
     }
@@ -383,8 +398,11 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
             // Gap too long (or invalid) for a Doppler prediction: drop the
             // stale samples instead of comparing against them later.
             doppler_phase_history_l1_m_.clear();
+            doppler_history_l1_hz_.clear();
             doppler_phase_history_l2_m_.clear();
+            doppler_history_l2_hz_.clear();
             doppler_phase_history_l5_m_.clear();
+            doppler_history_l5_hz_.clear();
             has_doppler_history_time_ = false;
             has_doppler_history_base_time_ = false;
         }

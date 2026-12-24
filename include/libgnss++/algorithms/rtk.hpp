@@ -328,6 +328,10 @@ public:
         double cycle_slip_threshold = 0.05;
         bool enable_doppler_slip_detection = true;
         double doppler_slip_threshold = 0.20;
+        // Predict the phase change from the mean Doppler of both epochs, not from
+        // the present one: at 1 Hz that one takes 0.4 m/s^2 of acceleration for a
+        // slip of 0.2 m. False keeps the behaviour of existing users.
+        bool doppler_slip_mean_doppler = false;
         bool enable_code_slip_detection = true;
         double code_slip_threshold = 5.0;
         bool use_dynamic_slip_threshold_floor = true;
@@ -1891,6 +1895,10 @@ private:
     std::map<SatelliteId, double> doppler_phase_history_l1_m_;
     std::map<SatelliteId, double> doppler_phase_history_l2_m_;
     std::map<SatelliteId, double> doppler_phase_history_l5_m_;  // Phase 18 Step 5
+    // Rover and base Doppler (Hz) of the same samples.
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l1_hz_;
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l2_hz_;
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l5_hz_;
     // Time of the observations the doppler_phase_history_* maps hold. The
     // Doppler/phase slip test must use the interval between the stored sample
     // and the current one; the generic state dt (time since the last

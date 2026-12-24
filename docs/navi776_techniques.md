@@ -450,6 +450,39 @@ error is against the reference trajectory; the fused error is 3D.
   covariance, and then a new sign-off. The
   [rework below](#closed-loop-ins-rework-2026-10-31-not-adopted) tried that.
 
+### Two opt-ins for low-rate data: `--tc-velocity-check` and `--rtk-doppler-slip-mean`
+
+With `--navi776-tc` the RTK was often better on a rover file without Doppler. On seven inputs, turning off the INS time
+update and the Doppler slip test gave the RTK of the file without Doppler. Both parts go wrong mostly at 1 Hz:
+
+- **The INS velocity runs away.** The closed-loop INS restarts from the RTK velocity state, and the Doppler rows that correct
+  that state stop at a baseline of 1 km. Beyond it nothing does. On SmartPNT Data19 the velocity was up to 25 m/s off while the
+  car drove at 8 m/s and the epoch Doppler velocity was good to about 0.1 m/s; FIX and SPP then alternated from epoch to epoch.
+  `--tc-velocity-check 2` restarts the INS from the Doppler velocity whenever the two differ by more than 2 m/s.
+- **Accelerating looks like a slip.** The slip test predicts the phase from the Doppler of the present epoch, so an acceleration
+  a leaves a\*dt^2/2: at 1 Hz, 0.4 m/s^2 is over the 0.2 m limit. `--rtk-doppler-slip-mean` takes the mean of both epochs.
+  Base files without Doppler never run this test.
+
+56 development inputs with Doppler (PPC, UrbanNav, GREAT-MSF, SmartPNT-MSF), one run each. Better and worse: by more than 10 %
+and 0.3 m (P95), 0.05 m (P50), 0.1 deg (roll / pitch) or 0.3 deg (heading).
+
+| | `--navi776-tc` | + velocity check | + both |
+| --- | ---: | ---: | ---: |
+| RTK FIX, mean (%) | 45.7 | 52.1 | 54.8 |
+| RTK FIX over 1 m off, mean (% of epochs) | 1.68 | 1.59 | 2.13 |
+| RTK position P95, geometric mean ratio | 1 | 0.56 | 0.53 |
+| RTK position P95, inputs better / worse | | 32 / 1 | 34 / 1 |
+| Fused position P50, better / worse | | 21 / 2 | 23 / 1 |
+| Fused position P95, better / worse | | 26 / 12 | 27 / 12 |
+| Roll / pitch P95, better / worse | | 10 / 4 | 13 / 4 |
+| Heading P95, better / worse | | 12 / 7 | 12 / 5 |
+
+- **More wrong FIX on some drives:** nagoya/run1 0.6 → 9.9 %, HK Deep-Urban-1 6 → 26 %, nagoya/run2 1.3 → 4.0 %. A single PPC run
+  also moves by several points with the lever arm ([spread](ppc_rtk_vs_gnss_imu_fusion.md#run-to-run-spread)), which was not repeated here.
+- **The fused P95 can get worse with the same RTK.** On `20240714_data00` (43 → 109 m) the RTK is 30-50 m off after a gap in
+  both cases; the output filter happened to refuse it before.
+- **Off by default**, because the sign-off of the preset holds for the preset as it is. Not tested on a holdout.
+
 ### Closed-loop INS rework (2026-10-31, not adopted)
 
 An experiment build (not merged) reworked the closed-loop INS as the previous
