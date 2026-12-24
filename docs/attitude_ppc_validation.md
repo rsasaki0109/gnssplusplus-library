@@ -272,8 +272,8 @@ On the UrbanV2X drive `hkstp_l_01` the hold was never on during a stop of 50 s, 
 
 The option (default off, implies `--output-heading-hold`) also takes the vehicle to be at rest when the means of the yaw rate over 1 s stayed within
 0.02 deg/s, or 4 sigma of their noise, for 5 s, and the GNSS speed is at most 3 m/s. The mean is then the bias, whatever the filter had.
-Against the truth of 45 development inputs (one IMU per SmartPNT-MSF drive), this test found 87-100 % of the time at rest, 66 % on `Data03`. Where it was wrong, the car was creeping: its
-rate was then within 0.05 deg/s of the bias nearly always, 0.29 at most.
+Checked offline against the truth of 52 inputs with stops, one IMU per drive, it found 87-100 % of the time at rest (66 % on
+`Data03`). It also passed 2,527 s of slow creeping, where its rate was more than 0.05 deg/s off the bias in 80 s (0.29 at most).
 
 All 74 development inputs (the 56 and the 18 of the [last holdout](output_options_holdout_v2.md)), `--preset vehicle-attitude` without > with the option:
 
