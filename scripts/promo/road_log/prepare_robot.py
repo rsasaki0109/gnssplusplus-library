@@ -44,6 +44,7 @@ SCALE, HALF_M, ZOOM, LEVEL_M = 3.0, 200.0, 19, 3.5
 WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
 EXAMPLE = 104172  # the hidden FIX shown
+GAP = 102144  # the last FIX before the stretch shown
 
 
 def positions(path, t0=T0 - 3, t1=T1 + 3):
@@ -116,6 +117,33 @@ def hidden_tests(graded, imu_file):
     return {"tests": tests, "radius": round(radius, 3), "answer": (np.array(fixes[k]) - pos[k]).round(3).tolist(),
             "path": np.column_stack([t[near] - EXAMPLE, pos[near] - pos[k]]).round(3).tolist(),
             "fixes": [[round(times[q] - EXAMPLE, 1), *(np.array(fixes[q]) - pos[k]).round(3).tolist()] for q in others]}
+
+
+def gaps(graded, imu_file, error):
+    """Every stretch of 35 to 150 s without FIX that is usable throughout: the measured error with the
+    FIX before it alone, and after the smoother; the one after GAP in full. error(t, lat/lon) in metres."""
+    rows, imu, _, fixes, times, (lat0, lon0, e, n) = bridge_track.load(graded, imu_file)
+    both, sig = bridge_track.smooth(imu, fixes, (e, n))
+    keys, found = sorted(fixes), []
+    for p, q in zip(keys, keys[1:]):
+        inside = [r["grade"] for r in rows if times[p] < float(r["gps_tow"]) < times[q]]
+        if not 35 <= times[q] - times[p] <= 150 or len(inside) < 0.9 * (times[q] - times[p]) or set(inside) != {"D"}:
+            continue
+        try:
+            ahead, _ = bridge_track.smooth(imu[:q], {k: v for k, v in fixes.items() if k <= p}, (e, n))
+        except StopIteration:  # not 5 m from the start yet
+            continue
+        pick = np.arange(p, q, 10)
+        t = np.array([imu[k][0] for k in pick])
+        one, two = (error(t, np.column_stack([lat0 + x[pick, 1] / n, lon0 + x[pick, 0] / e])) for x in (ahead, both))
+        radius = bridge_track.RADIUS95 * np.hypot(sig[pick], bridge_track.A_SIGMA)
+        length = float(np.hypot(*np.diff(both[p:q + 1], axis=0).T).sum())
+        found.append((times[p], times[q] - times[p], length, one, two, np.column_stack([t - times[p], one, two, radius])))
+    _, seconds, length, one, two, lines = next(f for f in found if f[0] == GAP)
+    median = [float(np.median(np.concatenate([f[i] for f in found]))) for i in (3, 4)]
+    print(f"{len(found)} gaps, error median {median[0]:.3f} m from one side, {median[1]:.3f} m smoothed; "
+          f"shown: {seconds:.0f} s, {length:.0f} m, error up to {one.max():.3f} and {two.max():.3f} m")
+    return {"s": seconds, "m": round(length, 1), "lines": lines.round(3).tolist(), "count": len(found), "median": median}
 
 
 def main():
@@ -226,7 +254,7 @@ def main():
     errors = {"raw": np.column_stack([spp[:, 0] - start, raw]).round(3).tolist(),
               "new": np.column_stack([ours[:, 0] - start, new, [float(r["radius_m"]) for r in good]]).round(3).tolist()}
     (a.out / "scene.json").write_text(json.dumps(
-        {"errors": errors, "hidden": hidden_tests(a.graded, a.imu), "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
+        {"errors": errors, "hidden": hidden_tests(a.graded, a.imu), "gap": gaps(a.graded, a.imu, lambda t, p: error(t, enu(p))), "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
 
 
 if __name__ == "__main__":
