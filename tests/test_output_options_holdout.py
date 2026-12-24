@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the decision rule of docs/output_options_holdout.md."""
+"""Tests for the decision rule of docs/output_options_holdout_v2.md."""
 
 from pathlib import Path
 import sys
@@ -53,6 +53,11 @@ class RuleTest(unittest.TestCase):
         self.check("tilt", [drive()] * 8, [drive(tilt_p95_deg=1.05)] * 8)
         lost = drive(latched=False, heading_p50_deg=180.0, heading_p95_deg=180.0)
         self.check("heading", [drive(heading_p95_deg=1.0)] * 16 + [lost] * 2, [drive(heading_p95_deg=1.0)] * 16 + [lost] * 4)
+
+    def test_course_truth_has_no_tilt(self) -> None:
+        self.assertTrue(rule.conditions([drive("MELC1", tilt_p95_deg=9.0)] * 8)["tilt"])
+        self.assertFalse(rule.conditions([drive("MEL_1", tilt_p95_deg=9.0)] * 8)["tilt"])
+        self.assertFalse(rule.conditions([drive("MELC1", heading_p95_deg=9.0)] * 8)["heading"])
 
     def test_drive_of_two_receivers(self) -> None:
         run = rule.judge("MEL1", [pair({"position_p95_m": 4.0}, position_p95_m=1.0), pair(position_p95_m=10.0)])

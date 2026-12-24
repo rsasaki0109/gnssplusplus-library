@@ -530,6 +530,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_options_holdout.py
     )
     add_test(
+        NAME python_output_options_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_options_conversion.py
+    )
+    add_test(
         NAME python_replay_starts_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_starts.py
     )
@@ -962,6 +966,7 @@ if(GTest_FOUND)
         python_heading_trust_holdout_tests
         python_heading_from_positions_holdout_tests
         python_output_options_holdout_tests
+        python_output_options_conversion_tests
         python_smartpnt_msf_conversion_tests
         python_great_conversion_tests
         python_gici_conversion_tests

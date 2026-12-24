@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Apply the frozen rule of docs/output_options_holdout.md.
+"""Apply the frozen rule of docs/output_options_holdout_v2.md (and of its first version, output_options_holdout.md).
 
 Reads ``<input>/reference.csv`` for every directory under ``--data-root`` and
 ``<input>.<base|options>.{pos,att.csv}`` under ``--results``. ``<drive>@<receiver>``
 names several receivers of one drive; they are scored as one. Inputs whose name
-starts with ``MEL`` have the weak truth of the Melbourne dataset.
+starts with ``MEL`` have the weak truth of the Melbourne dataset; for ``MELC`` that truth has no attitude, its
+heading is the course, and roll and pitch are not scored.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ attitude_eval = trust.attitude_eval
 comparison = fused.comparison
 ARMS = ("base", "options")
 WEAK_PREFIX = "MEL"
+COURSE_PREFIX = "MELC"
 UNUSABLE_P50_M = 10.0
 REVERSED_DEG = 30.0
 RUNAWAY = (2.0, 5.0)  # position p95: factor and metres over the base arm, both exceeded
@@ -47,8 +49,8 @@ def position_errors(stem: Path, reference_path: Path) -> list[tuple[float, float
     return [(e.east_m, e.north_m, e.up_m) for e in matched[fused.SKIP_EPOCHS:]]
 
 
-def attitude_scores(stem: Path, reference: list[dict]) -> dict:
-    """Tilt less its own median per axis; vehicle heading above 1 m/s after the latch."""
+def attitude_scores(stem: Path, reference: list[dict], moving_mps: float = trust.MOVING_MPS) -> dict:
+    """Tilt less its own median per axis; vehicle heading above `moving_mps` after the latch."""
     path = Path(f"{stem}.att.csv")
     rows = attitude_eval.match(attitude_eval.read_attitude(path)[0], reference, 0.02)
     axes = [[r[f"{axis}_err"] for r in rows] for axis in ("roll", "pitch")]
@@ -57,7 +59,7 @@ def attitude_scores(stem: Path, reference: list[dict]) -> dict:
     mounting = dict(trust.read_mounting(path))
     first = next((i for i, r in enumerate(rows) if r["heading_sigma"] < trust.LATCHED_SIGMA_DEG), len(rows))
     heading = [abs(trust.wrap(r["heading_err"] + own - mounting.get(r["tow"], 0.0)))
-               for r in rows[first:] if r["speed"] >= trust.MOVING_MPS]
+               for r in rows[first:] if r["speed"] >= moving_mps]
     q = trust.percentile
     return {"tilt_p95_deg": q(tilt, 0.95), "latched": bool(heading), "heading_p50_deg": q(heading, 0.5),
             "heading_p95_deg": q(heading, 0.95)}
@@ -74,13 +76,14 @@ def score_input(job: tuple[str, Path, Path]) -> tuple[str, dict]:
         size = [math.dist(e, offset) for e in errors[arm]]
         out[arm] = {"epochs": len(size), "position_p50_m": trust.percentile(size, 0.5),
                     "position_p95_m": trust.percentile(size, 0.95),
-                    **attitude_scores(results / f"{name}.{arm}", reference)}
+                    **attitude_scores(results / f"{name}.{arm}", reference,
+                                      trust.COURSE_MPS if name.startswith(COURSE_PREFIX) else trust.MOVING_MPS)}
     return name, out
 
 
 def judge(drive: str, inputs: list[dict]) -> dict:
     """One drive from its receivers: geometric means, and the changes between the arms."""
-    run: dict = {"weak": weak(drive), "inputs": len(inputs)}
+    run: dict = {"weak": weak(drive), "inputs": len(inputs), "tilt": not drive.startswith(COURSE_PREFIX)}
     for arm in ARMS:
         run[arm] = {k: geometric_mean([max(i[arm][k], FLOOR[k]) for i in inputs]) for k in KEYS}
     run["usable"] = min(run[a]["position_p50_m"] for a in ARMS) <= UNUSABLE_P50_M
@@ -107,12 +110,13 @@ def conditions(runs: list[dict]) -> dict[str, bool]:
     """The conditions on the usable drives; all must hold."""
     allowed = max(2, len(runs) // 5)
     headed = [r for r in runs if r["heading"]]
+    tilted = [r for r in runs if r["tilt"]]
     return {
         "position_p95": ratio(runs, "position_p95_m") <= 0.90,
         "position_p95_strong": ratio([r for r in runs if not r["weak"]], "position_p95_m") <= 1.0,
         "position_p50": ratio(runs, "position_p50_m") <= 1.0,
         "position_worse": worse(runs, "position_p50_m", "position_p95_m") <= allowed,
-        "tilt": ratio(runs, "tilt_p95_deg") <= 1.0 and worse(runs, "tilt_p95_deg") <= allowed,
+        "tilt": ratio(tilted, "tilt_p95_deg") <= 1.0 and worse(tilted, "tilt_p95_deg") <= allowed,
         "heading": ratio(headed, "heading_p95_deg") <= 1.0 and worse(headed, "heading_p95_deg") <= allowed,
     }
 
@@ -142,13 +146,14 @@ def main() -> int:
     runs = {drive: judge(drive, members) for drive, members in drives.items()}
     for drive, r in runs.items():
         flags = [k for k in ("reversed", "runaway", "lost_epochs") if r[k]]
-        print(f"{drive:26} usable={r['usable']!s:5}", " | ".join(
+        print(f"{drive:26} usable={r['usable']!s:5}", "" if r["tilt"] else "(tilt not scored)", " | ".join(
             f"{k.rsplit('_', 1)[0]} {r['base'][k]:.2f}>{r['options'][k]:.2f} {r['change'][k]}" for k in KEYS), *flags)
     usable = [r for r in runs.values() if r["usable"]]
     met = conditions(usable)
     for k in KEYS:
-        better = sum(r["change"][k] == "better" for r in usable)
-        print(f"{k:16} ratio {ratio(usable, k):.3f} better {better} worse {worse(usable, k)}")
+        scored = [r for r in usable if r["tilt"] or k != "tilt_p95_deg"]
+        better = sum(r["change"][k] == "better" for r in scored)
+        print(f"{k:16} drives {len(scored)} ratio {ratio(scored, k):.3f} better {better} worse {worse(scored, k)}")
     decision = decide(list(runs.values()))
     print("usable:", len(usable), "strong:", sum(not r["weak"] for r in usable), "conditions:", met, "\ndecision:", decision)
     if args.out_json:
