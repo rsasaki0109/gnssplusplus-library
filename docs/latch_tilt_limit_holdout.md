@@ -89,3 +89,32 @@ preset stays as it is.** Changes that are there with all three lever arms, lever
 - 30 deg never applied, or changed no score, in 96 of the 222 runs.
 
 **Binary for step 2:** `gnss_fuse` of commit `aba3138`, SHA256 `323ff73a07c39adf111253d56f61ab4ceaa975722086e654b3abcb6958d17119`, run with `--sigma-deg 30 --keep-correlations`.
+
+### Step 2 fails
+
+One run on the 523 windows. **Decision: fail; the preset stays as it is.** Two windows fail at once, position p95 more than 5 times and 50 m above that without the limit:
+
+| window | stand (s) | position p95 without > with (m) | roll and pitch p95 (deg) |
+| --- | --- | --- | --- |
+| `20240720_data00` i300, 547341 | 193 | 2.6 > 74 | 35 > 5 |
+| HKHarshUrban1, 185025 | 72 | 32 > 29095 | 86 > 96 |
+
+The second has a position p50 above 10 m in both arms and is not usable; the first alone decides the same. The other conditions held: 471 usable windows, output changed on 192 of them and
+32 drives, no epoch and no latch lost.
+
+| | mean ratio over the drives | better | worse |
+| --- | --- | --- | --- |
+| position p50 | 0.977 | 6 | 1 |
+| position p95 | 0.964 | 5 | 2 |
+| heading p95 | 0.988 | 6 | 5 |
+| roll and pitch p95 | 0.998 | 5 | 4 |
+
+**What the two windows show** (looked at after the decision):
+
+- **The attitude tips over without the limit too.** Roll and pitch were right to 1.3 and 0.4 deg up to the latch. One to two seconds after it they are off by up to 168 and 154 deg without the
+  limit, and by up to 86 and 166 deg with it. Which arm then ends better is luck.
+- **30 deg is still far too loose** for a vehicle whose tilt was right to about 1 deg.
+- **It is not rare after a stop.** Without the limit roll and pitch p95 over the 90 s exceed 10 deg on 28 of the 523 windows, with it on 24, most of them the same.
+- 3 deg may hold better here, but it fails step 1, and was not run on these windows.
+
+The windows have now been used. A later change can be developed on them, but needs other data to be judged.
