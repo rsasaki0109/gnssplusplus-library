@@ -784,13 +784,13 @@ Do not use it on a vehicle that is turned while it stands.
 constant yaw rate at a GNSS speed below 3 m/s, also when the gyro is noisy, its bias estimate is wrong or the Doppler velocity
 is poor. On 74 development inputs the heading P95 over all epochs fell on 6 (one from 13.9 to 2.1 deg) and rose on 1
 ([details](attitude_ppc_validation.md#a-stop-test-that-does-not-need-the-gyro-bias---output-heading-hold-steady-rate)).
+It has not been tested on a holdout ([rule](heading_hold_steady_holdout.md), data still missing) and is not part of `--preset vehicle-attitude`.
 
 `gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
 that leaves out signals in disagreement. It implies `--output-latch-tilt-limit`, which takes roll and pitch for good to 3 deg when the heading latches, and
 returns to FIXED positions sooner after an outage. The heading improves on the noisy Hong Kong drives, but
 the position gets worse on some others; there is no holdout yet
 ([details](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust)).
-It has not been tested on a holdout ([rule](heading_hold_steady_holdout.md), data still missing) and is not part of `--preset vehicle-attitude`.
 
 `gnss fuse --output-doppler-label-check` (default off) is for a rover file whose
 RINEX header labels signals as another band. It solves the Doppler velocity of the
