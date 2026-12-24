@@ -477,11 +477,39 @@ and 0.3 m (P95), 0.05 m (P50), 0.1 deg (roll / pitch) or 0.3 deg (heading).
 | Roll / pitch P95, better / worse | | 10 / 4 | 13 / 4 |
 | Heading P95, better / worse | | 12 / 7 | 12 / 5 |
 
-- **More wrong FIX on some drives:** nagoya/run1 0.6 → 9.9 %, HK Deep-Urban-1 6 → 26 %, nagoya/run2 1.3 → 4.0 %. A single PPC run
-  also moves by several points with the lever arm ([spread](ppc_rtk_vs_gnss_imu_fusion.md#run-to-run-spread)), which was not repeated here.
+- **More wrong FIX on some drives:** nagoya/run1 0.6 → 9.9 %, HK Deep-Urban-1 6 → 26 %, nagoya/run2 1.3 → 4.0 %. On nagoya/run1
+  eight lever arms 2-4 cm away give the same figures, so it is not chance. Use the options with `--min-fix-satellites 4`, see below.
 - **The fused P95 can get worse with the same RTK.** On `20240714_data00` (43 → 109 m) the RTK is 30-50 m off after a gap in
   both cases; the output filter happened to refuse it before.
 - **Off by default**, because the sign-off of the preset holds for the preset as it is. Not tested on a holdout.
+
+**Where the wrong FIX come from, and the guard.** On nagoya/run1 the filter without the check happened to be on an integer set 0.6 m
+off, corrected 13 s later. With the check it is FLOAT there, takes a wrong subset FIX of five ambiguities at ratio 3.9,
+and the hold keeps it for 100 s; the RTK of the file without Doppler does the same. HK Deep-Urban-1 starts from four ambiguities.
+Such fixes have one or two rows more than unknowns, and a high ratio does not vouch for them: with the validated-only KF hold,
+9-46 % of the FIX with four ambiguities were over 1 m off on six inputs, against 0-3 % with eight or more (15 % on Deep-Urban-1).
+
+The existing `--min-fix-satellites 4` refuses them. Same 56 inputs, means in % of epochs:
+
+| | `--navi776-tc` | + both options | + both and `--min-fix-satellites 4` |
+| --- | ---: | ---: | ---: |
+| RTK FIX | 45.7 | 54.8 | 50.7 |
+| RTK FIX over 1 m off | 1.68 | 2.13 | 0.72 |
+| RTK FIX within 1 m | 44.0 | 52.7 | 50.0 |
+| nagoya/run1, FIX / over 1 m off | 78.0 / 0.6 | 71.5 / 9.9 | 69.1 / 0.1 |
+| HK Deep-Urban-1, FIX / over 1 m off | 26.7 / 6.4 | 67.3 / 26.4 | 33.6 / 6.3 |
+| nagoya/run2, FIX / over 1 m off | 52.4 / 1.3 | 56.0 / 4.0 | 53.2 / 3.5 |
+| RTK position P95, geometric mean ratio | 1 | 0.53 | 0.54 |
+| Fused position P95, better / worse | | 27 / 12 | 25 / 14 |
+| Roll / pitch P95, better / worse | | 13 / 4 | 11 / 1 |
+| Heading P95, better / worse | | 12 / 5 | 12 / 4 |
+
+- **Wrong FIX fall on 43 inputs** against both options alone and rise on 1, by 0.1 points. Against `--navi776-tc` they fall on 47
+  and rise on 6, by up to 2.2 points (nagoya/run2).
+- **It costs FIX**, most on nagoya/run3 (69.4 → 47.7 %, wrong 11.9 → 2.4 %) and Tokyo (7-9 points). nagoya/run2 keeps most of its
+  wrong FIX: a 55 s hold about 1.3 m off.
+- **Not better:** the validated-only KF hold (nagoya/run1 0.8 % and Shinjuku 12.8 → 5.1 %, but Odaiba 2.2 → 7.8 %), and, tried
+  on three inputs and not kept, using thin FIX for the output but not for the hold (Deep-Urban-1 still 18 %).
 
 ### Closed-loop INS rework (2026-10-31, not adopted)
 

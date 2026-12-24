@@ -806,7 +806,8 @@ It has not been tested on a holdout.
 `gnss fuse --navi776-tc --tc-velocity-check 2 --rtk-doppler-slip-mean` (both default off)
 keeps the closed-loop INS velocity near the Doppler velocity and does not take an
 acceleration for a cycle slip. Mostly for 1 Hz data and baselines over 1 km: on 56
-development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX rose on some
+development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX rose on some:
+add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for 4 points of FIX
 ([details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
 
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
