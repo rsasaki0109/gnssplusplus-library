@@ -82,7 +82,7 @@ const I18N = {
     stepSim: '2. Simulate the GPS L1 signal (I/Q)',
     stepRx: '3. Software receiver (RINEX)',
     stepSpp: '4. Position, compared with the truth',
-    stepMap: '5. Position again, correcting the reflections with the 3D city model',
+    stepMap: '5. Position again, corrected with the 3D city model',
     loading: 'Loading the buildings of {place}…', ready: 'Press "Make the data": it takes about 30 s to 1 min', done: 'Done in {s} s',
     failed: 'Error: {msg}', noEngine: 'The WebAssembly engine is missing',
     indoor: 'The route goes through a building. Draw it along the street',
@@ -125,6 +125,8 @@ let at = 0; // index into result.truth
 let timer = null;
 let message = null; // [key, vars, error] shown in #status
 
+/** The fixes corrected with the city model, when there are any and they are shown. */
+const shownMap = () => ($('#show-map').checked && result?.map?.stats ? result.map : null);
 const spotName = () => SKY_SPOTS[state.spot][currentLang()];
 const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 const routeOf = () => state.route || SKY_SPOTS[state.spot].drive || SKY_SPOTS[state.spot].route;
@@ -189,7 +191,8 @@ function drawMap() {
     route.forEach((p, i) => dot(p, i ? '#f8fafc' : '#22c55e', i ? 4 : 6));
     return;
   }
-  const { truth, fixes, map } = result;
+  const { truth, fixes } = result;
+  const map = shownMap();
   line(truth.map((p) => [p.e, p.n]), '#22c55e', 4);
   for (const f of fixes) dot([f.e, f.n], 'rgba(250,204,21,0.75)', 3);
   for (const f of map?.fixes || []) dot([f.e, f.n], 'rgba(244,114,182,0.85)', 2.5);
@@ -236,16 +239,16 @@ function drawPanel() {
   const small = document.createElement('small');
   small.textContent = t(sub, words);
   verdict.append(small);
-  const aided = result.map?.stats;
+  const aided = shownMap()?.stats;
   if (aided) {
     const line = document.createElement('small');
     line.style.cssText = 'color:#f9a8d4;font-weight:700';
     line.textContent = t('vMap', { mean: fmt(aided.mean), max: fmt(aided.max) });
     verdict.append(line);
   }
-  for (const el of $$('[data-map]')) el.hidden = !aided;
+  for (const el of $$('[data-map]')) el.hidden = !result.map?.stats;
   $('#chart-box').hidden = !stats;
-  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s, map: result.map?.fixes });
+  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s, map: shownMap()?.fixes });
 }
 
 function drawFiles() {
@@ -435,7 +438,7 @@ function card() {
     main: $('#map'),
     lines: [
       stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone'),
-      ...(result.map?.stats ? [t('cardMap', { mean: fmt(result.map.stats.mean), max: fmt(result.map.stats.max) })] : []),
+      ...(shownMap() ? [t('cardMap', { mean: fmt(result.map.stats.mean), max: fmt(result.map.stats.max) })] : []),
     ],
     credits: t(SKY_SPOTS[state.spot].source === 'osm' ? 'cardOsm' : 'cardPlateau'),
     accent: '#22c55e',
@@ -498,6 +501,7 @@ $('#undo').onclick = () => {
 };
 $('#demo').onclick = () => { state.route = null; changed(); };
 $('#run').onclick = () => make();
+$('#show-map').onchange = () => { drawMap(); drawPanel(); };
 $('#play').onclick = () => setPlaying(!timer);
 $('#pos').oninput = () => { setPlaying(false); at = Number($('#pos').value); drawMap(); drawPanel(); };
 $('#save-png').onclick = () => result && downloadCanvas(card(), `gnss-sim-${state.spot}.png`);
