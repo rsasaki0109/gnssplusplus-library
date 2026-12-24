@@ -66,6 +66,12 @@ public:
         bool heading_hold_at_rest = false;
         double heading_hold_max_rate_radps = 0.05 * 3.14159265358979323846 / 180.0;
         double heading_hold_bias_sigma_radps = 0.01 * 3.14159265358979323846 / 180.0;
+        // With heading_hold_at_rest: also at rest, whatever the gyro bias, the
+        // vibration and the ZUPT speed gate say, is a vehicle whose yaw rate was
+        // constant within its noise for 5 s while the GNSS speed stayed below
+        // 3 m/s. A noisy gyro fails the rate condition above half of the time,
+        // and a bias that is already wrong by more than the limit always.
+        bool heading_hold_steady_rate = false;
 
         // Measure how far the yaw sigma is from the truth (yawSigmaScale()). The
         // sum of the yaw corrections over 20 s should be as large as the variance
@@ -728,6 +734,21 @@ private:
     GNSSTime rest_block_start_;
     double rest_block_sum_ = 0.0;
     int rest_block_count_ = 0;
+    // Config::heading_hold_steady_rate.
+    bool yawRateIsSteady(const ImuSample& sample_body_flu, double mean_rate);
+    struct YawRateBlock {
+        double mean = 0.0;
+        double white_sigma = 0.0;  // of one sample, from the sample-to-sample differences
+        int count = 0;
+    };
+    std::deque<YawRateBlock> yaw_rate_blocks_;  // complete blocks of 1 s, the last 5
+    GNSSTime yaw_rate_block_start_;
+    GNSSTime yaw_rate_last_time_;
+    double yaw_rate_last_ = 0.0;
+    double yaw_rate_block_sum_ = 0.0;
+    double yaw_rate_block_difference_sum_ = 0.0;
+    int yaw_rate_block_count_ = 0;
+    double steady_white_sigma_ = 0.0;
     bool gnssSpeedGateAllowsZupt() const;
     /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
     bool nhcTiltConverged() const;

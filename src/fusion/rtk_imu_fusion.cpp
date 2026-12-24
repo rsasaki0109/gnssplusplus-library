@@ -33,6 +33,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.heading_latch_direction_check =
         config.output_filter_direction_check;
     output_filter_config.heading_hold_at_rest = config.output_filter_heading_hold;
+    output_filter_config.heading_hold_steady_rate = config.output_filter_heading_hold_steady_rate;
     output_filter_config.prelatch_position_guard = config.output_filter_prelatch_guard;
     output_filter_config.heading_from_positions = config.output_filter_heading_from_positions;
     output_filter_config.correlated_position_errors = config.output_filter_float_covariance;

@@ -671,8 +671,11 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
     struct Course {
         double latched, stopped, parked, yaw_variance_growth, bias_dps;
     };
-    const auto drive = [](bool hold, double parked_rate_dps) {
+    // `swing_dps` is added to it as a sine of 8 s, `parked_doppler` to the GNSS velocity.
+    const auto drive = [](bool hold, double parked_rate_dps, bool steady = false, double parked_doppler = 0.0,
+                          double swing_dps = 0.0) {
         LooseCouplingProcessor::Config config;
+        config.heading_hold_steady_rate = steady;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         config.heading_hold_at_rest = hold;
@@ -695,7 +698,8 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
             ImuSample sample;
             sample.time = GNSSTime(2200, 100000.0 + t);
             sample.accel_raw = Eigen::Vector3d(accel, speed * rate, kGravity);
-            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? parked_rate_dps * M_PI / 180.0 : 0.0));
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? (parked_rate_dps + swing_dps * std::sin(t * M_PI / 4.0)) *
+                                                              M_PI / 180.0 : 0.0));
             processor.processImuSample(sample);
             speed = std::max(0.0, speed + accel * kDt);
             heading += rate * kDt;
@@ -710,7 +714,7 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
                 fix.position_ecef = Eigen::Vector3d(6378137.0, position.x(), position.y());
                 fix.position_covariance = Eigen::Matrix3d::Identity();
                 fix.has_velocity = true;
-                fix.velocity_ecef = Eigen::Vector3d(0.0, velocity.x(), velocity.y());
+                fix.velocity_ecef = Eigen::Vector3d(0.0, velocity.x() + (t > 13.0 ? parked_doppler : 0.0), velocity.y());
                 fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
                 processor.processGnssSolution(fix);
             }
@@ -741,6 +745,21 @@ TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParke
     EXPECT_GT(std::abs(creeping_off.parked - creeping_off.stopped), 5.0);
     EXPECT_NEAR(creeping_on.parked, creeping_off.parked, 0.5);
     EXPECT_NEAR(creeping_on.bias_dps, creeping_off.bias_dps, 0.02);
+
+    // heading_hold_steady_rate: a constant rate is a bias however large, even if the
+    // Doppler velocity at the stop fails the ZUPT speed gate. It takes 5 s to know.
+    const Course biased_on = drive(true, 0.3, false, 1.0);
+    const Course biased_steady = drive(true, 0.3, true, 1.0);
+    EXPECT_GT(std::abs(biased_on.parked - biased_on.stopped), 3.0);
+    EXPECT_LT(std::abs(biased_steady.parked - biased_steady.stopped), 2.0);
+    EXPECT_NEAR(biased_steady.bias_dps, 0.3, 0.02);
+    // A rate that changes is a turn.
+    const Course turning_on = drive(true, 0.5, false, 0.0, 0.2);
+    const Course turning_steady = drive(true, 0.5, true, 0.0, 0.2);
+    EXPECT_NEAR(turning_steady.parked, turning_on.parked, 0.5);
+    // Above 3 m/s the vehicle is not at rest.
+    const Course moving = drive(true, 0.3, true, 4.0);
+    EXPECT_GT(std::abs(moving.bias_dps - 0.3), 0.05);
 }
 
 TEST(FusionProcessorSyntheticTest, GrossPositionInnovationLeavesAttitudeAndBiases) {

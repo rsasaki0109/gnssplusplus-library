@@ -210,6 +210,7 @@ struct FuseOptions {
     std::optional<bool> independent_output_filter_choice;
     bool output_lateral_constraint = false;
     bool output_heading_hold = false;
+    bool output_heading_hold_steady_rate = false;
     bool output_mounting_yaw = false;
     bool output_doppler_label_check = false;
     bool output_prelatch_guard = false;
@@ -602,6 +603,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                                vehicle stands still, instead of integrating the gyro,\n"
         << "                                and takes the yaw gyro bias from it.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-hold-steady-rate\n"
+        << "                                Implies --output-heading-hold and also holds, whatever\n"
+        << "                                the gyro bias, after 5 s of constant yaw rate at a GNSS\n"
+        << "                                speed below 3 m/s: for a noisy gyro or a poor Doppler\n"
+        << "                                velocity at stops. Default: off\n"
         << "  --output-mounting-yaw        With --output-lateral-constraint: estimate the yaw angle\n"
         << "                                between IMU and vehicle, which the constraint otherwise\n"
         << "                                takes for 0. The heading is then that of the IMU; the\n"
@@ -1122,6 +1128,9 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.fusion_config.yaw_sigma_scale_enable = true;
         } else if (arg == "--output-heading-hold") {
             options.output_heading_hold = true;
+        } else if (arg == "--output-heading-hold-steady-rate") {
+            options.output_heading_hold = true;
+            options.output_heading_hold_steady_rate = true;
         } else if (arg == "--output-mounting-yaw") {
             options.output_mounting_yaw = true;
         } else if (arg == "--output-prelatch-guard") {
@@ -1965,6 +1974,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.fusion_config = options.fusion_config;
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
+    rtk_imu_config.output_filter_heading_hold_steady_rate = options.output_heading_hold_steady_rate;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
     rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
     rtk_imu_config.tc_velocity_check_mps = options.tc_velocity_check_mps;

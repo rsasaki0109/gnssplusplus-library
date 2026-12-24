@@ -57,6 +57,8 @@ public:
         /// --output-heading-hold: Config::heading_hold_at_rest on the output
         /// filter alone.
         bool output_filter_heading_hold = false;
+        /// --output-heading-hold-steady-rate: Config::heading_hold_steady_rate.
+        bool output_filter_heading_hold_steady_rate = false;
         /// With output_filter_lateral_constraint: nhc_estimate_mounting_yaw.
         bool output_filter_mounting_yaw = false;
         /// --output-prelatch-guard: Config::prelatch_position_guard on the

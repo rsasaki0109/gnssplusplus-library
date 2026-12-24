@@ -76,6 +76,13 @@ constexpr double kYawScalePrior = 2.0;
 constexpr double kYawScalePriorBlocks = 2.0;
 constexpr double kYawScaleMaxBlockRatio = 900.0;
 constexpr double kRestBlockS = 1.0;
+// Config::heading_hold_steady_rate: blocks of kRestBlockS whose means may spread by
+// the larger of the two, the second in sigmas of the mean of white noise.
+constexpr std::size_t kSteadyBlocks = 5;
+constexpr double kSteadySpreadRadps = 0.02 * M_PI / 180.0;
+constexpr double kSteadySpreadSigmas = 4.0;
+constexpr double kSteadyMaxGnssSpeedMps = 3.0;
+constexpr double kSteadyMaxGapS = 0.2;
 constexpr size_t kZuptWindowSize = 20;      // 0.2 s at 100 Hz; reference's zupt_min_samples=5 is the floor.
 constexpr double kDefaultPositionSigmaM = 5.0;
 constexpr double kDefaultVelocitySigmaMps = 0.5;
@@ -220,6 +227,8 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     have_last_position_ = false;
     yaw_rate_window_.clear();
     yaw_rate_window_sum_ = 0.0;
+    yaw_rate_blocks_.clear();
+    yaw_rate_block_count_ = 0;
     rest_block_sum_ = 0.0;
     rest_block_count_ = 0;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
@@ -748,13 +757,64 @@ void LooseCouplingProcessor::updateHeadingHold(const ImuSample& sample_body_flu)
         yaw_rate_window_.pop_front();
     }
     const double mean_rate = yaw_rate_window_sum_ / static_cast<double>(yaw_rate_window_.size());
+    const bool steady = config_.heading_hold_steady_rate && yawRateIsSteady(sample_body_flu, mean_rate);
     const bool at_rest =
         (heading_aligned_ || (config_.heading_from_positions && config_.prelatch_position_guard &&
                               dopplerIsOld(sample_body_flu.time))) &&
-        std::abs(mean_rate - state_.nominal.gyro_bias.z()) <= config_.heading_hold_max_rate_radps &&
-        gnssSpeedGateAllowsZupt() && detectStationary();
+        (steady ||
+         (std::abs(mean_rate - state_.nominal.gyro_bias.z()) <= config_.heading_hold_max_rate_radps &&
+          gnssSpeedGateAllowsZupt() && detectStationary()));
     holding_heading_ = at_rest && heading_aligned_;
     measuring_rest_bias_ = at_rest;
+}
+
+bool LooseCouplingProcessor::yawRateIsSteady(const ImuSample& sample_body_flu, double mean_rate) {
+    const double rate = sample_body_flu.gyro_raw_radps.z();
+    if (yaw_rate_block_count_ > 0 && sample_body_flu.time - yaw_rate_last_time_ > kSteadyMaxGapS) {
+        yaw_rate_blocks_.clear();
+        yaw_rate_block_count_ = 0;
+    }
+    if (yaw_rate_block_count_ > 1 && sample_body_flu.time - yaw_rate_block_start_ >= kRestBlockS) {
+        // Mean absolute difference of two samples of white noise: 2 / sqrt(pi) sigma.
+        const double sigma = std::sqrt(M_PI) / 2.0 * yaw_rate_block_difference_sum_ / (yaw_rate_block_count_ - 1);
+        yaw_rate_blocks_.push_back({yaw_rate_block_sum_ / yaw_rate_block_count_, sigma, yaw_rate_block_count_});
+        if (yaw_rate_blocks_.size() > kSteadyBlocks) yaw_rate_blocks_.pop_front();
+        yaw_rate_block_count_ = 0;
+    }
+    if (yaw_rate_block_count_ == 0) {
+        yaw_rate_block_start_ = sample_body_flu.time;
+        yaw_rate_block_sum_ = 0.0;
+        yaw_rate_block_difference_sum_ = 0.0;
+    } else {
+        yaw_rate_block_difference_sum_ += std::abs(rate - yaw_rate_last_);
+    }
+    yaw_rate_block_sum_ += rate;
+    ++yaw_rate_block_count_;
+    yaw_rate_last_ = rate;
+    yaw_rate_last_time_ = sample_body_flu.time;
+
+    if (yaw_rate_blocks_.size() < kSteadyBlocks || !has_gnss_velocity_ ||
+        last_gnss_velocity_speed_mps_ > kSteadyMaxGnssSpeedMps) {
+        return false;
+    }
+    double low = yaw_rate_blocks_.front().mean, high = low, sum = 0.0;
+    std::vector<double> sigmas;
+    int samples = yaw_rate_blocks_.front().count;
+    for (const auto& block : yaw_rate_blocks_) {
+        low = std::min(low, block.mean);
+        high = std::max(high, block.mean);
+        sum += block.mean;
+        sigmas.push_back(block.white_sigma);
+        samples = std::min(samples, block.count);
+    }
+    steady_white_sigma_ = median(sigmas);
+    const auto spread = [&](double count) {
+        return std::max(kSteadySpreadRadps, kSteadySpreadSigmas * steady_white_sigma_ / std::sqrt(count));
+    };
+    // The second condition ends the hold within the window when the vehicle turns.
+    return high - low <= spread(samples) &&
+           std::abs(mean_rate - sum / static_cast<double>(yaw_rate_blocks_.size())) <=
+               std::max(config_.heading_hold_max_rate_radps, spread(static_cast<double>(yaw_rate_window_.size())));
 }
 
 bool LooseCouplingProcessor::dopplerIsOld(const GNSSTime& time) const {
@@ -796,7 +856,9 @@ void LooseCouplingProcessor::observeYawGyroBiasAtRest(const ImuSample& sample_bo
     system.design_matrix(0, fusion_index::GYRO_BIAS + 2) = 1.0;
     system.residuals =
         Eigen::VectorXd::Constant(1, rest_block_sum_ / rest_block_count_ - state_.nominal.gyro_bias.z());
-    system.covariance = Eigen::MatrixXd::Constant(1, 1, std::pow(config_.heading_hold_bias_sigma_radps, 2));
+    double variance = std::pow(config_.heading_hold_bias_sigma_radps, 2);
+    if (config_.heading_hold_steady_rate) variance += steady_white_sigma_ * steady_white_sigma_ / rest_block_count_;
+    system.covariance = Eigen::MatrixXd::Constant(1, 1, variance);
     int unused_rejections = 0;  // ungated: the rate condition of the hold is the gate
     applyUpdateAndInject(system, 0.0, unused_rejections);
     rest_block_sum_ = 0.0;
