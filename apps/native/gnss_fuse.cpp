@@ -216,6 +216,7 @@ struct FuseOptions {
     bool output_doppler_robust = false;
     bool output_latch_tilt_limit = false;
     double output_latch_tilt_sigma_deg = 0.0;  ///< 0: 3 deg with output_latch_tilt_limit, else no limit
+    bool output_latch_tilt_keep_correlations = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -652,6 +653,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-latch-tilt-sigma <deg>\n"
         << "                                The same with another limit than 3 deg, up to 90\n"
+        << "  --output-latch-tilt-keep-correlations\n"
+        << "                                The same, but keep the correlations of roll and pitch\n"
+        << "                                with the other states instead of dropping them\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
         << "                                down-weighted; epochs whose signals disagree give none.\n"
@@ -1166,6 +1170,9 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_latch_tilt_limit = true;
         } else if (arg == "--output-latch-tilt-limit") {
             options.output_latch_tilt_limit = true;
+        } else if (arg == "--output-latch-tilt-keep-correlations") {
+            options.output_latch_tilt_limit = true;
+            options.output_latch_tilt_keep_correlations = true;
         } else if (arg == "--output-latch-tilt-sigma") {
             options.output_latch_tilt_limit = true;
             options.output_latch_tilt_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
@@ -1477,7 +1484,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
 
     if (options.output_latch_tilt_limit && !options.independent_output_filter) {
         argumentError(
-            "--output-doppler-robust, --output-latch-tilt-limit and --output-latch-tilt-sigma need the independent "
+            "--output-doppler-robust, --output-latch-tilt-limit, --output-latch-tilt-keep-correlations and "
+            "--output-latch-tilt-sigma need the independent "
             "output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
@@ -2025,6 +2033,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         const double sigma_deg =
             options.output_latch_tilt_sigma_deg > 0.0 ? options.output_latch_tilt_sigma_deg : kLatchTiltSigmaDeg;
         rtk_imu_config.output_filter_latch_max_tilt_sigma_rad = sigma_deg * M_PI / 180.0;
+        rtk_imu_config.output_filter_latch_tilt_limit_keeps_correlations = options.output_latch_tilt_keep_correlations;
     }
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.

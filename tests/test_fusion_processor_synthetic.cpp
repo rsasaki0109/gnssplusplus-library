@@ -2397,12 +2397,14 @@ TEST(DirectionEvidenceTest, IsUndecidedWithoutAStandStill) {
 // biases. GNSS is exact; one fix per 0.1 s.
 class ConsiderBeforeLatchHarness {
 public:
-    explicit ConsiderBeforeLatchHarness(bool consider, double max_tilt_sigma_rad = 0.0) {
+    explicit ConsiderBeforeLatchHarness(bool consider, double max_tilt_sigma_rad = 0.0,
+                                        bool keep_correlations = false) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         config.consider_attitude_and_biases_before_heading_latch = consider;
         config.latch_max_tilt_sigma_rad = max_tilt_sigma_rad;
+        config.latch_tilt_limit_keeps_correlations = keep_correlations;
         processor_ = std::make_unique<LooseCouplingProcessor>(config);
     }
 
@@ -2520,6 +2522,24 @@ TEST(FusionProcessorSyntheticTest, LatchTiltLimitBoundsRollAndPitchOnly) {
     }
     EXPECT_EQ(on.latchCovariance()(kYaw, kYaw), off.latchCovariance()(kYaw, kYaw));
     EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());  // a limit above the sigma does nothing
+}
+
+TEST(FusionProcessorSyntheticTest, LatchTiltLimitCanKeepTheCorrelations) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().latch_tilt_limit_keeps_correlations);
+    constexpr double kLimitRad = 1e-3;
+    ConsiderBeforeLatchHarness off(true), drop(true, kLimitRad), keep(true, kLimitRad, true), loose(true, 100.0, true);
+    for (ConsiderBeforeLatchHarness* h : {&off, &drop, &keep, &loose}) h->run();
+    const auto correlation = [](const Eigen::Matrix<double, 15, 15>& p) {
+        const Eigen::Matrix<double, 15, 1> inverse_sigma = p.diagonal().cwiseSqrt().cwiseInverse();
+        return Eigen::Matrix<double, 15, 15>(inverse_sigma.asDiagonal() * p * inverse_sigma.asDiagonal());
+    };
+    constexpr int kRoll = fusion_index::ATTITUDE;
+    for (int axis = kRoll; axis < kRoll + 2; ++axis) {
+        EXPECT_NEAR(keep.latchCovariance()(axis, axis), kLimitRad * kLimitRad, 1e-12);
+    }
+    EXPECT_LT((correlation(keep.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-9);
+    EXPECT_GT((correlation(drop.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-2);
+    EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());
 }
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchStillCorrectsPositionAndVelocity) {

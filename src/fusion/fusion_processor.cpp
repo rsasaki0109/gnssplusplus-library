@@ -1611,6 +1611,12 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
                     const double max_tilt_variance = std::pow(config_.latch_max_tilt_sigma_rad, 2);
                     for (int axis = fusion_index::ATTITUDE; axis < fusion_index::ATTITUDE + 2; ++axis) {
                         if (max_tilt_variance <= 0.0 || state_.covariance(axis, axis) <= max_tilt_variance) continue;
+                        if (config_.latch_tilt_limit_keeps_correlations) {
+                            const double scale = std::sqrt(max_tilt_variance / state_.covariance(axis, axis));
+                            state_.covariance.row(axis) *= scale;
+                            state_.covariance.col(axis) *= scale;
+                            continue;
+                        }
                         state_.covariance.row(axis).setZero();
                         state_.covariance.col(axis).setZero();
                         state_.covariance(axis, axis) = max_tilt_variance;

@@ -71,3 +71,12 @@ preset stays as it is.** Changes that are there with all three lever arms, lever
   further off 80 to 120 s after the latch.
 - **Suspected, not tested:** at the latch the limit does two things, it lowers the sigma and it sets the correlations of roll and pitch with all other states to zero. The second is the
   same for every value.
+
+## 30 deg with the correlations kept: rule
+
+`--output-latch-tilt-keep-correlations` scales roll and pitch down to the limit and leaves their correlations with the other states as they are. **Written before it ran on any input.**
+
+- **One candidate:** `--output-latch-tilt-sigma 30 --output-latch-tilt-keep-correlations`. No other value and no other variant follows on the result.
+- Step 1 and step 2 as above, unchanged. Step 2 only if step 1 passes; it is still unused.
+- The variant was made because of the one input that failed 30 deg. A pass of step 1 is therefore weak evidence, and step 2 decides.
+- Pass of step 2: both options join the preset. Otherwise the preset stays as it is.

@@ -498,12 +498,14 @@ class GnssFuseCliTest(unittest.TestCase):
             # The limit at the latch: 3 deg is the short form, and a tighter one is another output.
             for name, extra in (("limit", ("--output-latch-tilt-limit",)), ("three", ("--output-latch-tilt-sigma", "3")),
                                 ("tight", ("--output-latch-tilt-sigma", "0.01")),
-                                ("order", ("--output-latch-tilt-sigma", "0.01", "--output-latch-tilt-limit"))):
+                                ("order", ("--output-latch-tilt-sigma", "0.01", "--output-latch-tilt-limit")),
+                                ("keep", ("--output-latch-tilt-sigma", "0.01", "--output-latch-tilt-keep-correlations"))):
                 fuse(name, *extra)
-            read = {name: (work / f"{name}.csv").read_bytes() for name in ("limit", "three", "tight", "order")}
+            read = {name: (work / f"{name}.csv").read_bytes() for name in ("limit", "three", "tight", "order", "keep")}
             self.assertEqual(read["limit"], read["three"])
             self.assertNotEqual(read["tight"], read["three"])
             self.assertEqual(read["tight"], read["order"])
+            self.assertNotEqual(read["tight"], read["keep"])
             for bad in ("0", "-1", "91", "nan"):
                 self.assertIn("must be above 0 and at most 90", self.run_fuse("--output-latch-tilt-sigma", bad).stderr)
             self.assertIn("--output-latch-tilt-sigma need", self.run_fuse("--output-latch-tilt-sigma", "10").stderr)

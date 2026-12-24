@@ -39,6 +39,8 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
     output_filter_config.velocity_sigma_from_imu = config.output_filter_velocity_sigma_from_imu;
     output_filter_config.latch_max_tilt_sigma_rad = config.output_filter_latch_max_tilt_sigma_rad;
+    output_filter_config.latch_tilt_limit_keeps_correlations =
+        config.output_filter_latch_tilt_limit_keeps_correlations;
     if (config.output_filter_robust_doppler) {
         output_filter_config.fixed_reanchor_after_outage_s = 10.0;
         output_filter_config.zupt_gnss_speed_max_age_s = 2.0;

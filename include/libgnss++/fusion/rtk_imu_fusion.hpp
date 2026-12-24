@@ -90,6 +90,9 @@ public:
         /// --output-latch-tilt-limit: Config::latch_max_tilt_sigma_rad of the
         /// output filter. --output-doppler-robust needs it: its velocity is tight.
         double output_filter_latch_max_tilt_sigma_rad = 0.0;
+        /// --output-latch-tilt-keep-correlations:
+        /// Config::latch_tilt_limit_keeps_correlations of the output filter.
+        bool output_filter_latch_tilt_limit_keeps_correlations = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

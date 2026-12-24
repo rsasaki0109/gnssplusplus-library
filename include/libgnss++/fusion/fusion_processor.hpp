@@ -402,6 +402,9 @@ public:
         /// although gravity levels the attitude at every stand-still. The first
         /// tight velocity after the latch can then turn the vehicle upside down.
         double latch_max_tilt_sigma_rad = 0.0;
+        /// Where that bound applies: true scales roll and pitch down with their
+        /// correlations unchanged, false (default) sets the correlations to zero.
+        bool latch_tilt_limit_keeps_correlations = false;
 
         /// With a GNSS velocity at most 1 s old, a position above
         /// position_consider_attitude_above_nis_per_observation corrects the

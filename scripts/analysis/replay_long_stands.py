@@ -57,14 +57,14 @@ def windows(truth: list[tuple[float, float, float]], latch: float) -> list[tuple
 
 def replay(job: tuple) -> dict:
     """One window in all arms, scored from the moment the vehicle moves off."""
-    name, binary, sigma_deg, lever, own, work, (begin, moves, end) = job
+    name, binary, limit, lever, own, work, (begin, moves, end) = job
     out: dict = {"input": name, "begin": begin, "moves": moves, "end": end, "same": False}
     if own is not None:
         trust.reference_mounting_deg = lambda _reference: own  # of the whole run, not of 90 s
     reference = options_rule.attitude_eval.read_reference(work / "reference.csv")
     written = []
     for arm in ARMS:
-        flags = ["--output-latch-tilt-sigma", f"{sigma_deg:g}"] if arm == "limit" else []
+        flags = limit if arm == "limit" else []
         stem = work / arm
         done = subprocess.run([str(binary), "--preset", "vehicle-attitude", *flags, "--data-dir", str(work), "--lever-arm",
                                lever, "--out", f"{stem}.pos", "--attitude-csv", f"{stem}.att.csv"],
@@ -125,12 +125,15 @@ def main() -> int:
     parser.add_argument("--runs-json", type=Path, required=True,
                         help='{name: {"dir": path, "lever": "x,y,z", "attitude": base arm .att.csv of the whole run}}')
     parser.add_argument("--sigma-deg", type=float, default=3.0, help="the limit under test")
+    parser.add_argument("--keep-correlations", action="store_true", help="with --output-latch-tilt-keep-correlations")
     parser.add_argument("--list", action="store_true", help="count the windows, run nothing")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out-json", type=Path)
     args = parser.parse_args()
     if not args.list and (args.binary is None or args.out_json is None):
         parser.error("--binary and --out-json are required unless --list is given")
+    limit = ["--output-latch-tilt-sigma", f"{args.sigma_deg:g}"]
+    limit += ["--output-latch-tilt-keep-correlations"] * args.keep_correlations
     rows: list[dict] = []
     counts: dict[str, int] = {}
     for name, run in json.loads(args.runs_json.read_text(encoding="utf-8")).items():
@@ -154,7 +157,7 @@ def main() -> int:
                 (work / "base.nav").symlink_to((directory / "base.nav").resolve())
                 (work / "reference.csv").write_text(
                     header + "".join(r for r in truth if moves <= float(r.split(",", 1)[0]) <= end), encoding="utf-8")
-                jobs.append((name, args.binary.resolve(), args.sigma_deg, run["lever"], own, work, (begin, moves, end)))
+                jobs.append((name, args.binary.resolve(), limit, run["lever"], own, work, (begin, moves, end)))
             rows += pool.map(replay, jobs)
         print(name, len(cuts), "windows", flush=True)
         args.out_json.write_text(json.dumps({"windows": rows}, indent=1) + "\n", encoding="utf-8")
