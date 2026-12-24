@@ -22,7 +22,7 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 #c2:before,#c3:before{content:"";position:absolute;left:-200px;right:-200px;top:-170px;height:1920px;background:#060a13}#c2 h1,#c3 h1{position:relative}
 #cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:478px;font-size:150px;line-height:1.12;text-shadow:0 0 14px #060a13}
 .big2{position:absolute;left:0;right:0;top:520px;display:flex;justify-content:center;align-items:baseline;gap:34px;font-weight:900;font-size:270px;line-height:1.05;letter-spacing:-.03em;text-shadow:0 0 24px #060a13}.big2 small{font-size:120px;margin-left:8px}.big2 i{font-style:normal;font-size:130px;color:#fff;align-self:center}
-.mk b{position:absolute;top:40px;font-size:150px;line-height:1;text-shadow:0 0 24px #060a13}.mk .w{left:20px}.mk .m{right:20px;-webkit-text-stroke:9px #4df0b4}
+.mk b{position:absolute;top:40px;font-size:150px;line-height:1;text-shadow:0 0 24px #060a13}.mk .w{left:20px}.mk .m{right:26px;top:56px;font-size:104px;-webkit-text-stroke:9px #4df0b4}
 .plot{position:absolute;left:40px;width:1000px;height:470px;background:#060a13e6;border-radius:24px}#p1{top:840px}#c2 .plot,#c3 .plot{background:#0a1020;top:290px;height:900px}
 .chips{position:absolute;top:1345px;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:18px;font-size:52px;font-weight:700}.chips span{padding:14px 30px;border-radius:18px;background:#16264cf0;border:2px solid #5b7fc4}
 #foot{position:absolute;left:30px;right:30px;bottom:150px;text-align:center;font-size:24px;line-height:1.5;color:#93a1b8}
@@ -31,7 +31,7 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 .lgd{display:inline-flex;gap:80px;background:#0a1220e8;border-radius:30px;padding:20px 60px 26px;font-size:42px}.lgd b{display:block;font-size:96px;line-height:1.1;font-weight:900}
 .big{padding:16px 64px 24px;align-items:center;gap:44px}.big b{font-size:120px;font-variant-numeric:tabular-nums}.ar{font-size:80px;color:#93a1b8}#c1 h1,#c2 h1,#c3 h1{font-size:84px}
 .gap{position:absolute;transform:translate(-50%,-50%);font-size:120px;font-weight:900;color:#ffd25e;opacity:0;white-space:nowrap;text-shadow:0 0 30px #060a13,0 0 12px #060a13,0 0 60px #060a13;font-variant-numeric:tabular-nums}.gap small{font-size:64px;margin-left:8px}
-.eq{width:1000px;margin:22px auto 0;padding:16px 36px 20px;background:#0a1020;border-radius:24px;text-align:left;font-size:42px;line-height:1.72}.eq div{display:flex;align-items:baseline;white-space:nowrap}.eq i{font-style:normal;font-size:30px;color:#4df0b4;width:120px}.eq sub,.eq sup{font-size:.6em;line-height:0}h1 sub{font-size:.6em;line-height:0}
+.big small{font-size:60px}.eq{width:1000px;margin:22px auto 0;padding:16px 36px 20px;background:#0a1020;border-radius:24px;text-align:left;font-size:42px;line-height:1.72}.eq div{display:flex;align-items:baseline;white-space:nowrap}.eq i{font-style:normal;font-size:30px;color:#4df0b4;width:120px}.eq sub,.eq sup{font-size:.6em;line-height:0}h1 sub{font-size:.6em;line-height:0}
 .btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
 </style>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
@@ -43,8 +43,8 @@ p{font-size:38px;line-height:1.55;color:#c4cede}
 <div class="s top" id="a"><h1>このロボット、<br><span class="y">壁に突っ込みました。</span></h1></div>
 <div class="s top" id="a2"><h1>でも、ログは<br><span class="y">「正常」</span>でした。</h1></div>
 <div class="s top" id="b"><h1>共分散から誤差円。<br><span class="m">円の外なら、疑う。</span></h1></div>
-<div class="s top" id="m"><h1>FIX なしで <b id="gm"></b> m。<br><span class="m">半径 <b id="g1"></b> → <b id="g2"></b> m に。</span></h1></div>
-<div class="s" id="mp" style="top:460px"><div class="plot" style="position:relative;margin:auto;left:0;background:#0a1020;height:640px" id="p5"></div><div class="eq"><div><i>状態</i><span><b>x</b> = [ E, N, ψ, b<sub>g</sub>, s<sub>w</sub>, l<sub>x</sub>, l<sub>y</sub> ]</span></div><div><i>RTS</i><span><b>x</b><sub>k|N</sub> = <b>x</b><sub>k|k</sub> + G<sub>k</sub>( <b>x</b><sub>k+1|N</sub> − <b>x</b><sub>k+1|k</sub> )</span></div><div><i>誤差円</i><span>r<sub>95</sub> = 2.45 √( λ<sub>max</sub>(HPH<sup>⊤</sup>) + σ<sub>FIX</sub>² )</span></div></div></div>
+<div class="s top" id="m"><h1>FIX なしで <b id="gm"></b> m。<br><span class="m">誤差は最大 <b id="g2"></b> cm。</span></h1></div>
+<div class="s" id="mp" style="top:460px"><div class="plot" style="position:relative;margin:auto;left:0;background:#0a1020;height:640px" id="p5"></div><div class="eq"><div><i>状態</i><span><b>x</b> = [ E, N, ψ, b<sub>g</sub>, s<sub>w</sub>, l<sub>x</sub>, l<sub>y</sub> ]</span></div><div><i>RTS</i><span><b>x</b><sub>k|N</sub> = <b>x</b><sub>k|k</sub> + G<sub>k</sub>( <b>x</b><sub>k+1|N</sub> − <b>x</b><sub>k+1|k</sub> )</span></div><div><i>誤差円</i><span>r<sub>95</sub> = 2.45 √( λ<sub>max</sub>(HPH<sup>⊤</sup>) + σ<sub>FIX</sub>² )</span></div></div><div class="lgd big" style="margin-top:22px"><div style="color:#ff9345"><b id="q1"></b>前向き EKF</div><div class="ar">→</div><div class="m"><b id="q2"></b>RTS 後</div></div></div>
 <div class="s top" id="h1"><h1>FIX を隠して、<br><span class="y">交差検証。</span></h1></div>
 <div class="s top" id="h2"><h1><b id="nt"></b> 区間を検証、<br><span class="m"><b id="ni"></b> 区間が円の中。</span></h1></div>
 <div class="s" id="hp" style="top:460px"><div class="plot" style="position:relative;margin:auto;left:0;background:#0a1020;height:1000px;overflow:hidden" id="p4"></div></div>
@@ -188,15 +188,16 @@ function plot(id,W0,H0,fs){
   `<g clip-path="url(#${id}c)"><path d="${runs.map(area).join('')}" fill="#4df0b4" fill-opacity=".5" stroke="#4df0b4" stroke-width="2"/><path d="${runs.map(q=>'M'+up(q,1)).join('')}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>`+
   `<rect x="${L}" y="${fs*.62}" width="24" height="24" rx="5" fill="#4df0b4"/>`+tx(L+38,fs+12,'95% 誤差半径','start','#fff')+`<rect x="${L+fs*13}" y="${fs*.62+8}" width="34" height="7" rx="3" fill="#fff"/>`+tx(L+48+fs*13,fs+12,'実測誤差','start','#fff')+'</svg>';
 }
-// A stretch without FIX: the 95 % radius from the FIX before it alone, from both sides, and the measured error.
-const J=S.gap,mx1=q=>Math.max(...q.map(r=>r[1]));$('gm').textContent=Math.round(J.m);$('g1').textContent=mx1(J.ahead).toFixed(1);$('g2').textContent=mx1(J.both).toFixed(1);
+// A stretch without FIX: the measured error from the FIX before it alone, after the smoother, and the predicted 95 % radius.
+const J=S.gap;$('gm').textContent=Math.round(J.m);J.median.forEach((v,i)=>$('q'+(i+1)).innerHTML=Math.round(100*v)+'<small> cm</small>');$('g2').textContent=Math.ceil(100*Math.max(...J.lines.map(r=>r[2])));
 function gapPlot(u){
- const L=96,x=s=>L+870*s/J.s,y=e=>570-400*e/4.2,a=ease((u-.2)/1),b=ease((u-1.35)/.8),P=q=>q.map(r=>x(r[0]).toFixed(1)+' '+y(r[1]).toFixed(1)).join('L');
+ const L=96,x=s=>L+870*s/J.s,y=e=>570-400*e,a=ease((u-.2)/1),b=ease((u-1.35)/.8),P=k=>J.lines.map(r=>x(r[0]).toFixed(1)+' '+y(r[k]).toFixed(1)).join('L');
  const tx=(X,Y,s,c,k='start',f=34)=>`<text x="${X}" y="${Y}" font-size="${f}" fill="${c}" text-anchor="${k}">${s}</text>`;
- $('p5').innerHTML='<svg width="1000" height="640" style="font-family:inherit;font-weight:700">'+[0,1,2,3,4].map(e=>`<path d="M${L} ${y(e)}H966" stroke="#2a3a62" stroke-width="2"/>`+tx(L-14,y(e)+12,e+(e===4?' m':''),'#c9d4ea','end')).join('')+[0,20,40,60,80].map(s=>tx(x(s),620,s+(s===80?' 秒':''),'#c9d4ea','middle')).join('')+
+ $('p5').innerHTML='<svg width="1000" height="640" style="font-family:inherit;font-weight:700">'+[0,.5,1].map(e=>`<path d="M${L} ${y(e)}H966" stroke="#2a3a62" stroke-width="2"/>`+tx(L-14,y(e)+12,e+(e===1?' m':''),'#c9d4ea','end')).join('')+[0,20,40,60,80].map(s=>tx(x(s),620,s+(s===80?' 秒':''),'#c9d4ea','middle')).join('')+
   `<clipPath id="ga"><rect x="0" y="0" width="${x(J.s*a)}" height="640"/></clipPath><clipPath id="gb"><rect x="${x(J.s*(1-b))}" y="0" width="1000" height="640"/></clipPath>`+
-  `<path clip-path="url(#ga)" d="M${P(J.ahead)}" fill="none" stroke="#ff9345" stroke-width="8"/><g clip-path="url(#gb)"><path d="M${x(0)} ${y(0)}L${P(J.both)}L${x(J.s)} ${y(0)}Z" fill="#4df0b4" fill-opacity=".35"/><path d="M${P(J.both)}" fill="none" stroke="#4df0b4" stroke-width="8"/><path d="M${P(J.error)}" fill="none" stroke="#fff" stroke-width="5"/></g>`+
-  `<g opacity="${cl(a*2)}">`+tx(L+24,66,'前向き EKF だけの r₉₅','#ff9345')+`</g><g opacity="${cl(b*2)}">`+tx(L+24,114,'＋後ろ向き RTS スムーザ','#4df0b4')+tx(L+24,162,'実測誤差','#fff')+'</g></svg>'}
+  `<g clip-path="url(#gb)"><path d="M${x(0)} ${y(0)}L${P(3)}L${x(J.s)} ${y(0)}Z" fill="#4df0b4" fill-opacity=".16"/><path d="M${P(3)}" fill="none" stroke="#4df0b4" stroke-width="3" stroke-dasharray="12 9"/></g>`+
+  `<path clip-path="url(#ga)" d="M${P(1)}" fill="none" stroke="#ff9345" stroke-width="8" stroke-linejoin="round"/><path clip-path="url(#gb)" d="M${P(2)}" fill="none" stroke="#4df0b4" stroke-width="10" stroke-linejoin="round"/>`+
+  `<g opacity="${cl(a*2)}">`+tx(L+24,56,'前向き EKF だけの実測誤差','#ff9345')+`</g><g opacity="${cl(b*2)}">`+tx(L+24,102,'RTS スムーザ後の実測誤差','#4df0b4')+tx(L+24,148,'点線 = 予想した上限 r₉₅','#8fd9bd')+'</g></svg>'}
 // Hide a FIX, predict it from wheel and gyro, look: one example to scale, then every test with its circle drawn as one.
 const Q=S.hidden,TIN=Q.tests.filter(q=>Math.hypot(...q)<=1).length;$('nt').textContent=Q.tests.length;$('ni').textContent=TIN;
 function hide(t){
@@ -264,7 +265,7 @@ window.renderAt=t=>{
  for(const i of['a','a2','b','m','h1','h2','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);$('mp').style.opacity=vis(t,seg.m);$('hp').style.opacity=vis(t,[seg.h1[0],seg.h2[1]]);if(t>=seg.m[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c2[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c2);$('p2r').setAttribute('width',112+888*ease((t-seg.c2[0]-.1)/1.3));bars(ease((t-seg.c3[0]-.1)/1));$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
  R.domElement.style.opacity=t<seg.m[0]?cl((seg.m[0]-t)/.3):cl((t-seg.c[0])/.3)*(1-cl((t-seg.c2[0]-.1)/.3)); // no map behind the charts
  $('foot').innerHTML=t<seg.b[0]?'赤 = 補正なしの GNSS の位置。香港を走ったロボットの実データ（早送り、平滑化）<br>建物の外観と高さは演出、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t>=seg.m[0]&&t<seg.h1[0]?'ψ 方位、b<sub>g</sub> ジャイロバイアス、s<sub>w</sub> 車輪スケール、l アンテナ位置。σ<sub>FIX</sub> = 5 cm<br>FIX が '+J.s+' 秒途切れた実際の区間、走行後の後処理。白は後からの答え合わせ ／ FieldNav'
+  :t>=seg.m[0]&&t<seg.h1[0]?'ψ 方位、b<sub>g</sub> ジャイロバイアス、s<sub>w</sub> 車輪スケール、l アンテナ位置。σ<sub>FIX</sub> = 5 cm<br>FIX が '+J.s+' 秒途切れた区間、走行後の後処理。'+J.median.map(v=>Math.round(100*v)).join(' → ')+' cm は同様の '+J.count+' 区間の中央値'
   :t>=seg.h1[0]&&t<seg.c[0]?'黄 = RTK の FIX。いったん隠して車輪とジャイロで予想し、FIX と比べる。正解データは使わない<br>'+(t<seg.h2[0]?'マス目は 5 m、拡大後は 1 m ／ FieldNav':'FIX の区間を 1 つおきに隠して 2 回計算。ずれを各区間の r<sub>95</sub> で割って重ねた ／ FieldNav')
   :t<seg.c[0]?'緑の円 = 正解を使わずに計算した 95% 誤差範囲。黄色の点 = 正解の位置（答え合わせ用）<br>マス目は 1 m ／ FieldNav ／ © OpenStreetMap contributors'
   :t<seg.c2[0]?'緑 = 95% の誤差範囲が半径 1 m 以内と計算した時刻。香港を走ったロボット 1 台、62 分間<br>赤には、実は合っていた位置や、車輪の記録がない時刻も含む<br>FieldNav ／ © OpenStreetMap contributors'
