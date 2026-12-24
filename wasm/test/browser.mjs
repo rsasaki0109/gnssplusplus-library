@@ -569,6 +569,10 @@ try {
   log(`simulator page: ${await text('#status')} · ${await text('#verdict')}`);
   assert.ok(Number((await text('#verdict')).match(/Off by ([\d.]+) m/)[1]) < 15);
   assert.match(await text('#verdict'), /Corrected with the 3D city model: [\d.]+ m on average/);
+  await page.uncheck('#show-map');
+  assert.doesNotMatch(await text('#verdict'), /Corrected/);
+  await page.check('#show-map');
+  assert.match(await text('#verdict'), /Corrected/);
   assert.match(decodeURIComponent(page.url()), /spot=marunouchi.*r=35\.68/);
   const [iqFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=0')]);
   assert.equal(iqFile.suggestedFilename(), 'gnss-sim-marunouchi-13h.sigmf-data');

@@ -3,8 +3,8 @@
 // shows three demo pages: radio propagation along a route, the street-level
 // visibility map and the spoofing lab. --story logcheck (~23 s) shows the log
 // check page on the log of a phone taken over by false signals, --story
-// simulator (~27 s) the signal simulator page: draw a route, make the data, add
-// a jammer or a spoofer. Runs them on the assembled site in headless Chromium
+// simulator (~30 s) the signal simulator page: draw a route, make the data,
+// correct the reflections with the city model, add a jammer or a spoofer. Runs them on the assembled site in headless Chromium
 // with a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
 //
@@ -46,7 +46,7 @@ const FADE = 0.3;
 const STORIES = {
   demos: { file: 'promo', scenes: ['prop', 'sky', 'spoof'], segments: ['intro', 'prop', 'sky', 'spoof', 'outro'] },
   logcheck: { file: 'logcheck', scenes: ['logDrop', 'logAttack', 'logBus'], segments: ['intro', 'drop', 'attack', 'bus', 'outro'] },
-  simulator: { file: 'simulator', scenes: ['simMake', 'simJam', 'simSpoof'], segments: ['intro', 'draw', 'make', 'drive', 'files', 'jam', 'spoof', 'outro'] },
+  simulator: { file: 'simulator', scenes: ['simMake', 'simAided', 'simJam', 'simSpoof'], segments: ['intro', 'draw', 'make', 'drive', 'plain', 'aided', 'files', 'jam', 'spoof', 'outro'] },
 };
 if (!STORIES[story]) throw new Error(`unknown story ${story}`);
 const SEGMENTS = STORIES[story].segments;
@@ -95,6 +95,10 @@ const TEXT = {
     simMakeCap: 'ビルの遮蔽と反射も計算<br>ぜんぶ<b class="y">ブラウザの中</b>で（早送り）',
     simDriveTag: '③ 受信して、答え合わせ',
     simDriveCap: '<b class="g">緑</b>: 本当の位置<br><b class="y">黄</b>: 受信機が出した位置',
+    simPlainTag: '香港のビル街では…',
+    simPlainCap: 'ビルの反射にだまされて、位置（<b class="y">黄</b>）が<br><b class="r">大きく外れる</b>',
+    simAidedTag: '3D 都市モデルで反射を補正',
+    simAidedCap: '補正した位置（<b class="p">ピンク</b>）は<br><b class="g">道の上</b>に戻る',
     simFilesTag: '④ ダウンロード',
     simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
     simJamTag: '妨害電波を足すと…',
@@ -104,6 +108,7 @@ const TEXT = {
     simOutroTitle: '街を走る受信機の<br>信号データを作ろう',
     simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS L1 C/A。確認は付属のソフトウェア受信機のみ<br>電波として送信しないでください</small>',
     simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
+    simDataOsm: '建物: © OpenStreetMap contributors　計算: libgnss++　補正は信号を作ったのと同じモデルを使う理想条件',
     outroTitle: 'ぜんぶブラウザで動く',
     outroSub: 'C++ の GNSS ライブラリを WebAssembly に<br>オープンソース <b>libgnss++</b>',
     url: 'rsasaki0109.github.io/gnssplusplus-library',
@@ -137,6 +142,10 @@ const TEXT = {
     simMakeCap: 'Buildings block and reflect them.<br>All <b class="y">in your browser</b> (sped up)',
     simDriveTag: '③ Receive, then check',
     simDriveCap: '<b class="g">Green</b>: true position<br><b class="y">Yellow</b>: what the receiver says',
+    simPlainTag: 'Among Hong Kong towers…',
+    simPlainCap: 'Reflections pull the position<br>(<b class="y">yellow</b>) <b class="r">far off the street</b>',
+    simAidedTag: 'Correct them with a 3D city model',
+    simAidedCap: 'The corrected position (<b class="p">pink</b>)<br>is <b class="g">back on the street</b>',
     simFilesTag: '④ Download',
     simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
     simJamTag: 'Add a jammer…',
@@ -146,6 +155,7 @@ const TEXT = {
     simOutroTitle: 'Make the signals<br>of a city drive',
     simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS L1 C/A, checked with its software receiver only<br>Do not transmit the signals</small>',
     simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
+    simDataOsm: 'Buildings: © OpenStreetMap contributors · libgnss++ · Best case: same model as the signals',
     outroTitle: 'All in your browser',
     outroSub: 'A C++ GNSS library compiled to WebAssembly<br>Open source: <b>libgnss++</b>',
     url: 'rsasaki0109.github.io/gnssplusplus-library',
@@ -161,7 +171,9 @@ const CSS = `
   background: linear-gradient(#070b14 75%, rgba(7,11,20,0)); color: #fff; font-weight: 700; }
 #promo-cap .tag { display: inline-block; font-size: 15px; color: #070b14; background: #facc15; border-radius: 6px; padding: 3px 9px; margin-bottom: 9px; }
 #promo-cap .cap { white-space: nowrap; font-size: 20px; line-height: 1.45; letter-spacing: .01em; }
-.y { color: #facc15; } .r { color: #f87171; } .g { color: #4ade80; }
+.y { color: #facc15; } .r { color: #f87171; } .g { color: #4ade80; } .p { color: #f472b6; }
+.promo-aided #verdict small:first-of-type { display: none; }
+.promo-aided #verdict small { font-size: 13px; }
 #promo-full small { font-size: 14px; color: #94a3b8; }
 #promo-file { position: fixed; left: 50%; z-index: 9600; padding: 12px 18px; border-radius: 12px; background: #e5e7eb; color: #0b1020;
   font-weight: 800; font-size: 17px; box-shadow: 0 12px 30px rgba(0,0,0,.6); white-space: nowrap; }
@@ -418,23 +430,34 @@ const scenes = {
       const ctx = map.getContext('2d');
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(image, 0, 0, map.width, map.height);
-      document.querySelector('#steps').style.cssText = 'font-size:17px;line-height:2;margin:4px 0 0;padding-left:14px;white-space:nowrap';
+      document.querySelector('#steps').style.cssText = 'font-size:15.5px;line-height:1.95;margin:4px 0 0;padding-left:14px;white-space:nowrap';
     }, before);
     await record(page, `${outDir}/make`, Math.round(2.8 * FPS), (i) => page.evaluate((s) => {
-      [...document.querySelectorAll('#steps li')].forEach((li, k) => { li.className = s > (k + 1) * 0.55 ? 'done' : s > k * 0.55 ? 'running' : ''; });
+      [...document.querySelectorAll('#steps li')].forEach((li, k) => { li.className = s > (k + 1) * 0.5 ? 'done' : s > k * 0.5 ? 'running' : ''; });
     }, i / FPS));
     await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simDriveTag, T.simDriveCap);
-    await replay(page, 'drive', 6);
+    await replay(page, 'drive', 4.6);
     await layoutSimulator(page, ['#files'], T.simFilesTag, T.simFilesCap);
     await page.evaluate(() => { document.querySelector('#files').style.cssText = 'font-size:17px;margin-top:20px'; });
-    await record(page, `${outDir}/files`, Math.round(2.8 * FPS));
+    await record(page, `${outDir}/files`, Math.round(2.4 * FPS));
+    await page.close();
+  },
+  // The same drive with the plain fixes, then with the corrected ones too.
+  async simAided() {
+    const page = await openSimulator('', T.simPlainTag, T.simPlainCap, 'central');
+    await runSimulator(page);
+    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simPlainTag, T.simPlainCap);
+    await replay(page, 'plain', 3.3);
+    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simAidedTag, T.simAidedCap);
+    await page.evaluate(() => { document.body.classList.add('promo-aided'); const box = document.querySelector('#show-map'); box.checked = true; box.dispatchEvent(new Event('change')); });
+    await replay(page, 'aided', 4.2);
     await page.close();
   },
   async simJam() {
     const page = await openSimulator('&x=chirp&js=45', T.simJamTag, T.simJamCap);
     await runSimulator(page);
     await layoutSimulator(page, ['#map', '#verdict'], T.simJamTag, T.simJamCap);
-    await replay(page, 'jam', 3.2);
+    await replay(page, 'jam', 2.8);
     await page.close();
   },
   async simSpoof() {
@@ -442,7 +465,7 @@ const scenes = {
     const page = await openSimulator('&x=spoof&r=35.680391,139.764352;35.681279,139.764498;35.681871,139.765065', T.simSpoofTag, T.simSpoofCap);
     await runSimulator(page);
     await layoutSimulator(page, ['#map', '#verdict'], T.simSpoofTag, T.simSpoofCap);
-    await replay(page, 'spoof', 4);
+    await replay(page, 'spoof', 3.5);
     await full(page, `<h1>${T.simOutroTitle}</h1><p>${T.simOutroSub}</p><div class="url">${T.url}<br>/app/simulator.html</div>`);
     await page.evaluate(() => { document.querySelector('#promo-full').style.background = 'rgba(7,11,20,.94)'; });
     await record(page, `${outDir}/outro`, Math.round(3.6 * FPS));
@@ -450,17 +473,18 @@ const scenes = {
   },
 };
 
-/** simulator.html at the Marunouchi example, staged with the map alone. */
-async function openSimulator(hash, tag, cap) {
-  const page = await open(`simulator.html#lang=${lang}&spot=marunouchi&s=20${hash}`);
+/** simulator.html at a place's example, staged with the map alone and the correction hidden. */
+async function openSimulator(hash, tag, cap, spot = 'marunouchi') {
+  const page = await open(`simulator.html#lang=${lang}&spot=${spot}&s=20${hash}`);
   await pump(page, () => !document.querySelector('#run').disabled);
+  await page.evaluate(() => { document.querySelector('#show-map').checked = false; });
   await stage(page, ['#map'], tag, cap);
   await page.evaluate((data) => {
     const note = document.createElement('div');
     note.id = 'promo-data';
     note.textContent = data;
     document.body.append(note);
-  }, T.simData);
+  }, spot === 'marunouchi' ? T.simData : T.simDataOsm);
   await layoutSimulator(page, ['#map'], tag, cap);
   return page;
 }
