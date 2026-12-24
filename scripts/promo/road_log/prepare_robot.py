@@ -3,14 +3,13 @@
 
 AgileX Scout-Mini, West Kowloon, Hong Kong. A stretch with
 positions solved without corrections (gnss_spp) and with the base station
-(gnss_solve), the whole drive by grade, and the ground and buildings from OpenStreetMap. Lengths are
+(track_bridged.csv), the whole drive by grade, and the ground and buildings from OpenStreetMap. Lengths are
 multiplied by a scale that suits the camera and pin sizes; the printed
-gap stays in metres. The 1 Hz positions are joined by a cubic, not smoothed.
+gap stays in metres. The uncorrected 1 Hz positions are smoothed for the picture
+(SMOOTH_M); the count of epochs inside the building uses them as computed.
 
     build/apps/gnss_spp --obs $ROVER --nav $NAV --out spp.pos
-    build/apps/gnss_solve --rover $ROVER --base $BASE --nav $NAV --preset low-cost --no-kml --out rtk.pos
-    prepare_robot.py --spp spp.pos --rtk rtk.pos --graded track_bridged.csv \\
-        --truth 1104gugong_xsens.txt --pbf hong_kong.osm.pbf --out <work>/blame
+    prepare_robot.py --spp spp.pos --graded track_bridged.csv --truth 1104gugong_xsens.txt --pbf hong_kong.osm.pbf --out <work>/blame
 
 ROVER and NAV come from https://github.com/Baoshan-Song/FieldNav. BASE is
 station HKSC at 1 s (Lands Department, Hong Kong; CSDI Portal). The bundled
@@ -26,7 +25,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, UnivariateSpline
+from shapely.geometry import Point, Polygon
 from trimesh.creation import extrude_polygon
 
 from prepare_scene import ecef
@@ -34,7 +34,8 @@ from prepare_scene import ecef
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "report"))
 from osm_map import cut, draw  # noqa: E402
 
-T0, T1, STEP = 101078 + 840, 101078 + 896, 0.2  # GPS time of week
+T0, T1, STEP = 101078 + 944, 101078 + 1012, 0.2  # GPS time of week
+SMOOTH_M = 0.7
 SCALE, HALF_M, ZOOM, LEVEL_M = 3.0, 200.0, 19, 3.5
 WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
@@ -54,13 +55,12 @@ def truth(path):
     return np.array(out)
 
 
-def solids(pbf, bbox, enu):
-    """Buildings as ENU triangles, extruded to their tagged height or level count."""
+def footprints(pbf, bbox, enu):
+    """Buildings as (ENU polygon, tagged height or level count in metres)."""
     import osmium
-    from shapely.geometry import Polygon
 
     s, w, n, e = bbox
-    tris = []
+    out = []
 
     def metres(tags):
         try:
@@ -76,21 +76,22 @@ def solids(pbf, bbox, enu):
                 return
             for ring in o.outer_rings():
                 pts = [(p.lat, p.lon) for p in ring]
-                if not any(s < a < n and w < b < e for a, b in pts):
-                    continue
-                shape = Polygon(enu(pts), [enu([(p.lat, p.lon) for p in h]) for h in o.inner_rings(ring)]).buffer(0)
-                for part in getattr(shape, "geoms", [shape]):
-                    if part.area > 4:
-                        mesh = extrude_polygon(part, metres(o.tags), engine="earcut")
-                        tris.append(mesh.vertices[mesh.faces])
+                if any(s < a < n and w < b < e for a, b in pts):
+                    shape = Polygon(enu(pts), [enu([(p.lat, p.lon) for p in h]) for h in o.inner_rings(ring)]).buffer(0)
+                    out.extend((part, metres(o.tags)) for part in getattr(shape, "geoms", [shape]) if part.area > 4)
 
     Handler().apply_file(str(pbf), locations=True)
-    return np.concatenate(tris)
+    return out
+
+
+def solids(shapes):
+    meshes = [extrude_polygon(shape, height, engine="earcut") for shape, height in shapes]
+    return np.concatenate([m.vertices[m.faces] for m in meshes])
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("spp", "rtk", "graded", "truth", "pbf", "out"):
+    for name in ("spp", "graded", "truth", "pbf", "out"):
         ap.add_argument(f"--{name}", type=Path, required=True)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -125,25 +126,40 @@ def main():
         (s, w), (nn, e) = geo(x0, y1), geo(x1, y0)
         draw(cut(a.pbf, (s, w, nn, e)), (x0, y0, x1, y1), zoom, "night", (4096, 4096), buildings=False).save(a.out / f"{name}.png")
         d = 1.3 * half_m / 111000
-        tri = solids(a.pbf, (lat0 - d, lon0 - d, lat0 + d, lon0 + d), enu) * scale
+        tri = solids(footprints(a.pbf, (lat0 - d, lon0 - d, lat0 + d, lon0 + d), enu)) * scale
         tri.astype("<f4").tofile(a.out / f"{name}.bin")
         print(f"{name}: {len(tri)} triangles")
         return flat, enu, {"scale": scale, "basemap": (enu([geo(x0, y1), geo(x1, y1), geo(x0, y0), geo(x1, y0)]) * scale).tolist()}
 
     # The street shot.
-    spp, rtk, ref = positions(a.spp), positions(a.rtk), truth(a.truth)
-    flat, _, street = clip("street", ref[len(ref) // 2, 1:], HALF_M, ZOOM, SCALE)
+    spp, ref = positions(a.spp), truth(a.truth)
+    flat, enu, street = clip("street", ref[len(ref) // 2, 1:], HALF_M, ZOOM, SCALE)
     t = np.arange(T0, T1 + 1e-6, STEP)
-    red, white = (CubicSpline(x[:, 0], flat(x[:, 1:]))(t) for x in (spp, rtk))
-    for name, x in (("without corrections", spp), ("with base station", rtk)):
-        err = np.hypot(*(flat(x[:, 1:]) - np.stack([np.interp(x[:, 0], ref[:, 0], c) for c in flat(ref[:, 1:]).T], 1)).T)
+    good = [r for r in csv.DictReader(open(a.graded)) if r["grade"] in "AD" and T0 - 3 <= float(r["gps_tow"]) <= T1 + 3]
+    spp = np.column_stack([spp[:, 0], flat(spp[:, 1:])])
+    ours = np.column_stack([[float(r["gps_tow"]) for r in good], enu([(r["lat_deg"], r["lon_deg"]) for r in good])])
+    white = CubicSpline(ours[:, 0], ours[:, 1:])(t)
+    red = np.stack([UnivariateSpline(spp[:, 0], c, s=len(spp) * SMOOTH_M ** 2)(t) for c in spp[:, 1:].T], 1)
+    for name, x in (("without corrections", spp), ("solved again", ours)):
+        err = np.hypot(*(x[:, 1:] - np.stack([np.interp(x[:, 0], ref[:, 0], c) for c in flat(ref[:, 1:]).T], 1)).T)
         print(f"{name}: {len(x)} epochs, error median {np.median(err):.2f}, max {err.max():.2f} m")
     gap = np.hypot(*(red - white).T)
 
     def rows(p, *more):
         return np.column_stack([t - T0, p * SCALE, *more]).round(3).tolist()
 
-    street |= {"track": rows(white), "localizer": rows(red, gap)}
+    # Where the red path enters a building, and on which side the other one passes.
+    shapes = footprints(a.pbf, (22.29, 114.14, 22.31, 114.17), enu)
+    inside, building = max(((np.array([s.contains(Point(p)) for p in red]), s) for s, _ in shapes), key=lambda x: x[0].sum())
+    raw = [building.contains(Point(p)) for p in spp[:, 1:]]
+    print(f"uncorrected: {sum(raw)} epochs inside the building, {spp[raw][-1, 0] - spp[raw][0, 0]:.0f} s; "
+          f"solved again: {sum(building.contains(Point(p)) for p in ours[:, 1:])}")
+    i = int(np.argmax(inside))
+    d = red[i + 4] - red[i - 4]
+    side = np.mean(white[inside] - red[inside], 0)
+    street |= {"track": rows(white), "localizer": rows(red, gap), "view": (side / np.hypot(*side)).round(4).tolist(),
+               "wall": {"t": round(t[i] - T0, 2), "p": (red[i] * SCALE).round(2).tolist(), "h": round(math.atan2(d[0], d[1]), 4),
+                        "outline": [[0, *p] for p in (np.array(building.exterior.coords) * SCALE).round(2).tolist()]}}
 
     # The whole drive: usable epochs, and the rest at the position it was solved to; about one point per metre.
     graded = [r for r in csv.DictReader(open(a.graded))]

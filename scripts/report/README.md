@@ -83,7 +83,8 @@ python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu
 | `gnss_spp`, no corrections | 3,730 | 5.0 m | 11.0 m | 0 % |
 | Usable epochs (A and D) | 2,710 of 3,730 (73 %) | 0.23 m | 0.98 m | 100 % |
 
-The errors include the 0.2 m between antenna and reference point. Only 12 % of the
+The uncorrected track also runs through a building for 20 epochs (outline from
+OpenStreetMap); no usable epoch lies inside one. The errors include the 0.2 m between antenna and reference point. Only 12 % of the
 epochs are FIX in a stable run; wheel and gyro carry the rest, so the result
 depends on them. This log leaves too few moving epochs to calibrate the estimated
 radius, and the script says so. Of the 1,020 unusable epochs, 537 have no wheel and

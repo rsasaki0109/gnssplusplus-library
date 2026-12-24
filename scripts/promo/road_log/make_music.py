@@ -13,7 +13,8 @@ import numpy as np
 SR, DUR, BEAT = 48000, 29.0, 0.5  # 120 bpm
 CUTS = [3.0, 7.6, 12.4, 20.4, 25.0]  # scene changes in scene.html
 if sys.argv[2:] == ["blame"]:
-    DUR, CUTS = 17.4, [4.2, 8.6, 13.4]
+    DUR, CUTS = 16.6, [4.4, 8.4, 12.8]
+HIT = 1.6 if sys.argv[2:] == ["blame"] else None  # the robot meets the wall
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
 t = np.arange(n) / SR
@@ -59,6 +60,10 @@ for c in CUTS:
     add(drums, c, 0.35 * np.sin(2 * np.pi * (38 * y + 3 * (1 - np.exp(-10 * y)))) * np.exp(-3.5 * y))
     r = np.arange(int(SR * 0.7)) / SR
     add(drums, c - 0.7, 0.05 * rng.standard_normal(len(r)) * (r / 0.7) ** 3)
+if HIT:
+    y = np.arange(int(SR * 1.6)) / SR
+    add(drums, HIT, 1.1 * np.sin(2 * np.pi * (34 * y + 6 * (1 - np.exp(-14 * y)))) * np.exp(-3 * y))
+    add(drums, HIT, 0.5 * np.convolve(rng.standard_normal(len(y)), np.ones(12) / 12, "same") * np.exp(-9 * y))
 mix = np.tanh(1.3 * (pad + drums)) * np.minimum(1, t / 0.05) * np.clip((DUR - t) / 2.0, 0, 1)
 mix *= 0.75 / np.abs(mix).max()
 delay = int(0.011 * SR)
