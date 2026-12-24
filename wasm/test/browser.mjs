@@ -568,6 +568,7 @@ try {
   await made('Off by');
   log(`simulator page: ${await text('#status')} · ${await text('#verdict')}`);
   assert.ok(Number((await text('#verdict')).match(/Off by ([\d.]+) m/)[1]) < 15);
+  assert.match(await text('#verdict'), /Corrected with the 3D city model: [\d.]+ m on average/);
   assert.match(decodeURIComponent(page.url()), /spot=marunouchi.*r=35\.68/);
   const [iqFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=0')]);
   assert.equal(iqFile.suggestedFilename(), 'gnss-sim-marunouchi-13h.sigmf-data');
@@ -581,6 +582,7 @@ try {
   await page.click('#run');
   await made('No position');
   assert.match(await text('#verdict'), /jammer drowned/);
+  assert.doesNotMatch(await text('#verdict'), /city model/);
   assert.match(page.url(), /x=chirp&js=45/);
 
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),

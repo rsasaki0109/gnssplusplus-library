@@ -1206,6 +1206,9 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'sim_route.csv', 'city_marunouchi.gml']);
   assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq sim.bin --gps-week 2324 --reacquire --prns 5,13 --obs-out sim.obs --interval 0.5 --quiet');
   assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos/);
+  assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 '
+    + '--city-model city_marunouchi.gml 35.6812 139.765 41 --city-filter --city-terrain 1.5');
+  assert.equal(buildSimulatorCommands({ ...opts, interference: 'spoof' }).map, null);
   // The route (260 m) ends before 30 s are over.
   const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
   assert.ok(short > 25 && short < 26.1, String(short));
@@ -1220,6 +1223,14 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
   assert.equal(meta.global['core:datatype'], 'ci8');
   assert.equal(meta.captures[0]['core:frequency'], 1575.42e6);
+
+  // The example drives are 200 m or more (20 s by car) and inside the city models.
+  for (const [name, spot] of Object.entries(SKY_SPOTS)) {
+    const local = (spot.drive || spot.route).map(([lat, lon]) => toLocal({ center: spot }, lat, lon));
+    assert.ok(local.every(([e, n]) => Math.hypot(e, n) < 250), name);
+    const length = local.slice(1).reduce((sum, [e, n], i) => sum + Math.hypot(e - local[i][0], n - local[i][1]), 0);
+    assert.ok(length > 199 || !spot.drive, `${name}: ${length}`);
+  }
 
   const flat = { center: { lat: 35.68, lon: 139.76 } };
   const truth = parseTruthCsv('header\n10.0,2324,35.68,139.76,40\n10.1,2324,35.68001,139.76,40\n', flat);
