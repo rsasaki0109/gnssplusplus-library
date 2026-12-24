@@ -790,7 +790,7 @@ It has not been tested on a holdout ([rule](heading_hold_steady_holdout.md), dat
 that leaves out signals in disagreement, also in epochs without an RTK position. It implies `--output-latch-tilt-limit`, which takes roll and pitch for good to 3 deg when
 the heading latches, returns to FIXED positions sooner after an outage, and tells a stand-still by the vibration when GNSS is lost for more than 2 s.
 On 74 development inputs the position P95 fell on 30 and rose on 2, the heading P95 over all epochs fell on 9 and rose on 2; there is no holdout yet
-([details](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust)).
+([rule](doppler_robust_holdout.md), [details](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust)).
 
 `gnss fuse --output-doppler-label-check` (default off) is for a rover file whose
 RINEX header labels signals as another band. It solves the Doppler velocity of the

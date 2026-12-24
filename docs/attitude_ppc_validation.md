@@ -368,7 +368,7 @@ Better and worse as in the table above. The heading gain is on the Hong Kong and
 
 - **Not solved:** the inputs in bold. On `Tunnel1` there is no GNSS at all for 178 s and the result hangs on the IMU errors at the entry.
   The heading of `hkstp_s_02` is off while it settles, in the first 50 s after the latch.
-- **Development figures only:** the option was designed and corrected on these inputs, there is no holdout, and it is not part of `--preset vehicle-attitude`.
+- **Development figures only:** the option was designed and corrected on these inputs, there is no holdout yet ([rule](doppler_robust_holdout.md), data still missing), and it is not part of `--preset vehicle-attitude`.
 - The combination with `--output-heading-hold-steady-rate` was run on the 10 inputs of the heading table only.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
