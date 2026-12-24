@@ -423,6 +423,16 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual(streams[0][0], streams[1][0])
             self.assertNotEqual(streams[0][1], streams[1][1])
             self.assertIn("--output-float-covariance needs", self.run_fuse("--output-float-covariance").stderr)
+            # So does the lowered sigma of the Doppler velocity.
+            loud = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk"), "--ratio", "1e9"]
+            result = self.run_fuse("--rover", str(work / "rover.obs"), *loud, "--output-doppler-sigma-from-imu")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            found = re.search(r"Doppler velocities with a lowered sigma: (\d+) epochs", result.stdout)
+            self.assertGreater(int(found.group(1)), 10)
+            self.assertEqual(streams[0][0], (work / "x.rtk").read_bytes())
+            self.assertNotEqual(streams[0][1], (work / "x.pos").read_bytes())
+            self.assertIn("--output-doppler-sigma-from-imu needs",
+                          self.run_fuse("--output-doppler-sigma-from-imu").stderr)
             # Signals under the wrong label: a warning if it is the header, and an
             # option that leaves them out when enough others remain.
             swapped = ("--rover", str(work / "swapped.obs"), *command)

@@ -229,7 +229,7 @@ def end_frame(scene: dict, k: float) -> Image.Image:
     centre(d, 834, "--navi776-tc --tc-velocity-check 2 --rtk-doppler-slip-mean --min-fix-satellites 4 --output-float-covariance",
            font("bold", 26), FG + (255,))
     centre(d, 892, "Development drives, against the reference of the dataset. The options are off by default.", font("regular", 24), MUTED + (255,))
-    centre(d, 928, "Not solved: after a long gap the filter can still refuse good positions for a while (Shinjuku, 29 min).",
+    centre(d, 928, "Shinjuku, 29 min: 55 m from a vertical velocity error. --output-doppler-sigma-from-imu, added later, leaves 6 m there.",
            font("regular", 24), MUTED + (255,))
     centre(d, 1000, "github.com/rsasaki0109/gnssplusplus-library", font("bold", 26), FG + (255,))
     return img

@@ -68,6 +68,9 @@ public:
         // Config::correlated_position_errors is on in that filter. The RTK
         // and the coupled filter keep the constant, so the RTK is unchanged.
         bool output_filter_float_covariance = false;
+        /// --output-doppler-sigma-from-imu: Config::velocity_sigma_from_imu on
+        /// the output filter alone.
+        bool output_filter_velocity_sigma_from_imu = false;
         /// --output-doppler-label-check: in epochs with signals whose phase
         /// contradicts their code range, solve the Doppler velocity of the
         /// output filter without them

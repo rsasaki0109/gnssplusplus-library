@@ -379,6 +379,10 @@ public:
         // Positions that are not FIXED share their error for 2 s, at rest for
         // 60 s: their covariance grows by that time over the epoch interval.
         bool correlated_position_errors = false;
+        // After the heading latch, lowers the sigma of a Doppler velocity to
+        // twice the scatter of Doppler less IMU over the last 5 s (0.1 m/s at
+        // least), per axis, where that is less than the reported one.
+        bool velocity_sigma_from_imu = false;
 
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
@@ -431,6 +435,8 @@ public:
     std::size_t prelatchReanchorCount() const { return prelatch_reanchor_count_; }
     /** @brief Headings latched from positions (heading_from_positions). */
     std::size_t positionHeadingLatchCount() const { return track_latch_count_; }
+    /** @brief GNSS velocities whose sigma Config::velocity_sigma_from_imu lowered. */
+    std::size_t loweredVelocitySigmaCount() const { return lowered_velocity_sigmas_; }
     /** @brief IMU steps whose yaw variance was capped at the unknown-yaw level before the latch
      *  (consider_attitude_and_biases_before_heading_latch). */
     std::size_t prelatchYawVarianceCapCount() const { return prelatch_yaw_variance_caps_; }
@@ -610,6 +616,16 @@ private:
     bool measuring_rest_bias_ = false;
     bool gross_position_ = false;  // the last position; see position_consider_attitude_above_nis_per_observation
     bool had_gross_position_ = false;
+    // Config::velocity_sigma_from_imu.
+    Eigen::Matrix3d loweredVelocityCovariance(const GNSSTime& time, const Eigen::Vector3d& innovation_enu,
+                                              const Eigen::Matrix3d& covariance_enu);
+    struct VelocityOffset {
+        GNSSTime time;
+        Eigen::Vector3d offset_enu;
+    };
+    Eigen::Vector3d imu_velocity_enu_ = Eigen::Vector3d::Zero();  // integrated, never corrected
+    std::deque<VelocityOffset> velocity_offsets_;
+    std::size_t lowered_velocity_sigmas_ = 0;
     GNSSTime gross_position_time_;
     bool have_last_position_ = false;
     GNSSTime last_position_time_;

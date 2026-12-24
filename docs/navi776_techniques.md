@@ -552,6 +552,39 @@ on six inputs. The first figures here counted the epochs without RTK at half wei
 - **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off. A wrong FIX is still taken at 0.1 m.
 - Default off; development data only, and the two times were chosen on it.
 
+### The sigma of the Doppler velocity: `--output-doppler-sigma-from-imu`
+
+With the options above UrbanNav Shinjuku was still up to 55 m off at 29 min. The filter took a FIX with a height 22 m off, and the
+FLOAT positions that brought it back left a vertical velocity of -1.2 m/s. The Doppler velocity was right to about 0.2 m/s but
+reported 2.5 to 4 m/s, so it corrected nothing, and the height sank for 60 s with few positions.
+
+That sigma cannot be lowered for all. The SPP assumes 0.5 m/s per Doppler, and the errors are typically 5 to 10 % of the reported sigma
+(median); but on the PPC runs 5 % of them exceed it. A constant factor of 0.2 raised the position P95 on three of eight inputs
+(nagoya/run1 3.8 → 10.6 m).
+
+The option measures it instead. The Doppler velocity less the free integral of the IMU is constant while both are good, whatever the
+error of the filter's own velocity. The sigma becomes twice the scatter of that difference over the last 5 s, at least 0.1 m/s and
+never more than reported; an outlier in the current epoch counts in full. It acts from the heading latch on. The RTK stream stays the
+same, byte for byte.
+
+The 56 development inputs, better / worse as above:
+
+| | against `--output-float-covariance` | against `--navi776-tc` |
+| --- | ---: | ---: |
+| Fused position P50, ratio | 0.99 (1 / 0) | 0.60 (27 / 2) |
+| Fused position P95, ratio | 0.92 (10 / 0) | 0.34 (49 / 2) |
+| Roll / pitch P95, ratio | 0.96 (0 / 0) | 0.49 (36 / 0) |
+| Heading P95, ratio | 0.98 (1 / 0) | 0.56 (28 / 1) |
+| UrbanNav Shinjuku, position P95 / largest (m) | 7.7 / 55 → 2.7 / 19 | |
+| UrbanNav Odaiba, position P95 (m) | 2.7 → 1.7 | |
+
+- **Use it with the options above.** On eight inputs with none of them it helped three, but HK Deep-Urban-1 went from 37 to 50 m.
+- **Limit:** after a long run of FIX the filter is so sure of its velocity that a lower sigma changes little. A wrong FIX that drifts
+  for seconds still takes the velocity with it (seen on synthetic data).
+- **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off.
+- Default off; development data only. The factor, window and floor were compared on eight of these inputs. A factor of 1 gave a lower
+  P95 (18 / 0) but raised the P99 on three.
+
 ### Closed-loop INS rework (2026-10-31, not adopted)
 
 An experiment build (not merged) reworked the closed-loop INS as the previous

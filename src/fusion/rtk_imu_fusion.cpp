@@ -36,6 +36,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.prelatch_position_guard = config.output_filter_prelatch_guard;
     output_filter_config.heading_from_positions = config.output_filter_heading_from_positions;
     output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
+    output_filter_config.velocity_sigma_from_imu = config.output_filter_velocity_sigma_from_imu;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;

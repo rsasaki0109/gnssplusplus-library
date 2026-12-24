@@ -59,6 +59,12 @@ constexpr double kPositionErrorTimeS = 1.0;   // positions closer than this shar
 constexpr double kErrorTimeMovingS = 2.0;
 constexpr double kErrorTimeAtRestS = 60.0;
 constexpr double kErrorTimeRestSpeedMps = 0.5;
+// Config::velocity_sigma_from_imu: twice the scatter over the window.
+constexpr double kVelocityScatterWindowS = 5.0;
+constexpr double kVelocityScatterMinSpanS = 3.0;
+constexpr std::size_t kVelocityScatterMinEpochs = 5;
+constexpr double kVelocityScatterFactor = 2.0;
+constexpr double kVelocityScatterFloorMps = 0.1;
 constexpr double kPrelatchRestBiasSigmaRadps = 0.1 * M_PI / 180.0;  // what a rest leaves; the bias drifts
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
@@ -832,8 +838,10 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
                                                             angular_rate_body, dt);
     const auto qd = fusion_process_noise::processNoiseCovariance(phi, config_.process_noise, dt);
 
+    const Eigen::Vector3d velocity_before_enu = state_.nominal.velocity_enu;
     state_.nominal = mechanization::propagate(state_.nominal, propagated_sample, dt,
                                               Eigen::Vector3d(0.0, 0.0, -kStandardGravityMps2));
+    imu_velocity_enu_ += state_.nominal.velocity_enu - velocity_before_enu;
     state_.covariance = phi * state_.covariance * phi.transpose() + qd;
     coastBeforeHeadingLatch(dt);
     if (config_.nhc_estimate_mounting_yaw) {
@@ -1143,6 +1151,41 @@ void LooseCouplingProcessor::processGnssSolution(const PositionSolution& solutio
     reanchorToTrackIfFar();
 }
 
+Eigen::Matrix3d LooseCouplingProcessor::loweredVelocityCovariance(const GNSSTime& time,
+                                                                  const Eigen::Vector3d& innovation_enu,
+                                                                  const Eigen::Matrix3d& covariance_enu) {
+    // Doppler less the free integral of the IMU. An error of the state's own
+    // velocity is a constant in it, the errors of the Doppler are its scatter.
+    const Eigen::Vector3d offset = innovation_enu + state_.nominal.velocity_enu - imu_velocity_enu_;
+    while (!velocity_offsets_.empty() && time - velocity_offsets_.front().time > kVelocityScatterWindowS) {
+        velocity_offsets_.pop_front();
+    }
+    velocity_offsets_.push_back({time, offset});
+    const std::size_t count = velocity_offsets_.size();
+    if (count < kVelocityScatterMinEpochs ||
+        time - velocity_offsets_.front().time < kVelocityScatterMinSpanS) {
+        return covariance_enu;
+    }
+    Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+    for (const auto& entry : velocity_offsets_) mean += entry.offset_enu;
+    mean /= static_cast<double>(count);
+    Eigen::Vector3d variance = Eigen::Vector3d::Zero();
+    for (const auto& entry : velocity_offsets_) variance += (entry.offset_enu - mean).cwiseAbs2();
+    variance /= static_cast<double>(count - 1);
+    // An outlier in this epoch counts in full.
+    variance = variance.cwiseMax((offset - mean).cwiseAbs2());
+    variance.head<2>().setConstant(variance.head<2>().maxCoeff());
+
+    Eigen::Vector3d scale;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double shown = std::max(kVelocityScatterFloorMps * kVelocityScatterFloorMps,
+                                      kVelocityScatterFactor * kVelocityScatterFactor * variance(axis));
+        scale(axis) = std::sqrt(std::min(1.0, shown / covariance_enu(axis, axis)));
+    }
+    if (scale.minCoeff() < 1.0) ++lowered_velocity_sigmas_;
+    return scale.asDiagonal() * covariance_enu * scale.asDiagonal();
+}
+
 void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& solution) {
     last_gnss_position_update_applied_ = false;
     last_gnss_position_reanchored_ = false;
@@ -1350,9 +1393,15 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
                 eig.eigenvalues().minCoeff() >= -1e-9;
         }
 
-        const auto velocity_system = fusion_measurement::buildGnssVelocityUpdate(
+        auto velocity_system = fusion_measurement::buildGnssVelocityUpdate(
             state_, antenna_velocity_enu, velocity_covariance_enu, config_.lever_arm_body,
             last_angular_rate_body_);
+        const bool from_positions = config_.heading_from_positions && config_.prelatch_position_guard &&
+            dopplerIsOld(solution.time);
+        if (config_.velocity_sigma_from_imu && heading_aligned_ && !from_positions) {
+            velocity_system.covariance = loweredVelocityCovariance(
+                solution.time, velocity_system.residuals, velocity_covariance_enu);
+        }
         const auto velocity_result = applyUpdateAndInject(
             velocity_system, config_.max_velocity_update_nis_per_observation,
             velocity_consecutive_gate_rejections_);

@@ -816,6 +816,12 @@ positions close in time, above all at rest, as one. The RTK stream is unchanged.
 the three options above, the fused position P95 fell on 48 of 56 development inputs
 and rose on 2 ([details](navi776_techniques.md#the-error-of-a-float-for-the-output-filter---output-float-covariance)).
 
+`gnss fuse --output-doppler-sigma-from-imu` (default off) lowers the sigma of the Doppler
+velocity in that filter to twice the scatter of Doppler less IMU over 5 s. The RTK stream
+is unchanged. On top of the options above, the fused position P95 fell on 10 of 56
+development inputs and rose on none
+([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

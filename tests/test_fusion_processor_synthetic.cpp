@@ -263,6 +263,62 @@ TEST(FusionProcessorSyntheticTest, CorrelatedPositionErrorsDoNotMoveAParkedCar) 
     EXPECT_EQ(parked(false, SolutionStatus::FIXED), parked(true, SolutionStatus::FIXED));
 }
 
+// After 20 s without a position, FLOAT heights that climb by 1 m/s for ten
+// seconds on a level road, then none again. The Doppler is right but reports a
+// sigma of 3 m/s.
+TEST(FusionProcessorSyntheticTest, VelocitySigmaFromImuKeepsAGoodDopplerInCharge) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().velocity_sigma_from_imu);
+    const auto drive = [](bool from_imu, double doppler_error_mps, double doppler_sigma_mps) {
+        LooseCouplingProcessor::Config config;
+        config.velocity_sigma_from_imu = from_imu;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        double position = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i <= 6000; ++i) {
+            const double t = i * kDt;
+            const double accel = t > 5.0 && t <= 15.0 ? 1.0 : 0.0;
+            position += speed * kDt;
+            speed += accel * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 20 != 0 || t < 3.0) continue;
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            const bool blind = (t > 20.0 && t <= 40.0) || t > 50.0;
+            solution.status = blind ? SolutionStatus::SPP : t > 40.0 ? SolutionStatus::FLOAT : SolutionStatus::FIXED;
+            solution.position_covariance = (blind ? 1e6 : t > 40.0 ? 1.0 : 0.01) * Eigen::Matrix3d::Identity();
+            const double height = std::max(0.0, std::min(t, 50.0) - 40.0);
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position, height);
+            solution.has_velocity = true;
+            const double error = (i / 20) % 2 == 0 ? doppler_error_mps : -doppler_error_mps;
+            solution.velocity_ecef = to_ecef * Eigen::Vector3d(error, speed + error, error);
+            solution.velocity_covariance = doppler_sigma_mps * doppler_sigma_mps * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(solution);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        return std::make_pair(std::abs(processor.state().nominal.velocity_enu.z()),
+                              processor.loweredVelocitySigmaCount());
+    };
+    const auto plain = drive(false, 0.02, 3.0);
+    const auto lowered = drive(true, 0.02, 3.0);
+    std::cout << "vertical velocity left: " << plain.first << " m/s, lowered sigma " << lowered.first << " m/s\n";
+    EXPECT_EQ(plain.second, 0u);
+    EXPECT_GT(lowered.second, 100u);
+    EXPECT_GT(plain.first, 0.5);
+    EXPECT_LT(lowered.first, 0.1);
+    // A Doppler that scatters by more than it reports is left alone.
+    EXPECT_EQ(drive(true, 1.0, 0.5), drive(false, 1.0, 0.5));
+}
+
 // A smooth drive without any GNSS velocity: the heading never latches, and the
 // IMU stationarity test sees a car at constant speed as parked.
 TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions) {
