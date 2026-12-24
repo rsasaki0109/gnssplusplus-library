@@ -70,6 +70,7 @@
       <div class="legend">
         <span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyTruth">true track</span></span>
         <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where the receiver says it is</span></span>
+        <span data-map hidden><i style="background:#f472b6;border-radius:50%"></i><span data-i18n="keyMap"></span></span>
         <span data-i18n="keySky"></span>
       </div>
       <div class="timebar" id="playbar" hidden>
@@ -86,6 +87,7 @@
         <li data-step="sim" data-i18n="stepSim"></li>
         <li data-step="rx" data-i18n="stepRx"></li>
         <li data-step="spp" data-i18n="stepSpp"></li>
+        <li data-step="map" data-i18n="stepMap"></li>
       </ol>
       <div class="status" id="status" role="status"></div>
       <div id="result" hidden>
@@ -93,6 +95,7 @@
         <div id="chart-box">
           <h2 data-i18n="chartTitle">Position error (horizontal)</h2>
           <canvas class="chart" id="chart" aria-label="position error over time"></canvas>
+          <p class="note" data-map data-i18n="mapNote" hidden></p>
         </div>
         <h2 style="margin-top:14px" data-i18n="filesTitle">Download</h2>
         <table class="checks" id="files"></table>

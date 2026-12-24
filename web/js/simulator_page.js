@@ -28,23 +28,26 @@ const I18N = {
     routeLength: '経路 {len} m、走行 {s} 秒ぶん',
     routeOne: '次の点をタップしてください',
     routeShort: '経路 {len} m：この速さでは短すぎます。点を足してください',
-    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keySky: '地面の色：見える衛星の数（青緑は多い、赤は少ない）',
+    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keyMap: '3D 都市モデルで補正した位置', keySky: '地面の色：見える衛星の数（青緑は多い、赤は少ない）',
     run: 'データを作る', running: '計算中…',
     stepRoute: '1. 経路の高さと、見える衛星を調べる',
     stepSim: '2. GPS L1 の信号（I/Q）を作る',
     stepRx: '3. ソフトウェア受信機で受信（RINEX）',
     stepSpp: '4. 測位して、正解と比べる',
+    stepMap: '5. 3D 都市モデルで反射を補正して、もう一度測位',
     loading: '{place} の建物を読み込み中…', ready: '「データを作る」を押すと、30 秒〜1 分ほどでできます', done: '{s} 秒でできました',
     failed: 'エラー: {msg}', noEngine: 'WebAssembly の計算エンジンが見つかりません',
     indoor: '経路が建物の中を通っています。道の上をなぞり直してください',
     vOk: '水平誤差は平均 {mean} m、最大 {max} m', vOkSub: '{s} 秒の走行で {n} 回測位（衛星 {sats} 機ぶんの信号）',
+    vMap: '3D 都市モデルで補正すると、平均 {mean} m、最大 {max} m',
     vNone: '測位できませんでした', vNoneSky: '見えている GPS 衛星が足りません。時刻か経路を変えてみてください。データはそのまま使えます。',
     vNoneJam: 'ジャマーが衛星の信号をかき消しました。妨害を受けたデータとして使えます。',
     vSpoof: '受信機は本当の位置から平均 {mean} m 離れた場所にいると思い込みました', vSpoofSub: 'スプーファーの偽の位置は、出発点の北 300 m です',
     chartTitle: '水平位置の誤差',
+    mapNote: '補正には、信号を作ったのと同じ都市モデルを使っています。実際の街には、モデルにない建物や車もあるため、ここまでよくはなりません。',
     filesTitle: 'ダウンロード',
     fIq: 'I/Q データ（SigMF、8 bit、2.048 MHz）', fMeta: 'I/Q の説明ファイル（SigMF）', fObs: '観測データ（RINEX 3）', fNav: '衛星の軌道（RINEX NAV）',
-    fTruth: '正解の軌跡（CSV、0.1 秒ごと）', fPos: '測位結果（.pos）', fJson: '衛星ごとの条件（JSON）', fRoute: '経路（CSV、コマンドの入力）',
+    fTruth: '正解の軌跡（CSV、0.1 秒ごと）', fPos: '測位結果（.pos）', fMap: '3D 都市モデルで補正した測位結果（.pos）', fJson: '衛星ごとの条件（JSON）', fRoute: '経路（CSV、コマンドの入力）',
     filesNote: 'I/Q データは、同じ名前の 2 ファイルを同じフォルダに置くと、inspectrum など SigMF 対応のソフトで開けます。符号付き 8 bit の I/Q がそのまま並んだファイルです。',
     savePng: '画像を保存', copyLink: 'リンクをコピー', copied: 'コピーしました', post: 'X に投稿',
     cmdTitle: '同じ計算をコマンドラインで',
@@ -53,7 +56,7 @@ const I18N = {
     caveat: '前提：GPS L1 C/A のみ。衛星は 2024-07-23 の放送暦です。航法メッセージに軌道情報は入っていないので、測位には一緒に配る RINEX NAV を使います。建物は LOD1（箱型）、反射は 1 回だけです。確認したのは付属のソフトウェア受信機で、実機の受信機では試していません。',
     credits: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工、海外は © OpenStreetMap contributors（ODbL）。軌道：IGS 放送暦。計算：libgnss++（オープンソース）。',
     cardTitle: '{place}を走る GPS 信号を作った', cardSub: '{speed} km/h・{s} 秒・{int}',
-    cardLine: '水平誤差 平均 {mean} m / 最大 {max} m', cardNone: '測位できず',
+    cardLine: '水平誤差 平均 {mean} m / 最大 {max} m', cardNone: '測位できず', cardMap: '3D 都市モデルで補正 平均 {mean} m / 最大 {max} m',
     cardPlateau: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工 ・ 計算：libgnss++', cardOsm: '建物：© OpenStreetMap contributors（ODbL）・ 計算：libgnss++',
     postText: '{place}の道をなぞって、GPS の信号データ（I/Q）をブラウザで作った。{result}。ビルの反射も妨害も足せて無料 #GNSS #SDR',
     postMean: '走った結果の測位誤差は平均 {mean} m',
@@ -73,23 +76,26 @@ const I18N = {
     routeLength: 'Route: {len} m, {s} s of driving',
     routeOne: 'Tap the next point',
     routeShort: 'Route: {len} m, too short at this speed. Add a point',
-    keyTruth: 'true track', keyFix: 'where the receiver says it is', keySky: 'ground colour: satellites in view (teal many, red few)',
+    keyTruth: 'true track', keyFix: 'where the receiver says it is', keyMap: 'corrected with the 3D city model', keySky: 'ground colour: satellites in view (teal many, red few)',
     run: 'Make the data', running: 'Computing…',
     stepRoute: '1. Heights along the route, satellites in the sky',
     stepSim: '2. Simulate the GPS L1 signal (I/Q)',
     stepRx: '3. Software receiver (RINEX)',
     stepSpp: '4. Position, compared with the truth',
+    stepMap: '5. Position again, correcting the reflections with the 3D city model',
     loading: 'Loading the buildings of {place}…', ready: 'Press "Make the data": it takes about 30 s to 1 min', done: 'Done in {s} s',
     failed: 'Error: {msg}', noEngine: 'The WebAssembly engine is missing',
     indoor: 'The route goes through a building. Draw it along the street',
     vOk: 'Off by {mean} m on average, {max} m at worst', vOkSub: '{n} fixes in a {s} s drive (signals of {sats} satellites)',
+    vMap: 'Corrected with the 3D city model: {mean} m on average, {max} m at worst',
     vNone: 'No position', vNoneSky: 'Too few GPS satellites in view. Try another time or route. The data are fine to use.',
     vNoneJam: 'The jammer drowned the satellites. Use it as jammed data.',
     vSpoof: 'The receiver believes it is {mean} m away from where it is', vSpoofSub: 'The spoofer\'s fake position is 300 m north of the start',
     chartTitle: 'Position error (horizontal)',
+    mapNote: 'The correction uses the very city model that made the signals. In a real street, with buildings and vehicles no model has, it helps less.',
     filesTitle: 'Download',
     fIq: 'I/Q samples (SigMF, 8 bit, 2.048 MHz)', fMeta: 'Description of the I/Q (SigMF)', fObs: 'Observations (RINEX 3)', fNav: 'Satellite orbits (RINEX NAV)',
-    fTruth: 'True track (CSV, every 0.1 s)', fPos: 'Positions (.pos)', fJson: 'Conditions per satellite (JSON)', fRoute: 'Route (CSV, input of the command)',
+    fTruth: 'True track (CSV, every 0.1 s)', fPos: 'Positions (.pos)', fMap: 'Positions corrected with the 3D city model (.pos)', fJson: 'Conditions per satellite (JSON)', fRoute: 'Route (CSV, input of the command)',
     filesNote: 'Keep the two I/Q files, which share a name, in one folder: software that reads SigMF, such as inspectrum, opens them. The samples are plain interleaved signed 8-bit I/Q.',
     savePng: 'Save image', copyLink: 'Copy link', copied: 'Copied', post: 'Post on X',
     cmdTitle: 'Same run on the command line',
@@ -98,7 +104,7 @@ const I18N = {
     caveat: 'Assumptions: GPS L1 C/A only, with the broadcast ephemerides of 2024-07-23. The navigation message carries no orbits, so positioning needs the RINEX NAV file offered here. Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++, not with a hardware receiver.',
     credits: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (elsewhere). Orbits: IGS broadcast ephemerides. Computation: libgnss++ (open source).',
     cardTitle: 'GPS signals for a drive in {place}', cardSub: '{speed} km/h · {s} s · {int}',
-    cardLine: 'Off by {mean} m on average, {max} m at worst', cardNone: 'No position',
+    cardLine: 'Off by {mean} m on average, {max} m at worst', cardNone: 'No position', cardMap: 'With the 3D city model: {mean} m on average, {max} m at worst',
     cardPlateau: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified · Computation: libgnss++', cardOsm: 'Buildings: © OpenStreetMap contributors (ODbL) · Computation: libgnss++',
     postText: 'I drew a route through {place} and made its GPS signal data (I/Q) in the browser. {result}. Building reflections and jamming included, free #GNSS #SDR',
     postMean: 'The fix is off by {mean} m on average',
@@ -114,7 +120,7 @@ const grids = new Map();
 let grid = null;
 let mapTransform = null;
 let busy = false;
-let result = null; // { duration, start, truth, fixes, stats, sats, commands, outputs: [{ label, name, blob }] }
+let result = null; // { duration, start, truth, fixes, stats, map: { fixes, stats } | null, sats, commands, outputs: [{ label, name, blob }] }
 let at = 0; // index into result.truth
 let timer = null;
 let message = null; // [key, vars, error] shown in #status
@@ -183,11 +189,13 @@ function drawMap() {
     route.forEach((p, i) => dot(p, i ? '#f8fafc' : '#22c55e', i ? 4 : 6));
     return;
   }
-  const { truth, fixes } = result;
+  const { truth, fixes, map } = result;
   line(truth.map((p) => [p.e, p.n]), '#22c55e', 4);
   for (const f of fixes) dot([f.e, f.n], 'rgba(250,204,21,0.75)', 3);
+  for (const f of map?.fixes || []) dot([f.e, f.n], 'rgba(244,114,182,0.85)', 2.5);
   const now = truth[at];
-  const fix = fixes.find((f) => Math.abs(f.s - now.s) <= 0.3);
+  const near = (f) => Math.abs(f.s - now.s) <= 0.3;
+  const fix = fixes.find(near);
   if (fix) {
     line([[now.e, now.n], [fix.e, fix.n]], '#facc15', 1.5, [4, 3]);
     dot([fix.e, fix.n], '#facc15', 7);
@@ -196,6 +204,8 @@ function drawMap() {
   ctx.lineWidth = 2;
   dot([now.e, now.n], '#22c55e', 7);
   ctx.stroke();
+  const corrected = map?.fixes.find(near);
+  if (corrected) dot([corrected.e, corrected.n], '#f472b6', 4.5);
 }
 
 function drawPanel() {
@@ -226,8 +236,16 @@ function drawPanel() {
   const small = document.createElement('small');
   small.textContent = t(sub, words);
   verdict.append(small);
+  const aided = result.map?.stats;
+  if (aided) {
+    const line = document.createElement('small');
+    line.style.cssText = 'color:#f9a8d4;font-weight:700';
+    line.textContent = t('vMap', { mean: fmt(aided.mean), max: fmt(aided.max) });
+    verdict.append(line);
+  }
+  for (const el of $$('[data-map]')) el.hidden = !aided;
   $('#chart-box').hidden = !stats;
-  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s });
+  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s, map: result.map?.fixes });
 }
 
 function drawFiles() {
@@ -364,8 +382,12 @@ async function make() {
       pos = spp.exitCode === 0 ? spp.outputs.get('sim.pos') : null;
     }
     step('spp', 'done');
+    // Without a fix the filter would start from the place's own coordinates.
+    const mapRun = pos && cmds.map ? await steps('map', cmds.map, { okCodes: [0, 1] }) : null;
+    const mapPos = mapRun?.exitCode === 0 ? mapRun.outputs.get('sim_map.pos') : null;
     const truth = parseTruthCsv(text(sim.outputs.get('sim_truth.csv')), grid);
     const { fixes, stats } = compareTracks(truth, pos && parseSolution('sim.pos', text(pos)), start, grid);
+    const map = mapPos ? compareTracks(truth, parseSolution('sim_map.pos', text(mapPos)), start, grid) : null;
     const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.interference ? `-${state.interference}` : ''}`;
     const utc = new Date(Date.parse(time.utc) - 500).toISOString();
     const meta = sigmfMeta({ description: `${t('sigmf')}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
@@ -374,8 +396,9 @@ async function make() {
       truth,
       fixes,
       stats,
+      map,
       sats: JSON.parse(text(sim.outputs.get('sim_summary.json'))).satellites.length,
-      commands: [cmds.sim, cmds.rx, cmds.spp].map((c) => c.commandLine).join('\n'),
+      commands: [cmds.sim, cmds.rx, cmds.spp, ...(mapPos ? [cmds.map] : [])].map((c) => c.commandLine).join('\n'),
       outputs: [
         { label: 'fIq', name: `${name}.sigmf-data`, blob: iq },
         { label: 'fMeta', name: `${name}.sigmf-meta`, blob: new Blob([`${JSON.stringify(meta, null, 2)}\n`]) },
@@ -383,6 +406,7 @@ async function make() {
         { label: 'fObs', name: `${name}.obs`, blob: obs },
         { label: 'fNav', name: SKY_NAV, blob: files.get(SKY_NAV) },
         ...(pos ? [{ label: 'fPos', name: `${name}.pos`, blob: new Blob([pos]) }] : []),
+        ...(mapPos ? [{ label: 'fMap', name: `${name}-map.pos`, blob: new Blob([mapPos]) }] : []),
         { label: 'fJson', name: `${name}.json`, blob: new Blob([sim.outputs.get('sim_summary.json')]) },
         { label: 'fRoute', name: cmds.csvName, blob: new Blob([cmds.csv]) },
       ],
@@ -409,7 +433,10 @@ function card() {
     title: t('cardTitle', { place: spotName() }),
     subtitle: t('cardSub', { speed: state.speed, s: result.duration, int: state.interference ? option.textContent : 'GPS L1 C/A I/Q' }),
     main: $('#map'),
-    lines: [stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone')],
+    lines: [
+      stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone'),
+      ...(result.map?.stats ? [t('cardMap', { mean: fmt(result.map.stats.mean), max: fmt(result.map.stats.max) })] : []),
+    ],
     credits: t(SKY_SPOTS[state.spot].source === 'osm' ? 'cardOsm' : 'cardPlateau'),
     accent: '#22c55e',
   });

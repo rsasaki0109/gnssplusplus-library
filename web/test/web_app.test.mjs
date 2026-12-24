@@ -1206,6 +1206,9 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'sim_route.csv', 'city_marunouchi.gml']);
   assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq sim.bin --gps-week 2324 --reacquire --prns 5,13 --obs-out sim.obs --interval 0.5 --quiet');
   assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos/);
+  assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 '
+    + '--city-model city_marunouchi.gml 35.6812 139.765 41 --city-filter --city-terrain 1.5');
+  assert.equal(buildSimulatorCommands({ ...opts, interference: 'spoof' }).map, null);
   // The route (260 m) ends before 30 s are over.
   const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
   assert.ok(short > 25 && short < 26.1, String(short));

@@ -34,8 +34,8 @@ export function compareTracks(truth, solution, start, grid) {
   return { fixes, stats: { n: fixes.length, mean: errors.reduce((a, b) => a + b, 0) / fixes.length, max: Math.max(...errors) } };
 }
 
-/** Bars of the error at every fix; gaps are times without a fix. */
-export function drawErrorChart(canvas, fixes, { duration, at = null }) {
+/** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. */
+export function drawErrorChart(canvas, fixes, { duration, at = null, map = null }) {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 400;
   const height = canvas.clientHeight || 220;
@@ -66,6 +66,18 @@ export function drawErrorChart(canvas, fixes, { duration, at = null }) {
   const bar = Math.max(2, ((width - left - right) / duration) * 0.5 - 2);
   ctx.fillStyle = '#facc15';
   for (const f of fixes) ctx.fillRect(px(f.s) - bar / 2, py(f.error), bar, Math.max(1, bottom - py(f.error)));
+  if (map?.length) {
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    map.forEach((f, i) => {
+      const [x, y] = [px(f.s), py(Math.min(f.error, max))];
+      if (i && f.s - map[i - 1].s < 0.8) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
   if (at !== null) {
     ctx.strokeStyle = '#f8fafc';
     ctx.beginPath(); ctx.moveTo(px(at), top); ctx.lineTo(px(at), bottom); ctx.stroke();

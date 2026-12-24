@@ -391,11 +391,15 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     prns: trackJson.points[0].sky[0].satellites.filter((s) => s.id[0] === 'G').map((s) => Number(s.id.slice(1))),
   });
   files.set(drive.csvName, Buffer.from(drive.csv));
-  for (const cmd of [drive.sim, drive.rx, drive.spp]) await run(cmd);
+  for (const cmd of [drive.sim, drive.rx, drive.spp, drive.map]) await run(cmd);
   const driven = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
     { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
   log(`Simulated drive: ${driven.stats.n} fixes, off by ${driven.stats.mean.toFixed(1)} m on average, ${driven.stats.max.toFixed(1)} m at worst`);
   assert.ok(driven.stats.n >= 12 && driven.stats.mean < 10, JSON.stringify(driven.stats));
+  const aided = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim_map.pos', text('sim_map.pos')),
+    { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+  log(`The same with the city model: off by ${aided.stats.mean.toFixed(1)} m on average, ${aided.stats.max.toFixed(1)} m at worst`);
+  assert.ok(aided.stats.n >= 12 && aided.stats.mean < driven.stats.mean, JSON.stringify(aided.stats));
 
   // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
   // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).
