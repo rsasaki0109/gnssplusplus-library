@@ -300,6 +300,62 @@ both runs enter that gap with the same bias, within 0.005 deg/s of the truth, an
 - **Development figures only,** no holdout yet ([rule](heading_hold_steady_holdout.md), data still missing); the option is not part of `--preset vehicle-attitude`.
 - A turntable or a ferry that turns at a constant rate is taken for a bias, whatever the rate. The first 5 s of a stop are not covered.
 
+## Doppler velocity in the city (`gnss fuse --output-doppler-robust`)
+
+The wrong velocity at rest comes from weak signals. On `hkstp_l_01` the median Doppler residual is 0.03-0.06 m/s for strong
+signals and 0.65 m/s below 25 dB-Hz (99th percentile 5 m/s), and the output filter's velocity weights by elevation only.
+
+The option (default off, needs `--independent-output-filter`; the RTK stream is unchanged) weights by C/N0 as well, down-weights
+signals that disagree with the others, and takes the sigma from their scatter. An epoch with fewer than 5 good satellites or without
+agreement gives no velocity. Speed error p95 of the velocity alone: `hkstp_l_01` at rest 2.04 to 0.12 m/s, tokyo run1 moving 1.81 to 0.32,
+nagoya run2 moving 2.45 to 0.70.
+
+The first version sent two SmartPNT drives (`Data05`, `Data20`) off by tens of kilometres. The small sigma exposed two weaknesses of the filter, and the option now brings
+a remedy for each:
+
+- **Roll and pitch sigma at the heading latch.** Before the latch it grows without limit, to hundreds of degrees, while the angles
+  themselves were mostly within 0.5 deg. The first tight velocity then turned the vehicle upside down. It is now at most 3 deg at the latch
+  (`--output-latch-tilt-limit`, also usable alone, but not evaluated alone).
+- **Return after an outage.** On `20240714_data00` FIXED positions good to 0.1 m were refused for 130 s. With no position accepted for 10 s, three refused FIXED ones in a row now
+  move the filter there, instead of 30.
+
+All 74 development inputs, `--preset vehicle-attitude` without > with the option:
+
+| | ratio | better | worse |
+| --- | ---: | ---: | ---: |
+| heading p95, moving | 0.91 | 8 | 2 |
+| heading p95, all epochs | 0.93 | 8 | 3 |
+| roll and pitch p95 | 0.96 | 2 | 0 |
+| position p50 | 0.95 | 6 | 0 |
+| position p95 | 0.92 | 23 | 8 |
+
+Better and worse as in the table above. The heading gain is on the Hong Kong and Melbourne drives; elsewhere it hardly changes.
+
+| heading p95, all epochs (deg) | without | with | with, and `--output-heading-hold-steady-rate` |
+| --- | ---: | ---: | ---: |
+| `hkstp_l_01` | 13.9 | 3.3 | 2.6 |
+| HKHarshUrban1 | 11.9 | 8.0 | 5.5 |
+| `Tunnel1`, F9P | 9.0 | 3.2 | 3.5 |
+| HKMediumUrban1 | 4.6 | 3.3 | 2.4 |
+| HKDeepUrban1 | 4.3 | 3.6 | 2.4 |
+| `MEL_20241020_1` | 2.3 | 0.8 | 0.8 |
+| **`hkstp_s_02`** | 5.5 | 6.9 | 6.9 |
+| **`Tunnel1`, NovAtel** | 3.9 | 7.1 | 6.6 |
+| **nagoya run3** | 0.8 | 3.1 | 3.1 |
+
+| position p95 (m), worse | without | with |
+| --- | ---: | ---: |
+| `Tunnel1`, F9P | 40.6 | 102.2 |
+| `20240714_data00`, both IMUs | 9.4 / 9.9 | 21.2 / 21.5 |
+| `20240720_data00`, both IMUs | 14.3 / 13.5 | 15.9 / 19.7 |
+| `20240715_data01`, both IMUs | 10.3 / 10.2 | 12.4 / 12.6 |
+| `Data04` | 0.9 | 1.5 |
+
+- **Not solved:** the worse inputs. The large position errors looked at so far are in stretches without RTK or with RTK tens of metres off. On nagoya run3 the heading
+  is wrong by 3.4 deg during one stop. Neither cause is established.
+- **Development figures only:** the option was designed and corrected on these inputs, there is no holdout, and it is not part of `--preset vehicle-attitude`.
+- The combination with `--output-heading-hold-steady-rate` was run on 17 of the 74 inputs.
+
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
 The reported yaw sigma is too small for two reasons, measured on 30 runs (14
