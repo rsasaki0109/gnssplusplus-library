@@ -495,6 +495,18 @@ class GnssFuseCliTest(unittest.TestCase):
             fuse("again", "--rtk-pos-out", str(work / "again.rtk"))
             self.assertEqual((work / "robust.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             self.assertNotEqual((work / "robust.pos").read_bytes(), (work / "plain.pos").read_bytes())
+            # The limit at the latch: 3 deg is the short form, and a tighter one is another output.
+            for name, extra in (("limit", ("--output-latch-tilt-limit",)), ("three", ("--output-latch-tilt-sigma", "3")),
+                                ("tight", ("--output-latch-tilt-sigma", "0.01")),
+                                ("order", ("--output-latch-tilt-sigma", "0.01", "--output-latch-tilt-limit"))):
+                fuse(name, *extra)
+            read = {name: (work / f"{name}.csv").read_bytes() for name in ("limit", "three", "tight", "order")}
+            self.assertEqual(read["limit"], read["three"])
+            self.assertNotEqual(read["tight"], read["three"])
+            self.assertEqual(read["tight"], read["order"])
+            for bad in ("0", "-1", "91", "nan"):
+                self.assertIn("must be above 0 and at most 90", self.run_fuse("--output-latch-tilt-sigma", bad).stderr)
+            self.assertIn("--output-latch-tilt-sigma need", self.run_fuse("--output-latch-tilt-sigma", "10").stderr)
             # A +1 degree pitch mount: the vehicle-frame pitch reads about 1 degree lower.
             tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
             shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked

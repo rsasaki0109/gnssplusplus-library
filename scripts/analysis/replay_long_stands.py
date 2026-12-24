@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay `gnss fuse` from long stand-stills to test --output-latch-tilt-limit.
+"""Replay `gnss fuse` from long stand-stills to test --output-latch-tilt-sigma.
 
 Applies step 2 of docs/latch_tilt_limit_holdout.md. Every stand-still of at least 20 s that
 ends in a start is cut out of a run with the 90 s after it and replayed alone, as a cold start, without and with the
@@ -23,7 +23,7 @@ import replay_starts as starts
 import score_output_options_holdout as options_rule
 
 base_rule, trust = options_rule.base_rule, options_rule.trust
-ARMS = {"base": [], "limit": ["--output-latch-tilt-limit"]}
+ARMS = ("base", "limit")
 MIN_STAND_S, MAX_STAND_S, TAIL_S = 20.0, 600.0, 90.0
 BASE_MARGIN_S = 60.0  # stations record at up to 30 s
 KEYS = ("position_p50_m", "position_p95_m", "heading_p95_deg", "tilt_p95_deg")
@@ -57,13 +57,14 @@ def windows(truth: list[tuple[float, float, float]], latch: float) -> list[tuple
 
 def replay(job: tuple) -> dict:
     """One window in all arms, scored from the moment the vehicle moves off."""
-    name, binary, lever, own, work, (begin, moves, end) = job
+    name, binary, sigma_deg, lever, own, work, (begin, moves, end) = job
     out: dict = {"input": name, "begin": begin, "moves": moves, "end": end, "same": False}
     if own is not None:
         trust.reference_mounting_deg = lambda _reference: own  # of the whole run, not of 90 s
     reference = options_rule.attitude_eval.read_reference(work / "reference.csv")
     written = []
-    for arm, flags in ARMS.items():
+    for arm in ARMS:
+        flags = ["--output-latch-tilt-sigma", f"{sigma_deg:g}"] if arm == "limit" else []
         stem = work / arm
         done = subprocess.run([str(binary), "--preset", "vehicle-attitude", *flags, "--data-dir", str(work), "--lever-arm",
                                lever, "--out", f"{stem}.pos", "--attitude-csv", f"{stem}.att.csv"],
@@ -123,6 +124,7 @@ def main() -> int:
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--runs-json", type=Path, required=True,
                         help='{name: {"dir": path, "lever": "x,y,z", "attitude": base arm .att.csv of the whole run}}')
+    parser.add_argument("--sigma-deg", type=float, default=3.0, help="the limit under test")
     parser.add_argument("--list", action="store_true", help="count the windows, run nothing")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out-json", type=Path)
@@ -152,7 +154,7 @@ def main() -> int:
                 (work / "base.nav").symlink_to((directory / "base.nav").resolve())
                 (work / "reference.csv").write_text(
                     header + "".join(r for r in truth if moves <= float(r.split(",", 1)[0]) <= end), encoding="utf-8")
-                jobs.append((name, args.binary.resolve(), run["lever"], own, work, (begin, moves, end)))
+                jobs.append((name, args.binary.resolve(), args.sigma_deg, run["lever"], own, work, (begin, moves, end)))
             rows += pool.map(replay, jobs)
         print(name, len(cuts), "windows", flush=True)
         args.out_json.write_text(json.dumps({"windows": rows}, indent=1) + "\n", encoding="utf-8")

@@ -14,6 +14,9 @@ The 74 development inputs, each with the lever arm as it is and moved by 10 cm t
 
 This is development data and only decides whether step 2 is worth its one use.
 
+**Values tried: 10, 20 and 30 deg** (`--output-latch-tilt-sigma`), after 3 deg failed below. If several pass, the largest one goes on to step 2, because it touches the fewest starts; the
+others are dropped, whatever step 2 says. Written before any of the three ran.
+
 ## Step 2: long stands, replayed
 
 `scripts/analysis/replay_long_stands.py` cuts every stand-still of 20 s or more that ends in a start out of the same runs, with up to 600 s before and 90 s after the vehicle moves off, and
