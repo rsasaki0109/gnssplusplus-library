@@ -421,6 +421,42 @@ The ratios are without `Data05`, see below; with it the moved ones go down to 0.
 - **The state behind it is common.** On 46 of the 74 inputs the roll or pitch sigma of the preset exceeds 30 deg. Of these whole runs only this one was
   seen to diverge from it. `--output-latch-tilt-sigma 30 --output-latch-tilt-keep-correlations` repairs both replays (heading p95 0.4 deg) and made none of the 74 inputs worse, but it
   [failed its holdout](latch_tilt_limit_holdout.md#step-2-fails) and is not in the preset: on two of 523 other starts the position ended far worse with it.
+  [`--output-rest-level-covariance`](#why-the-attitude-tips-over-at-a-start-gnss-fuse---output-rest-level-covariance) removes the cause and is the better choice for such a drive.
+
+## Why the attitude tips over at a start (`gnss fuse --output-rest-level-covariance`)
+
+Before the first heading the output filter levels itself at every stand-still: tilt, gyro bias and accelerometer bias are set to what the IMU measures at rest. Their covariance was left
+alone. The gyro bias kept the sigma of its first value, 0.57 deg/s, which adds to the tilt sigma for as long as the stop lasts: 109 deg after 193 s, with a tilt that was right to about 1 deg.
+The first velocities after the heading latch then turn the vehicle over. `--output-rest-level-covariance` sets the covariance with the values: tilt 1 deg and accelerometer bias 0.01 m/s² as
+after the first alignment, gyro bias 0.1 deg/s, correlations zero. The RTK stream is unchanged. Off by default and not in the preset.
+
+**523 starts after stops of 20 to 600 s** ([how they were cut](latch_tilt_limit_holdout.md#step-2-long-stands-replayed)), 90 s after moving off, preset without and with the option:
+
+| | without | with |
+| --- | --- | --- |
+| roll and pitch p95 above 5 deg | 41 | 6 |
+| roll and pitch p95 above 10 deg | 28 | 1 |
+| heading p95 above 20 deg | 36 | 23 |
+| position p95 above 50 m | 35 | 31 |
+
+| 475 usable starts | mean ratio over the drives | better | worse |
+| --- | --- | --- | --- |
+| position p50 | 0.968 | 23 | 19 |
+| position p95 | 0.940 | 22 | 17 |
+| heading p95 | 0.714 | 169 | 44 |
+| roll and pitch p95 | 0.887 | 100 | 95 |
+
+No start runs away, and none loses epochs or its heading.
+
+**74 whole runs, each with three lever arms** (as is, 10 cm to the left, 10 cm to the right): the divergence of `Data05_20201128` is gone (position p95 0.09 m). With all three lever arms one input
+is better, `Data04_20220315` (position p95 0.85 > 0.11 m), and one worse, HKMediumUrban1 (heading p95 4.1 > 4.9 deg moving, 4.2 > 5.1 deg over all epochs). The other mean ratios are 0.97 to 1.00
+with the lever arm as it is: over a whole run the start matters little.
+
+- **The price is a small tilt error on good starts.** The 95 worse ones lose 0.5 deg in the median and 2.7 deg at most; the median over all starts stays at 0.5 deg, that of
+  the heading p95 falls from 1.9 to 1.4 deg.
+  Suspected, not tested: a tilt sigma of 1 deg is still loose for a levelled vehicle, and at rest a tilt error and an accelerometer bias go together, which the zero correlation leaves out.
+- **This is development data.** The option was written after looking at four of these starts, and the starts had been used for another decision before. It needs other data to be judged for the
+  preset. By the count of step 1 of that rule it would fail, on HKMediumUrban1.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
