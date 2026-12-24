@@ -534,7 +534,9 @@ export function parseCanyonSummary(text) {
 // (tests/fixtures/sky_forecast) unless the user brings a NAV file.
 export const SKY_NAV = 'sky_2024205.nav';
 // demo: the street point prop.html opens on; route: the demo walk of its
-// route mode (along open street from the demo point); tz: local time (hours
+// route mode (along open street from the demo point); drive: the example of
+// simulator.html where route sees too few GPS satellites for a fix (a street
+// with more open sky, OpenStreetMap roads in driving direction); tz: local time (hours
 // from UTC) on that day, tzName its name; source: where the buildings come from.
 const JAPAN = Object.freeze({ tz: 9, tzName: 'JST', source: 'plateau' });
 export const SKY_SPOTS = Object.freeze({
@@ -543,10 +545,10 @@ export const SKY_SPOTS = Object.freeze({
   marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], route: [[35.681804, 139.762637], [35.681438, 139.765477], [35.682479, 139.765134]], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi', ...JAPAN },
   umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], route: [[34.702621, 135.497143], [34.703515, 135.498023], [34.703953, 135.496826]], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda', ...JAPAN },
   // OpenStreetMap buildings (scripts/signal/fetch_osm_area.py); summer time on 2024-07-23.
-  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], route: [[40.754754, -73.987764], [40.754341, -73.986819], [40.756977, -73.986079]], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
+  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], route: [[40.754754, -73.987764], [40.754341, -73.986819], [40.756977, -73.986079]], drive: [[40.753500, -73.985082], [40.754842, -73.984118], [40.754639, -73.983634]], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
   cityoflondon: { lat: 51.5134, lon: -0.089, demo: [51.512861, -0.088783], route: [[51.513108, -0.088501], [51.512919, -0.089026], [51.512526, -0.087382]], file: 'city_cityoflondon.gml', ja: 'ロンドン シティ', en: 'London, the City', tz: 1, tzName: 'BST', source: 'osm' },
-  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], route: [[22.28123, 114.158536], [22.280953, 114.157948], [22.281761, 114.158133]], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
-  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], route: [[1.284179, 103.851263], [1.283719, 103.852682], [1.283236, 103.852369]], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
+  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], route: [[22.28123, 114.158536], [22.280953, 114.157948], [22.281761, 114.158133]], drive: [[22.283133, 114.158319], [22.282815, 114.158809], [22.282575, 114.159309], [22.282260, 114.160055]], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
+  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], route: [[1.284179, 103.851263], [1.283719, 103.852682], [1.283236, 103.852369]], drive: [[1.284027, 103.852782], [1.284497, 103.852954], [1.285065, 103.853096], [1.285158, 103.853087], [1.285199, 103.853066], [1.285237, 103.853024], [1.285417, 103.852465]], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
 });
 
 /**
