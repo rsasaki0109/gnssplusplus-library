@@ -810,6 +810,12 @@ development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX 
 add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for 4 points of FIX
 ([details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
 
+`gnss fuse --output-float-covariance` (default off) gives the independent output filter
+an estimated error of each FLOAT position instead of 0.1 m for all, and counts
+positions close in time, above all at rest, as one. The RTK stream is unchanged. With
+the three options above, the fused position P95 fell on 50 of 56 development inputs
+and rose on 2 ([details](navi776_techniques.md#the-error-of-a-float-for-the-output-filter---output-float-covariance)).
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

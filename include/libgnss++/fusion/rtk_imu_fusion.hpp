@@ -63,6 +63,11 @@ public:
         /// output filter alone.
         bool output_filter_prelatch_guard = false;
         bool output_filter_heading_from_positions = false;  // needs the guard
+        // FLOAT positions reach the output filter with an estimated covariance
+        // (RTKConfig::SPP_CONSISTENCY_SCALED), not the constant 0.1 m, and
+        // Config::correlated_position_errors is on in that filter. The RTK
+        // and the coupled filter keep the constant, so the RTK is unchanged.
+        bool output_filter_float_covariance = false;
         /// --output-doppler-label-check: in epochs with signals whose phase
         /// contradicts their code range, solve the Doppler velocity of the
         /// output filter without them
@@ -158,6 +163,7 @@ public:
         // Epochs whose velocity was solved without mislabelled signals
         // (output_filter_doppler_label_check).
         int output_filter_label_checked_epochs = 0;
+        int output_filter_float_covariance_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.
         int ins_prior_eligible_epochs = 0;

@@ -511,6 +511,45 @@ The existing `--min-fix-satellites 4` refuses them. Same 56 inputs, means in % o
 - **Not better:** the validated-only KF hold (nagoya/run1 0.8 % and Shinjuku 12.8 → 5.1 %, but Odaiba 2.2 → 7.8 %), and, tried
   on three inputs and not kept, using thin FIX for the output but not for the hold (Deep-Urban-1 still 18 %).
 
+### The error of a FLOAT for the output filter: `--output-float-covariance`
+
+After those options the fused position could still be far off. On `20240714_data00_100c` it was 1.1 m off after a gap of 38 s, took a
+FLOAT 15 m off at once, and then refused good ones: its P95 was 101 m. The RTK reports every FLOAT with a sigma of 0.1 m per axis
+([why](rtk_float_covariance.md)); on that drive half of them were more than 2.9 m off and 5 % more than 32 m.
+
+The option changes the input of the independent output filter in two ways. The RTK stream stays the same, byte for byte.
+
+- **An estimated covariance for each FLOAT:** the existing `SPP_CONSISTENCY_SCALED` mode, plus the former 0.1 m as a floor. FLOAT
+  positions more than 5 m off on that drive then report 6.4 m (median).
+- **Epochs close in time share their error:** the covariance of a position that is not FIXED grows by 2 s over the epoch interval,
+  and by 60 s over it at rest. Without this a car parked under cover followed a multipath error that stayed for minutes
+  (nagoya/run3 P95 15 → 76 m; with it 8 m). 30 s and 120 s at rest gave much the same on ten inputs.
+
+The same 56 development inputs, `--output-lateral-constraint --heading-latch-direction-check --output-heading-hold
+--output-mounting-yaw --output-heading-from-positions` in every column, better / worse as above against the first column:
+
+| | `--navi776-tc` | + the two options and `--min-fix-satellites 4` | + `--output-float-covariance` |
+| --- | ---: | ---: | ---: |
+| Fused position P50, ratio | 1 | 0.73 (21 / 4) | 0.61 (28 / 1) |
+| Fused position P95, ratio | 1 | 0.69 (30 / 14) | 0.35 (50 / 2) |
+| Fused position P99, ratio | 1 | 0.67 (32 / 13) | 0.32 (45 / 8) |
+| Roll / pitch P95, ratio | 1 | 0.77 (11 / 1) | 0.51 (38 / 0) |
+| Heading P95, ratio | 1 | 0.87 (12 / 5) | 0.57 (26 / 2) |
+| `20240714_data00_100c`, position P95 (m) | 34.4 | 100.7 | 7.9 |
+| UrbanNav Odaiba (m) | 22.8 | 22.0 | 2.7 |
+| UrbanNav Shinjuku (m) | 23.2 | 23.3 | 4.2 |
+| nagoya/run1 (m) | 21.0 | 22.9 | 3.7 |
+| HK Medium-Urban-1 (m) | 126 | 127 | 125 |
+
+(These are replays of the output filter with the recorded RTK. They match `gnss fuse` to 0.1 mm on four inputs; the epochs scored
+differ slightly from the tables above.)
+
+- **Use it with the RTK options.** Alone, on six inputs, it helped Shinjuku (23 → 12 m) and nagoya/run2 (19 → 6 m), but nagoya/run3
+  went from 9 to 17 m and `20240714_data00_100c` from 34 to 54 m.
+- **Worse:** `20240718_data01` (two receivers of one drive), P95 1.0 → 1.9 m.
+- **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off. A wrong FIX is still taken at 0.1 m.
+- Default off; development data only, and the two times were chosen on it.
+
 ### Closed-loop INS rework (2026-10-31, not adopted)
 
 An experiment build (not merged) reworked the closed-loop INS as the previous

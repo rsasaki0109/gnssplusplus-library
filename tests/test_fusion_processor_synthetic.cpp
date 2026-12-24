@@ -220,6 +220,49 @@ TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
     EXPECT_LT(spaced.minCoeff(), off.minCoeff());
 }
 
+// Parked for two minutes with FLOAT positions that are all 10 m off: one error,
+// not 120 independent ones.
+TEST(FusionProcessorSyntheticTest, CorrelatedPositionErrorsDoNotMoveAParkedCar) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().correlated_position_errors);
+    const auto parked = [](bool correlated, SolutionStatus status) {
+        LooseCouplingProcessor::Config config;
+        config.correlated_position_errors = correlated;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        for (int i = 0; i <= 14000; ++i) {
+            const double t = i * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 100 != 0 || t < 3.0) continue;
+            const bool off = t > 20.0;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            solution.status = off ? status : SolutionStatus::FIXED;
+            solution.position_covariance = (off ? 9.0 : 1e-4) * Eigen::Matrix3d::Identity();
+            solution.position_ecef = origin;
+            if (off) {
+                solution.position_ecef +=
+                    processor.ecefToLocalEnuRotation().transpose() * Eigen::Vector3d(10.0, 0.0, 0.0);
+            }
+            solution.has_velocity = true;
+            solution.velocity_ecef.setZero();
+            solution.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(solution);
+        }
+        return (processor.toAntennaPositionSolution().position_ecef - origin).norm();
+    };
+    const double independent = parked(false, SolutionStatus::FLOAT);
+    const double correlated = parked(true, SolutionStatus::FLOAT);
+    std::cout << "parked: " << independent << " m, correlated " << correlated << " m\n";
+    EXPECT_LT(correlated, 0.3 * independent);
+    EXPECT_EQ(parked(false, SolutionStatus::FIXED), parked(true, SolutionStatus::FIXED));
+}
+
 // A smooth drive without any GNSS velocity: the heading never latches, and the
 // IMU stationarity test sees a car at constant speed as parked.
 TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions) {

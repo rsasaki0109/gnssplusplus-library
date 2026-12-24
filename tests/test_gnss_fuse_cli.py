@@ -409,6 +409,20 @@ class GnssFuseCliTest(unittest.TestCase):
             result = self.run_fuse("--rover", "r", "--nav", "n", "--imu", "i", "--base", "b", "--out", "o",
                                    "--tc-velocity-check", "2")
             self.assertIn("--tc-velocity-check requires --tc-closed-loop", result.stderr)
+            # The estimated error of the FLOAT positions reaches the output filter only.
+            streams = []
+            for extra in ((), ("--output-float-covariance",)):
+                loud = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk"),
+                                                                 "--ratio", "1e9", *extra]  # FLOAT only
+                result = self.run_fuse("--rover", str(work / "rover.obs"), *loud)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                streams.append(((work / "x.rtk").read_bytes(), (work / "x.pos").read_bytes()))
+                found = re.search(r"FLOAT positions with an estimated error: (\d+) epochs", result.stdout)
+                self.assertEqual(found is not None, bool(extra))
+            self.assertGreater(int(found.group(1)), 100)
+            self.assertEqual(streams[0][0], streams[1][0])
+            self.assertNotEqual(streams[0][1], streams[1][1])
+            self.assertIn("--output-float-covariance needs", self.run_fuse("--output-float-covariance").stderr)
             # Signals under the wrong label: a warning if it is the header, and an
             # option that leaves them out when enough others remain.
             swapped = ("--rover", str(work / "swapped.obs"), *command)

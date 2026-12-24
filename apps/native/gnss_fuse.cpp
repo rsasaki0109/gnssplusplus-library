@@ -213,6 +213,7 @@ struct FuseOptions {
     bool output_doppler_label_check = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
+    bool output_float_covariance = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
     // --heading-latch-direction-check: the reverse-start check of the
@@ -555,6 +556,12 @@ void printAdvancedUsage(const char* program_name) {
         << "                                gyro at 3 m/s or more; the speed between them then stands\n"
         << "                                in for the Doppler velocity. The RTK stream is unchanged.\n"
         << "                                Default: off\n"
+        << "  --output-float-covariance    Give the independent output filter an estimated error of\n"
+        << "                                each FLOAT position, from the RTK filter, its residuals\n"
+        << "                                and the distance to the SPP position, instead of 0.1 m\n"
+        << "                                for all. Positions that are not FIXED and close in time,\n"
+        << "                                above all at rest, count as one.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-label-check\n"
         << "                                For a rover file whose header labels signals wrongly:\n"
         << "                                solve the Doppler velocity of the independent output\n"
@@ -1047,6 +1054,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         } else if (arg == "--output-heading-from-positions") {
             options.output_heading_from_positions = true;
             options.output_prelatch_guard = true;
+        } else if (arg == "--output-float-covariance") {
+            options.output_float_covariance = true;
         } else if (arg == "--output-doppler-label-check") {
             options.output_doppler_label_check = true;
         } else {
@@ -1315,6 +1324,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         argumentError("--output-mounting-yaw needs --output-lateral-constraint", argv[0]);
     }
 
+    if (options.output_float_covariance && !options.independent_output_filter) {
+        argumentError(
+            "--output-float-covariance needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
     if (options.output_heading_hold && !options.independent_output_filter) {
         argumentError(
             "--output-heading-hold needs the independent output filter "
@@ -1867,6 +1882,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
     rtk_imu_config.tc_velocity_check_mps = options.tc_velocity_check_mps;
     rtk_imu_config.output_filter_heading_from_positions = options.output_heading_from_positions;
+    rtk_imu_config.output_filter_float_covariance = options.output_float_covariance;
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
@@ -2263,6 +2279,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                               : rtk_imu.outputFilter().positionHeadingLatchCount() > 0 ? "RTK positions"
                                                                                        : "Doppler velocity")
                           << "\n";
+            }
+            if (options.output_float_covariance) {
+                std::cout << "FLOAT positions with an estimated error: "
+                          << counters.output_filter_float_covariance_epochs << " epochs\n";
             }
             if (options.output_doppler_label_check) {
                 std::cout << "Doppler velocity solved without mislabelled signals: "

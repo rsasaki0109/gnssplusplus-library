@@ -35,6 +35,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.heading_hold_at_rest = config.output_filter_heading_hold;
     output_filter_config.prelatch_position_guard = config.output_filter_prelatch_guard;
     output_filter_config.heading_from_positions = config.output_filter_heading_from_positions;
+    output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
         output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;
@@ -90,6 +91,10 @@ RtkImuFusionProcessor::RtkImuFusionProcessor(const Config& config,
     rtk_config.enable_velocity_states = config_.tc_velocity_states;
     rtk_config.enable_tdcp_diagnostics = config_.tc_tdcp_diagnostics;
     rtk_config.enable_cp_pr_fixed_gate = config_.tc_closed_loop;
+    if (config_.independent_output_filter && config_.output_filter_float_covariance) {
+        rtk_config.reported_covariance_mode =
+            RTKProcessor::RTKConfig::ReportedCovarianceMode::SPP_CONSISTENCY_SCALED;
+    }
     rtk_processor_.setRTKConfig(rtk_config);
     rtk_processor_.setBasePosition(base_position_ecef);
 }
@@ -271,7 +276,19 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
                     output_input.velocity_covariance = velocity.velocity_covariance;
                 }
             }
+            // The estimate leaves out multipath, which is all that is left in
+            // a converged FLOAT: the former constant is added as a floor.
+            if (config_.output_filter_float_covariance && output_input.rtk_reported_covariance_replaced) {
+                output_input.position_covariance +=
+                    Eigen::Matrix3d::Identity() * RTKProcessor::RTKConfig::kLegacyReportedVarianceM2;
+                ++counters_.output_filter_float_covariance_epochs;
+            }
             output_filter_.processGnssSolution(output_input);
+            if (config_.output_filter_float_covariance && pos_solution.rtk_reported_covariance_replaced) {
+                pos_solution.position_covariance =
+                    Eigen::Matrix3d::Identity() * RTKProcessor::RTKConfig::kLegacyReportedVarianceM2;
+                fusion_solution.position_covariance = pos_solution.position_covariance;
+            }
         }
         fusion_processor_.processGnssSolution(fusion_solution);
         pos_solution.velocity_ecef = fusion_solution.velocity_ecef;

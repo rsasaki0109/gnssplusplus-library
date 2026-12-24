@@ -55,6 +55,10 @@ constexpr double kGrossPositionHoldS = 30.0;
 constexpr double kFloatDoubtS = 5.0;           // after a gross position
 constexpr double kDoubtfulFloatSigmaM = 0.7;  // twice this in height
 constexpr double kPositionErrorTimeS = 1.0;   // positions closer than this share their error
+// Config::correlated_position_errors: how long multipath keeps its error.
+constexpr double kErrorTimeMovingS = 2.0;
+constexpr double kErrorTimeAtRestS = 60.0;
+constexpr double kErrorTimeRestSpeedMps = 0.5;
 constexpr double kPrelatchRestBiasSigmaRadps = 0.1 * M_PI / 180.0;  // what a rest leaves; the bias drifts
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
@@ -1174,6 +1178,13 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
     const double position_interval = have_last_position_ ? solution.time - last_position_time_ : 0.0;
     have_last_position_ = true;
     last_position_time_ = solution.time;
+    if (config_.correlated_position_errors && !solution.isFixed() && position_interval > 0.0) {
+        // n epochs with the same error tell no more than one.
+        const bool at_rest = state_.nominal.velocity_enu.norm() < kErrorTimeRestSpeedMps &&
+            (!solution.has_velocity || solution.velocity_ecef.norm() < kErrorTimeRestSpeedMps);
+        position_covariance_enu *=
+            std::max(1.0, (at_rest ? kErrorTimeAtRestS : kErrorTimeMovingS) / position_interval);
+    }
     if (config_.heading_from_positions && config_.prelatch_position_guard && heading_aligned_ &&
         !solution.isFixed() && had_gross_position_ &&
         solution.time - gross_position_time_ < kFloatDoubtS && dopplerIsOld(solution.time)) {

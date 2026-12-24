@@ -376,6 +376,9 @@ public:
         // FLOAT ones get another 0.7 m (1.4 m in height), and those less than 1 s
         // apart count together as one per second.
         bool heading_from_positions = false;
+        // Positions that are not FIXED share their error for 2 s, at rest for
+        // 60 s: their covariance grows by that time over the epoch interval.
+        bool correlated_position_errors = false;
 
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
