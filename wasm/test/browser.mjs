@@ -580,6 +580,16 @@ try {
   const [metaFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=1')]);
   assert.equal(JSON.parse(readFileSync(await metaFile.path(), 'utf8')).global['core:sample_rate'], 2048000);
   await shot('web_app_simulator.png');
+  await page.check('#qzss');
+  assert.match(page.url(), /&q=1/);
+  assert.equal(await page.isVisible('#result'), false);
+  await page.click('#run');
+  await made('Off by');
+  assert.match(await text('#cmdline'), /--qzss/);
+  const [obsFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=3')]);
+  assert.equal(obsFile.suggestedFilename(), 'gnss-sim-marunouchi-13h-qzss.obs');
+  assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d /m);
+  await page.uncheck('#qzss');
   await page.selectOption('#interference', 'chirp');
   assert.equal(await page.isVisible('#result'), false); // the old data no longer match the settings
   await page.fill('#jam', '45');

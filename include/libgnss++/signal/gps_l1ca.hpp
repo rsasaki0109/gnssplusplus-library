@@ -1,8 +1,11 @@
 #pragma once
 
+#include <libgnss++/core/types.hpp>
+
 #include <array>
 #include <complex>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace libgnss {
@@ -16,7 +19,21 @@ inline constexpr double kLnavBitPeriodS = 0.02;
 inline constexpr int kLnavBitsPerSubframe = 300;
 inline constexpr double kLnavSubframePeriodS = 6.0;
 
-/// C/A code of a GPS PRN (1-32) as +1/-1 chips (logic 0 -> +1).
+/// PRNs with a C/A code: GPS 1-32 and, with `qzss`, QZSS 193-201 (IS-QZSS-PNT;
+/// J01 is 193). 198 and 202 are the non-standard codes and left out.
+std::vector<int> caPrns(bool qzss);
+
+/// The satellite of a PRN of caPrns(true): 5 -> G05, 194 -> J02. An empty
+/// SatelliteId (PRN 0) for any other PRN.
+SatelliteId caSatellite(int prn);
+
+/// RINEX name of a PRN of caPrns(true): "G05", "J02".
+std::string caSatelliteName(int prn);
+
+/// The PRN of "5", "G05", "194" or "J02"; 0 when it has no C/A code here.
+int parseCaPrn(const std::string& text);
+
+/// C/A code of a PRN of caPrns(true) as +1/-1 chips (logic 0 -> +1).
 /// Throws std::out_of_range for any other PRN.
 const std::array<int8_t, kCaCodeLength>& caCode(int prn);
 

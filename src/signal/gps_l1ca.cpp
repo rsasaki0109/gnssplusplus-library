@@ -17,16 +17,34 @@ constexpr int kG2Taps[32][2] = {
     {5, 7},  {6, 8},  {7, 9},  {8, 10}, {1, 6},  {2, 7},  {3, 8},  {4, 9},
 };
 
+constexpr int kFirstQzssPrn = 193;
+constexpr int kLastQzssPrn = 201;
+
+// G2 register at the first chip for PRN 193-201, IS-QZSS-PNT Table 3.2.2-1
+// (stage 10 is the most significant bit). QZSS takes G2 from stage 10 alone.
+// 0: PRN 198, a non-standard code that users must not position with.
+constexpr int kQzssG2Initial[kLastQzssPrn - kFirstQzssPrn + 1] = {
+    01050, 01607, 01747, 01305, 00540, 0, 00727, 00147, 01206};
+
 std::array<int8_t, kCaCodeLength> generateCaCode(int prn) {
     std::array<int, 10> g1;
     std::array<int, 10> g2;
     g1.fill(1);
     g2.fill(1);
-    const int s1 = kG2Taps[prn - 1][0] - 1;
-    const int s2 = kG2Taps[prn - 1][1] - 1;
+    const bool qzss = prn >= kFirstQzssPrn;
+    int s1 = 9;
+    int s2 = 9;
+    if (qzss) {
+        for (int k = 0; k < 10; ++k) {
+            g2[static_cast<std::size_t>(k)] = (kQzssG2Initial[prn - kFirstQzssPrn] >> k) & 1;
+        }
+    } else {
+        s1 = kG2Taps[prn - 1][0] - 1;
+        s2 = kG2Taps[prn - 1][1] - 1;
+    }
     std::array<int8_t, kCaCodeLength> code{};
     for (int i = 0; i < kCaCodeLength; ++i) {
-        const int chip = g1[9] ^ g2[s1] ^ g2[s2];
+        const int chip = g1[9] ^ (qzss ? g2[9] : g2[s1] ^ g2[s2]);
         code[static_cast<std::size_t>(i)] = chip ? -1 : 1;
         const int g1_feedback = g1[2] ^ g1[9];
         const int g2_feedback = g2[1] ^ g2[2] ^ g2[5] ^ g2[7] ^ g2[8] ^ g2[9];
@@ -92,14 +110,61 @@ LnavWord encodeWithZeroTail(std::array<uint8_t, 24> d, uint8_t d29_prev, uint8_t
 
 }  // namespace
 
-const std::array<int8_t, kCaCodeLength>& caCode(int prn) {
-    if (prn < 1 || prn > 32) {
-        throw std::out_of_range("GPS C/A code: PRN must be 1-32");
+std::vector<int> caPrns(bool qzss) {
+    std::vector<int> prns;
+    for (int prn = 1; prn <= 32; ++prn) {
+        prns.push_back(prn);
     }
-    static std::array<std::array<int8_t, kCaCodeLength>, 32> codes;
+    for (int prn = kFirstQzssPrn; qzss && prn <= kLastQzssPrn; ++prn) {
+        if (kQzssG2Initial[prn - kFirstQzssPrn] != 0) {
+            prns.push_back(prn);
+        }
+    }
+    return prns;
+}
+
+SatelliteId caSatellite(int prn) {
+    if (prn >= 1 && prn <= 32) {
+        return SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(prn));
+    }
+    if (prn >= kFirstQzssPrn && prn <= kLastQzssPrn && kQzssG2Initial[prn - kFirstQzssPrn] != 0) {
+        return SatelliteId(GNSSSystem::QZSS, static_cast<uint8_t>(prn - kFirstQzssPrn + 1));
+    }
+    return SatelliteId();
+}
+
+std::string caSatelliteName(int prn) {
+    const SatelliteId sat = caSatellite(prn);
+    const int number = sat.prn;
+    return std::string(sat.system == GNSSSystem::QZSS ? "J" : "G") + (number < 10 ? "0" : "") +
+           std::to_string(number);
+}
+
+int parseCaPrn(const std::string& text) {
+    const bool letter = !text.empty() && (text[0] == 'G' || text[0] == 'J');
+    const std::string digits = letter ? text.substr(1) : text;
+    if (digits.empty() || digits.size() > 3 ||
+        !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        return 0;
+    }
+    int prn = std::stoi(digits);
+    if (letter) {
+        if (prn < 1 || prn > 32) {
+            return 0;
+        }
+        prn += text[0] == 'J' ? kFirstQzssPrn - 1 : 0;
+    }
+    return caSatellite(prn).prn == 0 ? 0 : prn;
+}
+
+const std::array<int8_t, kCaCodeLength>& caCode(int prn) {
+    if (caSatellite(prn).prn == 0) {
+        throw std::out_of_range("C/A code: PRN must be 1-32, or 193-201 without 198");
+    }
+    static std::array<std::array<int8_t, kCaCodeLength>, kLastQzssPrn> codes;
     static std::once_flag once;
     std::call_once(once, [] {
-        for (int p = 1; p <= 32; ++p) {
+        for (int p : caPrns(true)) {
             codes[static_cast<std::size_t>(p - 1)] = generateCaCode(p);
         }
     });

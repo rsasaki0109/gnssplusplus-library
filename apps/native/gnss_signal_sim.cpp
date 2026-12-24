@@ -1,4 +1,4 @@
-// GPS L1 C/A baseband I/Q simulator: broadcast nav + static or moving receiver -> sc8/sc16 file.
+// GPS (and QZSS) L1 C/A baseband I/Q simulator: broadcast nav + static or moving receiver -> sc8/sc16 file.
 #include "cli_numbers.hpp"
 
 #include <algorithm>
@@ -16,6 +16,7 @@
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/io/rinex.hpp>
+#include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 
 namespace {
@@ -65,7 +66,8 @@ void printUsage(const char* program_name) {
         << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
         << "  --cn0 <dB-Hz>                    C/N0 of every satellite (default: 45)\n"
         << "  --elevation-mask-deg <deg>       Skip satellites below this elevation (default: 10)\n"
-        << "  --prns <a,b,...>                 Only these GPS PRNs\n"
+        << "  --prns <a,b,...>                 Only these satellites (5 or G05; 194 or J02)\n"
+        << "  --qzss                           Add the QZSS satellites of the nav file (PRN 193-201)\n"
         << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
         << "  --scale <factor>                 Sample scale; noise sigma is 1 before scaling\n"
         << "                                   (default: 16 for sc8, 1000 for sc16)\n"
@@ -118,9 +120,10 @@ std::vector<int> parsePrns(const std::string& arg, const std::string& value) {
         if (item.empty()) {
             continue;
         }
-        const int prn = libgnss_apps::optionInt(arg, item);
-        if (prn < 1 || prn > 32) {
-            throw std::invalid_argument(arg + ": PRN must be 1-32");
+        const int prn = libgnss::signal::parseCaPrn(item);
+        if (prn == 0) {
+            throw std::invalid_argument(arg + ": PRN must be 1-32, or 193-201 (J01-J09) without 198: " +
+                                        item);
         }
         prns.push_back(prn);
     }
@@ -184,6 +187,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.sim.elevation_mask_deg = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--prns" && i + 1 < argc) {
             o.sim.prns = parsePrns(arg, argv[++i]);
+        } else if (arg == "--qzss") {
+            o.sim.qzss = true;
         } else if (arg == "--bits" && i + 1 < argc) {
             o.bits = libgnss_apps::optionInt(arg, argv[++i]);
         } else if (arg == "--scale" && i + 1 < argc) {
@@ -213,10 +218,11 @@ Options parseArguments(int argc, char* argv[]) {
             std::string item;
             std::vector<double> v;
             while (std::getline(ss, item, ',')) {
-                v.push_back(libgnss_apps::optionDouble(arg, item));
+                v.push_back(v.empty() ? libgnss::signal::parseCaPrn(item)
+                                      : libgnss_apps::optionDouble(arg, item));
             }
-            if (v.size() < 3 || v.size() > 4 || v[0] < 1 || v[0] > 32 || !(v[1] > 0.0)) {
-                argumentError("--echo takes <prn 1-32>,<excess m > 0>,<dB>[,<phase deg>]", argv[0]);
+            if (v.size() < 3 || v.size() > 4 || v[0] < 1 || !(v[1] > 0.0)) {
+                argumentError("--echo takes <prn>,<excess m > 0>,<dB>[,<phase deg>]", argv[0]);
             }
             libgnss::signal::SignalEcho echo;
             echo.prn = static_cast<int>(v[0]);
@@ -570,8 +576,7 @@ int main(int argc, char* argv[]) {
                       << o.sim.start.tow << " -> " << o.out_path << "\n";
             std::cout << " PRN   el[deg]  az[deg]  doppler[Hz]  code[chip]  path\n";
             for (const auto& s : sim.satellites()) {
-                std::cout << " G" << std::setw(2) << std::setfill('0') << s.prn << std::setfill(' ')
-                          << std::setw(9) << std::setprecision(1) << s.elevation_deg << std::setw(9)
+                std::cout << " " << libgnss::signal::caSatelliteName(s.prn) << std::setw(9) << std::setprecision(1) << s.elevation_deg << std::setw(9)
                           << s.azimuth_deg << std::setw(13) << s.doppler_hz << std::setw(12)
                           << std::setprecision(2) << s.code_phase_chips << "  "
                           << libgnss::signal::propagationKindName(s.kind);

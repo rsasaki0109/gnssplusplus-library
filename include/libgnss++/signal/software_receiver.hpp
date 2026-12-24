@@ -12,7 +12,7 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS L1 C/A software receiver (CPU, post-processing).
+/// GPS (and QZSS) L1 C/A software receiver (CPU, post-processing).
 ///
 /// acquire(): FFT circular code correlation over a Doppler grid, noncoherent
 /// over `acquisition_ms` code periods. track(): early/prompt/late DLL with
@@ -41,8 +41,10 @@ struct SoftwareReceiverConfig {
     /// a whole millisecond at the first sample (the usual cold-start rule);
     /// the SPP clock bias absorbs the offset.
     std::optional<double> capture_start_tow;
-    /// Only these PRNs (empty: search 1-32).
+    /// Only these PRNs, of caPrns(true) (empty: search GPS 1-32, with `qzss`
+    /// the QZSS ones too).
     std::vector<int> prns;
+    bool qzss = false;
     /// For a moving receiver, or signals that come and go: a channel ends when
     /// its signal is lost, and every second the PRNs without a channel are
     /// searched again. Each stretch of lock is one ChannelResult, and S1C

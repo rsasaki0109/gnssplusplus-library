@@ -90,12 +90,12 @@ void SignalSimulator::addChannels(bool spoofed) {
     const auto amplitudeFor = [this](double cn0_dbhz) {
         return std::sqrt(std::pow(10.0, cn0_dbhz / 10.0) * 2.0 / config_.sample_rate_hz);
     };
-    for (int prn = 1; prn <= 32; ++prn) {
+    for (int prn : caPrns(config_.qzss || !config_.prns.empty())) {
         if (!config_.prns.empty() &&
             std::find(config_.prns.begin(), config_.prns.end(), prn) == config_.prns.end()) {
             continue;
         }
-        const SatelliteId sat(GNSSSystem::GPS, static_cast<uint8_t>(prn));
+        const SatelliteId sat = caSatellite(prn);
         const Ephemeris* eph = nav_.getEphemeris(sat, config_.start);
         if (eph == nullptr) {
             continue;

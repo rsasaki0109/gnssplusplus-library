@@ -385,11 +385,12 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(mean(sppOff) > 2 * mean(mapOff), `SPP ${sppOff} vs map-aided ${mapOff}`);
 
   // Signal simulator page: 8 s of the demo route by car.
-  const drive = buildSimulatorCommands({
+  const driveOpts = {
     spot: 'marunouchi', points: trackJson.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), week: sky.times[k13].week,
     tow: sky.times[k13].tow - 0.5, speed: 10, seconds: 8,
-    prns: trackJson.points[0].sky[0].satellites.filter((s) => s.id[0] === 'G').map((s) => Number(s.id.slice(1))),
-  });
+    prns: trackJson.points[0].sky[0].satellites.map((s) => s.id).filter((id) => 'GJ'.includes(id[0])),
+  };
+  const drive = buildSimulatorCommands(driveOpts);
   files.set(drive.csvName, Buffer.from(drive.csv));
   for (const cmd of [drive.sim, drive.rx, drive.spp, drive.map]) await run(cmd);
   const driven = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
@@ -400,6 +401,13 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
   log(`The same with the city model: off by ${aided.stats.mean.toFixed(1)} m on average, ${aided.stats.max.toFixed(1)} m at worst`);
   assert.ok(aided.stats.n >= 12 && aided.stats.mean < driven.stats.mean, JSON.stringify(aided.stats));
+  assert.doesNotMatch(text('sim.obs'), /^J\d\d/m);
+  // With QZSS: J07 reaches this street as a reflection (GPS and QZSS in one RINEX file).
+  const withQzss = buildSimulatorCommands({ ...driveOpts, seconds: 4, qzss: true });
+  for (const cmd of [withQzss.sim, withQzss.rx, withQzss.spp, withQzss.map]) await run(cmd);
+  const seen = [...new Set(text('sim.obs').match(/^[GJ]\d\d(?= )/gm))].sort();
+  log(`The same with QZSS: ${seen.join(' ')}`);
+  assert.ok(seen.includes('J07') && seen.includes('G11'), seen.join(' '));
 
   // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
   // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).

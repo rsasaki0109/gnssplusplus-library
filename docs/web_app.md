@@ -45,7 +45,7 @@ Four standalone pages, made to be shared
   ([guide](spoofing.md#checking-your-own-log)). The check itself is
   JavaScript; `gnss_convert` and `gnss_spp` convert and position where needed.
 - [`simulator.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html),
-  GPS signals of a drive to download: a route drawn through the same cities,
+  GPS (and QZSS) signals of a drive to download: a route drawn through the same cities,
   with a jammer or a spoofer, as I/Q samples (SigMF), RINEX and the true track
   (`gnss_city_visibility --track-csv`, `gnss_signal_sim --track`,
   `gnss_signal_rx --reacquire` and `gnss_spp`)
