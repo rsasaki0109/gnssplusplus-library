@@ -51,12 +51,12 @@ frames without a row close by.
 
 | Checked against the reference afterwards | |
 |---|---|
-| Usable epochs | 6,521 of 10,476 (62 %) |
-| Usable epochs within 1 m | 99.0 % |
-| Median / largest horizontal error of usable epochs | 0.10 m / 1.35 m |
+| Usable epochs | 6,527 of 10,476 (62 %) |
+| Usable epochs within 1 m | 100 % |
+| Median / largest horizontal error of usable epochs | 0.10 m / 0.96 m |
 
 The estimated radius is optimistic: meant to hold for 95 % of the bridged
-epochs, it held for 76 %. Heading and height are not graded.
+epochs, it held for 79 %. Heading and height are not graded.
 
 ### On a robot
 
@@ -81,15 +81,27 @@ python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu
 | Checked against the reference afterwards | Epochs | Median | Largest | Within 1 m |
 |---|---|---|---|---|
 | `gnss_spp`, no corrections | 3,730 | 5.0 m | 11.0 m | 0 % |
-| Usable epochs (A and D) | 2,710 of 3,730 (73 %) | 0.23 m | 0.98 m | 100 % |
+| Usable epochs (A and D) | 2,767 of 3,730 (74 %) | 0.07 m | 0.83 m | 100 % |
 
-The errors include the 0.2 m between antenna and reference point. Only 12 % of the
-epochs are FIX in a stable run; wheel and gyro carry the rest, so the result
-depends on them. This log leaves too few moving epochs to calibrate the estimated
-radius, and the script says so. Of the 1,020 unusable epochs, 537 have no wheel and
-gyro data. Heading initialisation was fixed on this log: before, a robot turning
-on the spot got a wrong start heading and bridged epochs up to 62 m off were
-graded usable. Farm and construction machines are untested.
+Errors are at the antenna: the head of the reference file puts it 0.13 m ahead and
+0.17 m to the left of the reference point. Without that, the median reads 0.2 m.
+
+- The uncorrected median is 5.1 m at the usable epochs alone. Its track also runs
+  through a building for 20 epochs (outline from OpenStreetMap); no usable epoch does.
+- Only 12 % of the epochs are FIX in a stable run (0.02 m median); wheel and gyro
+  carry the rest (0.10 m), so the result depends on them.
+- The estimated 95 % radius holds for 98 % of the bridged epochs. This log leaves too
+  few moving epochs to calibrate it, and the script says so.
+- The solved epochs left out were within 1 m as well: the grading is cautious here.
+- Of the 963 unusable epochs, 537 have no wheel and gyro data.
+
+This log led to three changes in `bridge_track.py`: the start heading (a robot
+turning on the spot got a wrong one, and epochs up to 62 m off were graded usable),
+the antenna offset to the side, and the gyro bias while standing. The last two were
+chosen by hiding a quarter of the FIX runs at a time, on this log and on the Shinjuku
+and Odaiba drives of UrbanNav, not by the reference. Against the reference they help
+on this log and in Shinjuku; in Odaiba one 90 s stop got worse (0.6 to 1.2 m).
+Farm and construction machines are untested.
 
 ## 2. Check a localizer
 
@@ -108,13 +120,13 @@ python3 scripts/report/score_localizer.py --graded $O/track_bridged.csv --locali
     --gnss-input $O/receiver.pos --imu $D/imu.csv --reference $D/reference.csv --out $O/score.json
 ```
 
-Result: 14 deviations, 7 from GNSS, 4 from the localizer, 3 unclear.
+Result: 14 deviations, 7 from GNSS, 5 from the localizer, 2 unclear.
 
 | Check against the reference | |
 |---|---|
-| Epochs flagged as off by > 1 m that are | 1,304 of 1,314 (99.2 %) |
-| Causes that match, where one was given | 11 of 11 |
-| Real > 1 m epochs that were flagged | 1,304 of 3,659 (36 %) |
+| Epochs flagged as off by > 1 m that are | 1,270 of 1,276 (99.5 %) |
+| Causes that match, where one was given | 12 of 12 |
+| Real > 1 m epochs that were flagged | 1,270 of 3,659 (35 %) |
 
 It cannot judge 38 % of the drive, and most of the missed epochs are there. This
 is one log; the rates will differ elsewhere.

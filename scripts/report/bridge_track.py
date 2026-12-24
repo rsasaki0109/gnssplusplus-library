@@ -3,7 +3,8 @@
 
 A forward filter and backward smoother over wheel speed and yaw rate, tied to
 the epochs graded A by log_diagnosis.py on both sides of each stretch. States:
-east, north, heading, gyro bias, wheel scale, antenna offset ahead of the axle.
+east, north, heading, gyro bias, wheel scale, antenna offset ahead of the axle
+and to the right of its middle. While the vehicle stands, the gyro reads its bias.
 Epochs whose 95 % radius is at most 1 m become grade D (bridged) with that
 radius; the others keep their grade.
 
@@ -21,7 +22,23 @@ import numpy as np
 
 SPEED_SIGMA, GYRO_SIGMA, BIAS_WALK, SCALE_WALK = 0.05, 0.002, 2e-5, 1e-5
 A_SIGMA, MAX_RADIUS_M, HIDE_S = 0.05, 1.0, 40.0
+# Standing: wheels at zero and a slow gyro for a second. The sigma is per sample.
+STILL_RATE, STILL_S, STILL_SIGMA = 0.02, 1.0, 0.004
 RADIUS95 = 2.4477  # of a circular 2D Gaussian; applied to the larger axis
+
+
+def antenna(x):
+    """Antenna position of a state, and its derivative by the state."""
+    s, c = math.sin(x[2]), math.cos(x[2])
+    ahead, right = x[5], x[6]
+    return (x[:2] + ahead * np.array([s, c]) + right * np.array([c, -s]),
+            np.array([[1, 0, ahead * c - right * s, 0, 0, s, c], [0, 1, -ahead * s - right * c, 0, 0, c, -s]]))
+
+
+def standing(imu):
+    t, rate, speed = np.array(imu).T
+    n = max(1, round(STILL_S / float(np.median(np.diff(t)))))
+    return np.convolve((speed == 0) & (abs(rate) < STILL_RATE), np.ones(n), "same") > n - 0.5
 
 
 def smooth(imu, fixes, e_n, scale=1.0):
@@ -38,12 +55,13 @@ def smooth(imu, fixes, e_n, scale=1.0):
         h += imu[k][1] * dt
         r += imu[k][2] * dt * np.array([math.sin(h), math.cos(h)])
     n = len(imu)
-    x = np.array([*fixes[k0], math.atan2(d[0], d[1]) - math.atan2(r[0], r[1]), 0, 1, 1.0])
-    P = np.diag([0.5, 0.5, 0.3, 1e-4, 1e-3, 1.0]) ** 1.0
+    x = np.array([*fixes[k0], math.atan2(d[0], d[1]) - math.atan2(r[0], r[1]), 0, 1, 1.0, 0.0])
+    P = np.diag([0.5, 0.5, 0.3, 1e-4, 1e-3, 1.0, 0.25])
+    still = standing(imu)
     xs, Ps, xp, Pp, Fs = [None] * n, [None] * n, [None] * n, [None] * n, [None] * n
     for k in range(k0, n):
         t, rate, speed = imu[k]
-        F = np.eye(6)
+        F = np.eye(7)
         if k > k0:
             dt = min(t - imu[k - 1][0], 0.5)
             moving = speed != 0
@@ -51,21 +69,23 @@ def smooth(imu, fixes, e_n, scale=1.0):
             s, c, v = math.sin(h), math.cos(h), speed * x[4]
             F[0, 2], F[1, 2], F[2, 3] = v * c * dt, -v * s * dt, -dt
             F[0, 4], F[1, 4] = speed * s * dt, speed * c * dt
-            x = x + np.array([v * s * dt, v * c * dt, (rate - x[3]) * dt, 0, 0, 0])
-            g = np.array([s, c, 0, 0, 0, 0]) * SPEED_SIGMA * moving
-            Q = np.outer(g, g) + np.diag([1e-8, 1e-8, GYRO_SIGMA ** 2, BIAS_WALK ** 2, SCALE_WALK ** 2, 0])
+            x = x + np.array([v * s * dt, v * c * dt, (rate - x[3]) * dt, 0, 0, 0, 0])
+            g = np.array([s, c, 0, 0, 0, 0, 0]) * SPEED_SIGMA * moving
+            Q = np.outer(g, g) + np.diag([1e-8, 1e-8, GYRO_SIGMA ** 2, BIAS_WALK ** 2, SCALE_WALK ** 2, 0, 0])
             P = F @ P @ F.T + Q * dt * scale ** 2
         xp[k], Pp[k], Fs[k] = x, P, F
+        if still[k]:
+            K = P[:, 3] / (P[3, 3] + STILL_SIGMA ** 2)
+            x = x + K * (rate - x[3])
+            P = P - np.outer(K, P[3])
+            P = (P + P.T) / 2
         if k in fixes:
-            s, c = math.sin(x[2]), math.cos(x[2])
-            H = np.zeros((2, 6))
-            H[0] = [1, 0, x[5] * c, 0, 0, s]
-            H[1] = [0, 1, -x[5] * s, 0, 0, c]
-            y = np.array(fixes[k]) - (x[:2] + x[5] * np.array([s, c]))
+            at, H = antenna(x)
+            y = np.array(fixes[k]) - at
             S = H @ P @ H.T + np.eye(2) * A_SIGMA ** 2
             K = np.linalg.solve(S, H @ P).T
             x = x + K @ y
-            P = (np.eye(6) - K @ H) @ P
+            P = (np.eye(7) - K @ H) @ P
             P = (P + P.T) / 2
         xs[k], Ps[k] = x, P
     pos, sig = np.full((n, 2), np.nan), np.full(n, np.nan)
@@ -75,9 +95,7 @@ def smooth(imu, fixes, e_n, scale=1.0):
             G = np.linalg.solve(Pp[k + 1], Fs[k + 1] @ Ps[k]).T
             X = xs[k] + G @ (X - xp[k + 1])
             C = Ps[k] + G @ (C - Pp[k + 1]) @ G.T
-        s, c = math.sin(X[2]), math.cos(X[2])
-        H = np.array([[1, 0, X[5] * c, 0, 0, s], [0, 1, -X[5] * s, 0, 0, c]])
-        pos[k] = X[:2] + X[5] * np.array([s, c])
+        pos[k], H = antenna(X)
         sig[k] = math.sqrt(max(np.linalg.eigvalsh(H @ C @ H.T)[-1], 0))
     return pos, sig
 

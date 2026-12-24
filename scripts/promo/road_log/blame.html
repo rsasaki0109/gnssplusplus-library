@@ -10,34 +10,48 @@ body{width:1080px;height:1920px;overflow:hidden;background:#060a13;color:#fff;fo
 canvas{position:absolute;inset:0}
 .shade{position:absolute;inset:0;background:linear-gradient(#060a13 0,#060a1390 15%,#060a1300 27%,#060a1300 70%,#060a13e0 86%,#060a13 100%)}
 .s{position:absolute;left:0;right:0;opacity:0;text-align:center}
-.top{top:170px}
+.top{top:170px}#a h1,#a2 h1,#b h1{font-size:96px;text-shadow:0 4px 30px #060a13c0,0 0 8px #060a1390}
+#flash{position:absolute;inset:0;background:radial-gradient(circle at 50% 52%,#ffd9c8,#ff4a50 40%,#ff2a4000 75%);opacity:0}
 h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em}
 h2{font-size:68px;line-height:1.34;font-weight:900}
 p{font-size:38px;line-height:1.55;color:#c4cede}
 .o{color:#ff9345}.m{color:#4df0b4}.r{color:#ff5d6c}
 .tag{position:absolute;transform:translate(-50%,-100%);font-size:40px;padding:7px 20px;border-radius:14px;white-space:nowrap;color:#07101c;opacity:0}
 .tag:after{content:"";position:absolute;left:50%;top:100%;width:3px;height:44px;background:inherit}
+#tagT:after{display:none}
+#c3:before{content:"";position:absolute;left:-200px;right:-200px;top:-170px;height:1920px;background:#060a13}#c3 h1{position:relative}
+#cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:436px;font-size:84px;line-height:1.1;text-shadow:0 0 14px #060a13}
+.big2{position:absolute;left:0;right:0;top:520px;display:flex;justify-content:center;align-items:baseline;gap:34px;font-weight:900;font-size:270px;line-height:1.05;letter-spacing:-.03em;text-shadow:0 0 24px #060a13}.big2 small{font-size:120px;margin-left:8px}.big2 i{font-style:normal;font-size:130px;color:#fff;align-self:center}
+.plot{position:absolute;left:40px;width:1000px;height:470px;background:#060a13e6;border-radius:24px}#p1{top:840px}#c3 .plot{background:#0a1020;top:290px;height:900px}
+.chips{position:absolute;top:1345px;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:18px;font-size:52px;font-weight:700}.chips span{padding:14px 30px;border-radius:18px;background:#16264cf0;border:2px solid #5b7fc4}
 #foot{position:absolute;left:30px;right:30px;bottom:150px;text-align:center;font-size:24px;line-height:1.5;color:#93a1b8}
 #full{position:absolute;inset:0;background:#060a13;opacity:0}
-.w{color:#ff5d6c}
+.w{color:#ff5d6c}.y{color:#ffe04d}
 .lgd{display:inline-flex;gap:80px;background:#0a1220e8;border-radius:30px;padding:20px 60px 26px;font-size:42px}.lgd b{display:block;font-size:96px;line-height:1.1;font-weight:900}
+.big{padding:16px 64px 24px;align-items:center;gap:44px}.big b{font-size:120px;font-variant-numeric:tabular-nums}.ar{font-size:80px;color:#93a1b8}#c1 h1,#c2 h1,#c3 h1{font-size:84px}
 .gap{position:absolute;transform:translate(-50%,-50%);font-size:120px;font-weight:900;color:#ffd25e;opacity:0;white-space:nowrap;text-shadow:0 0 30px #060a13,0 0 12px #060a13,0 0 60px #060a13;font-variant-numeric:tabular-nums}.gap small{font-size:64px;margin-left:8px}
 .btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
 </style>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
 </head><body>
-<div class="shade"></div>
-<div class="tag" id="tagL" style="background:#ff5d6c">ふつうの GNSS</div>
-<div class="tag" id="tagT" style="background:#fff">本当の位置</div>
+<div class="shade"></div><div id="flash"></div>
+<div class="tag" id="tagL" style="background:#ff5d6c">GNSS 単独測位: 建物の中</div>
+<div class="tag" id="tagT" style="background:#fff">RTK＋車輪＋ジャイロ</div>
 <div class="gap" id="gap"></div>
-<div class="s top" id="a"><h1>そのAI、<span class="w">間違った位置</span>で<br>学習していませんか？</h1></div>
-<div class="s top" id="b"><h1>本当は、<br>こっち。</h1></div>
-<div class="s top" id="c"><h1>ログから計算し直し、<br><span class="m">使えるデータ</span>を選ぶ</h1></div>
-<div class="s" id="lg" style="top:1455px"><div class="lgd"><div class="m"><b id="okp"></b>信用できる</div><div class="w"><b id="ngp"></b>使わない</div></div></div>
+<div class="s top" id="a"><h1>このロボット、<br><span class="y">壁に突っ込みました。</span></h1></div>
+<div class="s top" id="a2"><h1>…という<br><span class="y">データ</span>が残りました。</h1></div>
+<div class="s top" id="b"><h1>本当は、<br><span class="m">壁の外</span>でした。</h1></div>
+<div class="s top" id="c1"><h1>安定した RTK-FIX は、<br><span class="y">たった <b id="n1"></b>%。</span></h1></div>
+<div class="s top" id="c2"><h1>車輪＋ジャイロを融合し、<br><span class="m"><b id="n2"></b> 倍に広げる。</span></h1></div>
+<div class="s top" id="c3"><h1>正解データと比べると、<br><span class="m">全点 1 m 以内。</span></h1><div class="plot" id="p2"></div></div>
+<div class="s" id="lg" style="top:1440px"><div class="lgd big"><b id="cnt"></b></div></div>
+<div class="s" id="lg2" style="top:1440px"><div class="lgd big"><div class="w"><b>5.1 m</b>GNSS 単独測位</div><div class="ar">→</div><div class="m"><b>0.07 m</b>RTK＋車輪＋ジャイロ</div></div></div>
 <div id="full"></div>
 <div class="s" id="f" style="top:600px"><h1>フィジカルAIに、<br><span class="m">正しい位置</span>を。</h1>
  <div class="btn">オープンソース libgnss++</div>
  <p style="margin-top:44px;font-size:38px">github.com/rsasaki0109/gnssplusplus-library</p></div>
+<div id="cover"><h1>ロボットの GNSS 測位誤差</h1><div class="big2"><span class="w">5<small>m</small></span><i>→</i><span class="m">7<small>cm</small></span></div>
+ <div class="plot" id="p1"></div><div class="chips"><span>RTK</span>+<span>車輪オドメトリ</span>+<span>ジャイロ</span></div></div>
 <div id="foot"></div>
 <script type="module">
 import * as THREE from 'three';
@@ -75,7 +89,7 @@ function pin(color,glow,light){const G=new THREE.Group();G.add(new THREE.Mesh(pi
  const ring=new THREE.Mesh(new THREE.RingGeometry(1.25,1.5,64),new THREE.MeshBasicMaterial({color:glow,transparent:true,opacity:.85,depthWrite:false}));ring.position.z=.2;ring.renderOrder=3;G.add(ring);
  flat(G,8,8,0,.17,blob,glow,.45,true);sc.add(G);return G}
 // A skid-steer robot after the Scout-Mini that recorded the data, 0.61 m long, with antenna and lidar; forward is +y.
-function robot(k){const G=new THREE.Group(),M=(g,m,x,y,z)=>{const q=new THREE.Mesh(g,m);q.position.set(x,y,z);G.add(q);return q};
+function robot(k,ghost){const G=new THREE.Group(),M=(g,m,x,y,z)=>{const q=new THREE.Mesh(g,m);q.position.set(x,y,z);G.add(q);return q};
  const box=(w,l,h,r)=>{const q=new THREE.Shape(),x=w/2-r,y=l/2-r;q.absarc(x,y,r,0,Math.PI/2);q.absarc(-x,y,r,Math.PI/2,Math.PI);q.absarc(-x,-y,r,Math.PI,1.5*Math.PI);q.absarc(x,-y,r,1.5*Math.PI,2*Math.PI);
   return new THREE.ExtrudeGeometry(q,{depth:h-.024,bevelEnabled:true,bevelThickness:.012,bevelSize:.012,bevelSegments:4,curveSegments:10}).translate(0,0,.012)};
  const shell=std('#eef2f8',.32,.15),dark=std('#1b2230',.5,.5),rub=std('#0f1218',.85,.05),metal=std('#aab4c4',.25,.95),mint=new THREE.MeshBasicMaterial({color:new THREE.Color(.35,1.6,1.05)}),lamp=new THREE.MeshBasicMaterial({color:new THREE.Color(2.2,.25,.3)});
@@ -85,7 +99,9 @@ function robot(k){const G=new THREE.Group(),M=(g,m,x,y,z)=>{const q=new THREE.Me
   c(.082,.085,rub,0);c(.052,.09,metal,0);c(.018,.1,dark,0);for(let i=0;i<20;i++){const a=i*Math.PI/10,b=new THREE.Mesh(new THREE.BoxGeometry(.084,.012,.012),rub);b.position.set(0,Math.cos(a)*.083,Math.sin(a)*.083);b.rotation.x=a;w.add(b)}G.add(w);G.wheels=(G.wheels||[]).concat(w)}
  const cy=(r,h,m,x,y,z)=>{const q=M(new THREE.CylinderGeometry(r,r,h,40),m,x,y,z);q.rotation.x=Math.PI/2};
  for(const x of[-.09,.09])cy(.008,.16,metal,x,-.12,.335);M(box(.24,.1,.014,.02),dark,0,-.12,.41);cy(.052,.022,shell,0,-.12,.437);cy(.045,.06,dark,0,.1,.29);cy(.0455,.012,mint,0,.1,.292);
- flat(G,.75,.95,0,.004,blob,'#000410',.8);G.scale.setScalar(k);return G}
+ flat(G,.75,.95,0,.004,blob,'#000410',.8);G.scale.setScalar(k);
+ if(ghost){shell.color.set('#ff1f3a');shell.emissive=new THREE.Color('#ff1230');shell.emissiveIntensity=.28;dark.color.set('#3a0d18');mint.color.setRGB(2.4,.3,.35);metal.color.set('#ff9aa6');flat(G,2.2,2.2,0,.006,blob,'#ff2f45',.38,true)}
+ return G}
 async function world(name){
  const C=S.clips[name],k=C.scale||1;sc=new THREE.Scene();sc.fog=new THREE.Fog('#16264c',90,620);
  sc.add(new THREE.HemisphereLight('#8fb0ff','#1c2740',1.1));const sun=new THREE.DirectionalLight('#cfe0ff',1.2);sun.position.set(-1,.6,1.3);sc.add(sun);
@@ -105,16 +121,16 @@ async function world(name){
  sc.add(new THREE.Mesh(gg,gm));
  const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(await (await fetch('/blame/'+name+'.bin')).arrayBuffer()),3));bg.computeVertexNormals();
  // Windows are drawn by the shader: the building data has walls but no openings.
- const bm=new THREE.MeshLambertMaterial({color:'#4a5f92',side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});bm.onBeforeCompile=q=>{
+ const bm=new THREE.MeshLambertMaterial({color:name==='street'?'#c9cfda':'#4a5f92',transparent:name==='street',side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});const uH={value:new THREE.Vector3()};bm.onBeforeCompile=q=>{q.uniforms.uH=uH;
   q.vertexShader='varying vec3 wp,wn;\n'+q.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nwp=position;wn=normal;');
-  q.fragmentShader='varying vec3 wp,wn;float h1(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}\n'+q.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+  q.fragmentShader='varying vec3 wp,wn;uniform vec3 uH;float h1(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}\n'+q.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
    vec3 N=normalize(wn);if(abs(N.z)<.4){vec2 T=normalize(vec2(-N.y,N.x));vec2 uv=vec2(dot(wp.xy,T)/${(2.6*k).toFixed(2)},wp.z/${(3.5*k).toFixed(2)}),c=floor(uv),f=fract(uv);vec2 w=fwidth(uv)+1e-4;
     float face=floor(dot(wp.xy,N.xy)*.5+.5);vec2 a=smoothstep(vec2(.14,.28)-w,vec2(.14,.28)+w,f)*(1.-smoothstep(vec2(.86,.80)-w,vec2(.86,.80)+w,f));float win=mix(a.x*a.y,.37,smoothstep(.35,.9,max(w.x,w.y)));
     float r=h1(vec3(c,face)),fl=h1(vec3(c.y,face,3.));float on=mix(step(.74-.22*step(.7,fl),r),.3,smoothstep(.35,.9,max(w.x,w.y)));vec3 lit=mix(vec3(1.,.72,.40),vec3(.62,.80,1.),step(.62,fract(r*17.)));
-    diffuseColor.rgb*=1.-.55*win;totalEmissiveRadiance+=win*(on*lit*(.35+.9*fract(r*31.))+vec3(.008,.014,.03));
+    ${name==='street'?`vec2 pu=vec2(dot(wp.xy,T)/7.2,wp.z/4.8),pc=floor(pu),pf=abs(fract(pu)-.5);vec2 pw=fwidth(pu)+1e-4;float seam=max(smoothstep(.488-pw.x,.488,pf.x),smoothstep(.483-pw.y,.483,pf.y));vec2 hp=abs(pf-vec2(.36,.3))*vec2(7.2,4.8);float hole=1.-smoothstep(.13,.17,length(hp));float gr=h1(vec3(floor(wp.xy*9.),floor(wp.z*9.)));diffuseColor.rgb*=(.86+.2*h1(vec3(pc,face)))*(1.-.62*seam)*(1.-.55*hole)*(.94+.1*gr);float gl=exp(-pow(distance(wp,vec3(uH.xy,2.4))/9.,2.));totalEmissiveRadiance+=vec3(1.,.16,.14)*gl*uH.z+vec3(.05,.06,.09)*(1.-seam);`:'diffuseColor.rgb*=1.-.55*win;totalEmissiveRadiance+=win*(on*lit*(.35+.9*fract(r*31.))+vec3(.008,.014,.03));'}
    }else diffuseColor.rgb*=.8;`)};
  sc.add(new THREE.Mesh(bg,bm));
- sc.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg,35),new THREE.LineBasicMaterial({color:'#5b7fc4',transparent:true,opacity:.4})));
+ const em=new THREE.LineBasicMaterial({color:'#5b7fc4',transparent:true,opacity:.4});sc.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg,35),em));
  const ribbon=(rows,col,w,z,gap)=>{const v=[],T=[];for(let i=1;i<rows.length;i++){const a=rows[i-1],b=rows[i];if(b[0]-a[0]>gap)continue;
    const dx=b[1]-a[1],dy=b[2]-a[2],L=Math.hypot(dx,dy);if(L<1e-3)continue;const nx=-dy/L*w,ny=dx/L*w,ex=dx/L*w*.5,ey=dy/L*w*.5;
    const A=[a[1]+nx-ex,a[2]+ny-ey,z],B=[a[1]-nx-ex,a[2]-ny-ey,z],c=[b[1]+nx+ex,b[2]+ny+ey,z],D=[b[1]-nx+ex,b[2]-ny+ey,z];v.push(...A,...B,...c,...c,...B,...D);T.push(b[0])}
@@ -122,14 +138,16 @@ async function world(name){
   return t=>q.setDrawRange(0,6*T.filter(x=>x<=t+1e-6).length)};
  if(name==='all'){ // The whole drive from above, by whether the position can be used.
   sc.remove(sky);sc.background=new THREE.Color('#0a1226');sc.fog=null;const D=[];
-  for(const [ok,c] of[[false,'#ff3b50'],[true,'#35e8a4']]){const rows=[];C.track.forEach((r,i)=>{const n=C.track[i+1];if(r[3]===ok)rows.push(r);else if(rows.length&&rows.at(-1)[0]!==null)rows.push([null,r[1],r[2]])});
-   const seg=[];let cur=[];for(const r of rows)if(r[0]===null){seg.push(cur);cur=[]}else cur.push(r);seg.push(cur);
-   for(const q of seg)if(q.length>1){const k=sc.children.length;D.push(ribbon(q,c,ok?7:5.5,ok?2:1.5,1e9));const m=sc.children[k];m.renderOrder=ok?9:8;m.material.depthTest=false}}
-  return{C,sc,uC,draw:t=>D.forEach(f=>f(t))}}
+  // The route in red, then on it what satellites alone settle, then what wheel and gyro add.
+  const lay=(keep,c,w,z,o)=>{const seg=[];let cur=[];C.track.forEach(r=>{if(keep(r[3]))cur.push(r);else{if(cur.length)seg.push(cur.concat([r]));cur=[]}});seg.push(cur);
+   const fs=seg.filter(q=>q.length>1).map(q=>{const k=sc.children.length,f=ribbon(q,c,w,z,1e9),m=sc.children[k];m.renderOrder=o;m.material.depthTest=false;return f});return t=>fs.forEach(f=>f(t))};
+  D.push(lay(()=>true,'#c2283c',5,1.5,8),lay(g=>g===1,'#35e8a4',7,2,9),lay(g=>g===2,'#ffe04d',8.5,2.2,10));
+  return{C,sc,uC,draw:ts=>D.forEach((f,i)=>f(ts[i]))}}
  const pair=(rows,a,b,z)=>{const h=ribbon(rows,b,.62,z,.95),k=ribbon(rows,a,.2,z+.02,.95),w=ribbon(rows,a,.8,z+.03,.95);return(t,o)=>{h(o?-1:t);k(o?-1:t);w(o?t:-1)}};
  const W={C,sc,uC,rT:pair(C.track,'#ffffff','#46536f',.05),rL:pair(C.localizer,'#ff4d60','#5e2032',.1),
   T:pin('#f2f6ff','#cfe0ff',.45),L:pin('#ff3048','#ff2f45',.35)};
- if(C.scale){W.bot=robot(C.scale*2.6);W.T.add(W.bot);W.T.children[0].position.z=4}
+ W.bot=robot(C.scale*2.6);W.T.add(W.bot);W.red=robot(C.scale*2.6,true);W.L.add(W.red);for(const g of[W.T,W.L])g.children.forEach(c=>{if(c!==W.bot&&c!==W.red)c.visible=false});W.line=ribbon(C.wall.outline,new THREE.Color(.75,1.15,2.2),.22,.12,1e9);W.bm=bm;W.uH=uH;W.em=em;
+ W.rings=[0,1,2].map(()=>{const m=new THREE.Mesh(new THREE.RingGeometry(.93,1,72),new THREE.MeshBasicMaterial({color:new THREE.Color(2.2,.5,.45),transparent:true,side:THREE.DoubleSide,depthTest:false}));m.renderOrder=20;sc.add(m);return m})
  const am=new THREE.MeshBasicMaterial({color:new THREE.Color(1.6,1.05,.25),transparent:true}),bar=new THREE.Mesh(new THREE.PlaneGeometry(1,.34),am);W.A=new THREE.Group();W.A.add(bar);
  const tri=new THREE.Shape([new THREE.Vector2(0,0),new THREE.Vector2(-1.5,.85),new THREE.Vector2(-1.5,-.85)]);const e1=new THREE.Mesh(new THREE.ShapeGeometry(tri),am),e2=e1.clone();e2.rotation.z=Math.PI;W.A.add(e1,e2);sc.add(W.A);
  // Double arrow from p to l, clear of both pins, grown to the fraction k.
@@ -139,34 +157,68 @@ async function world(name){
   for(let d=.4;d<60;d+=.4){const q=at(C.track,t+d,3);if(!q)break;const x=q[1]-p[1],y=q[2]-p[2];if(Math.hypot(x,y)>2.5)return Math.atan2(x,y)}return 0};
  return W}
 const W=await world('street'),V=await world('all'),END_ALL=V.C.track.at(-1)[0];
-const seg={a:[0,4.2],b:[4.2,8.6],c:[8.6,13.4],f:[13.4,17.4]};window.DURATION=17.4;
+const seg={a:[0,1.95],a2:[1.95,4],b:[4,7.6],c:[7.6,14.8],c1:[7.6,9.9],c2:[9.9,12.4],c3:[12.4,14.8],f:[14.8,18]};const COVER=1;window.DURATION=18+COVER;
 const vis=(t,[a,b],f=.3)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
 function put(el,x,y,z,o,dy){const v=new THREE.Vector3(x,y,z).project(cam);el.style.left=cl((v.x+1)*540,el.offsetWidth/2+30,1050-el.offsetWidth/2)+'px';el.style.top=(1-v.y)*960+dy+'px';el.style.opacity=o}
-const pc=Math.round(100*S.usable[0]/S.usable[1]);$('okp').textContent=pc+'%';$('ngp').textContent=100-pc+'%';
-const START=4,MID=30,END=50;
+const [N1,N2]=S.usable.map(n=>100*n/S.usable[2]);$('n1').textContent=Math.round(N1);$('n2').textContent=Math.round(N2/N1);
+// Log seconds: start, wall, end of the first shot, end of the second. The wall point and its direction come from the footprint.
+const HIT=1.6,T0=W.C.wall.t-7,T1=W.C.wall.t,T2=T1+8,T3=T1+13;
+// The street shot is brighter than the map: late dusk.
+W.sc.children.forEach(o=>{if(o.isHemisphereLight)o.intensity=2.6;if(o.isDirectionalLight)o.intensity=2.4});
+// Horizontal error over the drive, as measured.
+function plot(id,W0,H0,fs){
+ const L=112,R=30,T=fs+44,B=fs+34,x=s=>L+(W0-L-R)*s/3730,y=e=>H0-B-(H0-T-B)*e/12;
+ const path=(q,gap)=>q.map(([s,e],i)=>(i&&s-q[i-1][0]<=gap?'L':'M')+x(s).toFixed(1)+' '+y(e).toFixed(1)).join('');
+ const tx=(X,Y,s,a='start',c='#c9d4ea')=>`<text x="${X}" y="${Y}" font-size="${fs}" fill="${c}" text-anchor="${a}">${s}</text>`;
+ const line=(q,g,c,w)=>`<path d="${path(q,g)}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+ $(id).innerHTML=`<svg width="${W0}" height="${H0}" style="font-family:inherit;font-weight:600"><clipPath id="${id}c"><rect id="${id}r" x="0" y="0" width="${W0}" height="${H0}"/></clipPath>`+
+  [0,5,10].map(e=>`<path d="M${L} ${y(e)}H${W0-R}" stroke="#33446b" stroke-width="2"/>`+tx(L-14,y(e)+fs*.35,e+(e?' m':''),'end')).join('')+
+  [0,20,40,60].map(m=>tx(x(m*60),H0-12,m+(m===60?' 分':''),'middle')).join('')+
+  `<g clip-path="url(#${id}c)">`+line(S.errors.raw,2,'#ff5d6c',2.5)+line(S.errors.new,2,'#4df0b4',7)+'</g>'+
+  `<circle cx="${L+22}" cy="${fs*.62+12}" r="11" fill="#ff5d6c"/>`+tx(L+42,fs+12,'GNSS 単独測位','start','#fff')+`<circle cx="${L+22+fs*9.4}" cy="${fs*.62+12}" r="11" fill="#4df0b4"/>`+tx(L+42+fs*9.4,fs+12,'RTK＋車輪＋ジャイロ','start','#fff')+'</svg>';
+}
+plot('p1',1000,470,36);plot('p2',1000,900,36);
+// The first frame is the thumbnail: both robots, the result and the measurement, readable when cropped to a square.
+function cover(t){
+ const s=T3-3,p=at(W.C.track,s,3),l=at(W.C.localizer,s),b=at(W.C.track,s-2,3),h=Math.atan2(p[1]-b[1],p[2]-b[2]),f=[Math.sin(h),Math.cos(h)],r=[f[1],-f[0]],k=1.5;
+ const m=[(p[1]+l[1])/2,(p[2]+l[2])/2],half=4.6,B=[m[0]-r[0]*half,m[1]-r[1]*half],A=[m[0]+r[0]*half,m[1]+r[1]*half],z=1-.03*t;
+ W.T.visible=W.L.visible=true;W.T.position.set(...A,0);W.L.position.set(...B,.02);W.T.rotation.z=-h+.3;W.L.rotation.z=-h-.3;W.T.scale.setScalar(k);W.L.scale.setScalar(k);
+ W.line(-1);W.rL(-1);W.rT(-1);W.A.visible=false;W.bm.visible=false;W.em.visible=false;W.rings.forEach(q=>q.visible=false);W.uC.value.set(m[0],m[1],1.6);
+ cam.position.set(m[0]-f[0]*31*z,m[1]-f[1]*31*z,15*z);cam.lookAt(m[0],m[1],1.5);cam.setViewOffset(1080,1920,0,650,1080,1920);cam.updateMatrixWorld();pass.scene=W.sc;post.render();
+ W.T.scale.setScalar(1);W.L.scale.setScalar(1);W.bm.visible=W.em.visible=true;
+ for(const i of['a','a2','b','c1','c2','c3','f','lg','lg2','full','tagL','tagT','gap','flash'])$(i).style.opacity=0;
+ $('foot').innerHTML='香港を走ったロボット 1 台、62 分間の水平誤差。数字は中央値<br>緑は誤差 1 m 以内と推定した 74% の時刻 ／ FieldNav';
+}
 window.renderAt=t=>{
- if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2600,ease(u/4.6));V.draw(END_ALL*ease(cl((u-.2)/2.8)));V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
+ $('cover').style.opacity=t<COVER?1:0;if(t<COVER)return cover(t);
+ t-=COVER;
+ if(t>=seg.c[0]){if(t<seg.f[0]+.3){const u=t-seg.c[0],z=mix(2760,2560,ease(u/7.4)),v=ease((t-seg.c2[0]-.1)/1.7);V.draw([END_ALL,END_ALL*v,END_ALL*ease((u-.3)/1.3)]);
+  $('cnt').textContent=Math.round(mix(N1*ease((u-.3)/1.3),N2,v))+'%';$('cnt').style.color=v>0?'#4df0b4':'#ffe04d';V.uC.value.set(0,0,0);cam.position.set(0,-z*.3,z*.96);cam.lookAt(0,0,0);cam.setViewOffset(1080,1920,0,105,1080,1920);cam.updateMatrixWorld();pass.scene=V.sc;post.render();for(const i of['tagL','tagT','gap'])$(i).style.opacity=0}}
  else{
-  // The drive runs on into the second shot, which then holds at the largest gap.
-  const s=t<seg.b[0]?mix(START,MID,t/seg.b[0]):mix(MID,END,ease((t-seg.b[0])/3));
-  const p=at(W.C.track,s,3),l=at(W.C.localizer,s);let h=0,n=0;const h0=W.hd(s);
-  for(let i=-5;i<=5;i++){let x=W.hd(s+i*.3)-h0;x=Math.atan2(Math.sin(x),Math.cos(x));h+=x;n++}h=h0+h/n;
-  const f=[Math.sin(h),Math.cos(h)],D=Math.hypot(l[1]-p[1],l[2]-p[2]),k=ease((t-seg.b[0]+.25)/1);
-  W.T.position.set(p[1],p[2],0);W.T.rotation.z=-h;W.T.visible=t>=seg.b[0]+.6;W.L.position.set(l[1],l[2],.02);W.L.rotation.z=-h;
-  W.rL(s,false);W.rT(t>=seg.b[0]+.6?s:-1,false);
-  let tx=mix(l[1],(p[1]+l[1])/2,k),ty=mix(l[2],(p[2]+l[2])/2,k),back=mix(23,14+D*1.45,k),up=mix(10,6+D*.92,k),look=9,lift=230;
-  W.uC.value.set(tx,ty,1);
-  cam.position.set(tx-f[0]*back,ty-f[1]*back,up);cam.lookAt(tx+f[0]*look,ty+f[1]*look,0);cam.setViewOffset(1080,1920,0,lift,1080,1920);cam.updateMatrixWorld();
-  const a=ease((t-seg.b[0]-1.1)/.8)*(1-cl((t-seg.c[0])/.3));W.arrow(p,l,a);
+  const s=t<HIT?mix(T0,T1,t/HIT):t<seg.b[0]?mix(T1,T2,(t-HIT)/(seg.b[0]-HIT)):mix(T2,T3,ease((t-seg.b[0])/3.6));
+  const p=at(W.C.track,s,3),l=at(W.C.localizer,s),dir=(rows)=>{const a=at(rows,s-1.2,3),b=at(rows,s+1.2,3);return Math.atan2(b[1]-a[1],b[2]-a[2])},h=dir(W.C.track),g=dir(W.C.localizer);
+  const k=ease((t-seg.b[0]+.15)/1.1),x=ease((t-HIT-.15)/.7),w=W.C.wall,hit=t-HIT;
+  W.T.position.set(p[1],p[2],0);W.T.rotation.z=-h;W.T.visible=t>=seg.b[0]+.35;W.L.position.set(l[1],l[2],.02);W.L.rotation.z=-g;
+  W.line(k>0?1:-1);W.rL(s,false);W.rT(W.T.visible?s:-1,false);
+  W.bm.opacity=mix(1,mix(.34,.3,k),x);W.bm.depthWrite=x<.5;W.em.opacity=mix(.5,1,x);W.uH.value.set(w.p[0],w.p[1],hit>0?1.6*Math.exp(-hit*1.1)+.5*(1-k):.35*cl(t/HIT));
+  W.rings.forEach((m,i)=>{const u=(hit-i*.13)/.75;m.visible=u>0&&u<1;m.position.set(w.p[0]-Math.sin(w.h)*.1,w.p[1]-Math.cos(w.h)*.1,2.6);m.rotation.set(Math.PI/2,0,0);m.rotation.order='ZXY';m.rotation.z=-w.h;m.scale.setScalar(1.5+13*Math.sqrt(cl(u)));m.material.opacity=1-cl(u)});
+  $('flash').style.opacity=hit>0?.75*Math.exp(-hit*9):0;
+  // Behind the red robot, then high above both.
+  const q=mix(0,1,k),mx=(p[1]+l[1])/2,my=(p[2]+l[2])/2,sh=hit>0?.55*Math.exp(-hit*6):0;
+  // The camera stays outside the wall.
+  const c=at(W.C.localizer,Math.min(s,T1+(s-T1)*.12+(s<T1?(s-T1)*.88:0)),3),a1=[c[1]-Math.sin(w.h+.3)*18,c[2]-Math.cos(w.h+.3)*18,5.6],b1=[mix(l[1],c[1],.4)+Math.sin(w.h)*6,mix(l[2],c[2],.4)+Math.cos(w.h)*6,3.6],a2=[mx+W.C.view[0]*32,my+W.C.view[1]*32,36],b2=[mx,my,0];
+  cam.position.set(...a1.map((v,i)=>mix(v,a2[i],q)+sh*Math.sin(t*(71+i*13))));cam.lookAt(...b1.map((v,i)=>mix(v,b2[i],q)));cam.setViewOffset(1080,1920,0,mix(60,-10,q),1080,1920);cam.updateMatrixWorld();
+  W.uC.value.set(mix(l[1],mx,q),mix(l[2],my,q),1.5);
+  const a=ease((t-seg.b[0]-1.3)/.7);W.arrow(p,l,a);
   pass.scene=W.sc;post.render();
-  put($('tagL'),l[1],l[2],4.7,cl((t-.5)/.4)*(1-cl((t-seg.c[0])/.3)),-60);put($('tagT'),p[1],p[2],8.6,cl((t-seg.b[0]-.7)/.4)*(1-cl((t-seg.c[0])/.3)),-60);
-  put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),110);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
+  const on=cl((t-seg.b[0]-.7)/.4);put($('tagL'),l[1],l[2],5,on,-50);put($('tagT'),p[1],p[2],0,on,225);
+  put($('gap'),(p[1]+l[1])/2,(p[2]+l[2])/2,.3,cl((a-.5)*2),0);$('gap').innerHTML=Math.floor(l[3])+'<small>m</small>';
  }
- for(const i of'abc')$(i).style.opacity=vis(t,seg[i]);$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-1.6)/.4)*cl((seg.f[0]-t)/.3);$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
- $('foot').innerHTML=t<seg.b[0]?'赤 = 基準局の補正を使わない GNSS の位置。香港を走ったロボットの実データ（早送り）<br>FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.4 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
-  :t<seg.f[0]?'同じロボットの 62 分間。割合は時間。「信用できる」位置はすべて正解から 1 m 以内<br>FieldNav ／ © OpenStreetMap contributors'
-  :'屋外で GNSS を使う機械が対象です<br>データ: FieldNav（香港）、香港地政総署 SatRef（CSDI Portal）<br>地図と建物: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>窓の明かりは演出';
+ for(const i of['a','a2','b','c1','c2','c3'])$(i).style.opacity=vis(t,seg[i],i[0]==='a'?.12:.3);if(t>=seg.c[0])$('flash').style.opacity=0;$('f').style.opacity=cl((t-seg.f[0]-.1)/.4);$('lg').style.opacity=cl((t-seg.c[0]-.2)/.3)*cl((seg.c3[0]-t)/.2);$('lg2').style.opacity=vis(t,seg.c3);$('p2r').setAttribute('width',96+904*ease((t-seg.c3[0]-.1)/1.2));$('full').style.opacity=cl((t-seg.f[0]+.2)/.4);
+ $('foot').innerHTML=t<seg.b[0]?'赤 = 補正なしの GNSS の位置。香港を走ったロボットの実データ（早送り、平滑化）<br>建物の外観と高さは演出、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
+  :t<seg.c[0]?'白 = 基準局の記録も使って計算し直した位置。この場面で正解との差は最大 0.2 m<br>マス目は 1 m、ロボットは拡大表示 ／ FieldNav ／ © OpenStreetMap contributors'
+  :t<seg.f[0]?(t<seg.c2[0]?'黄 = FIX が 2 秒以上続いた位置（基準局を使用）。同じロボットの 62 分間':t<seg.c3[0]?'緑 = FIX の間をカルマンフィルタ＋後ろ向きスムーザでつなぎ、誤差 1 m 以内と推定した位置':'緑の 2,767 点は最大 0.83 m。数字は同じ時刻どうしの水平誤差の中央値')+'<br>FieldNav ／ © OpenStreetMap contributors'
+  :'屋外で GNSS を使う機械が対象です。「壁に突っ込んだ」のは記録された位置の話です<br>データ: FieldNav（香港）、香港地政総署 SatRef（CSDI Portal）<br>地図と建物: © OpenStreetMap contributors（openstreetmap.org/copyright）<br>窓の明かりは演出';
 };
 window.READY=true;
 </script></body></html>
