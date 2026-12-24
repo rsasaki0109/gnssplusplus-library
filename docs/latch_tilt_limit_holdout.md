@@ -53,3 +53,21 @@ Inputs that change with all three lever arms, preset > with the limit, lever arm
   is 0.2 deg. In the epoch before the latch the sigma without the limit was 3 to 9 deg on six of the eight inputs in the table, which is
   no fault to repair, 22 deg on `MEL_20241020_1` and 62 deg on HKMediumUrban1; the diverging run had 213 deg.
 - `--output-doppler-robust` contains the limit, and its two lasting losses, `Tunnel1` F9P and `hkstp_s_02`, are in this table as well. Whether they come from the limit was not tested.
+
+## 10, 20 and 30 deg fail step 1 as well
+
+All three repair `Data05_20201128` with the lever arm moved to the left (position p95 0.09 m), and none has more better than worse inputs. **Step 2 was not run, its windows are unused, and the
+preset stays as it is.** Changes that are there with all three lever arms, lever arm as it is; nothing got better by this count:
+
+| limit | runs with the same scores as without | worse |
+| --- | --- | --- |
+| 10 deg | 60 of 222 | position p95 `Tunnel1` NovAtel 483 > 590 m; heading p95 moving HKMediumUrban1 4.1 > 6.0 deg, `hkstp_s_02` 5.6 > 7.4 deg; the same two over all epochs |
+| 20 deg | 87 of 222 | heading p95 HKMediumUrban1, moving 4.1 > 6.0 deg and all epochs 4.2 > 6.3 deg |
+| 30 deg | 96 of 222 | heading p95 HKMediumUrban1, moving 4.1 > 6.0 deg and all epochs 4.2 > 6.2 deg |
+
+- **30 deg fails on one input.** Apart from HKMediumUrban1 it only moves `Data05_20201128` (better with either shifted lever arm) and HKHarshUrban1 with the lever arm moved to the left (heading
+  12.9 > 21.0 deg, position p95 251 > 399 m), a run whose result [changes that much with the lever arm anyway](attitude_ppc_validation.md#how-much-of-a-gain-is-chance).
+- **A larger value does not help HKMediumUrban1:** 10, 20 and 30 deg end at the same heading error. The sigma there was 62 deg, the actual tilt error 0.2 deg, and the heading is 2 to 3 deg
+  further off 80 to 120 s after the latch.
+- **Suspected, not tested:** at the latch the limit does two things, it lowers the sigma and it sets the correlations of roll and pitch with all other states to zero. The second is the
+  same for every value.
