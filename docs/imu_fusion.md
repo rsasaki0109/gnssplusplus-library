@@ -24,6 +24,28 @@ gnss fuse \
 Omitting `--base` falls back to SPP as the GNSS half. `--attitude-csv`
 exports per-epoch roll/pitch/yaw for analysis.
 
+### One preset for road vehicles: `--preset vehicle-attitude`
+
+```bash
+gnss fuse --data-dir <run-dir> --lever-arm x,y,z --preset vehicle-attitude \
+  --out fused.pos --attitude-csv attitude.csv
+```
+
+It stands for the 17 options that [passed a holdout](output_options_holdout_v2.md#result-pass) together: the `low-cost` RTK
+preset with changes, `--navi776-tc` and the output settings for position and attitude. `gnss fuse --help-advanced` lists them. It needs
+`--base` (or `base.obs` in `--data-dir`); without the preset nothing changes.
+
+- **Overriding:** a value given as well, such as `--ratio 3`, wins whatever its position. An option without a value cannot be switched
+  off, except `--no-arfilter` by `--arfilter`; to leave one out, copy the list. The last `--preset` counts. In a `--config` file: `preset = "vehicle-attitude"`.
+- **What was shown:** on 11 unused car drives, all at 1 Hz, the errors were lower than with the first 12 options alone: position P95 by 81 %,
+  heading P95 by 63 %, roll and pitch P95 by 45 % (geometric means). One drive got worse in the median position, 4.6 to 5.3 m.
+- **What to expect:** not centimetres. The median position error was 1.4 to 6.4 m per drive and P95 5.6 to 24 m, but 140 m through a tunnel; the heading P95 was 1.1 to 7.9 deg.
+- **When not to use it:** boats, aircraft, robots that slide or turn in place, or a vehicle that is turned while it stands. Sideways motion is taken
+  as zero, and the heading is held at rest.
+- **Reversing:** a drive that starts in reverse can keep a heading that is 180 deg off; the check for it
+  [failed its own holdout](reverse_start_replay_holdout_v2_results.md).
+- **Attitude CSV:** it has two more columns, the yaw angle between IMU and vehicle and its sigma. Subtract the angle from the heading of the IMU for that of the vehicle.
+
 Add `--tight-dd-imu` (requires `--base`) to augment the propagated INS state
 with real rover/base double-difference rows and innovation-gated soft recovery.
 Code DD is committed; carrier/ambiguity candidates are evaluated in shadow and

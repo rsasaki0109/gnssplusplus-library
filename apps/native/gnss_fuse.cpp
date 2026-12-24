@@ -57,6 +57,7 @@ struct FuseOptions {
     // RTK tuning (only consulted when --base is provided; see
     // docs/design.md 5 -- "same defaults/presets" as the `solve` command).
     std::string rtk_preset;
+    bool vehicle_attitude_preset = false;  ///< --preset vehicle-attitude, see expandVehicleAttitudePreset()
     bool base_position_override = false;
     Eigen::Vector3d base_position_ecef = Eigen::Vector3d::Zero();
     double max_baseline_length_m = 20000.0;
@@ -385,7 +386,9 @@ void printUsage(const char* program_name) {
         << "  --config <path>         Load flat TOML defaults; CLI options override them\n"
         << "  --navi776-tc            Validated short-baseline tight-coupling preset\n"
         << "  --lever-arm x,y,z       IMU-to-antenna lever arm, body FLU, meters\n"
-        << "  --preset <name>         RTK preset: survey|low-cost|moving-base|odaiba\n"
+        << "  --preset <name>         RTK preset: survey|low-cost|moving-base|odaiba, or\n"
+        << "                          vehicle-attitude: RTK, --navi776-tc and output settings\n"
+        << "                          for position and attitude of a road vehicle\n"
         << "  --ratio <value>         RTK ambiguity ratio threshold (default: 3.0)\n"
         << "  --max-epochs <n>        Stop after n GNSS epochs (0 = no limit)\n"
         << "  --out <path>            Fused solution output"
@@ -401,6 +404,65 @@ void printUsage(const char* program_name) {
         << "  " << program_name
         << " --data-dir <run-dir> --lever-arm x,y,z --preset low-cost"
            " --navi776-tc --rtk-pos-out output/rtk.pos\n";
+}
+
+constexpr const char* kVehicleAttitudePreset = "vehicle-attitude";
+
+/// What --preset vehicle-attitude stands for: the options arm of
+/// docs/output_options_holdout_v2.md, which passed as a whole. Do not change it
+/// without a new holdout.
+const std::vector<std::string>& vehicleAttitudePresetArguments() {
+    static const std::vector<std::string> arguments{
+        "--preset", "low-cost",
+        "--ratio", "2.4",
+        "--max-subset-ar-drop-steps", "18",
+        "--rtk-snr-weighting",
+        "--no-arfilter",
+        "--navi776-tc",
+        "--output-lateral-constraint",
+        "--heading-latch-direction-check",
+        "--output-heading-hold",
+        "--attitude-yaw-sigma-scaling",
+        "--output-mounting-yaw",
+        "--output-heading-from-positions",
+        "--tc-velocity-check", "2",
+        "--rtk-doppler-slip-mean",
+        "--min-fix-satellites", "4",
+        "--output-float-covariance",
+        "--output-doppler-sigma-from-imu",
+    };
+    return arguments;
+}
+
+std::string vehicleAttitudePresetHelp() {
+    std::string help;
+    for (const auto& argument : vehicleAttitudePresetArguments()) {
+        const bool option = argument.rfind("--", 0) == 0;
+        help += option ? (help.empty() ? "" : "\n") + std::string(32, ' ') + argument : " " + argument;
+    }
+    return help + "\n";
+}
+
+/// Replaces --preset vehicle-attitude by its options, put before all others so
+/// that the config file and the command line override them. As for the other
+/// presets the last --preset counts. Returns whether it was expanded.
+bool expandVehicleAttitudePreset(std::vector<std::string>& arguments) {
+    std::size_t last = 0;
+    for (std::size_t i = 1; i + 1 < arguments.size(); ++i) {
+        if (arguments[i] == "--preset") last = i++;
+    }
+    if (last == 0 || arguments[last + 1] != kVehicleAttitudePreset) return false;
+    for (std::size_t i = 1; i + 1 < arguments.size();) {
+        if (arguments[i] == "--preset") {
+            arguments.erase(arguments.begin() + static_cast<std::ptrdiff_t>(i),
+                            arguments.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+        } else {
+            ++i;
+        }
+    }
+    const auto& preset = vehicleAttitudePresetArguments();
+    arguments.insert(arguments.begin() + 1, preset.begin(), preset.end());
+    return true;
 }
 
 void printAdvancedUsage(const char* program_name) {
@@ -594,6 +656,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                                through (<=0 disables). Default: 30\n"
         << "  --preset <survey|low-cost|moving-base|odaiba>\n"
         << "                                RTK tuning preset, only used with --base (default: none)\n"
+        << "  --preset vehicle-attitude    Road vehicles, needs --base. Stands for these options;\n"
+        << "                                a value given for one of them wins, before or after\n"
+        << "                                it, and a later --preset replaces them all:\n"
+        << vehicleAttitudePresetHelp()
         << "  --ratio <value>              RTK ambiguity ratio threshold (default: 3.0)\n"
         << "  --max-baseline-m <v>         Max RTK baseline length in meters (default: 20000)\n"
         << "  --elevation-mask-deg <v>     RTK elevation mask in degrees (default: 15)\n"
@@ -869,6 +935,7 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     };
     std::vector<std::string> expanded_arguments =
         libgnss_apps::expandTomlConfigArguments(argc, argv, schema);
+    const bool vehicle_attitude_preset = expandVehicleAttitudePreset(expanded_arguments);
     std::vector<char*> expanded_argv;
     expanded_argv.reserve(expanded_arguments.size());
     for (auto& argument : expanded_arguments) {
@@ -878,6 +945,7 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     argv = expanded_argv.data();
 
     FuseOptions options;
+    options.vehicle_attitude_preset = vehicle_attitude_preset;
     // LooseCouplingProcessor::Config's own library-wide default for both of
     // these is 0.0 (no innovation gating at all -- see
     // fusion_update::applyDenseUpdate, threshold<=0 disables the check).
@@ -1306,6 +1374,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             if (options.nav_path.empty()) options.nav_path = options.data_dir + "/base.nav";
         }
         if (options.imu_path.empty()) options.imu_path = options.data_dir + "/imu.csv";
+    }
+
+    if (options.vehicle_attitude_preset && options.base_path.empty()) {
+        argumentError("--preset vehicle-attitude requires --base", argv[0]);
     }
 
     if (options.independent_output_filter_choice.has_value()) {
@@ -2103,7 +2175,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         const auto& counters = rtk_imu.counters();
         std::cout << "GNSS half: RTK (--base " << options.base_path << ")\n";
         if (!options.rtk_preset.empty()) {
-            std::cout << "RTK preset: " << options.rtk_preset << "\n";
+            std::cout << "RTK preset: " << options.rtk_preset
+                      << (options.vehicle_attitude_preset ? " (from vehicle-attitude)" : "") << "\n";
         }
         std::cout << "RTK INS position prior: " << (options.rtk_ins_prior ? "on" : "off");
         if (options.rtk_ins_prior) {

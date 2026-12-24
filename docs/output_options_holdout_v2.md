@@ -93,4 +93,5 @@ What the result does not say (looked at after the decision):
   140 m on `Tunnel1`, where the NovAtel input has a p95 of 484 m.
 - **One receiver got worse in heading:** the F9P on `Tunnel1`, p95 7.3 to 9.1 deg. The drive counts as better through the other receiver.
 - **All data are at 1 Hz.** The holdout judges the five options together; it does not show what each one adds.
-- The options stay opt-in; the default has not changed.
+- The options stay opt-in; the default has not changed. `gnss fuse --preset vehicle-attitude` sets all 17 options of the
+  options arm; its output on the 18 inputs is byte-identical to that of the holdout.

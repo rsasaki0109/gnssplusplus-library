@@ -822,6 +822,11 @@ is unchanged. On top of the options above, the fused position P95 fell on 10 of 
 development inputs and rose on none
 ([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
 
+`gnss fuse --preset vehicle-attitude` sets the options from `--attitude-yaw-sigma-scaling` to the end of this section, except
+`--output-doppler-label-check`, with the RTK options they were tested with, and needs `--base`. As a whole it
+[passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
+([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
+
 `gnss fuse --heading-latch-direction-check` (default off) tells after the
 heading latch whether the vehicle is reversing and then turns the heading by
 180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the

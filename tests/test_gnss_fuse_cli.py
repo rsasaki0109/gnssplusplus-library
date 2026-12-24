@@ -275,6 +275,37 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("boolean false is not supported", result.stderr)
 
+    def test_vehicle_attitude_preset_is_its_options(self) -> None:
+        listed = self.run_fuse("--help-advanced").stdout.split("replaces them all:\n")[1]
+        expanded = listed.split("\n  --ratio <value>")[0].split()
+        # The options arm of docs/output_options_holdout_v2.md, whose flags are in the first version.
+        contract = Path(__file__).resolve().parents[1] / "docs" / "output_options_holdout.md"
+        text = contract.read_text(encoding="utf-8")
+        flags = text.split("```text\n")[1].split("```")[0].split()
+        flags += text.split("- **options:** adds `")[1].split("`")[0].split()
+        self.assertEqual(expanded, flags)
+
+        inputs = ("--imu", "missing-imu.csv", "--rover", "missing-rover.obs", "--nav", "missing.nav")
+        base = ("--base", "missing-base.obs")
+        preset = ("--preset", "vehicle-attitude")
+        for arguments, message in (
+            ((*inputs, *base, *preset), "failed to load"),
+            ((*inputs, *preset), "--preset vehicle-attitude requires --base"),
+            # The last --preset counts, and options win from either side.
+            ((*inputs, *preset, "--preset", "low-cost"), "failed to load"),
+            ((*inputs, *base, "--min-fix-satellites", "-1", *preset), "--min-fix-satellites must be >= 0"),
+            ((*inputs, *base, "--no-independent-output-filter", *preset), "needs the independent output filter"),
+        ):
+            result = self.run_fuse(*arguments)
+            self.assertEqual(result.returncode, 1, msg=arguments)
+            self.assertIn(message, result.stderr, msg=arguments)
+
+        with tempfile.TemporaryDirectory(prefix="gnss_fuse_config_") as temp_dir:
+            config_path = Path(temp_dir) / "fuse.toml"
+            config_path.write_text('[gnss_fuse]\npreset = "vehicle-attitude"\n', encoding="utf-8")
+            result = self.run_fuse("--config", str(config_path), *inputs)
+            self.assertIn("--preset vehicle-attitude requires --base", result.stderr)
+
     def test_independent_output_filter_comes_with_navi776_tc_and_has_an_opt_out(self) -> None:
         result = self.run_fuse("--help")
         self.assertNotIn("--independent-output-filter", result.stdout)
