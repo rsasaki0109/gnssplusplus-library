@@ -88,7 +88,11 @@ class AntennaOffsetTest(unittest.TestCase):
         self.assertFalse(antenna.estimate(*self.data(200.0, epochs=29))["accepted"])
         self.assertFalse(antenna.estimate(*self.data(30.0))["accepted"])
         self.assertFalse(antenna.estimate(*self.data(200.0, noise_m=2.0))["accepted"])
-        reference, _ = self.data(200.0)
+        reference, fixes = self.data(200.0, epochs=100)
+        # one wrong FIX held at a stop, and a few good ones elsewhere
+        still = [dict(row, heading=5.0) if i < 95 else row for i, row in enumerate(reference)]
+        self.assertFalse(antenna.estimate(still, [(t, (still[i]["x"] - 1.0, 5.0, 6.0)) for i, (t, _) in enumerate(fixes)])
+                         ["accepted"])
         self.assertFalse(antenna.estimate(reference, [])["accepted"])
         self.assertAlmostEqual(antenna.heading_spread_deg([350.0, 0.0, 20.0]), 30.0)
 

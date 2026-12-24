@@ -16,9 +16,11 @@ from statistics import median
 
 FIXED = "4"
 MIN_FIXED = 30
-MAX_HALVES_APART_M = 0.30
+MAX_APART_M = 0.30  # between the medians of any two heading sectors
+SECTOR_DEG = 45.0
+MIN_FIXED_IN_SECTOR = 10
 MAX_TIME_APART_S = 0.03
-MIN_HEADING_SPREAD_DEG = 60.0
+MIN_HEADING_SPREAD_DEG = 60.0  # between the median headings of the sectors
 
 
 def to_vehicle(dx: tuple[float, float, float], row: dict[str, float]) -> tuple[float, float, float]:
@@ -57,11 +59,18 @@ def estimate(reference: list[dict[str, float]], fixes: list[tuple[float, tuple[f
     out: dict = {"epochs": len(offsets), "accepted": False}
     if len(offsets) < 2:
         return out
-    half = len(offsets) // 2
-    middle = [[median(o[i] for o in part) for i in range(3)] for part in (offsets, offsets[:half], offsets[half:])]
-    out.update(offset_flu_m=middle[0], halves_apart_m=math.dist(middle[1], middle[2]),
-               heading_spread_deg=heading_spread_deg(headings))
-    out["accepted"] = (len(offsets) >= MIN_FIXED and out["halves_apart_m"] <= MAX_HALVES_APART_M
+    # A wrong FIX held through a stop is as steady as a right one, but turns with the car only if it is right.
+    sectors: dict[int, list[int]] = {}
+    for i, heading in enumerate(headings):
+        sectors.setdefault(int(heading % 360.0 // SECTOR_DEG), []).append(i)
+    groups = [g for g in sectors.values() if len(g) >= MIN_FIXED_IN_SECTOR]
+    middle = [[median(offsets[i][k] for i in g) for k in range(3)] for g in groups]
+    out.update(offset_flu_m=[median(o[k] for o in offsets) for k in range(3)], sectors=len(groups))
+    if len(groups) < 2:
+        return out
+    out.update(sectors_apart_m=max(math.dist(a, b) for a in middle for b in middle),
+               heading_spread_deg=heading_spread_deg([median(headings[i] % 360.0 for i in g) for g in groups]))
+    out["accepted"] = (len(offsets) >= MIN_FIXED and out["sectors_apart_m"] <= MAX_APART_M
                        and out["heading_spread_deg"] >= MIN_HEADING_SPREAD_DEG)
     return out
 
