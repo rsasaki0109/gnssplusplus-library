@@ -3,8 +3,9 @@
 Two CLI tools and a library module (`libgnss++/signal/`) that close the loop
 from signal to position on the CPU:
 
-1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A for
-   a static or moving receiver, from a RINEX navigation file.
+1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS (and, with
+   `--qzss`, QZSS) L1 C/A for a static or moving receiver, from a RINEX
+   navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
    capture in the same format), decodes the LNAV time of week, and writes
    RINEX 3 observations.
@@ -45,7 +46,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
     when given.
   - Output is interleaved `int8` (sc8) or `int16` (sc16) I/Q, at any IF.
 - **Satellites.** Every GPS satellite with an ephemeris that is above
-  `--elevation-mask-deg` at the start time is simulated.
+  `--elevation-mask-deg` at the start time is simulated, and with `--qzss`
+  every QZSS satellite too (see [QZSS](#qzss)).
 - **Urban propagation** (optional, see [Urban canyon](#urban-canyon)):
   - wall blocking and wall reflections (`--urban-canyon`);
   - extra echoes per PRN (`--echo`);
@@ -123,6 +125,27 @@ All runs: Tokyo station, week 2324 TOW 187199.5, the fixture nav
   - C1C against the simulated range;
   - RINEX write and read, then SPP within a few metres of the truth.
 
+## QZSS
+
+`--qzss` adds the QZSS (Michibiki) satellites of the navigation file. Their L1
+C/A signal has the structure of the GPS one, with the codes of PRN 193–201
+(IS-QZSS-PNT, Table 3.2.2-1). They stand high over Japan, where buildings
+block less.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out qzss.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 4 --qzss
+gnss signal-rx --iq qzss.bin --gps-week 2324 --obs-out qzss.obs --qzss
+gnss spp --obs qzss.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out qzss.pos
+```
+
+- **Names.** `--prns`, `--echo` and `--block-los` take `J02` or `194`, `G05` or
+  `5`. The JSON files give the PRN (194); RINEX has J02.
+- **Left out.** PRN 198 and 202 are non-standard codes, not for positioning.
+  Newer satellites can send L1 C/B in place of C/A; here every one sends C/A.
+- **Without the option** nothing changes: the samples are those of GPS alone.
+- **City model.** `gnss spp --city-model` uses QZSS with `--city-multi-gnss`.
+
 ## Moving receiver
 
 `--track` moves the receiver while the samples are made. The Doppler, the
@@ -197,7 +220,7 @@ speed and a jammer or a spoofer, and download the result.
 - **Heights** come from the city model, 1.5 m above the ground
   (`gnss city-visibility --track-csv`).
 - **Limits.** Up to 30 s, because the receiver holds the capture in memory.
-  The ephemerides are those of 2024-07-23. Where few GPS satellites are in
+  The ephemerides are those of 2024-07-23. Where few satellites are in
   view there may be no position; the data are valid all the same.
 
 The page also positions the same observations with the city model
@@ -217,6 +240,25 @@ interference), horizontal error in metres:
 | London, the City | 31 | 5.2 / 37.5 | 2.5 / 4.5 |
 | Hong Kong, Central | 40 | 9.6 / 72.0 | 1.5 / 3.9 |
 | Singapore, Raffles Place | 35 | 6.5 / 25.4 | 3.1 / 6.2 |
+
+*Add QZSS* puts the QZSS satellites into the signals (`--qzss`). The same
+drives where QZSS is in view:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 32.7 / 119.0 | 15.4 / 125.2 |
+| Nishi-Shinjuku | 39 | 16.9 / 83.4 | 5.2 / 44.7 |
+| Shibuya | 39 | 10.9 / 67.9 | 3.1 / 10.3 |
+| Umeda | 39 | 5.3 / 39.2 | 3.3 / 6.4 |
+| Hong Kong, Central | 40 | 5.1 / 58.8 | 1.4 / 3.8 |
+| Singapore, Raffles Place | 39 | 4.9 / 47.5 | 1.7 / 7.4 |
+
+There are more fixes (39 instead of 16 in Shibuya), and most drives are more
+accurate. Marunouchi gets much worse. G13 and J07 stand in the same direction
+there (azimuth 207° and 201°), and both arrive only as reflections, with 146 m
+and 124 m of extra path. `gnss spp` leaves out one satellite at a time, so it
+cannot find two that agree with each other, and the filter starts from its
+position.
 
 This is a best case: the correction uses the very model that made the signals.
 A real street has buildings and vehicles that no model has. The page leaves the
@@ -1411,7 +1453,7 @@ signals is also the one that solves for them.
 
 ## Limits
 
-- **Signals.** GPS L1 C/A only.
+- **Signals.** L1 C/A of GPS and QZSS only.
 - **Checked in software only.** The samples have been received with
   `gnss signal-rx`, not with a hardware receiver. The LNAV data carries no
   ephemeris, so a receiver that needs it from the signal cannot get a fix.

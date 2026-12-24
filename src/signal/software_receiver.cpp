@@ -457,9 +457,7 @@ std::vector<ChannelResult> SoftwareReceiver::process(
     const std::vector<std::complex<float>>& samples) const {
     std::vector<int> prns = config_.prns;
     if (prns.empty()) {
-        for (int prn = 1; prn <= 32; ++prn) {
-            prns.push_back(prn);
-        }
+        prns = caPrns(config_.qzss);
     }
     if (config_.reacquire) {
         return processReacquiring(samples, prns);
@@ -669,8 +667,9 @@ std::vector<ObservationData> SoftwareReceiver::observations(
             }
             phase += phase_offset[u];
 
-            Observation obs(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(ch.prn)),
-                            SignalType::GPS_L1CA);
+            const SatelliteId sat = caSatellite(ch.prn);
+            Observation obs(sat, sat.system == GNSSSystem::QZSS ? SignalType::QZS_L1CA
+                                                                : SignalType::GPS_L1CA);
             obs.pseudorange = pr;
             obs.has_pseudorange = true;
             obs.pseudorange_observation_type = "C1C";

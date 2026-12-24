@@ -16,9 +16,10 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS L1 C/A baseband I/Q generator (CPU).
+/// GPS (and QZSS) L1 C/A baseband I/Q generator (CPU).
 ///
-/// Every satellite in `nav` that has a valid GPS ephemeris and is above the
+/// Every satellite in `nav` that has a valid GPS ephemeris (with `qzss` also
+/// the QZSS ones, whose L1 C/A has the same structure) and is above the
 /// elevation mask at `start` is synthesised: C/A code, 50 bit/s LNAV
 /// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
@@ -104,8 +105,10 @@ struct SignalSimulatorConfig {
     bool apply_troposphere = true;
     bool add_noise = true;
     uint32_t noise_seed = 1;
-    /// Only these PRNs (empty: every visible GPS satellite).
+    /// Only these PRNs, of caPrns(true) (empty: every visible GPS satellite,
+    /// with `qzss` the QZSS ones too).
     std::vector<int> prns;
+    bool qzss = false;
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`

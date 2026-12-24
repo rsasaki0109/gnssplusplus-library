@@ -1209,6 +1209,16 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 '
     + '--city-model city_marunouchi.gml 35.6812 139.765 41 --city-filter --city-terrain 1.5');
   assert.equal(buildSimulatorCommands({ ...opts, interference: 'spoof' }).map, null);
+  // QZSS: in the signals, the search and the map-aided fix, or in none of them.
+  const names = ['G05', 'J02', 'J06', 'J07'];
+  const qzss = buildSimulatorCommands({ ...opts, prns: names, qzss: true });
+  assert.match(qzss.sim.commandLine, /--city-model city_marunouchi.gml --qzss --truth-csv/);
+  assert.match(qzss.rx.commandLine, /--prns G05,J02,J07 /);
+  assert.match(qzss.map.commandLine, /--city-terrain 1.5 --city-multi-gnss$/);
+  assert.match(buildSimulatorCommands({ ...opts, prns: [], qzss: true }).rx.commandLine, /--reacquire --qzss /);
+  const gps = buildSimulatorCommands({ ...opts, prns: names });
+  assert.match(gps.rx.commandLine, /--prns G05 /);
+  assert.doesNotMatch(gps.sim.commandLine + gps.rx.commandLine + gps.map.commandLine, /qzss|multi-gnss/);
   // The route (260 m) ends before 30 s are over.
   const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
   assert.ok(short > 25 && short < 26.1, String(short));
@@ -1218,7 +1228,7 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.throws(() => buildSimulatorCommands({ ...opts, points: [points[0], [35.68181, 139.76264, 41]] }), /too short/);
   assert.throws(() => buildSimulatorCommands({ ...opts, interference: 'laser' }), /unknown interference/);
   assert.throws(() => buildSimulatorCommands({ ...opts, seconds: 60 }), /Length/);
-  assert.throws(() => buildSimulatorCommands({ ...opts, prns: [0] }), /PRN/);
+  for (const bad of [0, 33, 'E05', 'J00']) assert.throws(() => buildSimulatorCommands({ ...opts, prns: [bad], qzss: true }), /PRN/);
 
   const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
   assert.equal(meta.global['core:datatype'], 'ci8');

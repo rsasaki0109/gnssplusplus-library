@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,53 @@ TEST(SignalGpsL1Ca, CaCodeFirstChipsMatchIsGps200) {
     }
     EXPECT_THROW(caCode(0), std::out_of_range);
     EXPECT_THROW(caCode(33), std::out_of_range);
+}
+
+TEST(SignalGpsL1Ca, QzssCodesMatchIsQzssPnt) {
+    // IS-QZSS-PNT Table 3.2.2-1: G2 delay in chips and first 10 chips in octal.
+    const std::map<int, std::pair<int, int>> expected = {
+        {193, {339, 00727}}, {194, {208, 00170}}, {195, {711, 00030}}, {196, {189, 00472}},
+        {197, {263, 01237}}, {199, {663, 01050}}, {200, {942, 01630}}, {201, {173, 00571}}};
+    // G1 and G2 as sequences, G2 delayed: a second way to the same code.
+    std::array<int, kCaCodeLength> g1{};
+    std::array<int, kCaCodeLength> g2{};
+    for (int i = 0; i < kCaCodeLength; ++i) {
+        const auto at = [i](const std::array<int, kCaCodeLength>& g, int back) {
+            return g[static_cast<std::size_t>(i - back)];
+        };
+        g1[static_cast<std::size_t>(i)] = i < 10 ? 1 : at(g1, 3) ^ at(g1, 10);
+        g2[static_cast<std::size_t>(i)] =
+            i < 10 ? 1 : at(g2, 2) ^ at(g2, 3) ^ at(g2, 6) ^ at(g2, 8) ^ at(g2, 9) ^ at(g2, 10);
+    }
+    for (const auto& [prn, values] : expected) {
+        EXPECT_EQ(firstTenChipsOctal(prn), values.second) << "PRN " << prn;
+        const auto& code = caCode(prn);
+        int wrong = 0;
+        for (int i = 0; i < kCaCodeLength; ++i) {
+            const int j = (i - values.first + kCaCodeLength) % kCaCodeLength;
+            const int chip = g1[static_cast<std::size_t>(i)] ^ g2[static_cast<std::size_t>(j)];
+            wrong += code[static_cast<std::size_t>(i)] != (chip ? -1 : 1);
+        }
+        EXPECT_EQ(wrong, 0) << "PRN " << prn;
+    }
+    EXPECT_EQ(caPrns(false).size(), 32u);
+    EXPECT_EQ(caPrns(true).size(), 32u + expected.size());
+    EXPECT_THROW(caCode(198), std::out_of_range);  // non-standard code
+    EXPECT_THROW(caCode(202), std::out_of_range);
+}
+
+TEST(SignalGpsL1Ca, SatelliteNamesAndPrns) {
+    EXPECT_EQ(caSatellite(5), SatelliteId(GNSSSystem::GPS, 5));
+    EXPECT_EQ(caSatellite(194), SatelliteId(GNSSSystem::QZSS, 2));
+    EXPECT_EQ(caSatelliteName(5), "G05");
+    EXPECT_EQ(caSatelliteName(199), "J07");
+    EXPECT_EQ(parseCaPrn("5"), 5);
+    EXPECT_EQ(parseCaPrn("G05"), 5);
+    EXPECT_EQ(parseCaPrn("J02"), 194);
+    EXPECT_EQ(parseCaPrn("194"), 194);
+    for (const char* bad : {"", "0", "33", "G", "G33", "J06", "198", "J10", "E05", "5x", "-5", "9999"}) {
+        EXPECT_EQ(parseCaPrn(bad), 0) << bad;
+    }
 }
 
 TEST(SignalGpsL1Ca, CaCodesAreBalancedAndNearlyOrthogonal) {
@@ -348,6 +396,55 @@ TEST(SignalSimulatorTest, EndToEndRinexAndSppRecoverReceiverPosition) {
     EXPECT_LT(std::sqrt(sum2 / static_cast<double>(solved)), 6.0);
     // The cold-start clock is within the 68 ms rule of GPS time.
     EXPECT_LT(std::abs(clock_m), 0.03 * constants::SPEED_OF_LIGHT) << clock_m;
+}
+
+TEST(SignalSimulatorTest, QzssIsTrackedNextToGps) {
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig config;
+    config.start = GNSSTime(2324, 187199.5);
+    config.receiver_ecef = tokyoEcef();
+    config.duration_s = 2.5;
+    const SignalSimulator gps_only(config, nav);
+    for (const auto& s : gps_only.satellites()) {
+        EXPECT_LE(s.prn, 32);  // QZSS only on request
+    }
+    config.qzss = true;
+    std::set<int> visible;
+    const SignalSimulator with_qzss(config, nav);
+    for (const auto& s : with_qzss.satellites()) {
+        visible.insert(s.prn);
+    }
+    EXPECT_TRUE(visible.count(195) && visible.count(196) && visible.count(199));
+
+    config.prns = {5, 11, 195, 199};
+    SignalSimulator sim(config, nav);
+    ASSERT_EQ(sim.satellites().size(), 4u);
+    SoftwareReceiverConfig rx;
+    rx.gps_week = 2324;
+    rx.capture_start_tow = config.start.tow;
+    rx.prns = {5, 11, 194, 195, 199};
+    const SoftwareReceiver receiver(rx);
+    const auto channels = receiver.process(sim.generateAll());
+    ASSERT_EQ(channels.size(), 4u);  // not J02, which is not in view
+    const auto epochs = receiver.observations(channels, config.duration_s);
+    ASSERT_GT(epochs.size(), 10u);
+    std::map<std::string, int> count;
+    for (const auto& epoch : epochs) {
+        for (const auto& obs : epoch.observations) {
+            const bool qzss = obs.satellite.system == GNSSSystem::QZSS;
+            EXPECT_EQ(obs.signal, qzss ? SignalType::QZS_L1CA : SignalType::GPS_L1CA);
+            const int prn = obs.satellite.prn + (qzss ? 192 : 0);
+            ++count[caSatelliteName(prn)];
+            EXPECT_NEAR(obs.pseudorange, sim.truePseudorange(prn, epoch.time), 15.0) << prn;
+        }
+    }
+    EXPECT_EQ(count.size(), 4u);
+    EXPECT_EQ(count["J03"], count["G05"]);
+    EXPECT_EQ(count["J07"], count["G05"]);
 }
 
 TEST(SignalSimulatorTest, UrbanCanyonBlocksAndReflects) {
