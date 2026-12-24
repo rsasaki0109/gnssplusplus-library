@@ -320,10 +320,10 @@ exposes weaknesses of the filter that a large one hides. The option therefore br
   move the filter there, instead of 30.
 - **Stand-still without GNSS.** The last GNSS speed decided for ever whether the ZUPT test may stop the car. If it was below 0.5 m/s, a car that crept on at
   3 m/s through a stretch without GNSS was held at zero. When the speed is older than 2 s, the spread of accelerometer and gyro over 1 s now has to be below twice
-  its median at rest, learned on the same drive. On eight of the 13 inputs checked that passes at most 0.3 % of the time at 0.5 to 5 m/s; on
-  the noisy Hong Kong IMUs it passes 3 to 53 %.
+  its median at rest, learned on the same drive. Of the time at 0.5 to 5 m/s, checked against the truth on 12 inputs,
+  that passes at most 0.1 % on 5, about 1 % on nagoya run1 and `MEL_20241020_1`, 15 % on tokyo run1 and 3 to 53 % on the four with the noisy Hong Kong IMU.
 - **Few satellites.** With 5 to 9 the velocity error was 2 to 3 times what its sigma said. The sigma now grows by 1 + 2.5 / (satellites - 4).
-- **Epochs without an RTK position** give their Doppler velocity too. On three SmartPNT drives that was a quarter of those epochs.
+- **Epochs without an RTK position** give their Doppler velocity too. On three SmartPNT drives 23 to 35 % of those epochs have one.
 
 All 74 development inputs, `--preset vehicle-attitude` without > with the option:
 
