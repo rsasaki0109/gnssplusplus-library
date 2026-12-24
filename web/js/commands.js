@@ -717,8 +717,10 @@ export const SIM_SAMPLE_RATE_HZ = 2048000;
  * week, tow, speed (m/s), seconds (at most), interference ('' or
  * SIM_INTERFERENCE), jamJs (dB), prns (GPS satellites above the horizon, so
  * that the receiver need not search for the others), nav, cn0, seed }
- * Returns { csvName, csv, duration, sim, rx, spp }: write `csv` to `csvName`
- * before running.
+ * Returns { csvName, csv, duration, sim, rx, spp, map }: write `csv` to
+ * `csvName` before running. map: the same observations positioned with the
+ * city model (3D-map-aided particle filter); null with a spoofer, whose signals
+ * no building reflects.
  */
 export function buildSimulatorCommands(opts) {
   const spot = SKY_SPOTS[opts.spot];
@@ -775,7 +777,15 @@ export function buildSimulatorCommands(opts) {
 
   const spp = new Command('gnss_spp');
   spp.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim.pos').flag('--elevation-mask-deg', 5);
-  return { csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result() };
+
+  // --city-terrain: the antenna 1.5 m above the ground, as in the route, instead
+  // of the given height.
+  const map = new Command('gnss_spp');
+  map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5);
+  map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
+  return {
+    csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' ? null : map.result(),
+  };
 }
 
 /**

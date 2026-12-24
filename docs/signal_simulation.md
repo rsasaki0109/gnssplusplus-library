@@ -200,6 +200,29 @@ speed and a jammer or a spoofer, and download the result.
   The ephemerides are those of 2024-07-23. Where few GPS satellites are in
   view there may be no position; the data are valid all the same.
 
+The page also positions the same observations with the city model
+(`gnss spp --city-model ... --city-filter --city-terrain 1.5`), which corrects
+the reflections the model predicts. Where only four or five satellites are
+received and one or two of them arrive as reflections, `gnss spp` alone cannot
+tell which are wrong. The example drives (13:00, 20 s at 36 km/h, no
+interference), horizontal error in metres:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 4.6 / 16.7 | 2.0 / 4.3 |
+| Nishi-Shinjuku | 37 | 20.7 / 76.3 | 3.6 / 9.8 |
+| Shibuya | 16 | 15.7 / 39.5 | 3.2 / 11.5 |
+| Umeda | 24 | 24.5 / 103.9 | 6.7 / 22.9 |
+| New York, Midtown | 30 | 15.0 / 70.2 | 3.3 / 15.8 |
+| London, the City | 31 | 5.2 / 37.5 | 2.5 / 4.5 |
+| Hong Kong, Central | 40 | 9.6 / 72.0 | 1.5 / 3.9 |
+| Singapore, Raffles Place | 35 | 6.5 / 25.4 | 3.1 / 6.2 |
+
+This is a best case: the correction uses the very model that made the signals.
+A real street has buildings and vehicles that no model has. The page leaves the
+correction out with a spoofer, and when `gnss spp` finds no position. (The page
+runs the WebAssembly build, whose noise differs, so its numbers differ a little.)
+
 Do not transmit the samples. Transmitting on the GPS frequencies is illegal in
 many countries: use the files as they are, over a cable, or in a shielded
 enclosure.
