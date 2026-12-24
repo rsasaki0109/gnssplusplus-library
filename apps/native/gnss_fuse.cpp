@@ -218,6 +218,7 @@ struct FuseOptions {
     double output_latch_tilt_sigma_deg = 0.0;  ///< 0: 3 deg with output_latch_tilt_limit, else no limit
     bool output_latch_tilt_keep_correlations = false;
     bool output_rest_level_covariance = false;
+    bool output_latch_turn_covariance = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -663,6 +664,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                                heading, also set the sigma of roll, pitch and the\n"
         << "                                sensor biases to what that measures. Without it they\n"
         << "                                grow with the length of the stop.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-turn-covariance\n"
+        << "                                When the first heading turns the attitude of the\n"
+        << "                                independent output filter, turn the covariance of\n"
+        << "                                position and velocity with it.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
@@ -1183,6 +1189,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_latch_tilt_keep_correlations = true;
         } else if (arg == "--output-rest-level-covariance") {
             options.output_rest_level_covariance = true;
+        } else if (arg == "--output-latch-turn-covariance") {
+            options.output_latch_turn_covariance = true;
         } else if (arg == "--output-latch-tilt-sigma") {
             options.output_latch_tilt_limit = true;
             options.output_latch_tilt_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
@@ -1492,9 +1500,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             argv[0]);
     }
 
-    if (options.output_rest_level_covariance && !options.independent_output_filter) {
+    if ((options.output_rest_level_covariance || options.output_latch_turn_covariance) &&
+        !options.independent_output_filter) {
         argumentError(
-            "--output-rest-level-covariance needs the independent output filter "
+            "--output-rest-level-covariance and --output-latch-turn-covariance need the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -2046,6 +2055,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         options.output_doppler_label_check;
     rtk_imu_config.output_filter_robust_doppler = options.output_doppler_robust;
     rtk_imu_config.output_filter_rest_level_covariance = options.output_rest_level_covariance;
+    rtk_imu_config.output_filter_latch_turn_covariance = options.output_latch_turn_covariance;
     constexpr double kLatchTiltSigmaDeg = 3.0;
     if (options.output_latch_tilt_limit) {
         const double sigma_deg =

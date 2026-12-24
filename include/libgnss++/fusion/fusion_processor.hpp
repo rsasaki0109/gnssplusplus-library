@@ -412,6 +412,11 @@ public:
         /// (default) sets the values alone: the sigma of the initial gyro bias,
         /// 0.57 deg/s, then adds to the tilt sigma for as long as the stop lasts.
         bool prelatch_realign_resets_covariance = false;
+        /// The heading latch from the Doppler velocity turns the attitude by up to
+        /// 180 deg. True turns the covariance of position and velocity with it.
+        /// False (default) leaves their correlations with tilt and biases along the
+        /// old heading: the first updates then correct the tilt the wrong way.
+        bool heading_latch_turns_covariance = false;
 
         /// With a GNSS velocity at most 1 s old, a position above
         /// position_consider_attitude_above_nis_per_observation corrects the

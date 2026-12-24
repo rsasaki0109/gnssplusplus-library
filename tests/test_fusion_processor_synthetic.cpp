@@ -2398,26 +2398,30 @@ TEST(DirectionEvidenceTest, IsUndecidedWithoutAStandStill) {
 class ConsiderBeforeLatchHarness {
 public:
     explicit ConsiderBeforeLatchHarness(bool consider, double max_tilt_sigma_rad = 0.0,
-                                        bool keep_correlations = false) {
+                                        bool keep_correlations = false, bool turn_covariance = false) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         config.consider_attitude_and_biases_before_heading_latch = consider;
         config.latch_max_tilt_sigma_rad = max_tilt_sigma_rad;
         config.latch_tilt_limit_keeps_correlations = keep_correlations;
+        config.heading_latch_turns_covariance = turn_covariance;
         processor_ = std::make_unique<LooseCouplingProcessor>(config);
     }
 
     // Runs 10 s. For each GNSS call, the change of attitude / accel bias /
     // gyro bias across the call is recorded, split by whether the heading was
     // already latched before the call.
-    void run() {
+    void run(double course_offset_rad = 0.0) {  // of the drive, from the yaw of the static alignment
         const double t0 = 100000.0;
         Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
         for (int i = 0; i <= 1000; ++i) {
             const double t = i * kDt;
             const bool moving = t > 3.0 + 1e-9;
-            if (!moving && i == 300) r0 = processor_->state().nominal.attitude_body_to_enu.toRotationMatrix();
+            if (!moving && i == 300) {
+                r0 = Eigen::AngleAxisd(course_offset_rad, Eigen::Vector3d::UnitZ()) *
+                     processor_->state().nominal.attitude_body_to_enu.toRotationMatrix();
+            }
             ImuSample sample;
             sample.time = GNSSTime(2200, t0 + t);
             sample.accel_raw = Eigen::Vector3d(moving ? 1.0 : 0.0, 0.3, kGravity);
@@ -2445,7 +2449,11 @@ public:
                                   (after.gyro_bias - before.gyro_bias).norm() +
                                   (after.attitude_body_to_enu.coeffs() - before.attitude_body_to_enu.coeffs()).norm();
             const bool latched_in_call = !aligned_before && processor_->isHeadingAligned();
-            if (latched_in_call) latch_covariance_ = processor_->state().covariance;
+            if (latched_in_call) {
+                latch_covariance_ = processor_->state().covariance;
+                latch_turn_ = after.attitude_body_to_enu.toRotationMatrix() *
+                              before.attitude_body_to_enu.toRotationMatrix().transpose();
+            }
             if (!aligned_before && !latched_in_call) {
                 ++updates_before_latch_;
                 max_change_before_latch_ = std::max(max_change_before_latch_, change);
@@ -2472,6 +2480,7 @@ public:
     double maxChangeBeforeLatch() const { return max_change_before_latch_; }
     double maxChangeAfterLatch() const { return max_change_after_latch_; }
     const Eigen::Matrix<double, 15, 15>& latchCovariance() const { return latch_covariance_; }
+    const Eigen::Matrix3d& latchTurn() const { return latch_turn_; }
 
 private:
     std::unique_ptr<LooseCouplingProcessor> processor_;
@@ -2479,6 +2488,7 @@ private:
     double max_change_before_latch_ = 0.0, max_change_after_latch_ = 0.0;
     double max_consider_variance_gain_ = 0.0;
     Eigen::Matrix<double, 15, 15> latch_covariance_ = Eigen::Matrix<double, 15, 15>::Zero();
+    Eigen::Matrix3d latch_turn_ = Eigen::Matrix3d::Identity();
 };
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchDefaultsOff) {
@@ -2540,6 +2550,20 @@ TEST(FusionProcessorSyntheticTest, LatchTiltLimitCanKeepTheCorrelations) {
     EXPECT_LT((correlation(keep.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-9);
     EXPECT_GT((correlation(drop.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-2);
     EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchCanTurnTheCovariance) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().heading_latch_turns_covariance);
+    ConsiderBeforeLatchHarness off(true), on(true, 0.0, false, /*turn_covariance=*/true);
+    off.run(2.0);
+    on.run(2.0);
+    ASSERT_GT((on.latchTurn() - Eigen::Matrix3d::Identity()).norm(), 0.5);  // the latch does turn the vehicle
+    Eigen::Matrix<double, 15, 15> turn = Eigen::Matrix<double, 15, 15>::Identity();
+    turn.block<3, 3>(fusion_index::POSITION, fusion_index::POSITION) = on.latchTurn();
+    turn.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY) = on.latchTurn();
+    const auto expected = (turn * off.latchCovariance() * turn.transpose()).eval();
+    EXPECT_LT((on.latchCovariance() - expected).norm(), 1e-9);
+    EXPECT_GT((on.latchCovariance() - off.latchCovariance()).norm(), 1e-6);
 }
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchStillCorrectsPositionAndVelocity) {

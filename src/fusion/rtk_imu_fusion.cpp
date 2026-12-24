@@ -42,6 +42,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     output_filter_config.latch_tilt_limit_keeps_correlations =
         config.output_filter_latch_tilt_limit_keeps_correlations;
     output_filter_config.prelatch_realign_resets_covariance = config.output_filter_rest_level_covariance;
+    output_filter_config.heading_latch_turns_covariance = config.output_filter_latch_turn_covariance;
     if (config.output_filter_robust_doppler) {
         output_filter_config.fixed_reanchor_after_outage_s = 10.0;
         output_filter_config.zupt_gnss_speed_max_age_s = 2.0;

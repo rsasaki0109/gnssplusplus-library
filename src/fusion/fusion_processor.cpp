@@ -1621,10 +1621,24 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
                 const Eigen::Vector3d consensus_velocity_enu(std::sin(latch_course_rad),
                                                              std::cos(latch_course_rad), 0.0);
                 const double honest_sigma_deg = std::max(config_.align_heading_sigma_deg, scatter_deg);
+                const Eigen::Matrix3d attitude_before = state_.nominal.attitude_body_to_enu.toRotationMatrix();
                 if (fusion_initialization::tryAlignHeading(state_, consensus_velocity_enu,
                                                            /*min_speed_mps=*/0.5, honest_sigma_deg)) {
                     heading_aligned_ = true;
                     mounting_cross_covariance_.setZero();
+                    if (config_.heading_latch_turns_covariance) {
+                        // A body-frame tilt or bias error moved position and
+                        // velocity along the old heading; the same error lies
+                        // along the new one. Turning them keeps the matrix valid.
+                        const Eigen::Matrix3d turn =
+                            state_.nominal.attitude_body_to_enu.toRotationMatrix() * attitude_before.transpose();
+                        for (const int first : {fusion_index::POSITION, fusion_index::VELOCITY}) {
+                            state_.covariance.middleRows<3>(first) =
+                                (turn * state_.covariance.middleRows<3>(first)).eval();
+                            state_.covariance.middleCols<3>(first) =
+                                (state_.covariance.middleCols<3>(first) * turn.transpose()).eval();
+                        }
+                    }
                     const double max_tilt_variance = std::pow(config_.latch_max_tilt_sigma_rad, 2);
                     for (int axis = fusion_index::ATTITUDE; axis < fusion_index::ATTITUDE + 2; ++axis) {
                         if (max_tilt_variance <= 0.0 || state_.covariance(axis, axis) <= max_tilt_variance) continue;
