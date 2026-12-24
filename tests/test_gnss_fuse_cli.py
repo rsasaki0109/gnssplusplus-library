@@ -508,7 +508,12 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertNotEqual(read["tight"], read["keep"])
             fuse("rest", "--output-rest-level-covariance", "--rtk-pos-out", str(work / "rest.rtk"))
             self.assertEqual((work / "rest.rtk").read_bytes(), (work / "again.rtk").read_bytes())
-            self.assertIn("--output-rest-level-covariance needs", self.run_fuse("--output-rest-level-covariance").stderr)
+            fuse("rest_bias", "--output-rest-level-accel-bias", "0.03", "--rtk-pos-out", str(work / "rest_bias.rtk"))
+            self.assertEqual((work / "rest_bias.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            for bad in ("0", "-1", "2", "nan"):
+                self.assertIn("must be above 0 and at most 1", self.run_fuse("--output-rest-level-accel-bias", bad).stderr)
+            for option in (("--output-rest-level-covariance",), ("--output-rest-level-accel-bias", "0.03")):
+                self.assertIn("--output-rest-level-accel-bias need", self.run_fuse(*option).stderr)
             for bad in ("0", "-1", "91", "nan"):
                 self.assertIn("must be above 0 and at most 90", self.run_fuse("--output-latch-tilt-sigma", bad).stderr)
             self.assertIn("--output-latch-tilt-sigma need", self.run_fuse("--output-latch-tilt-sigma", "10").stderr)
