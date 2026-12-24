@@ -139,4 +139,4 @@ truth, IMU and calibration files were read. By the rules above:
 
 Four drives are fewer than the 8 the rule needs, so a run could end only in *undecided*, or in *fail* by one of the *fail at once* cases, never in
 *pass*. It was therefore not started, and **the decision is undecided**. As nothing was run, the drives remain unused and can serve a new contract, which has to be
-pushed before the first estimator run on them: [second version](output_options_holdout_v2.md).
+pushed before the first estimator run on them: [second version](output_options_holdout_v2.md), which ended in a pass.

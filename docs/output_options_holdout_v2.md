@@ -56,3 +56,41 @@ None of these changes comes from a result: there is none.
 
 **What was seen before this page:** headers, truth, IMU, ephemerides, and SPP positions and Doppler velocities of the Melbourne rovers, used for the time offset only.
 Seven of the eleven drives have the weak truth, so a pass rests mainly on it and on four drives in Hong Kong; three of these are at one place.
+
+## Result: pass
+
+Run once on 2026-12-24 with the binary and the 90 files above, after `ca85c19` was pushed. All 11 drives are usable, all conditions hold and no *fail at once*
+case occurred.
+
+| Over the drives | Drives | Ratio options / base | Better | Worse | Limit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| position p50 | 11 | 0.26 | 7 | 1 | ratio 1.0, 2 worse |
+| position p95 | 11 | 0.19 | 11 | 0 | ratio 0.90, 2 worse |
+| roll and pitch p95 | 6 | 0.55 | 5 | 0 | ratio 1.0, 2 worse |
+| heading p95 | 11 | 0.37 | 9 | 0 | ratio 1.0, 2 worse |
+
+| Drive, base > options | Position p50 (m) | Position p95 (m) | Roll and pitch p95 (deg) | Heading p95 (deg) |
+| --- | ---: | ---: | ---: | ---: |
+| `hkstp_s_01` | 65.5 > 6.35 | 146 > 23.9 | 1.44 > 0.77 | 10.3 > 3.9 |
+| `hkstp_l_01` | 1475 > 4.76 | 2289 > 15.7 | 6.48 > 0.76 | 167 > 7.9 |
+| `hkstp_s_02` | 68.6 > 2.97 | 264 > 10.3 | 1.30 > 0.99 | 11.0 > 5.6 |
+| `Tunnel1` | 2.86 > 1.37 | 463 > 140 | 1.62 > 1.20 | 8.7 > 6.0 |
+| `MEL_20241020_1` | 27.1 > 5.34 | 148 > 8.4 | 7.92 > 7.10 | 47.5 > 2.7 |
+| `MEL_20241021_1` | 2.91 > 2.27 | 10.8 > 5.6 | 5.81 > 5.26 | 2.7 > 1.1 |
+| `MELC_20241020_2` | 12.3 > 5.85 | 74.0 > 10.2 | - | 7.4 > 2.8 |
+| `MELC_20241114_1` | 3.37 > 2.97 | 13.0 > 11.2 | - | 3.1 > 2.2 |
+| `MELC_20241114_2` | 3.70 > 3.42 | 11.7 > 7.5 | - | 1.6 > 1.4 |
+| `MELC_20241114_3` | 3.19 > 2.76 | 8.9 > 6.1 | - | 2.2 > 1.4 |
+| `MELC_20241114_4` | 4.62 > 5.33 | 15.2 > 9.8 | - | 2.2 > 1.8 |
+
+A drive with two receivers shows their geometric mean.
+
+What the result does not say (looked at after the decision):
+
+- **The size of the ratios comes partly from a base arm that fails.** It diverges on `hkstp_l_01` and is tens of metres off in the median on three other drives. The
+  Melbourne drives alone give 0.67, 0.37 and 0.43 for position p50, p95 and heading p95.
+- **It is a comparison, not an accuracy to rely on.** With the options the median position error is still 1.4 to 6.4 m and p95 5.6 to 24 m, and
+  140 m on `Tunnel1`, where the NovAtel input has a p95 of 484 m.
+- **One receiver got worse in heading:** the F9P on `Tunnel1`, p95 7.3 to 9.1 deg. The drive counts as better through the other receiver.
+- **All data are at 1 Hz.** The holdout judges the five options together; it does not show what each one adds.
+- The options stay opt-in; the default has not changed.
