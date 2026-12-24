@@ -267,7 +267,18 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
                 output_input.velocity_ecef = spp.velocity_ecef;
                 output_input.velocity_covariance = spp.velocity_covariance;
             }
-            if (config_.output_filter_doppler_label_check) {
+            if (config_.output_filter_robust_doppler) {
+                const auto velocity = libgnss::spp_velocity::solveRobustVelocityFromObservations(
+                    rover_obs, nav_data, output_input.position_ecef, config_.output_filter_doppler_label_check);
+                counters_.output_filter_velocity_epochs +=
+                    static_cast<int>(velocity.ok) - static_cast<int>(output_input.has_velocity);
+                counters_.output_filter_robust_doppler_epochs += velocity.ok ? 1 : 0;
+                output_input.has_velocity = velocity.ok;
+                if (velocity.ok) {
+                    output_input.velocity_ecef = velocity.velocity_ecef;
+                    output_input.velocity_covariance = velocity.velocity_covariance;
+                }
+            } else if (config_.output_filter_doppler_label_check) {
                 const auto velocity = libgnss::spp_velocity::solveVelocityWithoutContradictingSignals(
                     rover_obs, nav_data, output_input.position_ecef);
                 if (velocity.ok) {

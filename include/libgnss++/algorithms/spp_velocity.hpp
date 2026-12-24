@@ -29,6 +29,8 @@ struct DopplerObservation {
     double doppler_hz = 0.0;             ///< RINEX-convention Doppler (positive = approaching satellite)
     double frequency_hz = 0.0;           ///< Carrier frequency of the Doppler observation, Hz
     double elevation_rad = 0.0;          ///< Used only for elevation-dependent weighting
+    double snr_dbhz = 0.0;               ///< solveRobustVelocity() only; 0 = not known
+    int satellite_key = -1;              ///< solveRobustVelocity() only: counts satellites, -1 = own satellite
 };
 
 struct DopplerVelocityResult {
@@ -93,6 +95,27 @@ DopplerVelocityResult solveVelocityFromObservations(const ObservationData& obs,
 DopplerVelocityResult solveVelocityWithoutContradictingSignals(
     const ObservationData& obs, const NavigationData& nav,
     const Eigen::Vector3d& receiver_position_ecef, double doppler_sigma_mps = 0.5);
+
+/**
+ * @brief Doppler velocity for reception in cities: signals weighted with their
+ * C/N0 as well as the elevation, outliers down-weighted.
+ *
+ * A weak or reflected signal is off by metres per second where a strong one is
+ * good to centimetres; solveVelocity() weights both alike. Returns `ok=false`
+ * unless at least 5 satellites agree, less than 40 % of the signals are
+ * down-weighted to under a half, and the rest scatters by less than 4 times its
+ * modelled sigma. The covariance follows that scatter and is never below
+ * 0.1 m/s per axis.
+ */
+DopplerVelocityResult solveRobustVelocity(const std::vector<DopplerObservation>& observations,
+                                          const Eigen::Vector3d& receiver_position_ecef);
+
+/// solveRobustVelocity() on a raw epoch; `skip_contradicting_signals` leaves out
+/// the signals that solveVelocityWithoutContradictingSignals() leaves out.
+DopplerVelocityResult solveRobustVelocityFromObservations(const ObservationData& obs,
+                                                          const NavigationData& nav,
+                                                          const Eigen::Vector3d& receiver_position_ecef,
+                                                          bool skip_contradicting_signals = false);
 
 }  // namespace spp_velocity
 }  // namespace libgnss

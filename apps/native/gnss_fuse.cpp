@@ -213,6 +213,7 @@ struct FuseOptions {
     bool output_heading_hold_steady_rate = false;
     bool output_mounting_yaw = false;
     bool output_doppler_label_check = false;
+    bool output_doppler_robust = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -642,6 +643,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                                solve the Doppler velocity of the independent output\n"
         << "                                filter without the signals whose phase contradicts\n"
         << "                                their code range.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
+        << "                                filter with signals weighted by C/N0 and outliers\n"
+        << "                                down-weighted; epochs whose signals disagree give none.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
@@ -1144,6 +1149,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_doppler_sigma_from_imu = true;
         } else if (arg == "--output-doppler-label-check") {
             options.output_doppler_label_check = true;
+        } else if (arg == "--output-doppler-robust") {
+            options.output_doppler_robust = true;
         } else {
             matched = false;
         }
@@ -1443,6 +1450,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     if (options.output_doppler_label_check && !options.independent_output_filter) {
         argumentError(
             "--output-doppler-label-check needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_doppler_robust && !options.independent_output_filter) {
+        argumentError(
+            "--output-doppler-robust needs the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -1983,6 +1997,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_velocity_sigma_from_imu = options.output_doppler_sigma_from_imu;
     rtk_imu_config.output_filter_doppler_label_check =
         options.output_doppler_label_check;
+    rtk_imu_config.output_filter_robust_doppler = options.output_doppler_robust;
     rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
     // The reverse-start check goes to the filter that writes --out.
     rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
@@ -2387,7 +2402,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                 std::cout << "Doppler velocities with a lowered sigma: "
                           << rtk_imu.outputFilter().loweredVelocitySigmaCount() << " epochs\n";
             }
-            if (options.output_doppler_label_check) {
+            if (options.output_doppler_robust) {
+                std::cout << "Robust Doppler velocity in " << counters.output_filter_robust_doppler_epochs << " of "
+                          << counters.output_filter_epochs << " epochs\n";
+            } else if (options.output_doppler_label_check) {
                 std::cout << "Doppler velocity solved without mislabelled signals: "
                           << counters.output_filter_label_checked_epochs << " of "
                           << counters.output_filter_epochs << " epochs\n";

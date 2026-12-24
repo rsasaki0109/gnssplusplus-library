@@ -490,6 +490,11 @@ class GnssFuseCliTest(unittest.TestCase):
             fuse("checked", "--output-doppler-label-check")
             for name in ("plain.pos", "plain.csv"):
                 self.assertEqual((work / name).read_bytes(), (work / name.replace("plain", "checked")).read_bytes())
+            # Another Doppler velocity moves the output but not the RTK stream.
+            fuse("robust", "--output-doppler-robust", "--rtk-pos-out", str(work / "robust.rtk"))
+            fuse("again", "--rtk-pos-out", str(work / "again.rtk"))
+            self.assertEqual((work / "robust.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            self.assertNotEqual((work / "robust.pos").read_bytes(), (work / "plain.pos").read_bytes())
             # A +1 degree pitch mount: the vehicle-frame pitch reads about 1 degree lower.
             tilted = fuse("tilted", "--imu-boresight-rpy-deg", "0,1,0")
             shift = [t[3] - p[3] for t, p in zip(tilted[:40], plain[:40])]  # parked

@@ -79,6 +79,11 @@ public:
         /// (spp_velocity::solveVelocityWithoutContradictingSignals). Other
         /// epochs, the RTK stream and the main ESKF are unchanged.
         bool output_filter_doppler_label_check = false;
+
+        /// --output-doppler-robust: velocity of the independent output filter
+        /// from spp_velocity::solveRobustVelocity(). An epoch it refuses gives
+        /// no velocity.
+        bool output_filter_robust_doppler = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;
@@ -168,6 +173,7 @@ public:
         // Epochs whose velocity was solved without mislabelled signals
         // (output_filter_doppler_label_check).
         int output_filter_label_checked_epochs = 0;
+        int output_filter_robust_doppler_epochs = 0;
         int output_filter_float_covariance_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.
