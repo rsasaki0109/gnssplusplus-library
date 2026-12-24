@@ -121,7 +121,7 @@ let message = null; // [key, vars, error] shown in #status
 
 const spotName = () => SKY_SPOTS[state.spot][currentLang()];
 const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
-const routeOf = () => state.route || SKY_SPOTS[state.spot].route;
+const routeOf = () => state.route || SKY_SPOTS[state.spot].drive || SKY_SPOTS[state.spot].route;
 
 function status(key, vars = {}, error = false) {
   message = [key, vars, error];

@@ -1221,6 +1221,14 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.equal(meta.global['core:datatype'], 'ci8');
   assert.equal(meta.captures[0]['core:frequency'], 1575.42e6);
 
+  // The example drives are 200 m or more (20 s by car) and inside the city models.
+  for (const [name, spot] of Object.entries(SKY_SPOTS)) {
+    const local = (spot.drive || spot.route).map(([lat, lon]) => toLocal({ center: spot }, lat, lon));
+    assert.ok(local.every(([e, n]) => Math.hypot(e, n) < 250), name);
+    const length = local.slice(1).reduce((sum, [e, n], i) => sum + Math.hypot(e - local[i][0], n - local[i][1]), 0);
+    assert.ok(length > 199 || !spot.drive, `${name}: ${length}`);
+  }
+
   const flat = { center: { lat: 35.68, lon: 139.76 } };
   const truth = parseTruthCsv('header\n10.0,2324,35.68,139.76,40\n10.1,2324,35.68001,139.76,40\n', flat);
   assert.ok(Math.abs(truth[1].s - 0.1) < 1e-6 && Math.abs(truth[1].n - 1.1132) < 1e-6);
