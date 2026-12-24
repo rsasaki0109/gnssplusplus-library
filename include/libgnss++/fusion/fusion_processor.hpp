@@ -412,10 +412,6 @@ public:
         /// (default) sets the values alone: the sigma of the initial gyro bias,
         /// 0.57 deg/s, then adds to the tilt sigma for as long as the stop lasts.
         bool prelatch_realign_resets_covariance = false;
-        /// With it: the horizontal accelerometer bias (1-sigma) the levelling
-        /// takes for tilt. Sets the tilt sigma to this over gravity and the
-        /// matching covariance of tilt and bias, instead of 1 deg and none. 0 = off.
-        double prelatch_realign_accel_bias_sigma_mps2 = 0.0;
 
         /// With a GNSS velocity at most 1 s old, a position above
         /// position_consider_attitude_above_nis_per_observation corrects the

@@ -273,22 +273,6 @@ void LooseCouplingProcessor::realignOverPrelatchStandStill(const GNSSTime& time)
             state_.covariance.col(state).setZero();
             state_.covariance(state, state) = sigma * sigma;
         }
-        if (config_.prelatch_realign_accel_bias_sigma_mps2 > 0.0) {
-            // At rest the levelling takes a horizontal accelerometer bias for
-            // tilt. With the true attitude R Exp(d) and g the gravity, the mean
-            // R^T g + bias leaves the bias error g d x up: tilt and bias share
-            // one error, which the vehicle does not feel until it turns.
-            constexpr int kTilt = fusion_index::ATTITUDE, kBias = fusion_index::ACCEL_BIAS;
-            const double tilt_variance =
-                std::pow(config_.prelatch_realign_accel_bias_sigma_mps2 / kStandardGravityMps2, 2);
-            Eigen::Matrix<double, 3, 2> bias_from_tilt;
-            bias_from_tilt.col(0) = kStandardGravityMps2 * Eigen::Vector3d::UnitX().cross(up_body);
-            bias_from_tilt.col(1) = kStandardGravityMps2 * Eigen::Vector3d::UnitY().cross(up_body);
-            state_.covariance.block<2, 2>(kTilt, kTilt) = tilt_variance * Eigen::Matrix2d::Identity();
-            state_.covariance.block<3, 2>(kBias, kTilt) = tilt_variance * bias_from_tilt;
-            state_.covariance.block<2, 3>(kTilt, kBias) = tilt_variance * bias_from_tilt.transpose();
-            state_.covariance.block<3, 3>(kBias, kBias) += tilt_variance * bias_from_tilt * bias_from_tilt.transpose();
-        }
         mounting_cross_covariance_.setZero();
     }
     prelatch_last_realign_ = time;

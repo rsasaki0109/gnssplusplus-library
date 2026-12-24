@@ -96,9 +96,6 @@ public:
         /// --output-rest-level-covariance:
         /// Config::prelatch_realign_resets_covariance of the output filter.
         bool output_filter_rest_level_covariance = false;
-        /// --output-rest-level-accel-bias:
-        /// Config::prelatch_realign_accel_bias_sigma_mps2 of the output filter.
-        double output_filter_rest_level_accel_bias_sigma_mps2 = 0.0;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

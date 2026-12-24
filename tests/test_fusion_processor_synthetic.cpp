@@ -2569,19 +2569,15 @@ struct StandStillRun {
     std::size_t realigns = 0;
     double yaw_sigma_deg = 0.0;    // at the end of the run
     double tilt_sigma_deg = 0.0;   // the larger of roll and pitch
-    double bias_sigma_mps2 = 0.0;  // of the accelerometer along body x
-    double felt_sigma_mps2 = 0.0;  // the same, less what the pitch error does
     std::size_t yaw_variance_caps = 0;
     double min_covariance_eigenvalue = 0.0;
 };
 // `burst` makes the IMU vibrate (not stationary) between 60 s and 61 s.
-StandStillRun runStandStill(bool consider, double seconds, bool burst = false, bool reset_covariance = false,
-                            double accel_bias_sigma_mps2 = 0.0) {
+StandStillRun runStandStill(bool consider, double seconds, bool burst = false, bool reset_covariance = false) {
     LooseCouplingProcessor::Config config;
     config.lever_arm_body.setZero();
     config.consider_attitude_and_biases_before_heading_latch = consider;
     config.prelatch_realign_resets_covariance = reset_covariance;
-    config.prelatch_realign_accel_bias_sigma_mps2 = accel_bias_sigma_mps2;
     LooseCouplingProcessor processor(config);
     StandStillRun run;
     double yaw_after_init = 0.0;
@@ -2613,11 +2609,6 @@ StandStillRun runStandStill(bool consider, double seconds, bool burst = false, b
     run.yaw_sigma_deg = std::sqrt(covariance(kYaw, kYaw)) * 180.0 / M_PI;
     run.tilt_sigma_deg =
         std::sqrt(std::max(covariance(kYaw - 2, kYaw - 2), covariance(kYaw - 1, kYaw - 1))) * 180.0 / M_PI;
-    constexpr int kPitch = kYaw - 1, kBiasX = fusion_index::ACCEL_BIAS;
-    run.bias_sigma_mps2 = std::sqrt(covariance(kBiasX, kBiasX));
-    const double g = kTiltedStillAccel.z();  // the bias along x that looks like one radian of pitch
-    run.felt_sigma_mps2 = std::sqrt(covariance(kBiasX, kBiasX) - 2.0 * g * covariance(kBiasX, kPitch) +
-                                    g * g * covariance(kPitch, kPitch));
     run.yaw_variance_caps = processor.prelatchYawVarianceCapCount();
     run.min_covariance_eigenvalue =
         Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd>(covariance).eigenvalues().minCoeff();
@@ -2645,18 +2636,6 @@ TEST(FusionProcessorSyntheticTest, PrelatchRealignmentCanResetTheCovarianceItMea
     EXPECT_GT(on.yaw_sigma_deg, 170.0);  // a rest says nothing about the yaw
     EXPECT_GT(on.min_covariance_eigenvalue, 0.0);
     EXPECT_EQ(on.tilt_error_deg, off.tilt_error_deg);
-}
-
-TEST(FusionProcessorSyntheticTest, PrelatchRealignmentTiesTheTiltToTheAccelerometerBias) {
-    const StandStillRun apart = runStandStill(true, 120.0, false, true);
-    const StandStillRun tied = runStandStill(true, 120.0, false, true, /*accel_bias_sigma_mps2=*/0.05);
-    EXPECT_NEAR(tied.tilt_sigma_deg, 0.05 / 9.80665 * 180.0 / M_PI, 0.15);  // up to 1 s of gyro bias on top
-    EXPECT_NEAR(tied.bias_sigma_mps2, 0.05, 0.005);
-    // The two errors cancel in the acceleration, which the rest does measure.
-    EXPECT_LT(tied.felt_sigma_mps2, 0.03);
-    EXPECT_GT(apart.felt_sigma_mps2, 0.15);
-    EXPECT_GT(tied.min_covariance_eigenvalue, 0.0);
-    EXPECT_EQ(tied.tilt_error_deg, apart.tilt_error_deg);
 }
 
 TEST(FusionProcessorSyntheticTest, PrelatchRealignmentNeedsTheConsiderUpdate) {
