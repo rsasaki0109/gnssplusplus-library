@@ -9,7 +9,9 @@ Epochs whose 95 % radius is at most 1 m become grade D (bridged) with that
 radius; the others keep their grade.
 
 The radius is calibrated without a reference: 40 s windows of A are hidden, the
-bridge is compared with them, and the noise is scaled until 95 % are inside.
+bridge is compared with them, and the noise is scaled until 95 % are inside. Those
+windows lie where GNSS is good, so each run of A between two gaps is then hidden
+too, every other one at a time; they lie where GNSS is poor and the ground rough.
 
     bridge_track.py --graded track_graded.csv --imu imu.csv --out track_bridged.csv
 """
@@ -20,8 +22,10 @@ import math
 
 import numpy as np
 
-SPEED_SIGMA, GYRO_SIGMA, BIAS_WALK, SCALE_WALK = 0.05, 0.002, 2e-5, 1e-5
+# The wheel scale walks because slip changes with the ground.
+SPEED_SIGMA, GYRO_SIGMA, BIAS_WALK, SCALE_WALK = 0.05, 0.002, 2e-5, 3e-3
 A_SIGMA, MAX_RADIUS_M, HIDE_S = 0.05, 1.0, 40.0
+RUN_GAP_S, MIN_RUNS = 1.0, 5
 # Standing: wheels at zero and a slow gyro for a second. The sigma is per sample.
 STILL_RATE, STILL_S, STILL_SIGMA = 0.02, 1.0, 0.004
 RADIUS95 = 2.4477  # of a circular 2D Gaussian; applied to the larger axis
@@ -100,6 +104,30 @@ def smooth(imu, fixes, e_n, scale=1.0):
     return pos, sig
 
 
+def check_runs(imu, fixes, times, e_n, scale):
+    """Hide every other run of A in turn; how far each is off, over its 95 % radius."""
+    runs = []
+    for k in sorted(fixes):
+        if runs and times[k] - times[runs[-1][-1]] < RUN_GAP_S:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    ratio = []
+    for turn in (0, 1):
+        hidden = {k for run in runs[turn::2] for k in run}
+        rest = {k: v for k, v in fixes.items() if k not in hidden}
+        if len(rest) < 50 or not any(math.dist(v, rest[min(rest)]) > 5 for v in rest.values()):
+            continue
+        pos, sig = smooth(imu, rest, e_n, scale)
+        for run in runs[turn::2]:
+            # Only where the bridge would have been called usable.
+            seen = [k for k in run if RADIUS95 * sig[k] <= MAX_RADIUS_M]
+            if seen:
+                off = np.hypot(*np.median([pos[k] - fixes[k] for k in seen], 0))
+                ratio.append(off / (RADIUS95 * math.hypot(np.median(sig[seen]), A_SIGMA)))
+    return ratio
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--graded", required=True)
@@ -148,6 +176,10 @@ def main():
               f"error median {np.median(err):.2f} / p95 {np.percentile(err, 95):.2f} / max {err.max():.2f} m, noise scale {scale:.2f}")
     if len(moved) < 50:
         print("warning: too few moving epochs to calibrate; the radii rest on the assumed noise alone")
+    ratio = check_runs(imu, fixes, times, (e, n), scale)
+    if len(ratio) >= MIN_RUNS:
+        scale *= max(1.0, float(np.percentile(ratio, 95)))
+        print(f"calibration: {len(ratio)} hidden runs of A, {np.mean(np.array(ratio) > 1):.0%} outside the radius, noise scale {scale:.2f}")
     pos, sig = smooth(imu, fixes, (e, n), scale)
     count = {}
     for r in rows:
@@ -159,7 +191,7 @@ def main():
             j = min(k + 1, len(it) - 1) if dt > 0 else max(k - 1, 0)
             f = dt / (it[j] - it[k]) if j != k else 0
             q = pos[k] + (pos[j] - pos[k]) * f if np.isfinite(sig[j]) else pos[k]
-            radius = RADIUS95 * sig[k]
+            radius = RADIUS95 * math.hypot(sig[k], A_SIGMA)
             if radius <= MAX_RADIUS_M:
                 r |= {"grade": "D", "lat_deg": f"{lat0 + q[1] / n:.9f}", "lon_deg": f"{lon0 + q[0] / e:.9f}", "radius_m": f"{radius:.3f}"}
         count[r["grade"]] = count.get(r["grade"], 0) + 1

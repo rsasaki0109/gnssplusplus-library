@@ -14,17 +14,17 @@ LAT0, LON0 = 22.3, 114.15
 M = math.radians(1) * 6378137
 
 
-def simulate(folder, motion, seconds=300, right=0.0):
+def simulate(folder, motion, seconds=300, right=0.0, slip=lambda t: 0.0):
     """20 Hz wheel and gyro, 1 Hz fixes graded A for 15 s out of every 60, the antenna
-    `right` metres off the middle. Returns the true path of the antenna."""
+    `right` metres off the middle; `slip` is the share of the wheel speed lost. Returns the true path of the antenna."""
     e = n = h = 0.0
     truth, imu = {}, []
     for k in range(seconds * 20 + 1):
         t = k / 20
         speed, rate = motion(t)
         h += rate / 20
-        e += speed * math.sin(h) / 20
-        n += speed * math.cos(h) / 20
+        e += speed * (1 - slip(t)) * math.sin(h) / 20
+        n += speed * (1 - slip(t)) * math.cos(h) / 20
         imu.append([f"{t:.2f}", 0, 0, 0, 0, 0, 0, f"{rate + 0.002:.6f}", f"{speed:.4f}"])
         if k % 20 == 0:
             truth[k // 20] = (e + right * math.cos(h), n - right * math.sin(h))
@@ -42,7 +42,7 @@ def simulate(folder, motion, seconds=300, right=0.0):
 
 
 class BridgeTrackTest(unittest.TestCase):
-    def check(self, motion, limit=1.0, **options):
+    def check(self, motion, limit=1.0, epochs=150, in_radius=0.0, **options):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             truth = simulate(folder, motion, **options)
@@ -51,12 +51,15 @@ class BridgeTrackTest(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             rows = list(csv.DictReader(open(folder / "out.csv")))
         bridged = [r for r in rows if r["grade"] == "D"]
-        self.assertGreater(len(bridged), 150)
+        self.assertGreater(len(bridged), epochs)
+        inside = 0
         for r in bridged:
             x, y = truth[round(float(r["gps_tow"]))]
             dx = (float(r["lon_deg"]) - LON0) * M * math.cos(math.radians(LAT0)) * 1.0011 - x
             dy = (float(r["lat_deg"]) - LAT0) * M * 0.9975 - y
             self.assertLess(math.hypot(dx, dy), limit, r)
+            inside += math.hypot(dx, dy) <= float(r["radius_m"])
+        self.assertGreaterEqual(inside, in_radius * len(bridged))
 
     def test_forward(self):
         self.check(lambda t: (1.0, 0.1 * math.sin(t / 7)))
@@ -72,6 +75,11 @@ class BridgeTrackTest(unittest.TestCase):
         # Turning on the spot swings the antenna; 0.1 m needs the offset and the bias from standing.
         self.check(lambda t: (0, 0) if t % 30 < 5 else (0, 0.5) if t % 30 < 9 else (1.0, 0.1 * math.sin(t / 7)),
                    limit=0.1, right=0.5)
+
+    def test_radius_holds_when_the_ground_changes(self):
+        # Slip of 0 to 6 %, different in every stretch without GNSS.
+        self.check(lambda t: (1.0, 0.1 * math.sin(t / 7)), epochs=60, in_radius=0.95, seconds=600,
+                   slip=lambda t: 0.03 + 0.03 * math.sin(t / 23))
 
 
 class FomoImuTest(unittest.TestCase):
