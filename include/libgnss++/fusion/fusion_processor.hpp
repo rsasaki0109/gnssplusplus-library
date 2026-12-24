@@ -405,6 +405,13 @@ public:
         /// Where that bound applies: true scales roll and pitch down with their
         /// correlations unchanged, false (default) sets the correlations to zero.
         bool latch_tilt_limit_keeps_correlations = false;
+        /// The re-alignment over a stand-still before the latch
+        /// (consider_attitude_and_biases_before_heading_latch) also sets the
+        /// covariance of what it measures: tilt 1 deg and accel bias as after the
+        /// static alignment, gyro bias 0.1 deg/s, correlations zero. False
+        /// (default) sets the values alone: the sigma of the initial gyro bias,
+        /// 0.57 deg/s, then adds to the tilt sigma for as long as the stop lasts.
+        bool prelatch_realign_resets_covariance = false;
 
         /// With a GNSS velocity at most 1 s old, a position above
         /// position_consider_attitude_above_nis_per_observation corrects the

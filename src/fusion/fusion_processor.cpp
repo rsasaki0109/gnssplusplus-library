@@ -258,6 +258,23 @@ void LooseCouplingProcessor::realignOverPrelatchStandStill(const GNSSTime& time)
     state_.nominal.attitude_body_to_enu = (turn * level).normalized();
     state_.nominal.gyro_bias = gyro_mean;
     state_.nominal.accel_bias = accel_mean - kStandardGravityMps2 * up_body;
+    if (config_.prelatch_realign_resets_covariance) {
+        // The three were just measured anew, as by the static alignment. Their
+        // old covariance and correlations belong to the values replaced. The
+        // yaw is kept, and so is its variance.
+        constexpr int kStates[] = {fusion_index::ATTITUDE, fusion_index::ATTITUDE + 1,
+                                   fusion_index::ACCEL_BIAS, fusion_index::ACCEL_BIAS + 1, fusion_index::ACCEL_BIAS + 2,
+                                   fusion_index::GYRO_BIAS, fusion_index::GYRO_BIAS + 1, fusion_index::GYRO_BIAS + 2};
+        for (const int state : kStates) {
+            const double sigma = state < fusion_index::ATTITUDE + 2    ? kInitialTiltSigmaDeg * M_PI / 180.0
+                                 : state < fusion_index::ACCEL_BIAS + 3 ? kInitialAccelBiasSigmaMps2
+                                                                        : kPrelatchRestBiasSigmaRadps;
+            state_.covariance.row(state).setZero();
+            state_.covariance.col(state).setZero();
+            state_.covariance(state, state) = sigma * sigma;
+        }
+        mounting_cross_covariance_.setZero();
+    }
     prelatch_last_realign_ = time;
     prelatch_realigned_ = true;
     ++prelatch_realign_count_;

@@ -93,6 +93,9 @@ public:
         /// --output-latch-tilt-keep-correlations:
         /// Config::latch_tilt_limit_keeps_correlations of the output filter.
         bool output_filter_latch_tilt_limit_keeps_correlations = false;
+        /// --output-rest-level-covariance:
+        /// Config::prelatch_realign_resets_covariance of the output filter.
+        bool output_filter_rest_level_covariance = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

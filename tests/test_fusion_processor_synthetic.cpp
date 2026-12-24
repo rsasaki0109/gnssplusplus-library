@@ -2568,14 +2568,16 @@ struct StandStillRun {
     double yaw_change_deg = 0.0;   // across the run, after the initialization
     std::size_t realigns = 0;
     double yaw_sigma_deg = 0.0;    // at the end of the run
+    double tilt_sigma_deg = 0.0;   // the larger of roll and pitch
     std::size_t yaw_variance_caps = 0;
     double min_covariance_eigenvalue = 0.0;
 };
 // `burst` makes the IMU vibrate (not stationary) between 60 s and 61 s.
-StandStillRun runStandStill(bool consider, double seconds, bool burst = false) {
+StandStillRun runStandStill(bool consider, double seconds, bool burst = false, bool reset_covariance = false) {
     LooseCouplingProcessor::Config config;
     config.lever_arm_body.setZero();
     config.consider_attitude_and_biases_before_heading_latch = consider;
+    config.prelatch_realign_resets_covariance = reset_covariance;
     LooseCouplingProcessor processor(config);
     StandStillRun run;
     double yaw_after_init = 0.0;
@@ -2605,6 +2607,8 @@ StandStillRun runStandStill(bool consider, double seconds, bool burst = false) {
     const Eigen::MatrixXd& covariance = processor.state().covariance;
     constexpr int kYaw = fusion_index::ATTITUDE + 2;
     run.yaw_sigma_deg = std::sqrt(covariance(kYaw, kYaw)) * 180.0 / M_PI;
+    run.tilt_sigma_deg =
+        std::sqrt(std::max(covariance(kYaw - 2, kYaw - 2), covariance(kYaw - 1, kYaw - 1))) * 180.0 / M_PI;
     run.yaw_variance_caps = processor.prelatchYawVarianceCapCount();
     run.min_covariance_eigenvalue =
         Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd>(covariance).eigenvalues().minCoeff();
@@ -2620,6 +2624,18 @@ TEST(FusionProcessorSyntheticTest, PrelatchRealignmentRemovesAStartUpTransient) 
     EXPECT_LT(run.gyro_bias_norm, 2e-5);
     EXPECT_LT(run.tilt_error_deg, 0.1);
     EXPECT_LT(run.yaw_change_deg, 1e-6);   // the yaw is kept
+}
+
+TEST(FusionProcessorSyntheticTest, PrelatchRealignmentCanResetTheCovarianceItMeasures) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().prelatch_realign_resets_covariance);
+    const StandStillRun off = runStandStill(true, 120.0);
+    const StandStillRun on = runStandStill(true, 120.0, false, /*reset_covariance=*/true);
+    EXPECT_GT(off.tilt_sigma_deg, 30.0);  // grows with the stop although the tilt is right
+    EXPECT_LT(on.tilt_sigma_deg, 1.5);
+    EXPECT_GT(on.tilt_sigma_deg, on.tilt_error_deg);
+    EXPECT_GT(on.yaw_sigma_deg, 170.0);  // a rest says nothing about the yaw
+    EXPECT_GT(on.min_covariance_eigenvalue, 0.0);
+    EXPECT_EQ(on.tilt_error_deg, off.tilt_error_deg);
 }
 
 TEST(FusionProcessorSyntheticTest, PrelatchRealignmentNeedsTheConsiderUpdate) {

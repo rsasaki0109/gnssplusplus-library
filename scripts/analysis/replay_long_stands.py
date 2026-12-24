@@ -126,6 +126,7 @@ def main() -> int:
                         help='{name: {"dir": path, "lever": "x,y,z", "attitude": base arm .att.csv of the whole run}}')
     parser.add_argument("--sigma-deg", type=float, default=3.0, help="the limit under test")
     parser.add_argument("--keep-correlations", action="store_true", help="with --output-latch-tilt-keep-correlations")
+    parser.add_argument("--option", action="append", help="test this gnss fuse option instead of the limit; repeatable")
     parser.add_argument("--list", action="store_true", help="count the windows, run nothing")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out-json", type=Path)
@@ -134,6 +135,7 @@ def main() -> int:
         parser.error("--binary and --out-json are required unless --list is given")
     limit = ["--output-latch-tilt-sigma", f"{args.sigma_deg:g}"]
     limit += ["--output-latch-tilt-keep-correlations"] * args.keep_correlations
+    limit = args.option or limit
     rows: list[dict] = []
     counts: dict[str, int] = {}
     for name, run in json.loads(args.runs_json.read_text(encoding="utf-8")).items():
