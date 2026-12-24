@@ -53,7 +53,8 @@ def read_truth(path: Path) -> list[tuple[float, float, float]]:
     return rows
 
 
-def find_starts(truth: list[tuple[float, float, float]]) -> list[tuple[float, float]]:
+def find_starts(truth: list[tuple[float, float, float]], lead_s: float = LEAD_S,
+                tail_s: float = TAIL_S) -> list[tuple[float, float]]:
     """(window start, window end) of every standstill that ends in a start."""
     gaps = sorted(b[0] - a[0] for a, b in zip(truth, truth[1:]))
     max_gap = 2 * gaps[len(gaps) // 2] + 0.01
@@ -72,7 +73,7 @@ def find_starts(truth: list[tuple[float, float, float]]) -> list[tuple[float, fl
                     break
                 since = (tow if since is None else since) if speed >= MOVING_MPS else None
                 if since is not None and tow - since >= MOVING_S:
-                    windows.append((max(truth[i][0], truth[j][0] - LEAD_S), truth[j][0] + TAIL_S))
+                    windows.append((max(truth[i][0], truth[j][0] - lead_s), truth[j][0] + tail_s))
                     break
         i = j + 1
     return windows
