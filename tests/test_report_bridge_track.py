@@ -74,5 +74,26 @@ class BridgeTrackTest(unittest.TestCase):
                    limit=0.1, right=0.5)
 
 
+class FomoImuTest(unittest.TestCase):
+    def test_time_axes_and_rate(self):
+        # A left turn at 0.3 rad/s, gyro z up, from the Unix time of a known GPS time of week.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            start = 1732804200000000
+            (run / "vectornav.csv").write_text("t,wx,wy,wz,ax,ay,az\n" + "".join(
+                f"{start + 5000 * i},0,0,0.3,0,0,9.8\n" for i in range(2000)))
+            (run / "odom.csv").write_text("t,px,py,pz,qx,qy,qz,qw,tlx\n" + "".join(
+                f"{start + 100000 * i},0,0,0,0,0,0,1,1.5\n" for i in range(101)))
+            subprocess.run([sys.executable, str(ROOT / "scripts/report/fomo_imu.py"), "--run", tmp, "--out", str(run / "imu.csv")],
+                           check=True)
+            rows = [[float(v) for v in r] for r in list(csv.reader(open(run / "imu.csv")))[1:]]
+        self.assertEqual(len(rows), 200)
+        self.assertEqual(rows[0][1], 2342)
+        self.assertAlmostEqual(rows[0][0], 397818.0225, delta=0.005)  # one gyro sample
+        self.assertAlmostEqual(rows[10][0] - rows[0][0], 0.5, delta=0.005)
+        self.assertAlmostEqual(rows[50][7], -0.3)
+        self.assertAlmostEqual(rows[50][8], 1.5)
+
+
 if __name__ == "__main__":
     unittest.main()

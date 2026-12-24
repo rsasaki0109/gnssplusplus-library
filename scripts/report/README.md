@@ -103,6 +103,52 @@ and Odaiba drives of UrbanNav, not by the reference. Against the reference they 
 on this log and in Shinjuku; in Odaiba one 90 s stop got worse (0.6 to 1.2 m).
 Farm and construction machines are untested.
 
+### On a second robot, a year in the forest
+
+A Clearpath Warthog, on tracks in winter and wheels in summer, in a boreal forest near
+Quebec City: [FoMo](https://fomo.norlab.ulaval.ca) (Boxan et al., IJRR 2026,
+[doi:10.1177/02783649261491481](https://doi.org/10.1177/02783649261491481),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); cut to 5 Hz here). The solver
+options and `bridge_track.py` are those of the first robot, unchanged. All 39 runs that
+can be scored: 40 km, 9.1 h, 9 days from January to November 2025.
+
+| Against the FoMo ground truth | Epochs | Median | 95 % | Largest | Within 1 m |
+|---|---|---|---|---|---|
+| Stable FIX (A) | 145,577 | 0.02 m | 0.12 m | 2.04 m | 99.9 % |
+| Bridged with wheel and gyro (D) | 14,996 | 0.17 m | 1.23 m | 4.94 m | 93.1 % |
+| Usable (A and D) | 160,573 | 0.02 m | 0.31 m | 4.94 m | 99.3 % |
+
+98.4 % of the driving time is usable, 89.2 % on stable FIX alone.
+
+- **The 1 m limit does not always hold here.** 24 of the 39 runs have every usable epoch
+  within 1 m, 15 do not. The worst are on the "green" route: 84 % on 2025-09-24 and
+  90 % on 2025-05-28.
+- **The 95 % radius is too small here**: it holds for 79 % of the bridged epochs.
+- The truth is not independent. It is Emlid Studio on this receiver and two more on the
+  same robot, and it is weak in the same places. Where all three had a FIX, 99.9 % of
+  the usable epochs are within 1 m (largest 3.28 m).
+- The archive has no surveyed base position, so one constant shift per day, taken from
+  the A epochs, is removed. A constant error of the day would not show.
+- The first pass used the base's navigation file alone. From August on that file has no
+  Galileo or BeiDou and FIX was rare, so the rover's was joined to it for all runs.
+- The truth of 2025-03-14 is 18.0 s off (GPS time); the wheel speed shows the same, and
+  it is corrected. The three runs of 2024-11-28 are left out: their files do not say
+  which antenna is the front one.
+
+```bash
+# gnss_data: the unpacked "GNSS Raw Logs" of the site; runs: the run folders of s3://fomo-dataset
+python3 scripts/report/fomo_eval.py cut --archive gnss_data --runs runs --out out
+for O in out/*; do
+  build/apps/gnss_solve --rover $O/rover.obs --base $O/base.obs --nav $O/nav.rnx --no-kml --preset urban \
+      --max-fixed-carrier-track 0.3 --fixed-covariance --rtk-reported-covariance spp-consistency \
+      --pos-uncertainty --out $O/track.pos
+  python3 scripts/report/fomo_imu.py --run runs/$(basename $O) --out $O/imu.csv
+  python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $O/rover.obs --out-dir $O
+  python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu.csv --out $O/track_bridged.csv
+done
+python3 scripts/report/fomo_eval.py score --runs runs --out out
+```
+
 ## 2. Check a localizer
 
 Compares a localizer with the usable positions, lists the places where it is off
