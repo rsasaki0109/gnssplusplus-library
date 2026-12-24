@@ -105,14 +105,18 @@ def smooth(imu, fixes, e_n, scale=1.0):
 
 
 def check_runs(imu, fixes, times, e_n, scale):
-    """Hide every other run of A in turn; how far each is off, over its 95 % radius."""
+    """Hide every other run of A in turn. For each: its samples, how far the bridge is
+    off (east, north), the 95 % radius there, and the whole bridge without it."""
+    keys = sorted(fixes)
+    # A log at 1 Hz has its epochs 1 s apart inside a run.
+    gap = max(RUN_GAP_S, 1.75 * float(np.median(np.diff([times[k] for k in keys]))))
     runs = []
-    for k in sorted(fixes):
-        if runs and times[k] - times[runs[-1][-1]] < RUN_GAP_S:
+    for k in keys:
+        if runs and times[k] - times[runs[-1][-1]] < gap:
             runs[-1].append(k)
         else:
             runs.append([k])
-    ratio = []
+    found = []
     for turn in (0, 1):
         hidden = {k for run in runs[turn::2] for k in run}
         rest = {k: v for k, v in fixes.items() if k not in hidden}
@@ -123,19 +127,16 @@ def check_runs(imu, fixes, times, e_n, scale):
             # Only where the bridge would have been called usable.
             seen = [k for k in run if RADIUS95 * sig[k] <= MAX_RADIUS_M]
             if seen:
-                off = np.hypot(*np.median([pos[k] - fixes[k] for k in seen], 0))
-                ratio.append(off / (RADIUS95 * math.hypot(np.median(sig[seen]), A_SIGMA)))
-    return ratio
+                off = np.median([pos[k] - fixes[k] for k in seen], 0)
+                found.append((seen, off, RADIUS95 * math.hypot(np.median(sig[seen]), A_SIGMA), pos, sig))
+    return found
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--graded", required=True)
-    ap.add_argument("--imu", required=True)
-    ap.add_argument("--out", required=True)
-    a = ap.parse_args()
-    rows = list(csv.DictReader(open(a.graded)))
-    imu = [(float(r[0]), float(r[7]), float(r[8])) for r in list(csv.reader(open(a.imu)))[1:]]
+def load(graded, imu_file):
+    """Rows, samples (time, rate, speed), their times, the epochs graded A as metres from the
+    first one and their times by sample, and that origin with metres per degree."""
+    rows = list(csv.DictReader(open(graded)))
+    imu = [(float(r[0]), float(r[7]), float(r[8])) for r in list(csv.reader(open(imu_file)))[1:]]
     it = np.array([r[0] for r in imu])
     first = next(r for r in rows if r["grade"] == "A")
     lat0, lon0 = float(first["lat_deg"]), float(first["lon_deg"])
@@ -150,6 +151,16 @@ def main():
             if abs(it[k] - t) <= tol:
                 fixes[k] = ((float(r["lon_deg"]) - lon0) * e, (float(r["lat_deg"]) - lat0) * n)
                 times[k] = t
+    return rows, imu, it, fixes, times, (lat0, lon0, e, n)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--graded", required=True)
+    ap.add_argument("--imu", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    rows, imu, it, fixes, times, (lat0, lon0, e, n) = load(a.graded, a.imu)
 
     # Calibration: hide 40 s windows whose epochs are all A, three quarters of
     # a window apart from each other, and see how far the bridge is off there.
@@ -176,10 +187,10 @@ def main():
               f"error median {np.median(err):.2f} / p95 {np.percentile(err, 95):.2f} / max {err.max():.2f} m, noise scale {scale:.2f}")
     if len(moved) < 50:
         print("warning: too few moving epochs to calibrate; the radii rest on the assumed noise alone")
-    ratio = check_runs(imu, fixes, times, (e, n), scale)
+    ratio = [math.hypot(*off) / radius for _, off, radius, *_ in check_runs(imu, fixes, times, (e, n), scale)]
     if len(ratio) >= MIN_RUNS:
         scale *= max(1.0, float(np.percentile(ratio, 95)))
-        print(f"calibration: {len(ratio)} hidden runs of A, {np.mean(np.array(ratio) > 1):.0%} outside the radius, noise scale {scale:.2f}")
+        print(f"calibration: {len(ratio)} hidden runs of A, {np.sum(np.array(ratio) > 1)} outside the radius, noise scale {scale:.2f}")
     pos, sig = smooth(imu, fixes, (e, n), scale)
     count = {}
     for r in rows:

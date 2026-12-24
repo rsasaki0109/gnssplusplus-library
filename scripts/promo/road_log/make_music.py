@@ -13,7 +13,7 @@ import numpy as np
 SR, DUR, BEAT = 48000, 29.0, 0.5  # 120 bpm
 CUTS = [3.0, 7.6, 12.4, 20.4, 25.0]  # scene changes in scene.html
 if sys.argv[2:] == ["blame"]:
-    DUR, CUTS = 19.0, [5.0, 8.6, 10.9, 13.4, 15.8]
+    DUR, CUTS = 21.6, [5.0, 8.6, 12.6, 14.4, 16.6, 19.0]
 HIT = 2.6 if sys.argv[2:] == ["blame"] else None  # the robot meets the wall
 rng = np.random.default_rng(1)
 n = int(SR * DUR)

@@ -9,7 +9,7 @@ gap stays in metres. The uncorrected 1 Hz positions are smoothed for the picture
 (SMOOTH_M); the count of epochs inside the building uses them as computed.
 
     build/apps/gnss_spp --obs $ROVER --nav $NAV --out spp.pos
-    prepare_robot.py --spp spp.pos --graded track_bridged.csv --truth 1104gugong_xsens.txt --pbf hong_kong.osm.pbf --out <work>/blame
+    prepare_robot.py --spp spp.pos --graded track_bridged.csv --imu imu.csv --truth 1104gugong_xsens.txt --pbf hong_kong.osm.pbf --out <work>/blame
 
 ROVER and NAV come from https://github.com/Baoshan-Song/FieldNav. BASE is
 station HKSC at 1 s (Lands Department, Hong Kong; CSDI Portal). The bundled
@@ -32,15 +32,18 @@ from trimesh.creation import extrude_polygon
 from prepare_scene import ecef
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "report"))
+import bridge_track  # noqa: E402
 from osm_map import cut, draw  # noqa: E402
 
 T0, T1, STEP = 101078 + 944, 101078 + 1012, 0.2  # GPS time of week
 SMOOTH_M = 0.7
 # Antenna from the point the truth describes, ahead and to the right: the lever arms in the head of the truth file.
 AHEAD_M, RIGHT_M = 0.13, -0.17
+FIX_RADIUS_M = 2.4477 * 0.05  # 95 % of the 5 cm bridge_track.py gives a FIX
 SCALE, HALF_M, ZOOM, LEVEL_M = 3.0, 200.0, 19, 3.5
 WHOLE_SCALE, WHOLE_HALF_M = 3.3, 460.0
 E2 = 6.69437999014e-3
+EXAMPLE = 104172  # the hidden FIX shown
 
 
 def positions(path, t0=T0 - 3, t1=T1 + 3):
@@ -98,9 +101,26 @@ def solids(shapes):
     return np.concatenate([m.vertices[m.faces] for m in meshes])
 
 
+def hidden_tests(graded, imu_file):
+    """The runs of FIX bridge_track.py hides to test its own circle, and one of them as a picture.
+    Assumes a noise scale of 1, what bridge_track.py prints for this log."""
+    _, imu, _, fixes, times, (_, _, e, n) = bridge_track.load(graded, imu_file)
+    found = bridge_track.check_runs(imu, fixes, times, (e, n), 1.0)
+    tests = [(-off / radius).round(3).tolist() for _, off, radius, *_ in found]
+    print(f"hidden runs of FIX: {len(tests)}, inside the circle {sum(math.hypot(*q) <= 1 for q in tests)}")
+    seen, _, radius, pos, sig = next(f for f in found if times[f[0][0]] == EXAMPLE)
+    k = seen[0]
+    t = np.array([q[0] for q in imu])
+    near = np.flatnonzero((abs(t - EXAMPLE) < 75) & np.isfinite(sig))[::10]
+    others = [q for q in fixes if abs(times[q] - EXAMPLE) < 75 and q not in seen]
+    return {"tests": tests, "radius": round(radius, 3), "answer": (np.array(fixes[k]) - pos[k]).round(3).tolist(),
+            "path": np.column_stack([t[near] - EXAMPLE, pos[near] - pos[k]]).round(3).tolist(),
+            "fixes": [[round(times[q] - EXAMPLE, 1), *(np.array(fixes[q]) - pos[k]).round(3).tolist()] for q in others]}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("spp", "graded", "truth", "pbf", "out"):
+    for name in ("spp", "graded", "imu", "truth", "pbf", "out"):
         ap.add_argument(f"--{name}", type=Path, required=True)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -153,6 +173,12 @@ def main():
         err = np.hypot(*(x[:, 1:] - antenna(ref, x[:, 0], flat)).T)
         print(f"{name}: {len(x)} epochs, error median {np.median(err):.2f}, max {err.max():.2f} m")
     gap = np.hypot(*(red - white).T)
+    # The 95 % circle around our position, and where the antenna really was.
+    circle = np.interp(t, ours[:, 0], [float(r["radius_m"]) or FIX_RADIUS_M for r in good])
+    real = antenna(ref, t, flat)
+    off = np.hypot(*(real - white).T)
+    print(f"circle: radius {circle.min():.2f} to {circle.max():.2f} m, true position inside {np.mean(off <= circle):.1%}, "
+          f"uncorrected inside {np.mean(gap <= circle):.1%}, at least {(gap - circle).min():.1f} m outside")
 
     def rows(p, *more):
         return np.column_stack([t - T0, p * SCALE, *more]).round(3).tolist()
@@ -166,7 +192,7 @@ def main():
     i = int(np.argmax(inside))
     d = red[i + 4] - red[i - 4]
     side = np.mean(white[inside] - red[inside], 0)
-    street |= {"track": rows(white), "localizer": rows(red, gap), "view": (side / np.hypot(*side)).round(4).tolist(),
+    street |= {"track": rows(white), "localizer": rows(red, gap), "circle": rows(real, circle), "view": (side / np.hypot(*side)).round(4).tolist(),
                "wall": {"t": round(t[i] - T0, 2), "p": (red[i] * SCALE).round(2).tolist(), "h": round(math.atan2(d[0], d[1]), 4),
                         "outline": [[0, *p] for p in (np.array(building.exterior.coords) * SCALE).round(2).tolist()]}}
 
@@ -198,9 +224,9 @@ def main():
           f"usable {np.median(new):.2f} m, max {new.max():.2f} m")
     start = float(graded[0]["gps_tow"])
     errors = {"raw": np.column_stack([spp[:, 0] - start, raw]).round(3).tolist(),
-              "new": np.column_stack([ours[:, 0] - start, new]).round(3).tolist()}
+              "new": np.column_stack([ours[:, 0] - start, new, [float(r["radius_m"]) for r in good]]).round(3).tolist()}
     (a.out / "scene.json").write_text(json.dumps(
-        {"errors": errors, "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
+        {"errors": errors, "hidden": hidden_tests(a.graded, a.imu), "usable": [fixed, usable, len(graded)], "clips": {"street": street, "all": whole | {"track": line}}}))
 
 
 if __name__ == "__main__":
