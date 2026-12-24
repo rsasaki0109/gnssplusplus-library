@@ -116,3 +116,27 @@ there. The limits were written and pushed (`84ed568`) before this was run. Every
 - **Not usable:** `HKMediumUrban1`, p50 31 and 10.1 m. `HKHarshUrban1` counts, but its p95 is still 252 m with the options.
 - **None** of the *fail at once* cases occurred.
 - **From the first download on nothing changes any more.**
+
+## Addendum: 4 of 12 drives can be kept, so the holdout was not run
+
+The files were downloaded on 2026-12-24 (0.85 GB, without the SatRef station). **No estimator has run on any of them.** Only headers,
+truth, IMU and calibration files were read. By the rules above:
+
+| Drive | Truth above 5 m/s (s) | Yaw-rate correlation, as recorded | Lag of the IMU (s) | |
+| --- | ---: | ---: | ---: | --- |
+| `hkstp_s_01` | 265 | 0.999 | -0.06 | kept |
+| `hkstp_l_01` | 404 | 0.999 | -0.08 | kept |
+| `hkstp_s_02` | 294 | 1.000 | 0.02 | kept |
+| `Tunnel-1` | 275 | 1.000 | 0.00 | kept |
+| `Data20190428` | 214 | 0.963 | -0.62 | excluded: no antenna lever arm published |
+| Melbourne, 7 trips | 325-572 | 0.90-0.99 (against course) | -0.14 to -0.26 | excluded: no antenna lever arm |
+
+- **Melbourne lever arms:** `calibration_results.zip` holds only camera intrinsics and the noise analysis of the IMU. The offsets are in the
+  `/tf_static` topic of the bags of 137 to 291 GiB, which were not part of the download.
+- **Melbourne attitude:** `vectornav_pose.csv` exists for `20241020_1` and `20241021_1` only. The other five trips have positions but no
+  roll, pitch or heading.
+- The assumption on this page that both were in the small archives was wrong. The page listed the lever arms as not verified, but not the attitude.
+
+Four drives are fewer than the 8 the rule needs, so a run could end only in *undecided*, or in *fail* by one of the *fail at once* cases, never in
+*pass*. It was therefore not started, and **the decision is undecided**. As nothing was run, the drives remain unused and can serve a new contract, which has to be
+pushed before the first estimator run on them.
