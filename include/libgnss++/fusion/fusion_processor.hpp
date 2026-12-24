@@ -403,6 +403,13 @@ public:
         /// tight velocity after the latch can then turn the vehicle upside down.
         double latch_max_tilt_sigma_rad = 0.0;
 
+        /// With a GNSS velocity at most 1 s old, a position above
+        /// position_consider_attitude_above_nis_per_observation corrects the
+        /// position alone. A FIX that ends metres of FLOAT error would otherwise
+        /// kick the velocity, and the next Doppler velocities would take that
+        /// kick for a tilt.
+        bool gross_position_keeps_velocity = false;
+
         /// Re-anchor the position after 3 FIXED rejections in a row instead of
         /// max_consecutive_gate_rejections once no position was accepted for
         /// this long; 0 = off. After an outage the covariance can be far too
@@ -797,7 +804,8 @@ private:
     double yaw_scale_weight_ = 0.0;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
-        int& consecutive_gate_rejections, bool consider_attitude_and_biases = false);
+        int& consecutive_gate_rejections, bool consider_attitude_and_biases = false,
+        bool consider_velocity = false);
     /// True if the position innovation is above
     /// config_.position_consider_attitude_above_nis_per_observation.
     bool positionInnovationIsGross(const fusion_measurement::FusionMeasurementSystem& system) const;

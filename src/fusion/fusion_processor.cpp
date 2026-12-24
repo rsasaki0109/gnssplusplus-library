@@ -59,6 +59,7 @@ constexpr double kPositionErrorTimeS = 1.0;   // positions closer than this shar
 constexpr double kErrorTimeMovingS = 2.0;
 constexpr double kErrorTimeAtRestS = 60.0;
 constexpr double kErrorTimeRestSpeedMps = 0.5;
+constexpr double kFreshVelocityAgeS = 1.0;  // Config::gross_position_keeps_velocity
 constexpr int kOutageReanchorFixes = 3;  // Config::fixed_reanchor_after_outage_s
 // Config::velocity_sigma_from_imu: twice the scatter over the window.
 constexpr double kVelocityScatterWindowS = 5.0;
@@ -339,15 +340,16 @@ void LooseCouplingProcessor::injectAndReset() {
 
 fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
     const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
-    int& consecutive_gate_rejections, bool consider_attitude_and_biases) {
+    int& consecutive_gate_rejections, bool consider_attitude_and_biases, bool consider_velocity) {
     // Schmidt-Kalman consider update while the yaw is unobservable (default off),
     // or when the caller asks for it.
-    const unsigned consider_mask =
-        (consider_attitude_and_biases ||
+    constexpr unsigned kVelocityMask = 7u << fusion_index::VELOCITY;
+    const unsigned consider_mask = (consider_velocity ? kVelocityMask : 0u) |
+        ((consider_attitude_and_biases ||
          (config_.consider_attitude_and_biases_before_heading_latch && !heading_aligned_))
             ? fusion_update::kConsiderAttitudeAndBiasesMask
             : holding_heading_ ? 1u << (fusion_index::ATTITUDE + 2)
-                           : fusion_update::kNoConsiderMask;
+                           : fusion_update::kNoConsiderMask);
     constexpr int kYaw = fusion_index::ATTITUDE + 2;
     const double prior_yaw_variance = state_.covariance(kYaw, kYaw);
     fusion_update::FusionUpdateResult result;
@@ -1422,10 +1424,13 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
             had_gross_position_ = true;
             gross_position_time_ = solution.time;
         }
+        const bool doppler_holds_velocity = config_.gross_position_keeps_velocity && heading_aligned_ &&
+            has_gnss_velocity_ && std::isfinite(last_gnss_velocity_speed_mps_) &&
+            solution.time - last_gnss_velocity_time_ <= kFreshVelocityAgeS;
         auto position_result = applyUpdateAndInject(
             position_system,
             config_.max_position_update_nis_per_observation,
-            position_consecutive_gate_rejections_, gross);
+            position_consecutive_gate_rejections_, gross, gross && doppler_holds_velocity);
         const bool after_outage = config_.fixed_reanchor_after_outage_s > 0.0 && have_position_update_time_ &&
             solution.time - last_position_update_time_ > config_.fixed_reanchor_after_outage_s;
         const int patience = after_outage

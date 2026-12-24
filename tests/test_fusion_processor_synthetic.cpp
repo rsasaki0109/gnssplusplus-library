@@ -1893,6 +1893,69 @@ TEST(FusionProcessorSyntheticTest, VelocityWithoutAPositionCorrectsTheSpeed) {
     EXPECT_TRUE(processor.state().nominal.velocity_enu.isZero());
 }
 
+// Largest tilt after a FIX that ends 5 m of FLOAT error, with a good Doppler
+// velocity throughout; *final_position_error_m is the error 5 s later.
+double tiltAfterAFixEndsAFloatError(bool keep_velocity, bool with_doppler, double* final_position_error_m) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_enable = false;
+    config.position_consider_attitude_above_nis_per_observation = 9.0;
+    config.gross_position_keeps_velocity = keep_velocity;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0, max_tilt = 0.0;
+    for (int i = 0; i <= 3500; ++i) {
+        const double t = i * kDt;
+        const double accel = t > 3.0 && t <= 8.0 ? 1.0 : 0.0;
+        if (i == 300) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+        processor.processImuSample(sample);
+        if (!processor.isInitialized()) continue;
+        const bool wrong_float = t > 20.0 && t <= 30.0;
+        if (t > 30.0) {
+            const Eigen::Vector3d up = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitZ();
+            max_tilt = std::max(max_tilt, std::acos(std::min(1.0, up.z())));
+        }
+        if (i % 20 != 0) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d truth = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        const double error = wrong_float ? 5.0 : 0.0;
+        const Eigen::Vector3d position = truth + r0 * Eigen::Vector3d(0.0, error, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.status = wrong_float ? SolutionStatus::FLOAT : SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = (wrong_float ? 0.25 : 0.01) * Eigen::Matrix3d::Identity();
+        fix.has_velocity = with_doppler || t <= 18.0;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+        *final_position_error_m = (processor.state().nominal.position_enu - truth).norm();
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return max_tilt * 180.0 / M_PI;
+}
+
+TEST(FusionProcessorSyntheticTest, AFixThatEndsAFloatErrorDoesNotTiltTheVehicle) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().gross_position_keeps_velocity);
+    double off_error = 0.0, on_error = 0.0;
+    const double off = tiltAfterAFixEndsAFloatError(false, true, &off_error);
+    const double on = tiltAfterAFixEndsAFloatError(true, true, &on_error);
+    EXPECT_LT(on, 0.5 * off);
+    EXPECT_LT(on_error, 0.1);
+    // Without a recent velocity the position still corrects it: no difference.
+    double off_alone = 0.0, on_alone = 0.0;
+    const double tilt_alone = tiltAfterAFixEndsAFloatError(false, false, &off_alone);
+    EXPECT_EQ(tiltAfterAFixEndsAFloatError(true, false, &on_alone), tilt_alone);
+    EXPECT_EQ(on_alone, off_alone);
+}
+
 // velocity_consistency_v8 (l): reanchor_requires_prefit_gate_pass. Both
 // re-anchors refuse a solution flagged float_prefit_gate_exceeded.
 TEST(FusionProcessorSyntheticTest, ReanchorPrefitGateDefaultsOffAndFlagIsIgnored) {

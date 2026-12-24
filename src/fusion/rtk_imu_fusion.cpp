@@ -42,6 +42,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     if (config.output_filter_robust_doppler) {
         output_filter_config.fixed_reanchor_after_outage_s = 10.0;
         output_filter_config.zupt_gnss_speed_max_age_s = 2.0;
+        output_filter_config.gross_position_keeps_velocity = true;
     }
     if (config.output_filter_lateral_constraint) {
         output_filter_config.nhc_enable = true;
