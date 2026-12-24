@@ -315,7 +315,7 @@ exposes weaknesses of the filter that a large one hides. The option therefore br
 
 - **Roll and pitch sigma at the heading latch.** Before the latch it grows without limit, to hundreds of degrees, while the angles
   themselves were mostly within 0.5 deg. The first tight velocity then turned the vehicle upside down. It is now at most 3 deg at the latch
-  (`--output-latch-tilt-limit`, also usable alone, but not evaluated alone).
+  (`--output-latch-tilt-limit`, also usable alone, evaluated alone only on [one drive](#how-much-of-a-gain-is-chance)).
 - **Return after an outage.** On `20240714_data00` FIXED positions good to 0.1 m were refused for 130 s. With no position accepted for 10 s, three refused FIXED ones in a row now
   move the filter there, instead of 30.
 - **Stand-still without GNSS.** The last GNSS speed decided for ever whether the ZUPT test may stop the car. If it was below 0.5 m/s, a car that crept on at
@@ -395,6 +395,31 @@ With that offset the median 3D error of the FIXED positions falls from 0.63 to 0
   preset on that drive therefore says little. With `--output-doppler-robust` the same range is 35.9 to 36.1 m and 5.4 to 5.5 deg.
 - **Nothing was replaced.** Contracts, holdout results and the tables above keep the zero lever arm they were made with. For new work: `scripts/move_reference_to_antenna.py
   --offset-flu=-0.56,0,-0.21` on the reference, and `--lever-arm -0.56,0,-0.07`.
+
+### How much of a gain is chance
+
+A single replay per drive cannot tell a gain from chance. So all 74 development inputs were replayed with the lever arm moved by 10 cm forward, backward, left and right (592 replays;
+Hong Kong with the corrected offset), a change that by itself should hardly matter. `--preset vehicle-attitude` without > with `--output-doppler-robust`, better and worse as above:
+
+| | ratio, nominal | ratio, moved | better / worse, nominal | better in all 5 | worse in all 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| position p50 | 0.93 | 0.93-0.94 | 8 / 0 | 8 | 0 |
+| position p95 | 0.80 | 0.80-0.81 | 30 / 2 | 27 | 2 (`Data04`, `Tunnel1` F9P) |
+| heading p95, moving | 0.88 | 0.86-0.89 | 7 / 2 | 7 | 0 |
+| heading p95, all epochs | 0.88 | 0.87-0.89 | 8 / 2 | 8 | 1 (`hkstp_s_02`) |
+| roll and pitch p95 | 0.83 | 0.83-0.84 | 5 / 0 | 4 | 0 |
+
+The ratios are without `Data05`, see below; with it the moved ones go down to 0.66-0.80, which is that one failure and not a gain.
+
+- **The gains are not chance.** Of the 58 nominal ones 54 stay in all five replays. The three position ones that do not are tokyo run2, nagoya run2 and `20240717_data00_100c`.
+- **The noise of the measure.** With the same options, the 10 cm alone count as better or worse in 55 of 1440 comparisons for the preset and 22 of 1440 with the option.
+  A single changed drive close to the limits is not evidence.
+- **`--preset vehicle-attitude` can diverge.** On `Data05_20201128` with the lever arm 10 cm further left it ends hundreds of kilometres off, although 97 % of the RTK positions are FIXED;
+  10 cm further right the heading p95 is 6 deg instead of 0.4. The car stands for 380 s before the heading is found. Meanwhile the sigma of roll and pitch grows to 213 deg, and the first
+  corrections after the latch then tip the attitude by more than 100 deg. `--output-latch-tilt-limit` alone repairs both replays (position p95 0.09 m, heading 0.4 deg); it is part of
+  `--output-doppler-robust`, but not of the preset.
+- **The state behind it is common.** On 46 of the 74 inputs the roll or pitch sigma of the preset exceeds 30 deg. Only this one was seen to diverge from it. Until the option is
+  in the preset, add `--output-latch-tilt-limit`, above all for a drive that starts with a long stand.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
