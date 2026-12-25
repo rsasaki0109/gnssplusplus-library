@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the data of why.html: why a robot got so little RTK FIX, found on its own log.
 
-    prepare_why.py --gml hk.gml --pbf hong_kong.osm.pbf --reference reference.csv \\
+    prepare_why.py --gml hk.gml --not-a-wall 22.30091,114.15572 --reference reference.csv \\
         --before old/track.pos --after new/track.pos --why why.json --numbers numbers.json --out <work>/why
 
 FieldNav log 12-04-19 (https://github.com/Baoshan-Song/FieldNav), solved with the
@@ -10,8 +10,10 @@ Doppler slip check before and after it used the Dopplers at both ends of the int
 why.json is from scripts/report/why_no_fix.py with the solver before the change.
 reference.csv is the robot's reference at the antenna (tow,week,lat,lon).
 numbers.json holds "flagged" (share of phases the check called a slip, standing and with a
-change of speed) and "drives" (the check on other logs). The ground is OpenStreetMap, drawn
-flat. Needs numpy, trimesh, mapbox_earcut, shapely, osmium and Pillow.
+change of speed) and "drives" (the check on other logs). The picture is the aerial photo of
+the Imagery Map API of the Lands Department of Hong Kong; its terms ask for the logo and
+"Aerial Photograph from Lands Department" on the picture. --not-a-wall drops the footprint at
+that point: the photo shows the edge of a raised square there. Needs curl, numpy, shapely and Pillow.
 """
 
 import argparse
@@ -19,17 +21,18 @@ import csv
 import json
 import math
 import re
-import sys
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import Polygon
-from trimesh.creation import extrude_polygon
+from PIL import Image
+from shapely.geometry import Point, Polygon
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "report"))
-from osm_map import cut, draw  # noqa: E402
-
-HALF_M, ZOOM = 520.0, 18
+HALF_M, ZOOM, TILE = 520.0, 20, 256
+API = "https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84"
+LOGO = "https://api.hkmapservice.gov.hk/mapapi/landsdlogo.jpg"
+NEAR_M = 10.0  # "right beside a building"
 
 
 def buildings(path, lat0, lon0, half):
@@ -52,20 +55,31 @@ def buildings(path, lat0, lon0, half):
     return out
 
 
-def ground(pbf, lat0, lon0, out):
-    """Draw the map; returns its corners (sw, se, nw, ne) in metres."""
-    k, c = 111320.0, math.cos(math.radians(lat0))
-    n = 256 * 2 ** ZOOM
-    x, y = (lon0 + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat0))) / math.pi) / 2 * n
-    half = HALF_M / (40075016.7 * c / n)
-    x0, x1, y0, y1 = x - half, x + half, y - half, y + half
+def fetch(url, path):
+    if not path.exists():
+        subprocess.run(["curl", "-sfS", "-m", "30", "--retry", "2", "-o", str(path), url], check=True)
+    return path
 
-    def geo(px, py):
-        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * py / n)))), px / n * 360 - 180
 
-    (s, w), (north, e) = geo(x0, y1), geo(x1, y0)
-    draw(cut(pbf, (s, w, north, e)), (x0, y0, x1, y1), ZOOM, "night", (4096, 4096), buildings=False).save(out / "city.png")
-    return [[round((q[1] - lon0) * k * c, 2), round((q[0] - lat0) * k, 2)] for q in (geo(x0, y1), geo(x1, y1), geo(x0, y0), geo(x1, y0))]
+def photo(truth, lat0, lon0, out):
+    """Join the photo tiles around the drive; returns metres of its west and north edges and per pixel."""
+    k, c, n = 111320.0, math.cos(math.radians(lat0)), TILE * 2 ** ZOOM
+    x = [((p[0] / k / c + lon0) + 180) / 360 * n for p in truth.values()]
+    y = [(1 - math.asinh(math.tan(math.radians(p[1] / k + lat0))) / math.pi) / 2 * n for p in truth.values()]
+    x0, x1, y0, y1 = int(min(x) // TILE) - 3, int(max(x) // TILE) + 3, int(min(y) // TILE) - 6, int(max(y) // TILE) + 3
+    cache = out / "tiles"
+    cache.mkdir(exist_ok=True)
+    spots = [(i, j) for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)]
+    with ThreadPoolExecutor(3) as pool:
+        files = list(pool.map(lambda t: fetch(f"{API}/{ZOOM}/{t[0]}/{t[1]}.png", cache / f"{t[0]}_{t[1]}.png"), spots))
+    whole = Image.new("RGB", ((x1 - x0 + 1) * TILE, (y1 - y0 + 1) * TILE))
+    for (i, j), f in zip(spots, files):
+        whole.paste(Image.open(f).convert("RGB"), ((i - x0) * TILE, (j - y0) * TILE))
+    whole.save(out / "photo.jpg", quality=92)
+    fetch(LOGO, out / "logo.jpg")
+    north = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y0 * TILE / n))))
+    return {"west": (x0 * TILE / n * 360 - 180 - lon0) * k * c, "north": (north - lat0) * k,
+            "m_per_px": 360 / n * k * c, "size": whole.size}
 
 
 def solution(path):
@@ -76,8 +90,9 @@ def solution(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("gml", "pbf", "reference", "before", "after", "why", "numbers", "out"):
+    for name in ("gml", "reference", "before", "after", "why", "numbers", "out"):
         ap.add_argument(f"--{name}", type=Path, required=True)
+    ap.add_argument("--not-a-wall", metavar="LAT,LON", action="append", default=[])
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     with open(a.reference, newline="") as f:
@@ -94,21 +109,28 @@ def main():
                for t, (lat, lon, fix) in found.items() if fix and t in truth]
         sides[name] = {"fix": len(off), "share": len(off) / why["epochs"], "wrong": sum(e > 0.5 for e in off),
                        "median_m": float(np.median(off)), "max_m": max(off), "at": found}
+    shapes = buildings(a.gml, lat0, lon0, HALF_M)
+    for spot in a.not_a_wall:
+        lat, lon = map(float, spot.split(","))
+        kept = [s for s in shapes if not s[0].contains(Point((lon - lon0) * k * c, (lat - lat0) * k))]
+        assert len(kept) == len(shapes) - 1, f"{spot}: {len(shapes) - len(kept)} footprints"
+        shapes = kept
+    beside = {t for t, p in truth.items() if min(q.distance(Point(p)) for q, _ in shapes) < NEAR_M}
+    near = {"limit_m": NEAR_M, "seconds": len(beside)}
+    for name, side in sides.items():
+        off = [math.hypot((lon - lon0) * k * c - truth[t][0], (lat - lat0) * k - truth[t][1])
+               for t, (lat, lon, fix) in side["at"].items() if fix and t in beside]
+        near[name] = {"share": len(off) / len(beside), "median_m": float(np.median(off)), "wrong": sum(e > 0.5 for e in off)}
     track = [[t, *(round(v, 2) for v in truth[t]), 0,
-              *(int(sides[n]["at"].get(t, (0, 0, False))[2]) for n in ("before", "after"))] for t in sorted(truth)]
+              *(int(sides[n]["at"].get(t, (0, 0, False))[2]) for n in ("before", "after")), int(t in beside)] for t in sorted(truth)]
     for side in sides.values():
         del side["at"]
     tried = [{"name": r["change"], "share": r["fix"] / why["epochs"]} for r in why["tried"]]
-    data = {"track": track, "epochs": why["epochs"], "tried": tried, "helps": why["helps"], **sides,
+    data = {"track": track, "epochs": why["epochs"], "tried": tried, "helps": why["helps"], "near": near, **sides,
             **json.loads(a.numbers.read_text())}
-    shapes = buildings(a.gml, lat0, lon0, HALF_M)
-    tri = np.concatenate([m.vertices[m.faces] for m in (extrude_polygon(q, h, engine="earcut") for q, h in shapes)])
-    tri.astype("<f4").tofile(a.out / "city.bin")
+    data["photo"] = photo(truth, lat0, lon0, a.out)
     (a.out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
-    city = a.out / "city.json"
-    if not (city.exists() and json.loads(city.read_text()).get("center") == [lat0, lon0]):  # the map takes a minute
-        city.write_text(json.dumps({"center": [lat0, lon0], "basemap": ground(a.pbf, lat0, lon0, a.out)}))
-    print(f"{len(shapes)} footprints, {len(track)} s of track, {json.dumps(sides)}, {len(tried)} changes")
+    print(f"{len(shapes)} footprints, {len(track)} s of track, {json.dumps(sides)}, {json.dumps(near)}, {len(tried)} changes")
 
 
 if __name__ == "__main__":
