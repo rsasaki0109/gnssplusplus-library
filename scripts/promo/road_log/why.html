@@ -13,7 +13,7 @@ canvas{position:absolute;inset:0}
 h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-shadow:0 4px 30px #060a13c0,0 0 10px #060a13}
 .m{color:#4df0b4}.w{color:#ff6b78}.y{color:#ffe04d}.o{color:#ffa04a}
 #cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:170px;font-size:142px;line-height:1.16;letter-spacing:0;text-shadow:0 0 18px #060a13,0 0 60px #060a13}
-#cover .four{position:absolute;left:60px;right:60px;top:1440px;display:grid;grid-template-columns:1fr 1fr;gap:22px}#cover .four span{font-size:52px;padding:14px 0;border-radius:20px;background:#16264cf2;border:3px solid #5b7fc4}
+#cover .four{position:absolute;left:60px;right:60px;top:1440px;display:grid;}#cover .big{font-size:172px;line-height:1.4;white-space:nowrap}#cover .four span{font-size:52px;padding:14px 0;border-radius:20px;background:#16264cf2;border:3px solid #5b7fc4}
 #cover .key{position:absolute;left:0;right:0;top:1585px;font-size:42px;text-shadow:0 0 12px #060a13,0 0 12px #060a13}
 #cover .key p{display:inline-block;padding:6px 30px;border-radius:16px;background:#0a1220e8}
 #foot{position:absolute;left:30px;right:30px;bottom:140px;text-align:center;font-size:25px;line-height:1.5;color:#a3b0c6}
@@ -27,20 +27,20 @@ h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-sha
 <div class="s top" id="p1"><h1>ロボットが、<br><span class="y">62 分走った。</span></h1></div>
 <div class="s top" id="p2"><h1 id="hp2"></h1></div>
 <div class="s" id="shr" style="top:1370px"><div class="tiles"><div class="m"><b id="sg"></b>FIX した</div><div class="w"><b id="sr"></b>FIX しない</div></div></div>
-<div class="s top" id="d1"><h1>ビルのせい？<br>衛星のせい？</h1></div>
+<div class="s top" id="d1"><h1>原因は、<br>遮蔽か、衛星か。</h1></div>
 <div class="s top" id="d2"><h1 id="hd2"></h1></div>
 <div class="s" id="dp" style="top:560px"><div class="panel" id="dg"></div></div>
-<div class="s top" id="e1"><h1>犯人は、<br><span class="w">ソフトの見張り役。</span></h1></div>
+<div class="s top" id="e1"><h1>原因は、<br><span class="w" style="font-size:80px">サイクルスリップの誤検出。</span></h1></div>
 <div class="s" id="ep" style="top:560px"><div class="panel" id="eg"></div></div>
 <div class="s top" id="r1"><h1 id="hr1"></h1></div>
 <div class="s" id="rs" style="top:1370px"><div class="tiles"><div class="m"><b id="ra"></b>FIX した</div><div><b id="rb"></b>ズレの中央値</div><div><b id="rc"></b>50 cm 超のズレ</div></div></div>
 <div class="s top" id="q"><h1>別の記録でも、<br><span class="y">増えた。</span></h1></div>
 <div class="s" id="qp" style="top:560px"><div class="panel" id="qg"></div></div>
-<div class="s" id="f" style="top:600px"><h1 style="font-size:112px">なぜ FIX しない？<br><span class="m">を、突き止める。</span></h1>
+<div class="s" id="f" style="top:600px"><h1 style="font-size:112px">FIX しない原因を、<br><span class="m">特定する。</span></h1>
  <div class="btn">オープンソース libgnss++</div>
  <p style="margin-top:44px;font-size:38px;color:#c4cede">github.com/rsasaki0109/gnssplusplus-library</p></div>
-<div id="cover"><h1>FIX しない<br>犯人は、<br><span class="y">ソフトだった。</span></h1><div class="key"><p><span class="m">━ FIX した</span>　<span class="w">━ FIX しない</span></p></div>
- <div class="four"><span class="w" id="ca"></span><span class="m" id="cb"></span></div></div>
+<div id="cover"><h1>RTK の FIX 率<br><span class="big"><span class="w" id="ca"></span> → <span class="m" id="cb"></span></span></h1><div class="key"><p><span class="m">━ FIX した</span>　<span class="w">━ FIX しない</span></p></div>
+ <div class="four"><span>原因は、サイクルスリップの誤検出</span></div></div>
 <div id="foot"></div>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
 <script type="module">
@@ -135,8 +135,8 @@ const follow=(X,D,t,m,z,dy,up=2)=>{const p=at(X,t),b=back(X,D,t,m);look([b[0],b[
 const span=(c,s)=>`<span class="${c}">${s}</span>`,A=P.before,B=P.after,Q=P.drives,NT=P.tried.length;
 $('hp2').innerHTML='cm 精度の「FIX」は、<br>'+span('w',`たった ${pct(A.share)}%。`);
 $('hd2').innerHTML=`1 つずつ変えて、<br>${span('y',NT+' 回、解き直す。')}`;
-$('hr1').innerHTML='見張り方を直すと、<br>'+span('m',`FIX ${pct(A.share)} → ${pct(B.share)}%。`);
-$('ca').textContent=`FIX ${pct(A.share)}%`;$('cb').textContent=`→ ${pct(B.share)}%`;
+$('hr1').innerHTML='検出方法を直すと、<br>'+span('m',`FIX ${pct(A.share)} → ${pct(B.share)}%。`);
+$('ca').textContent=pct(A.share)+'%';$('cb').textContent=pct(B.share)+'%';
 function tiles(id,rows,k){$(id).innerHTML=`<svg width="1000" height="${rows.length*230+40}" style="font-family:inherit;font-weight:700">`+rows.map(([n,v,f,c],i)=>{const a=ease((k-i*.15)/.6),y=30+i*230;return(i?`<path d="M60 ${y}H940" stroke="#22335c" stroke-width="2"/>`:'')+`<text x="60" y="${y+128}" font-size="42" fill="#c9d4ea">${n.split('|').map((q,j,A)=>`<tspan x="60" dy="${j?54:A.length>1?-26:0}">${q}</tspan>`).join('')}</text><text x="940" y="${y+150}" font-size="116" font-weight="900" text-anchor="end" fill="${c}">${f(v*a)}</text>`}).join('')+'</svg>'}
 
 // One thin bar per change, in the order tried; the one that matters comes last.
@@ -144,13 +144,13 @@ const HIT='no Doppler slip check',TRY=[...P.tried].filter(q=>q.name!==HIT).sort(
 function tries(k){const w=880/(NT+4),X=i=>60+i*w,Y=v=>690-v*880,last=ease((k-2.5)/.5);
  let s=`<svg width="1000" height="830" style="font-family:inherit;font-weight:700"><text x="60" y="72" font-size="38" fill="#a9b7d0">FIX した割合</text>`;
  TRY.forEach((q,i)=>{const a=ease((k-.1-i*2/NT)/.18);if(a>0)s+=`<rect x="${X(i)}" y="${Y(q.share*a)}" width="${w*.7}" height="${690-Y(q.share*a)}" rx="3" fill="${last>0?'#46598a':'#7f98d0'}"/>`});
- if(last>0)s+=`<rect x="${X(NT)}" y="${Y(WIN.share*last)}" width="${w*3}" height="${690-Y(WIN.share*last)}" rx="8" fill="#4df0b4"/><text x="${X(NT)-24}" y="${Y(WIN.share)+48}" text-anchor="end" font-size="84" font-weight="900" fill="#4df0b4" opacity="${last}">${pct(WIN.share)}%</text><text x="${X(NT)-24}" y="${Y(WIN.share)+112}" text-anchor="end" font-size="44" fill="#4df0b4" opacity="${last}">見張りの検査を外した</text>`;
- s+=`<path d="M60 ${Y(A.share)}H940" stroke="#ff6b78" stroke-width="4" stroke-dasharray="14 10"/><text x="66" y="${Y(A.share)-190}" font-size="42" fill="#ff6b78">- - そのまま ${pct(A.share)}%</text><path d="M60 690H940" stroke="#5b7fc4" stroke-width="3"/><text x="60" y="762" font-size="38" fill="#c9d4ea">衛星を 1 機ずつ外す、設定を 1 つずつ変える</text>`;
+ if(last>0)s+=`<rect x="${X(NT)}" y="${Y(WIN.share*last)}" width="${w*3}" height="${690-Y(WIN.share*last)}" rx="8" fill="#4df0b4"/><text x="${X(NT)-24}" y="${Y(WIN.share)+48}" text-anchor="end" font-size="84" font-weight="900" fill="#4df0b4" opacity="${last}">${pct(WIN.share)}%</text><text x="${X(NT)-24}" y="${Y(WIN.share)+112}" text-anchor="end" font-size="44" fill="#4df0b4" opacity="${last}">ドップラー検査を無効化</text>`;
+ s+=`<path d="M60 ${Y(A.share)}H940" stroke="#ff6b78" stroke-width="4" stroke-dasharray="14 10"/><text x="66" y="${Y(A.share)-120}" font-size="42" fill="#ff6b78">- - そのまま ${pct(A.share)}%</text><path d="M60 690H940" stroke="#5b7fc4" stroke-width="3"/><text x="60" y="762" font-size="38" fill="#c9d4ea">衛星を 1 機ずつ外す、設定を 1 つずつ変える</text>`;
  $('dg').innerHTML=s+'</svg>'}
-function flagged(k){let s='<svg width="1000" height="800" style="font-family:inherit;font-weight:700"><text x="60" y="84" font-size="42" fill="#fff">電波の数え間違いを見張り、</text><text x="60" y="144" font-size="42" fill="#fff">怪しければ計算をやり直す検査。</text><text x="60" y="246" font-size="38" fill="#a9b7d0">「異常」と判定した割合</text>';
+function flagged(k){let s='<svg width="1000" height="800" style="font-family:inherit;font-weight:700"><text x="60" y="84" font-size="42" fill="#fff">搬送波位相の飛びを検出し、</text><text x="60" y="144" font-size="42" fill="#fff">整数アンビギュイティを推定し直す処理。</text><text x="60" y="246" font-size="38" fill="#a9b7d0">スリップと判定した割合</text>';
  [['止まっているとき',P.flagged.standing,'#6d86bd'],['速さが変わるとき',P.flagged.speed_change,'#ff6b78']].forEach(([n,v,c],i)=>{const y=330+i*170,a=ease((k-.3-i*.35)/.6);
   s+=`<text x="60" y="${y}" font-size="46" fill="#fff">${n}</text><rect x="60" y="${y+24}" width="690" height="70" rx="12" fill="#17233f"/><rect x="60" y="${y+24}" width="${Math.max(6,690*v*a)}" height="70" rx="12" fill="${c}"/><text x="940" y="${y+84}" text-anchor="end" font-size="76" font-weight="900" fill="${c}">${pct(v*a)}%</text>`});
- s+=`<text x="60" y="715" font-size="48" font-weight="900" fill="#ffe04d" opacity="${ease((k-1.3)/.4)}">動いただけで、異常あつかい。</text>`;$('eg').innerHTML=s+'</svg>'}
+ s+=`<text x="60" y="715" font-size="48" font-weight="900" fill="#ffe04d" opacity="${ease((k-1.3)/.4)}">加減速を、スリップと誤検出。</text>`;$('eg').innerHTML=s+'</svg>'}
 
 const t0=T[0][0],t1=T.at(-1)[0],SHOT=16,move=(a,b)=>at(T.map((r,i)=>[r[0],DT[i],0,0]),b)[1]-at(T.map((r,i)=>[r[0],DT[i],0,0]),a)[1];
 // The first shot: a straight stretch where the robot moves and FIX comes and goes, close to buildings.
@@ -184,8 +184,8 @@ window.renderAt=t=>{
   :t<seg.d1[0]?'公開記録を libgnss++ で解いた結果（修正前）。緑 = FIX'
   :t<seg.d2[0]?'建物の高さの一部は推定。緑 = FIX（修正前）'
   :t<seg.e1[0]?'公開記録 1 本を、条件を 1 つずつ変えて解き直した実際の結果'
-  :t<seg.r1[0]?'サイクルスリップ検査。衛星ごと・1 秒ごとに、ドップラーの予測と 20 cm 以上ずれた割合'
-  :t<seg.q[0]?'検査は残して予測を修正。60 秒 FIX しなければやり直す設定。ズレは水平距離'
+  :t<seg.r1[0]?'衛星ごと・1 秒ごとに、ドップラーの予測と 20 cm 以上ずれた割合'
+  :t<seg.q[0]?'前後のドップラーの平均で予測。60 秒 FIX しなければやり直す設定。ズレは水平距離'
   :t<seg.f[0]?'車で取った公開記録 PPC-Dataset（1 秒間隔に間引き）。原因探しには未使用、設定は同じ'
   :'受信間隔が長い記録（1 秒に 1 回など）での改善。5 Hz の記録ではほぼ変わらない')+'<br>'+credit}
 window.READY=true;
