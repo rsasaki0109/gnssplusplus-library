@@ -152,6 +152,7 @@ set(GNSS_SOURCES
     src/signal/galileo_e1.cpp
     src/signal/gps_l1ca.cpp
     src/signal/l1_satellites.cpp
+    src/signal/nav_message.cpp
     src/signal/receiver_track.cpp
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp

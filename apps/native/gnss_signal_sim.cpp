@@ -69,6 +69,8 @@ void printUsage(const char* program_name) {
         << "  --prns <a,b,...>                 Only these satellites (5 or G05, J02, E11)\n"
         << "  --qzss                           Add the QZSS satellites of the nav file (J01-J09)\n"
         << "  --galileo                        Add the Galileo satellites (E1-B/E1-C, BOC(1,1))\n"
+        << "  --no-ephemeris                   Send only the time in the navigation messages, not the\n"
+        << "                                   clock, orbit and ionosphere of the nav file\n"
         << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
         << "  --scale <factor>                 Sample scale; noise sigma is 1 before scaling\n"
         << "                                   (default: 16 for sc8, 1000 for sc16)\n"
@@ -192,6 +194,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.sim.qzss = true;
         } else if (arg == "--galileo") {
             o.sim.galileo = true;
+        } else if (arg == "--no-ephemeris") {
+            o.sim.send_ephemeris = false;
         } else if (arg == "--bits" && i + 1 < argc) {
             o.bits = libgnss_apps::optionInt(arg, argv[++i]);
         } else if (arg == "--scale" && i + 1 < argc) {

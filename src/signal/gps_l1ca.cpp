@@ -159,7 +159,8 @@ bool checkLnavWord(const LnavWord& word, uint8_t d29_prev, uint8_t d30_prev,
     return true;
 }
 
-std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start_tow) {
+std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start_tow,
+                                                          const std::array<uint8_t, 240>* data) {
     const long long start = std::llround(subframe_start_tow);
     const long long tow_count_next = ((start / 6) + 1) % 100800;
     const int subframe_id = static_cast<int>((start / 6) % 5) + 1;
@@ -170,6 +171,9 @@ std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start
     for (int w = 0; w < 10; ++w) {
         std::array<uint8_t, 24> d{};
         LnavWord word;
+        if (w >= 2 && data != nullptr) {
+            std::copy_n(data->begin() + 24 * w, d.size(), d.begin());
+        }
         if (w == 0) {
             putBits(d, 0, 8, 0x8B);  // preamble 10001011
             word = encodeLnavWord(d, d29, d30);

@@ -2,7 +2,7 @@
 // a route through a bundled city -> I/Q samples, RINEX, true track to download.
 
 import {
-  buildCityTrackCommand, buildCityVisibilityCommand, buildSimulatorCommands, sigmfMeta, SIM_INTERFERENCE, SIM_MAX_SECONDS,
+  buildCityTrackCommand, buildCityVisibilityCommand, buildSimulatorCommands, gnssSdrConfig, sigmfMeta, SIM_INTERFERENCE, SIM_MAX_SECONDS, SIM_ORBIT_SECONDS,
   SKY_NAV, SKY_SPOTS,
 } from './commands.js';
 import { parseSolution } from './formats.js';
@@ -46,14 +46,14 @@ const I18N = {
     chartTitle: '水平位置の誤差',
     mapNote: '補正には、信号を作ったのと同じ都市モデルを使っています。実際の街には、モデルにない建物や車もあるため、ここまでよくはなりません。',
     filesTitle: 'ダウンロード',
-    fIq: 'I/Q データ（SigMF、8 bit、2.048 MHz）', fMeta: 'I/Q の説明ファイル（SigMF）', fObs: '観測データ（RINEX 3）', fNav: '衛星の軌道（RINEX NAV）',
+    fIq: 'I/Q データ（SigMF、8 bit、2.048 MHz）', fMeta: 'I/Q の説明ファイル（SigMF）', fSdr: 'GNSS-SDR の設定ファイル', fObs: '観測データ（RINEX 3）', fNav: '衛星の軌道（RINEX NAV）',
     fTruth: '正解の軌跡（CSV、0.1 秒ごと）', fPos: '測位結果（.pos）', fMap: '3D 都市モデルで補正した測位結果（.pos）', fJson: '衛星ごとの条件（JSON）', fRoute: '経路（CSV、コマンドの入力）',
-    filesNote: 'I/Q データは、同じ名前の 2 ファイルを同じフォルダに置くと、inspectrum など SigMF 対応のソフトで開けます。符号付き 8 bit の I/Q がそのまま並んだファイルです。',
+    filesNote: 'I/Q データは、同じ名前の 2 ファイルを同じフォルダに置くと、inspectrum など SigMF 対応のソフトで開けます。符号付き 8 bit の I/Q がそのまま並んだファイルです。衛星の軌道も信号に入っていて、「ビルなし」で 36 秒以上のデータなら、オープンソースの GNSS-SDR でも I/Q だけで測位できます（設定ファイルも付きます）。ビル街では軌道を受け取る前に信号が途切れ、位置が出ないことがあります。',
     savePng: '画像を保存', copyLink: 'リンクをコピー', copied: 'コピーしました', post: 'X に投稿',
     cmdTitle: '同じ計算をコマンドラインで',
     play: '▶ 再生', pause: '⏸ 停止',
     warning: '電波として送信しないでください。GPS の周波数での送信は、多くの国で違法です。ファイルのまま使うか、ケーブル接続やシールド環境の中だけで使ってください。',
-    caveat: '前提：GPS の L1 C/A と、選んだときはみちびき（QZSS）の L1 C/A、Galileo の E1。みちびきはアジアとオセアニアでだけ見えます。Galileo は BOC(1,1) だけで、BOC(6,1) の成分（電力の 1/11）は入っていません。衛星は 2024-07-23 の放送暦です。航法メッセージに軌道情報は入っていないので、測位には一緒に配る RINEX NAV を使います。建物は LOD1（箱型）、反射は 1 回だけです。確認したのは付属のソフトウェア受信機で、実機の受信機では試していません。',
+    caveat: '前提：GPS の L1 C/A と、選んだときはみちびき（QZSS）の L1 C/A、Galileo の E1。みちびきはアジアとオセアニアでだけ見えます。Galileo は BOC(1,1) だけで、BOC(6,1) の成分（電力の 1/11）は入っていません。衛星は 2024-07-23 の放送暦です。このページの測位は、一緒に配る RINEX NAV の軌道を使います（信号から軌道を読むには 18〜36 秒かかるため）。建物は LOD1（箱型）、反射は 1 回だけです。付属のソフトウェア受信機と GNSS-SDR で確認していて、実機の受信機では試していません。',
     credits: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工、海外は © OpenStreetMap contributors（ODbL）。軌道：IGS 放送暦。計算：libgnss++（オープンソース）。',
     codes: 'Galileo の E1 拡散符号：OS SIS ICD（© European Union）。EU の承認や推奨を受けたものではありません。', codesTerms: '利用条件（英語）',
     cardTitle: '{place}を走る GPS 信号を作った', cardSub: '{speed} km/h・{s} 秒・{int}',
@@ -62,7 +62,7 @@ const I18N = {
     postText: '{place}の道をなぞって、GPS の信号データ（I/Q）をブラウザで作った。{result}。ビルの反射も妨害も足せて無料 #GNSS #SDR',
     postMean: '走った結果の測位誤差は平均 {mean} m',
     sigmf: 'Simulated {signals}, not a recording',
-    qzssLabel: 'みちびき（QZSS）も入れる', galileoLabel: 'Galileo も入れる（時間は約 2 倍）',
+    openLabel: 'ビルなし（開けた空）', qzssLabel: 'みちびき（QZSS）も入れる', galileoLabel: 'Galileo も入れる（時間は約 2 倍）',
   },
   en: {
     pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
@@ -96,14 +96,14 @@ const I18N = {
     chartTitle: 'Position error (horizontal)',
     mapNote: 'The correction uses the very city model that made the signals. In a real street, with buildings and vehicles no model has, it helps less.',
     filesTitle: 'Download',
-    fIq: 'I/Q samples (SigMF, 8 bit, 2.048 MHz)', fMeta: 'Description of the I/Q (SigMF)', fObs: 'Observations (RINEX 3)', fNav: 'Satellite orbits (RINEX NAV)',
+    fIq: 'I/Q samples (SigMF, 8 bit, 2.048 MHz)', fMeta: 'Description of the I/Q (SigMF)', fSdr: 'Configuration for GNSS-SDR', fObs: 'Observations (RINEX 3)', fNav: 'Satellite orbits (RINEX NAV)',
     fTruth: 'True track (CSV, every 0.1 s)', fPos: 'Positions (.pos)', fMap: 'Positions corrected with the 3D city model (.pos)', fJson: 'Conditions per satellite (JSON)', fRoute: 'Route (CSV, input of the command)',
-    filesNote: 'Keep the two I/Q files, which share a name, in one folder: software that reads SigMF, such as inspectrum, opens them. The samples are plain interleaved signed 8-bit I/Q.',
+    filesNote: 'Keep the two I/Q files, which share a name, in one folder: software that reads SigMF, such as inspectrum, opens them. The samples are plain interleaved signed 8-bit I/Q. They carry the satellite orbits too: with "No buildings" and 36 s or more, the open-source GNSS-SDR can position with the I/Q alone (its configuration is included). Between buildings the signals can break off before the orbits are received.',
     savePng: 'Save image', copyLink: 'Copy link', copied: 'Copied', post: 'Post on X',
     cmdTitle: 'Same run on the command line',
     play: '▶ Play', pause: '⏸ Pause',
     warning: 'Do not transmit these signals. Transmitting on the GPS frequencies is illegal in many countries. Use the files as they are, or over a cable or inside a shielded enclosure only.',
-    caveat: 'Assumptions: GPS L1 C/A and, if chosen, QZSS L1 C/A (in view in Asia and Oceania only) and Galileo E1 (BOC(1,1) only, without the BOC(6,1) part, 1/11 of the power), with the broadcast ephemerides of 2024-07-23. The navigation message carries no orbits, so positioning needs the RINEX NAV file offered here. Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++, not with a hardware receiver.',
+    caveat: 'Assumptions: GPS L1 C/A and, if chosen, QZSS L1 C/A (in view in Asia and Oceania only) and Galileo E1 (BOC(1,1) only, without the BOC(6,1) part, 1/11 of the power), with the broadcast ephemerides of 2024-07-23. This page positions with the orbits of the RINEX NAV file offered here (reading them from the signals takes 18 to 36 s). Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++ and with GNSS-SDR, not with a hardware receiver.',
     credits: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (elsewhere). Orbits: IGS broadcast ephemerides. Computation: libgnss++ (open source).',
     codes: 'Galileo E1 spreading codes: OS SIS ICD, © European Union, which has not approved or endorsed this page.', codesTerms: 'Terms of use',
     cardTitle: 'GPS signals for a drive in {place}', cardSub: '{speed} km/h · {s} s · {int}',
@@ -112,13 +112,13 @@ const I18N = {
     postText: 'I drew a route through {place} and made its GPS signal data (I/Q) in the browser. {result}. Building reflections and jamming included, free #GNSS #SDR',
     postMean: 'The fix is off by {mean} m on average',
     sigmf: 'Simulated {signals}, not a recording',
-    qzssLabel: 'Add QZSS (Michibiki)', galileoLabel: 'Add Galileo (takes about twice as long)',
+    openLabel: 'No buildings (open sky)', qzssLabel: 'Add QZSS (Michibiki)', galileoLabel: 'Add Galileo (takes about twice as long)',
   },
 };
 
 const SPEEDS = [5, 15, 36, 60];
-const SECONDS = [10, 20, 30];
-const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, galileo: false, route: null };
+const SECONDS = [10, 20, 30, 45];
+const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, galileo: false, open: false, route: null };
 const files = new Map(); // inputs of the tools
 const grids = new Map();
 let grid = null;
@@ -154,7 +154,7 @@ function saveState() {
   writeHash({
     spot: state.spot, h: state.hour, v: state.speed, s: state.seconds, x: state.interference,
     js: state.interference && state.interference !== 'spoof' ? state.jam : '',
-    q: state.qzss ? 1 : '', e: state.galileo ? 1 : '',
+    q: state.qzss ? 1 : '', e: state.galileo ? 1 : '', o: state.open ? 1 : '',
     r: state.route ? state.route.map((p) => p.map((x) => x.toFixed(6)).join(',')).join(';') : '',
     lang: currentLang(),
   });
@@ -375,7 +375,7 @@ async function make() {
     const start = { week: time.week, tow: time.tow - 0.5 };
     const cmds = buildSimulatorCommands({
       spot: state.spot, points: track.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), ...start, prns,
-      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss, galileo: state.galileo,
+      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss, galileo: state.galileo, openSky: state.open,
     });
     files.set(cmds.csvName, new Blob([cmds.csv]));
     const sim = await steps('sim', cmds.sim);
@@ -397,7 +397,7 @@ async function make() {
     const truth = parseTruthCsv(text(sim.outputs.get('sim_truth.csv')), grid);
     const { fixes, stats } = compareTracks(truth, pos && parseSolution('sim.pos', text(pos)), start, grid);
     const map = mapPos ? compareTracks(truth, parseSolution('sim_map.pos', text(mapPos)), start, grid) : null;
-    const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.qzss ? '-qzss' : ''}${state.galileo ? '-galileo' : ''}${state.interference ? `-${state.interference}` : ''}`;
+    const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.qzss ? '-qzss' : ''}${state.galileo ? '-galileo' : ''}${state.open ? '-open' : ''}${state.interference ? `-${state.interference}` : ''}`;
     const utc = new Date(Date.parse(time.utc) - 500).toISOString();
     const meta = sigmfMeta({ description: `${t('sigmf', { signals: signals() })}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
     result = {
@@ -411,6 +411,8 @@ async function make() {
       outputs: [
         { label: 'fIq', name: `${name}.sigmf-data`, blob: iq },
         { label: 'fMeta', name: `${name}.sigmf-meta`, blob: new Blob([`${JSON.stringify(meta, null, 2)}\n`]) },
+        ...(cmds.duration >= SIM_ORBIT_SECONDS && state.open && !state.interference
+          ? [{ label: 'fSdr', name: `${name}-gnss-sdr.conf`, blob: new Blob([gnssSdrConfig({ fileName: `${name}.sigmf-data`, galileo: state.galileo })]) }] : []),
         { label: 'fTruth', name: `${name}-truth.csv`, blob: new Blob([sim.outputs.get('sim_truth.csv')]) },
         { label: 'fObs', name: `${name}.obs`, blob: obs },
         { label: 'fNav', name: SKY_NAV, blob: files.get(SKY_NAV) },
@@ -465,6 +467,7 @@ if (SIM_INTERFERENCE.includes(hash.x)) state.interference = hash.x;
 if (/^\d+$/.test(hash.js || '')) state.jam = Math.min(50, Math.max(10, Number(hash.js)));
 state.qzss = hash.q === '1';
 state.galileo = hash.e === '1';
+state.open = hash.o === '1';
 if (hash.r) {
   const route = hash.r.split(';').map((p) => p.split(',').map(Number));
   if (route.length >= 2 && route.length <= 50 && route.every((p) => p.length === 2 && p.every(Number.isFinite))) state.route = route;
@@ -483,7 +486,7 @@ for (const [key, type] of Object.entries(controls)) {
     if (key === 'spot') loadPlace();
   });
 }
-for (const key of ['qzss', 'galileo']) {
+for (const key of ['qzss', 'galileo', 'open']) {
   $(`#${key}`).checked = state[key];
   $(`#${key}`).onchange = () => { state[key] = $(`#${key}`).checked; changed(); };
 }

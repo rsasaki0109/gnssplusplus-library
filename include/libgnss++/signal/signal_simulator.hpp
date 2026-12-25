@@ -22,7 +22,7 @@ namespace signal {
 /// the QZSS ones, whose L1 C/A has the same structure, with `galileo` the
 /// Galileo ones, see below) and is above the
 /// elevation mask at `start` is synthesised: C/A code, 50 bit/s LNAV
-/// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
+/// (time, clock, orbit and ionosphere, see nav_message.hpp), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
 /// it), Klobuchar ionosphere (code delay, carrier advance) and Saastamoinen
 /// troposphere, all against a static receiver, or one moving along a
@@ -30,7 +30,7 @@ namespace signal {
 /// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
 ///
-/// Galileo: E1-B with I/NAV pages that carry the time (see inavPageSymbols())
+/// Galileo: E1-B with I/NAV pages (time, clock and orbit, see inavWord())
 /// minus the pilot E1-C with its secondary code, half the power each, both on
 /// a BOC(1,1) sub-carrier. The BOC(6,1) part of the real CBOC signal (1/11 of
 /// the power, 6 MHz off the carrier) is left out, and all of `cn0_dbhz` is in
@@ -117,6 +117,10 @@ struct SignalSimulatorConfig {
     std::vector<int> prns;
     bool qzss = false;
     bool galileo = false;
+    /// Send clock, orbit and ionosphere in the navigation messages (see
+    /// nav_message.hpp), so that a receiver needs no other source. Without it
+    /// they carry only the time.
+    bool send_ephemeris = true;
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`

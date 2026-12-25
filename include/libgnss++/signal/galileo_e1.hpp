@@ -45,20 +45,26 @@ InavSymbols encodeInavPart(const InavPart& bits);
 InavPart decodeInavPart(const float* soft);
 
 /// The 500 symbols (0/1) of the nominal I/NAV page that starts at `tow` (an
-/// odd second) of GPS week `week`: a spare word (type 0) with that time, no
-/// ephemeris, no OSNMA and no SAR data, with CRC and sync patterns.
-std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(int week, double tow);
+/// odd second) of GPS week `week`, with CRC and sync patterns: `word` (see
+/// inavWord()), or without it a spare word (type 0) with that time. No OSNMA
+/// and no SAR data.
+std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(
+    int week, double tow, const std::array<uint8_t, 128>* word = nullptr);
 
-struct InavTime {
-    int tow = 0;            ///< GST time of week at the start of the page, s
-    int gst_week = 0;       ///< GPS week - 1024, modulo 4096
+struct InavPage {
+    InavPart even{};
+    InavPart odd{};
     bool inverted = false;  ///< the symbols came with the wrong sign
+    /// GST time of week at the start of the page, s; -1 if the word does not
+    /// carry the time (only the types 0 and 5 do).
+    int tow = -1;
+    int gst_week = 0;  ///< GPS week - 1024, modulo 4096, with `tow`
+    int tow_mod6 = -1;  ///< `tow` modulo 6 s, from the secondary sync pattern
 };
 
 /// Try to read a page that starts at soft[0] (500 values, positive for a
-/// symbol 0): both sync patterns with one polarity, even/odd flags, CRC and a
-/// word that carries the time (type 0 or 5).
-std::optional<InavTime> decodeInavPage(const float* soft);
+/// symbol 0): both sync patterns with one polarity, even/odd flags and CRC.
+std::optional<InavPage> decodeInavPage(const float* soft);
 
 }  // namespace signal
 }  // namespace libgnss
