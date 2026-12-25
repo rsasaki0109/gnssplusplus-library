@@ -797,7 +797,7 @@ positions after an outage of 10 s or more, once they agree with their Doppler ve
 ([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).
 `--output-rest-by-vibration` keeps the output filter from taking a start without GNSS for
 a stand-still ([details](attitude_ppc_validation.md#starts-without-gnss-gnss-fuse---output-rest-by-vibration)).
-Neither has been tested on a holdout.
+Neither has been tested on a holdout ([draft of a rule](outage_options_holdout.md)).
 
 `gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
 that leaves out signals in disagreement, also in epochs without an RTK position. It implies `--output-latch-tilt-limit`, which takes roll and pitch for good to 3 deg when
