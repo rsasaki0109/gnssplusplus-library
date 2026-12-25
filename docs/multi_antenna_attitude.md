@@ -95,4 +95,48 @@ was off (17,000 epochs of satellites and antenna pairs).
 Ten flights for each condition, seeds 101–110. Settings were chosen on seeds
 1–5 only.
 
-The results of these flights are being computed.
+Angle error, 95th percentile over all epochs of the ten flights:
+
+| Condition | antennas + IMU | 2 antennas + IMU | 1 antenna + IMU | antennas | pairs |
+|---|---|---|---|---|---|
+| open sky | **0.47°** | 0.56° | 0.95° | 1.76° | 1.74° |
+| open sky, aggressive | **0.42°** | 0.46° | 0.70° | 1.82° | 1.82° |
+| open sky, hovering | 0.93° | **0.88°** | 2.09° | 1.78° | 1.78° |
+| strong reflections | **0.45°** | 0.48° | 0.69° | 3.19° | 3.17° |
+| 5 satellites | **0.47°** | 0.51° | 0.71° | 2.14° (72 % of epochs), 1 wrong | 2.38° (96 % of epochs), 5 wrong |
+| 4 satellites | **0.52°** | 0.79° (94 % of epochs) | 0.83° | 2.37° (15 % of epochs) | 3.26° (81 % of epochs), 39 wrong |
+| small frame (0.2 m) | **0.63°** | 0.72° | 0.96° | 3.51° | 3.48° |
+| 6 antennas | **0.43°** | 0.49° | 0.96° | 1.31° | 1.30° |
+
+*wrong*: epochs more than 10° off. Full table with tilt and heading: run the script.
+
+What this says:
+
+- **Antennas + IMU had the lowest p95 in seven of the eight conditions.** It was
+  better than one antenna + IMU in 73 of 80 flights, and than both methods
+  without IMU in all 80.
+- **The lead over two antennas + IMU is small** with many satellites: 0.42–0.63°
+  against 0.46–0.72°, better in 63 of 80 flights. It grows with four satellites
+  (0.52° against 0.79°, which had an attitude at only 94 % of the epochs).
+- **Hovering is a tie** with two antennas + IMU (0.93° and 0.88°). Reflections stay
+  the same for minutes there and tilt the attitude; one antenna + IMU has the
+  better tilt (p95 0.55° against 0.93°) but loses the heading (2.06° against 0.14°).
+- **Without IMU this method is not more accurate than pairs.** Both are limited by
+  the reflections. It is safer with few satellites: 1 wrong epoch against 44 with
+  five and four satellites, by refusing more (72 % against 96 %, and 15 % against
+  81 % of the epochs).
+
+## Limits
+
+- The flights, reflections and IMU are made up. The IMU biases are constant and
+  the frame is rigid, which favours every method with an IMU.
+- The filter and the simulator use the same model of the signals. Real antennas
+  have phase centres that move by millimetres; on a 0.4 m frame 3 mm is 0.4°.
+- GPS L1 C/A only in the simulation. The reader also takes Galileo E1 and QZSS L1,
+  not yet tried.
+- The receivers must sample at the same time. Offsets between receiver clocks of
+  a millisecond are not corrected for the vehicle's own motion.
+- With four satellites, one antenna + IMU gets no velocity (the filter wants
+  five), so there it is the IMU alone.
+- The filter needs the vehicle to stand still for `--rest` seconds at the start.
+- No comparison with an IMU and magnetometer, the usual sensor of a drone.
