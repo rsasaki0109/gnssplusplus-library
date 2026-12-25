@@ -842,7 +842,7 @@ starts from the code position. On 335 simulated tunnels that it changed, RTK cam
 wrong FIX and some worse exits ([details](navi776_techniques.md#rtk-after-a-long-outage---rtk-reseed-after-spp-gate)).
 `--output-reseed-settle <s>` (default off, needs that option) gives the independent output filter, for the first seconds
 after such a restart, the code position instead of an RTK position more than 6 m from it horizontally. The RTK
-stream is unchanged.
+stream is unchanged ([details](navi776_techniques.md#uncertain-first-positions-after-the-restart---output-reseed-settle)).
 
 `gnss fuse --output-float-covariance` (default off) gives the independent output filter
 an estimated error of each FLOAT position instead of 0.1 m for all, and counts

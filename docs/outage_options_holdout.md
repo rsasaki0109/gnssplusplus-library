@@ -70,7 +70,10 @@ and the limits for the tunnels were chosen with these figures at hand. Those for
 | error at the exit; whole: position p50 | 0.05 (41 / 3) | 0.87 (53 / 14) | 0.98 (1 / 0) |
 | position p95 | 0.04 (46 / 1) | 0.90 (33 / 7) | 0.93 (9 / 2) |
 | roll and pitch p95 | 0.14 (37 / 3) | 0.96 (7 / 3) | 0.96 (2 / 0) |
-| heading p95 | 0.40 (35 / 6) | 1.00 (51 / 52) | 0.99 (2 / 1) |
+| heading p95 | 0.29 (33 / 3) | 0.96 (17 / 5) | 0.99 (2 / 1) |
+
+**Corrected on 2026-12-25, after the result below.** The heading row said 0.40 (35 / 6) and 1.00 (51 / 52) for the tunnels: the development script had used the IMU mounting angle of another input for many of them. The outcome
+on the development data is the same. The holdout itself was scored by `replay_outages_holdout.py`, which does not have the error.
 
 Worse on whole inputs: position p95 on `20240714_data00` with both IMUs (9.4 > 11.6 and 9.9 > 14.6 m), heading p95 on `HKMediumUrban1` (4.1 > 6.0 deg).
 

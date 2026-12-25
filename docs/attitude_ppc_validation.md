@@ -543,7 +543,7 @@ that is far outside the covariance and comes after that long without an accepted
 
 - The one worse is 9 > 11 m. On top of the three options of the last sections it is 29 / 2 and 15 / 0; the worst is `HKDeepUrban1`, 20 > 31 m.
 - Setting the position alone left the wrong velocity to carry it off again. With the velocity too, 24 tunnels of 180 s were better and one worse (preset and three options together).
-- It does not mend an attitude: heading p95 above 20 deg stays at 25 and 15.
+- It does not mend an attitude: heading p95 above 20 deg stays at 25 and 15 (confirmed with the [corrected heading scores](#starts-without-gnss-gnss-fuse---output-rest-by-vibration)).
 
 **Whole runs,** 74 inputs, with the preset and with the three options. It acted in 5 inputs each; the lever arms 10 cm longer and shorter were run for those.
 
@@ -589,7 +589,9 @@ the real stand-still instead of 84 %. If the vibration at rest has not been lear
 | position p95 from 5 s after the exit, better / worse | 53 / 7 | 23 / 1 |
 | the same with the first condition alone | 45 / 28 | - |
 | roll and pitch p95 above 2 deg | 32 > 12 | 31 > 19 |
-| heading p95, better / worse | 54 / 40 | 39 / 34 |
+| heading p95, better / worse | 42 / 5 | 13 / 3 |
+
+**Corrected on 2026-12-25:** the heading row said 54 / 40 and 39 / 34. The development script had scored the heading of many inputs with the IMU mounting angle of another input. All other rows are unaffected.
 
 - **Worse:** `MELC_20241114_3` Leica, whose attitude was broken before (1.7 > 106 km; the wrong updates had held it back), and `Data03_20150722`, which creeps at 3 m/s (4 > 289 m).
 - **With `--output-outage-return 10`** the position p95 after the exit is above 50 m in 9 tunnels each (12 and 9 with the return alone), and a return is needed in 6 instead of 33 and in 6 instead of 19.

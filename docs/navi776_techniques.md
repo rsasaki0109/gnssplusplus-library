@@ -829,8 +829,9 @@ Fused position, P95 over the 60 s, median over the changed tunnels:
   changed tunnels gain more (180 s: 5.66 to 3.84 m, GICI 13.21 to 0.81 m), but
   one drive whose fused position was already kilometres off took 6 s
   instead of 2 s to return.
-- Attitude hardly changes. Tilt P95 got 25% worse on 76 tunnels and
-  20% better on 48; its median moved by 0.05° at most.
+- Tilt P95 got 25% worse on 76 tunnels and 20% better on 48; its median rose from
+  0.15° to 0.16°. Heading P95 gained overall: 20% better on 96 and 25% worse on
+  53, median 0.80° to 0.66°, most of it after gaps of 60 s.
 
 **Whole runs.** 61 of the 86 score the same. On the 24 development inputs that
 change, the fused position P95 is over 5% lower on 6 and higher on 1
@@ -841,3 +842,41 @@ error of the fused position falls from 6.88 to 0.45 m, but wrong FIX rises
 from 1 to 44 epochs and heading P95 from 1.16° to 1.52°. On `HKHarshUrban1`,
 heading P95 falls from 21.3° to 12.8°, but with the two output options
 it rises from 10.1° to 17.1°.
+
+### Uncertain first positions after the restart (`--output-reseed-settle`)
+
+The first RTK positions after a re-seed can be 14 to 45 m off and pull the fused
+position with them (28 of the 335 tunnels above). With `--output-reseed-settle
+<s>` (default off, not in the preset; needs `--rtk-reseed-after-spp-gate`) the
+independent output filter compares each RTK position in the first seconds after a
+re-seed with the code position of the epoch. If they differ by more than 6 m
+horizontally, it takes the code position with its covariance. The height is left
+out, as code heights can be 15 m off. The RTK stream is unchanged.
+
+**Check with 10 s,** on the same 335 tunnels. The 6 m and the 10 s were chosen on
+these data, so this is no holdout. Fused position P95 over the 60 s after the
+exit, median; better / worse (20% / 25%) against the run without either option:
+
+| Data | Gap | Without | Re-seed | Re-seed and settle | Better / worse, re-seed | With settle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development | 60 s | 6.76 m | 3.55 m | 3.55 m | 75 / 18 | 75 / 17 |
+| Development | 180 s | 8.15 m | 7.00 m | 6.23 m | 74 / 26 | 75 / 20 |
+| GICI | 60 s | 8.89 m | 1.03 m | 1.03 m | 37 / 2 | 36 / 1 |
+| GICI | 180 s | 20.86 m | 3.94 m | 3.94 m | 19 / 2 | 18 / 1 |
+
+- **It limits the harm; it adds little gain.** It changes 70 of the 335 tunnels.
+  The tunnels more than 10 m worse than without re-seed fall from 25 to 18. With
+  `--output-outage-return 10 --output-rest-by-vibration` in all runs they fall
+  from 14 to 8.
+- **Against re-seed alone** 12 tunnels are 20% better and 4 are 25% worse. Best:
+  GICI `5.1` 46.9 to 12.7 m. Worst: GICI `4.3` 159 to 230 m (253 m without
+  re-seed) and `nagoya/run1` 0.1 to 11.3 m (17.8 m without).
+- **Attitude** stays as with re-seed alone: heading P95 is better on 6 tunnels and
+  worse on 2, tilt P95 on 3 and 2.
+- **Whole runs,** the 25 of 86 inputs that re-seed changes: 24 score practically
+  the same as with re-seed. `HKHarshUrban1` loses the gain: position P95 399 m
+  without, 257 m with re-seed, 405 m with settle; heading P95 21.3°, 12.8° and
+  23.1°. With the two output options it is the other way round for the heading:
+  10.1°, 17.1° and 10.0°.
+- **Tried and dropped:** distrusting every RTK position for the first 10 s. It lost
+  most of the gain, because most first positions are good.
