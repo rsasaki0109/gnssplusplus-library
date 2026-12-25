@@ -1808,6 +1808,63 @@ PositionSolution SPPProcessor::solvePositionLS(const std::vector<SPPObservation>
         final_observations.push_back(measurement.spp_observation);
     }
 
+    // Re-solves without some of the satellites, starting from here.
+    const auto resolveWith = [&](const std::vector<SPPObservation>& inliers) {
+        if (cold_start) {
+            // Warm-start the re-solve from the converged position rather
+            // than from the crude cold-start seed.
+            estimated_position_ = position;
+            position_is_cold_start_seed_ = false;
+        }
+        return solvePositionLS(inliers, nav, time, false);
+    };
+
+    if (allow_qc_rejection && spp_config_.joint_fde_max_exclusions > 0 && !baro_prior_active_ &&
+        final_degrees_of_freedom > 0) {
+        std::vector<spp_utils::FaultTestRow> rows;
+        rows.reserve(final_measurements.size());
+        for (std::size_t i = 0; i < final_measurements.size(); ++i) {
+            const auto& measurement = final_measurements[i];
+            const bool own_clock = measurement.clock_group == final_reference_group ||
+                                   final_bias_columns.count(measurement.clock_group) > 0;
+            rows.push_back({(measurement.satellite_position - position).normalized(),
+                            final_residuals(static_cast<int>(i)),
+                            measurement.variance * spp_config_.joint_fde_noise_scale *
+                                spp_config_.joint_fde_noise_scale,
+                            own_clock ? measurement.clock_group : final_reference_group});
+        }
+        spp_utils::FaultSearch search;
+        search.max_exclusions = spp_config_.joint_fde_max_exclusions;
+        const std::vector<int> faulty = spp_utils::findFaultyRows(rows, search);
+        if (!faulty.empty()) {
+            std::vector<SPPObservation> inliers = final_observations;
+            for (auto it = faulty.rbegin(); it != faulty.rend(); ++it) {
+                inliers.erase(inliers.begin() + *it);
+            }
+            const Vector3d saved_position = estimated_position_;
+            const double saved_clock_bias = receiver_clock_bias_;
+            const auto saved_system_biases = system_biases_;
+            const bool saved_cold_start_seed = position_is_cold_start_seed_;
+            auto joint_solution = resolveWith(inliers);
+            if (joint_solution.isValid()) {
+                joint_solution.spp_pre_qc_measurements =
+                    static_cast<int>(final_observations.size());
+                joint_solution.spp_pre_qc_residual_rms_m = final_residual_rms;
+                joint_solution.spp_pre_qc_max_abs_residual_m = final_max_abs_residual;
+                joint_solution.spp_raim_fde_rejections += static_cast<int>(faulty.size());
+                for (int i : faulty) {
+                    joint_solution.spp_rejected_satellites.push_back(
+                        final_observations[static_cast<std::size_t>(i)].observation.satellite);
+                }
+                return joint_solution;
+            }
+            estimated_position_ = saved_position;
+            receiver_clock_bias_ = saved_clock_bias;
+            system_biases_ = saved_system_biases;
+            position_is_cold_start_seed_ = saved_cold_start_seed;
+        }
+    }
+
     int raim_attempts = 0;
     if (allow_qc_rejection &&
         spp_config_.enable_outlier_detection &&
@@ -1816,14 +1873,7 @@ PositionSolution SPPProcessor::solvePositionLS(const std::vector<SPPObservation>
             detectOutliers(final_observations, final_residuals, spp_config_.outlier_threshold_sigma);
         if (inlier_observations.size() < final_observations.size() &&
             inlier_observations.size() >= 4U) {
-            if (cold_start) {
-                // Warm-start the re-solve from the converged position rather
-                // than from the crude cold-start seed.
-                estimated_position_ = position;
-                position_is_cold_start_seed_ = false;
-            }
-            auto filtered_solution = solvePositionLS(
-                inlier_observations, nav, time, false);
+            auto filtered_solution = resolveWith(inlier_observations);
             if (filtered_solution.isValid()) {
                 filtered_solution.spp_pre_qc_measurements =
                     static_cast<int>(final_observations.size());

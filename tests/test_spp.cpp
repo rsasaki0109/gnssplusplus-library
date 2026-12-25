@@ -7,6 +7,7 @@
 #include <libgnss++/models/ionosphere.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <memory>
 #include <cmath>
@@ -357,6 +358,52 @@ TEST(SPPUtilsTest, ResidualInlierMaskDropsNonFiniteResidualWhenRedundant) {
     EXPECT_TRUE(mask[3]);
     EXPECT_TRUE(mask[4]);
     EXPECT_FALSE(mask[5]);
+}
+
+TEST(SPPUtilsTest, FindFaultyRowsFindsSeveralAtOnce) {
+    // [azimuth, elevation] in degrees; 1 m noise, one clock per system.
+    const std::vector<std::array<double, 2>> sky = {{20, 70}, {80, 35}, {140, 50}, {200, 25}, {250, 60},
+                                                    {310, 40}, {350, 20}, {110, 15}, {170, 80}, {280, 30}};
+    const std::vector<double> noise = {0.4, -0.7, 0.2, 0.9, -0.3, 0.6, -0.8, 0.1, -0.5, 0.3};
+    const auto rowsWith = [&](const std::map<int, double>& faults, std::size_t count) {
+        // Residuals around the least-squares solution, faults included.
+        MatrixXd design = MatrixXd::Zero(static_cast<int>(count), 5);
+        VectorXd y(static_cast<int>(count));
+        std::vector<spp_utils::FaultTestRow> rows(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const double az = sky[i][0] * M_PI / 180.0;
+            const double el = sky[i][1] * M_PI / 180.0;
+            const int r = static_cast<int>(i);
+            rows[i].los = Vector3d(std::cos(el) * std::sin(az), std::cos(el) * std::cos(az), std::sin(el));
+            rows[i].variance_m2 = 1.0;
+            rows[i].clock_group = i < 7 ? GNSSSystem::GPS : GNSSSystem::Galileo;
+            design.block<1, 3>(r, 0) = -rows[i].los.transpose();
+            design(r, i < 7 ? 3 : 4) = 1.0;
+            y(r) = noise[i] + (faults.count(r) ? faults.at(r) : 0.0);
+        }
+        const VectorXd residual = y - design * design.colPivHouseholderQr().solve(y);
+        for (std::size_t i = 0; i < count; ++i) {
+            rows[i].residual_m = residual(static_cast<int>(i));
+        }
+        return rows;
+    };
+    spp_utils::FaultSearch search;
+    search.max_exclusions = 4;
+    EXPECT_TRUE(spp_utils::findFaultyRows(rowsWith({}, 10), search).empty());
+    EXPECT_EQ(spp_utils::findFaultyRows(rowsWith({{3, 60.0}}, 10), search), (std::vector<int>{3}));
+    EXPECT_EQ(spp_utils::findFaultyRows(rowsWith({{1, 95.0}, {3, 110.0}}, 10), search),
+              (std::vector<int>{1, 3}));
+    EXPECT_EQ(spp_utils::findFaultyRows(rowsWith({{1, 95.0}, {3, 110.0}, {7, 40.0}}, 10), search),
+              (std::vector<int>{1, 3, 7}));
+    // Not within the limits: too few exclusions allowed, or no redundancy.
+    search.max_exclusions = 1;
+    EXPECT_TRUE(spp_utils::findFaultyRows(rowsWith({{1, 95.0}, {3, 110.0}}, 10), search).empty());
+    search.max_exclusions = 4;
+    EXPECT_TRUE(spp_utils::findFaultyRows(rowsWith({{1, 95.0}}, 5), search).empty());
+    EXPECT_TRUE(spp_utils::findFaultyRows({}, search).empty());
+    auto broken = rowsWith({{1, 95.0}}, 10);
+    broken[4].residual_m = std::nan("");
+    EXPECT_TRUE(spp_utils::findFaultyRows(broken, search).empty());
 }
 
 TEST(SPPUtilsTest, SelectRaimFdeCandidateRequiresMeaningfulImprovement) {
