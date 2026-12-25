@@ -172,9 +172,12 @@ def draw_map(data: Data, name: str, t: float, half: float, trail_s: float) -> Im
             for a, b in zip(q[:-1], q[1:]):
                 if np.isfinite(a).all() and np.isfinite(b).all():
                     d.line(pts([a, b]), fill=(140, 190, 255, int(70 * globe)), width=SS)
+    for line, colour, width in getattr(data, "roads", ()):  # what a subclass draws below the tracks
+        d.line(pts(px(line)), fill=colour, width=width * SS, joint="curve")
     k = (data.t > t - trail_s) & (data.t <= t)
     line = np.vstack([data.truth[k][:, :2], here])
-    d.line(pts(px(line)), fill=TRUTH + (90,), width=9 * SS, joint="curve")
+    if not hasattr(data, "roads"):
+        d.line(pts(px(line)), fill=TRUTH + (90,), width=9 * SS, joint="curve")
     arm, col = data.arms[name], COLOURS[name]
     k = (arm["pt"] > t - trail_s) & (arm["pt"] <= t)
     now = data.estimate(name, t)[:2]

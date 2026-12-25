@@ -561,6 +561,9 @@ that is far outside the covariance and comes after that long without an accepted
 
 These are development data, and the pseudo tunnels were used to choose between the two ways of returning.
 
+`scripts/promo/render_outage_return.py` shows one of the 60 s tunnels (PPC-Dataset `tokyo/run1`, position p95 1159 > 16 m) with and without the option as a video. Most of its error comes from a
+start in the tunnel: the filter takes the acceleration for a slope, pitch goes from 2 to 10 deg while the road rises by 1, and the speed stays behind.
+
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
 The reported yaw sigma is too small for two reasons, measured on 30 runs (14
