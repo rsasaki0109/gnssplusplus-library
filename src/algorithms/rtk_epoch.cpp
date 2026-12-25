@@ -426,6 +426,10 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
             if (!finitePosition(solution) ||
                 deviatesTooFarFromSPP(solution, 150.0) ||
                 float_exceeds_spp_gate) {
+                if (rtk_config_.ins_prior_reseed_after_spp_gate && ins_time_update_applied_last_epoch_) {
+                    debug_telemetry_.ins_prior_spp_gate_reseed = true;
+                    drop_ins_prior_next_epoch_ = true;
+                }
                 restoreRememberedState();
                 return fallback_spp();
             }

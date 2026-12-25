@@ -835,6 +835,11 @@ development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX 
 add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for 4 points of FIX
 ([details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
 
+`gnss fuse --rtk-reseed-after-spp-gate` (default off) lets RTK return after a long outage with
+`--navi776-tc`. A FLOAT over 150 m from the code position is rejected, but the filter keeps it and
+moves it on with the IMU at every epoch, so it may be rejected for good. With the option the next epoch
+starts from the code position.
+
 `gnss fuse --output-float-covariance` (default off) gives the independent output filter
 an estimated error of each FLOAT position instead of 0.1 m for all, and counts
 positions close in time, above all at rest, as one. The RTK stream is unchanged. With

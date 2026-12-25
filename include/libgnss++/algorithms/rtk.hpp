@@ -869,6 +869,14 @@ public:
         /// bit-identical.
         int ins_prior_min_code_rows = 4;
 
+        /// Opt-in: also drop the INS prior for the next epoch when a FLOAT
+        /// seeded by an INS time update is rejected for its distance from SPP
+        /// (150 m, or max_float_spp_divergence_m). Without it the filter keeps
+        /// the rejected position and propagates it again at every epoch, so
+        /// after an outage in which the INS drifted further than that, RTK
+        /// may never return.
+        bool ins_prior_reseed_after_spp_gate = false;
+
         /// M2 wrong-fix containment: validate a fixed DD integer candidate
         /// using code-minus-carrier consistency before it can be reported,
         /// held, or remembered as a trusted fix. The check is independent
@@ -1054,6 +1062,9 @@ public:
         // ins_prior_min_code_rows routed this INS-seeded epoch to the SPP
         // fallback and dropped the INS prior for the next epoch.
         bool ins_prior_unsupported_rejected = false;
+        // ins_prior_reseed_after_spp_gate dropped the INS prior for the next
+        // epoch, as this one's INS-seeded FLOAT was too far from SPP.
+        bool ins_prior_spp_gate_reseed = false;
         // DD code / carrier rows that survived the prefit outlier test in the
         // last float update of the epoch (telemetry only).
         int retained_code_rows = 0;

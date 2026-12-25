@@ -162,6 +162,7 @@ struct FuseOptions {
     double tc_doppler_max_baseline_m = 0.0;
     double tc_velocity_check_mps = 0.0;
     bool rtk_doppler_slip_mean = false;
+    bool rtk_reseed_after_spp_gate = false;
     // navi.776 C: constant GNSS-IMU time offset (s), applied to all IMU
     // timestamps right after load. Positive = IMU later.
     double imu_time_offset_s = 0.0;
@@ -801,6 +802,11 @@ void printAdvancedUsage(const char* program_name) {
         << "  --rtk-doppler-slip-mean      Test for cycle slips with the mean Doppler of both\n"
         << "                                epochs. The Doppler of one epoch takes 0.4 m/s^2 at\n"
         << "                                1 Hz for a slip. Default: off\n"
+        << "  --rtk-reseed-after-spp-gate  When an INS-seeded FLOAT is rejected for being over\n"
+        << "                                150 m from the code position, start the next epoch\n"
+        << "                                from the code position, not from the rejected one.\n"
+        << "                                Without it RTK may never return after a long outage.\n"
+        << "                                Default: off\n"
         << "  --navi776-tc                 Enable the validated navi.776 short-baseline combo:\n"
         << "                                closed loop + velocity states + Doppler rows\n"
         << "                                (sigma 0.5, 1000 m gate) + gated adaptive noise\n"
@@ -1378,6 +1384,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.tc_velocity_check_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--rtk-doppler-slip-mean") {
             options.rtk_doppler_slip_mean = true;
+        } else if (arg == "--rtk-reseed-after-spp-gate") {
+            options.rtk_reseed_after_spp_gate = true;
         } else if (arg == "--imu-time-offset") {
             options.imu_time_offset_s = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--imu-time-offset-score-start-epoch") {
@@ -2021,6 +2029,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_config.doppler_row_sigma_mps = options.tc_doppler_sigma_mps;
     rtk_config.doppler_row_max_baseline_m = options.tc_doppler_max_baseline_m;
     rtk_config.doppler_slip_mean_doppler = options.rtk_doppler_slip_mean;
+    rtk_config.ins_prior_reseed_after_spp_gate = options.rtk_reseed_after_spp_gate;
     rtk_config.ins_time_update_position_q_floor_m2 = options.tc_ins_position_q_floor_m2;
     rtk_config.cp_pr_fixed_gate_threshold_m = options.tc_cp_pr_threshold_m;
     rtk_config.cp_pr_fixed_gate_min_pairs = options.tc_cp_pr_min_pairs;
