@@ -1216,9 +1216,15 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.match(qzss.rx.commandLine, /--prns G05,J02,J07 /);
   assert.match(qzss.map.commandLine, /--city-terrain 1.5 --city-multi-gnss$/);
   assert.match(buildSimulatorCommands({ ...opts, prns: [], qzss: true }).rx.commandLine, /--reacquire --qzss /);
-  const gps = buildSimulatorCommands({ ...opts, prns: names });
+  const all = buildSimulatorCommands({ ...opts, prns: [...names, 'E11'], qzss: true, galileo: true });
+  assert.match(all.sim.commandLine, / --qzss --galileo /);
+  assert.match(all.rx.commandLine, /--prns G05,J02,J07,E11 /);
+  const galileo = buildSimulatorCommands({ ...opts, prns: [], galileo: true });
+  assert.match(galileo.rx.commandLine, /--reacquire --galileo /);
+  assert.match(galileo.map.commandLine, /--city-multi-gnss$/);
+  const gps = buildSimulatorCommands({ ...opts, prns: [...names, 'E11'] });
   assert.match(gps.rx.commandLine, /--prns G05 /);
-  assert.doesNotMatch(gps.sim.commandLine + gps.rx.commandLine + gps.map.commandLine, /qzss|multi-gnss/);
+  assert.doesNotMatch(gps.sim.commandLine + gps.rx.commandLine + gps.map.commandLine, /qzss|galileo|multi-gnss/);
   // The route (260 m) ends before 30 s are over.
   const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
   assert.ok(short > 25 && short < 26.1, String(short));
@@ -1228,7 +1234,7 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.throws(() => buildSimulatorCommands({ ...opts, points: [points[0], [35.68181, 139.76264, 41]] }), /too short/);
   assert.throws(() => buildSimulatorCommands({ ...opts, interference: 'laser' }), /unknown interference/);
   assert.throws(() => buildSimulatorCommands({ ...opts, seconds: 60 }), /Length/);
-  for (const bad of [0, 33, 'E05', 'J00']) assert.throws(() => buildSimulatorCommands({ ...opts, prns: [bad], qzss: true }), /PRN/);
+  for (const bad of [0, 33, 'E37', 'J00', 'C05']) assert.throws(() => buildSimulatorCommands({ ...opts, prns: [bad], qzss: true, galileo: true }), /PRN/);
 
   const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
   assert.equal(meta.global['core:datatype'], 'ci8');

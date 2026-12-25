@@ -10,7 +10,9 @@
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
+#include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
+#include <libgnss++/signal/l1_satellites.hpp>
 #include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
@@ -23,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -104,23 +107,136 @@ TEST(SignalGpsL1Ca, QzssCodesMatchIsQzssPnt) {
         }
         EXPECT_EQ(wrong, 0) << "PRN " << prn;
     }
-    EXPECT_EQ(caPrns(false).size(), 32u);
-    EXPECT_EQ(caPrns(true).size(), 32u + expected.size());
+    EXPECT_EQ(l1Prns(false, false).size(), 32u);
+    EXPECT_EQ(l1Prns(true, false).size(), 32u + expected.size());
+    EXPECT_EQ(l1Prns(false, true).size(), 32u + 36u);
     EXPECT_THROW(caCode(198), std::out_of_range);  // non-standard code
     EXPECT_THROW(caCode(202), std::out_of_range);
 }
 
+TEST(SignalGalileoE1, CodesAndSecondaryCode) {
+    // OS SIS ICD: the first hexadecimal digits of code 1 (F5D7, B393) and
+    // CS25_1 = 0011100000001010110110010.
+    const auto first16 = [](const std::array<int8_t, kE1CodeLength>& code) {
+        int value = 0;
+        for (std::size_t i = 0; i < 16; ++i) {
+            value = (value << 1) | (code[i] < 0 ? 1 : 0);
+        }
+        return value;
+    };
+    EXPECT_EQ(first16(e1bCode(1)), 0xF5D7);
+    EXPECT_EQ(first16(e1cCode(1)), 0xB393);
+    std::string secondary;
+    for (int8_t c : e1SecondaryCode()) {
+        secondary += c < 0 ? '1' : '0';
+    }
+    EXPECT_EQ(secondary, "0011100000001010110110010");
+    EXPECT_THROW(e1bCode(0), std::out_of_range);
+    EXPECT_THROW(e1cCode(37), std::out_of_range);
+    // The codes keep apart from each other and from their own shifts.
+    const auto correlation = [](const std::array<int8_t, kE1CodeLength>& a,
+                                const std::array<int8_t, kE1CodeLength>& b, std::size_t shift) {
+        int sum = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            sum += a[i] * b[(i + shift) % b.size()];
+        }
+        return std::abs(sum);
+    };
+    for (int svid = 1; svid <= 36; ++svid) {
+        EXPECT_EQ(correlation(e1bCode(svid), e1bCode(svid), 0), kE1CodeLength);
+        for (std::size_t shift : {1u, 500u, 2046u}) {
+            EXPECT_LT(correlation(e1bCode(svid), e1bCode(svid), shift), 400) << svid;
+            EXPECT_LT(correlation(e1cCode(svid), e1cCode(svid), shift), 400) << svid;
+        }
+        EXPECT_LT(correlation(e1bCode(svid), e1cCode(svid), 0), 400) << svid;
+        EXPECT_LT(correlation(e1bCode(svid), e1bCode(svid % 36 + 1), 0), 400) << svid;
+    }
+}
+
+TEST(SignalGalileoE1, InavCodingMatchesTheIcdExample) {
+    // OS SIS ICD, Issue 2.1, Annex D.2: input and output after interleaving.
+    const std::string input =
+        "111111111111000011001100101010100000000000001111001100110101010111100011111011001101"
+        "111110001010000111000001001101000000";
+    const std::string output =
+        "101000000101111110001100111100000101111010100000000110011110001110101000010100000100"
+        "111101010111011110001000011011111010111001111001100000011111111000100000100111110110"
+        "000010011100011101100000100101110100100011000110110110010000011100111010";
+    InavPart bits{};
+    ASSERT_EQ(input.size(), bits.size());
+    for (std::size_t i = 0; i < bits.size(); ++i) {
+        bits[i] = input[i] == '1';
+    }
+    const auto symbols = encodeInavPart(bits);
+    std::string got;
+    std::vector<float> soft;
+    for (uint8_t s : symbols) {
+        got += s ? '1' : '0';
+        soft.push_back(s ? -1.0f : 1.0f);
+    }
+    EXPECT_EQ(got, output);
+    // The decoder takes the errors out.
+    for (std::size_t i = 7; i < soft.size(); i += 23) {
+        soft[i] = -0.8f * soft[i];
+    }
+    EXPECT_EQ(decodeInavPart(soft.data()), bits);
+}
+
+TEST(SignalGalileoE1, InavPageCarriesTheTime) {
+    const auto soft = [](const std::array<uint8_t, kInavSymbolsPerPage>& symbols, float gain) {
+        std::vector<float> v;
+        for (uint8_t s : symbols) {
+            v.push_back(s ? -gain : gain);
+        }
+        return v;
+    };
+    for (float gain : {1.0f, -1.0f}) {
+        const auto time = decodeInavPage(soft(inavPageSymbols(2324, 187201.0), gain).data());
+        ASSERT_TRUE(time.has_value());
+        EXPECT_EQ(time->tow, 187201);
+        EXPECT_EQ(time->gst_week, 1300);
+        EXPECT_EQ(time->inverted, gain < 0.0f);
+    }
+    // The page before the week starts belongs to the last one.
+    const auto before = decodeInavPage(soft(inavPageSymbols(2324, -1.0), 1.0f).data());
+    ASSERT_TRUE(before.has_value());
+    EXPECT_EQ(before->tow, 604799);
+    EXPECT_EQ(before->gst_week, 1299);
+    // Secondary synchronisation patterns after the coding (Table 83): the last
+    // 16 symbols before the interleaver, by the page start modulo 6 s.
+    const std::map<int, std::string> ssp = {
+        {1, "1110100100100101"}, {3, "0110110001001110"}, {5, "1101000000111110"}};
+    for (const auto& [second, expected] : ssp) {
+        const auto page = inavPageSymbols(2324, 187200.0 + second);
+        std::string got;
+        for (int k = 224; k < 240; ++k) {
+            got += page[static_cast<std::size_t>(260 + (k % 8) * 30 + k / 8)] ? '1' : '0';
+        }
+        EXPECT_EQ(got, expected) << second;
+    }
+    auto broken = soft(inavPageSymbols(2324, 187201.0), 1.0f);
+    for (std::size_t i = 60; i < 110; ++i) {
+        broken[i] = -broken[i];
+    }
+    EXPECT_FALSE(decodeInavPage(broken.data()).has_value());
+    EXPECT_FALSE(decodeInavPage(std::vector<float>(kInavSymbolsPerPage, 1.0f).data()).has_value());
+}
+
 TEST(SignalGpsL1Ca, SatelliteNamesAndPrns) {
-    EXPECT_EQ(caSatellite(5), SatelliteId(GNSSSystem::GPS, 5));
-    EXPECT_EQ(caSatellite(194), SatelliteId(GNSSSystem::QZSS, 2));
-    EXPECT_EQ(caSatelliteName(5), "G05");
-    EXPECT_EQ(caSatelliteName(199), "J07");
-    EXPECT_EQ(parseCaPrn("5"), 5);
-    EXPECT_EQ(parseCaPrn("G05"), 5);
-    EXPECT_EQ(parseCaPrn("J02"), 194);
-    EXPECT_EQ(parseCaPrn("194"), 194);
-    for (const char* bad : {"", "0", "33", "G", "G33", "J06", "198", "J10", "E05", "5x", "-5", "9999"}) {
-        EXPECT_EQ(parseCaPrn(bad), 0) << bad;
+    EXPECT_EQ(l1Satellite(5), SatelliteId(GNSSSystem::GPS, 5));
+    EXPECT_EQ(l1Satellite(194), SatelliteId(GNSSSystem::QZSS, 2));
+    EXPECT_EQ(l1SatelliteName(5), "G05");
+    EXPECT_EQ(l1SatelliteName(199), "J07");
+    EXPECT_EQ(parseL1Prn("5"), 5);
+    EXPECT_EQ(parseL1Prn("G05"), 5);
+    EXPECT_EQ(parseL1Prn("J02"), 194);
+    EXPECT_EQ(parseL1Prn("194"), 194);
+    EXPECT_EQ(l1Satellite(311), SatelliteId(GNSSSystem::Galileo, 11));
+    EXPECT_EQ(l1SatelliteName(311), "E11");
+    EXPECT_EQ(parseL1Prn("E11"), 311);
+    EXPECT_EQ(parseL1Prn("311"), 311);
+    for (const char* bad : {"", "0", "33", "G", "G33", "J06", "198", "J10", "E00", "E37", "C05", "5x", "-5", "9999"}) {
+        EXPECT_EQ(parseL1Prn(bad), 0) << bad;
     }
 }
 
@@ -438,13 +554,71 @@ TEST(SignalSimulatorTest, QzssIsTrackedNextToGps) {
             const bool qzss = obs.satellite.system == GNSSSystem::QZSS;
             EXPECT_EQ(obs.signal, qzss ? SignalType::QZS_L1CA : SignalType::GPS_L1CA);
             const int prn = obs.satellite.prn + (qzss ? 192 : 0);
-            ++count[caSatelliteName(prn)];
+            ++count[l1SatelliteName(prn)];
             EXPECT_NEAR(obs.pseudorange, sim.truePseudorange(prn, epoch.time), 15.0) << prn;
         }
     }
     EXPECT_EQ(count.size(), 4u);
     EXPECT_EQ(count["J03"], count["G05"]);
     EXPECT_EQ(count["J07"], count["G05"]);
+}
+
+TEST(SignalSimulatorTest, GalileoE1IsTrackedAndReadsItsTime) {
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig config;
+    config.start = GNSSTime(2324, 187200.6);
+    config.receiver_ecef = tokyoEcef();
+    config.duration_s = 2.8;
+    config.prns = {5, 304, 311, 314};
+    SignalSimulator sim(config, nav);
+    ASSERT_EQ(sim.satellites().size(), 4u);
+    SoftwareReceiverConfig rx;
+    rx.gps_week = 2324;
+    rx.capture_start_tow = config.start.tow;
+    rx.prns = {301, 304, 311, 314};
+    const SoftwareReceiver receiver(rx);
+    const auto channels = receiver.process(sim.generateAll());
+    ASSERT_EQ(channels.size(), 3u);  // not E01, which is not in view
+    for (const auto& ch : channels) {
+        EXPECT_TRUE(ch.frame_synced) << ch.prn;
+        EXPECT_EQ(ch.subframe_start_tow, 187201.0) << ch.prn;
+        EXPECT_NEAR(ch.cn0_dbhz, 43.5, 1.5) << ch.prn;
+    }
+    const auto epochs = receiver.observations(channels, config.duration_s);
+    ASSERT_GT(epochs.size(), 15u);
+    std::map<int, std::vector<double>> errors;
+    std::map<int, std::vector<double>> code_minus_carrier;
+    for (const auto& epoch : epochs) {
+        for (const auto& obs : epoch.observations) {
+            EXPECT_EQ(obs.satellite.system, GNSSSystem::Galileo);
+            EXPECT_EQ(obs.signal, SignalType::GAL_E1);
+            EXPECT_EQ(obs.pseudorange_observation_type, "C1X");
+            const int prn = 300 + obs.satellite.prn;
+            const double truth = sim.truePseudorange(prn, epoch.time);
+            errors[prn].push_back(obs.pseudorange - truth);
+            code_minus_carrier[prn].push_back(
+                truth - obs.carrier_phase * constants::SPEED_OF_LIGHT / constants::GPS_L1_FREQ);
+        }
+    }
+    ASSERT_EQ(errors.size(), 3u);
+    for (const auto& [prn, e] : errors) {
+        double mean = 0.0;
+        double worst = 0.0;
+        for (double v : e) {
+            mean += v / static_cast<double>(e.size());
+            worst = std::max(worst, std::abs(v));
+        }
+        std::cout << l1SatelliteName(prn) << " mean " << mean << " m, worst " << worst << " m\n";
+        EXPECT_LT(std::abs(mean), 1.5) << prn;  // not on a side peak, 147 m away
+        EXPECT_LT(worst, 5.0) << prn;
+        const auto [low, high] =
+            std::minmax_element(code_minus_carrier[prn].begin(), code_minus_carrier[prn].end());
+        EXPECT_LT(*high - *low, 0.05) << prn;  // the carrier follows the range, no slips
+    }
 }
 
 TEST(SignalSimulatorTest, UrbanCanyonBlocksAndReflects) {

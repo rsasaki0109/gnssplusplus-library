@@ -706,7 +706,7 @@ export function buildPropagationCommands(opts) {
 
 // ---------------------------------------------------------------- simulator
 // Drive data maker (simulator.html, docs/signal_simulation.md#in-the-browser):
-// GPS and QZSS L1 C/A I/Q of a receiver driven along a route through a SKY_SPOTS city
+// GPS and QZSS L1 C/A and Galileo E1 I/Q of a receiver driven along a route through a SKY_SPOTS city
 // model, then the software receiver (RINEX) and SPP.
 export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof']);
 export const SIM_MAX_SECONDS = 30; // the receiver holds the whole capture in memory
@@ -716,8 +716,8 @@ export const SIM_SAMPLE_RATE_HZ = 2048000;
  * opts: { spot, points: [[lat, lon, ellipsoidal height]] along the route,
  * week, tow, speed (m/s), seconds (at most), interference ('' or
  * SIM_INTERFERENCE), jamJs (dB), prns (satellites above the horizon, 5 or
- * 'G05' or 'J02', so that the receiver need not search for the others), qzss
- * (add the QZSS satellites), nav, cn0, seed }
+ * 'G05', 'J02' or 'E11', so that the receiver need not search for the others),
+ * qzss, galileo (add those satellites), nav, cn0, seed }
  * Returns { csvName, csv, duration, sim, rx, spp, map }: write `csv` to
  * `csvName` before running. map: the same observations positioned with the
  * city model (3D-map-aided particle filter); null with a spoofer, whose signals
@@ -761,6 +761,7 @@ export function buildSimulatorCommands(opts) {
   sim.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
   sim.input('--city-model', spot.file);
   if (opts.qzss) sim.flag('--qzss');
+  if (opts.galileo) sim.flag('--galileo');
   if (interference === 'spoof') {
     sim.flag('--spoof-offset', 0, 300, 0, '--spoof-cn0', 55);
   } else if (interference) {
@@ -772,10 +773,11 @@ export function buildSimulatorCommands(opts) {
 
   const rx = new Command('gnss_signal_rx');
   rx.input('--iq', 'sim.bin').flag('--gps-week', week, '--reacquire');
-  const prns = (opts.prns || []).map(String).filter((v) => (opts.qzss ? v !== 'J06' : v[0] !== 'J')); // J06: no usable C/A code
-  if (prns.some((v) => !/^(G?(0?[1-9]|[12]\d|3[0-2])|J0[1-9])$/.test(v))) throw new Error(`unknown PRN in ${prns}`);
+  // J06: no usable C/A code.
+  const prns = (opts.prns || []).map(String).filter((v) => (opts.qzss ? v !== 'J06' : v[0] !== 'J') && (opts.galileo || v[0] !== 'E'));
+  if (prns.some((v) => !/^(G?(0?[1-9]|[12]\d|3[0-2])|J0[1-9]|E(0[1-9]|[12]\d|3[0-6]))$/.test(v))) throw new Error(`unknown PRN in ${prns}`);
   if (prns.length) rx.flag('--prns', prns.join(','));
-  else if (opts.qzss) rx.flag('--qzss');
+  else rx.flag(...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []));
   rx.output('--obs-out', 'sim.obs').flag('--interval', 0.5, '--quiet');
 
   const spp = new Command('gnss_spp');
@@ -786,7 +788,7 @@ export function buildSimulatorCommands(opts) {
   const map = new Command('gnss_spp');
   map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5);
   map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
-  if (opts.qzss) map.flag('--city-multi-gnss');
+  if (opts.qzss || opts.galileo) map.flag('--city-multi-gnss');
   return {
     csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' ? null : map.result(),
   };

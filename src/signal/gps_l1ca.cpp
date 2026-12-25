@@ -110,62 +110,20 @@ LnavWord encodeWithZeroTail(std::array<uint8_t, 24> d, uint8_t d29_prev, uint8_t
 
 }  // namespace
 
-std::vector<int> caPrns(bool qzss) {
-    std::vector<int> prns;
-    for (int prn = 1; prn <= 32; ++prn) {
-        prns.push_back(prn);
-    }
-    for (int prn = kFirstQzssPrn; qzss && prn <= kLastQzssPrn; ++prn) {
-        if (kQzssG2Initial[prn - kFirstQzssPrn] != 0) {
-            prns.push_back(prn);
-        }
-    }
-    return prns;
-}
-
-SatelliteId caSatellite(int prn) {
-    if (prn >= 1 && prn <= 32) {
-        return SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(prn));
-    }
-    if (prn >= kFirstQzssPrn && prn <= kLastQzssPrn && kQzssG2Initial[prn - kFirstQzssPrn] != 0) {
-        return SatelliteId(GNSSSystem::QZSS, static_cast<uint8_t>(prn - kFirstQzssPrn + 1));
-    }
-    return SatelliteId();
-}
-
-std::string caSatelliteName(int prn) {
-    const SatelliteId sat = caSatellite(prn);
-    const int number = sat.prn;
-    return std::string(sat.system == GNSSSystem::QZSS ? "J" : "G") + (number < 10 ? "0" : "") +
-           std::to_string(number);
-}
-
-int parseCaPrn(const std::string& text) {
-    const bool letter = !text.empty() && (text[0] == 'G' || text[0] == 'J');
-    const std::string digits = letter ? text.substr(1) : text;
-    if (digits.empty() || digits.size() > 3 ||
-        !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-        return 0;
-    }
-    int prn = std::stoi(digits);
-    if (letter) {
-        if (prn < 1 || prn > 32) {
-            return 0;
-        }
-        prn += text[0] == 'J' ? kFirstQzssPrn - 1 : 0;
-    }
-    return caSatellite(prn).prn == 0 ? 0 : prn;
-}
-
 const std::array<int8_t, kCaCodeLength>& caCode(int prn) {
-    if (caSatellite(prn).prn == 0) {
+    const bool gps = prn >= 1 && prn <= 32;
+    const bool qzss = prn >= kFirstQzssPrn && prn <= kLastQzssPrn &&
+                      kQzssG2Initial[prn - kFirstQzssPrn] != 0;
+    if (!gps && !qzss) {
         throw std::out_of_range("C/A code: PRN must be 1-32, or 193-201 without 198");
     }
     static std::array<std::array<int8_t, kCaCodeLength>, kLastQzssPrn> codes;
     static std::once_flag once;
     std::call_once(once, [] {
-        for (int p : caPrns(true)) {
-            codes[static_cast<std::size_t>(p - 1)] = generateCaCode(p);
+        for (int p = 1; p <= kLastQzssPrn; ++p) {
+            if (p <= 32 || (p >= kFirstQzssPrn && kQzssG2Initial[p - kFirstQzssPrn] != 0)) {
+                codes[static_cast<std::size_t>(p - 1)] = generateCaCode(p);
+            }
         }
     });
     return codes[static_cast<std::size_t>(prn - 1)];

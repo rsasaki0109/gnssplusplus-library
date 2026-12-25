@@ -52,3 +52,17 @@ Only the GTime-independent subset of ginan's iers2010 wrappers (FCUL
 tropospheric mapping and Dehant solid-earth-tide displacement) is
 included; the HARDISP ocean-tide-loading routines are not vendored
 here and will land in a follow-up integration.
+
+----
+
+Galileo E1-B and E1-C primary codes
+-----------------------------------
+
+Location in this repository: `third_party/galileo-e1-codes/`
+
+Source: European GNSS (Galileo) Open Service Signal-In-Space Interface
+Control Document, Issue 2.0, Annex C. (c) European Union.
+
+Used under the terms reproduced in `third_party/galileo-e1-codes/TERMS.txt`.
+They are not covered by the MIT License of libgnss++. The European Union has
+not developed, approved or endorsed libgnss++.

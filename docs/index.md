@@ -46,7 +46,7 @@ This is an offline plumbing check, not a field-accuracy claim.
 - **Positioning**: SPP, RTK (static/kinematic/moving-base), PPP, PPP-AR, CLAS/MADOCA.
 - **Fusion**: GNSS + IMU FGO, NHC/ZUPT constraints, integrity gates.
 - **I/O & interfaces**: RINEX 3/4, RTCM, UBX, NTRIP/serial streaming, ROS2, Python, browser UI.
-- **Signal level**: GPS and QZSS L1 C/A I/Q simulator and software receiver ([guide](signal_simulation.md)).
+- **Signal level**: GPS/QZSS L1 C/A and Galileo E1 I/Q simulator and software receiver ([guide](signal_simulation.md)).
 
 | Understand the design | Validate results | Explore interfaces |
 |---|---|---|

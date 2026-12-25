@@ -1,4 +1,4 @@
-// GPS (and QZSS) L1 C/A software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
+// GPS / QZSS L1 C/A and Galileo E1 software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
 #include "cli_numbers.hpp"
 
 #include <algorithm>
@@ -13,7 +13,7 @@
 #include <vector>
 
 #include <libgnss++/io/rinex.hpp>
-#include <libgnss++/signal/gps_l1ca.hpp>
+#include <libgnss++/signal/l1_satellites.hpp>
 #include <libgnss++/signal/interference_filter.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
@@ -48,8 +48,9 @@ void printUsage(const char* program_name) {
         << "  --start-tow <s>                  GPS time of week of the first sample, if known\n"
         << "                                   (default: set from the decoded transmit times)\n"
         << "  --interval <s>                   Observation interval (default: 0.1)\n"
-        << "  --prns <a,b,...>                 Only search these satellites (5 or G05; 194 or J02)\n"
-        << "  --qzss                           Search the QZSS satellites too (PRN 193-201)\n"
+        << "  --prns <a,b,...>                 Only search these satellites (5 or G05, J02, E11)\n"
+        << "  --qzss                           Search the QZSS satellites too (J01-J09)\n"
+        << "  --galileo                        Search the Galileo satellites too (E1-B/E1-C, slower)\n"
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
         << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
@@ -113,9 +114,9 @@ Options parseArguments(int argc, char* argv[]) {
             std::string item;
             while (std::getline(ss, item, ',')) {
                 if (!item.empty()) {
-                    const int prn = libgnss::signal::parseCaPrn(item);
+                    const int prn = libgnss::signal::parseL1Prn(item);
                     if (prn == 0) {
-                        argumentError("--prns: PRN must be 1-32, or 193-201 (J01-J09) without 198: " + item,
+                        argumentError("--prns: unknown satellite (G01-G32, J01-J09 without J06, E01-E36): " + item,
                                       argv[0]);
                     }
                     o.rx.prns.push_back(prn);
@@ -125,6 +126,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.spectrum_json_path = argv[++i];
         } else if (arg == "--qzss") {
             o.rx.qzss = true;
+        } else if (arg == "--galileo") {
+            o.rx.galileo = true;
         } else if (arg == "--reacquire") {
             o.rx.reacquire = true;
         } else if (arg == "--notch") {
@@ -200,9 +203,9 @@ int main(int argc, char* argv[]) {
         libgnss::io::RINEXReader::RINEXHeader header;
         header.version = 3.04;
         header.file_type = libgnss::io::RINEXReader::FileType::OBSERVATION;
-        const bool qzss = std::any_of(channels.begin(), channels.end(),
-                                      [](const auto& ch) { return ch.prn > 32; });
-        header.satellite_system = qzss ? "M" : "G";
+        const bool mixed = std::any_of(channels.begin(), channels.end(),
+                                       [](const auto& ch) { return ch.prn > 32; });
+        header.satellite_system = mixed ? "M" : "G";
         header.program = "gnss_signal_rx";
         header.run_by = "libgnss++";
         header.marker_name = "SIGNAL_RX";
@@ -305,7 +308,7 @@ int main(int argc, char* argv[]) {
                       << std::setprecision(3) << duration << " s)\n";
             std::cout << " PRN  peak  doppler[Hz]  C/N0  bit  frame  subframe TOW\n";
             for (const auto& ch : channels) {
-                std::cout << " " << libgnss::signal::caSatelliteName(ch.prn) << std::setw(6) << std::setprecision(1) << ch.acquisition.peak_ratio
+                std::cout << " " << libgnss::signal::l1SatelliteName(ch.prn) << std::setw(6) << std::setprecision(1) << ch.acquisition.peak_ratio
                           << std::setw(13) << ch.acquisition.doppler_hz << std::setw(6)
                           << ch.cn0_dbhz << std::setw(5) << (ch.bit_synced ? "yes" : "no")
                           << std::setw(7) << (ch.frame_synced ? "yes" : "no");

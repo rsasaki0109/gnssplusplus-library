@@ -43,6 +43,7 @@ site/
 
 # Explicit tracked text files
 !requirements-docs.txt
+!third_party/galileo-e1-codes/TERMS.txt
 
 # Python cache
 __pycache__/

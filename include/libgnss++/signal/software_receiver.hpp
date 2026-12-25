@@ -12,7 +12,7 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS (and QZSS) L1 C/A software receiver (CPU, post-processing).
+/// GPS (and QZSS) L1 C/A and Galileo E1 software receiver (CPU, post-processing).
 ///
 /// acquire(): FFT circular code correlation over a Doppler grid, noncoherent
 /// over `acquisition_ms` code periods. track(): early/prompt/late DLL with
@@ -20,6 +20,13 @@ namespace signal {
 /// Bit sync from the prompt sign changes, frame sync from the LNAV preamble
 /// with TLM/HOW parity, and the time of week from the HOW. observations():
 /// C1C, L1C, D1C and S1C at a fixed receiver-time interval.
+///
+/// Galileo E1: the 4 ms codes of E1-B and E1-C are searched with a sine and a
+/// cosine BOC(1,1) replica, whose powers add up to a peak without the BOC side
+/// peaks, and a fine search then finds the main peak. Tracking adds E1-B and
+/// E1-C in each millisecond, with the sign that makes the sum larger, so that
+/// everything after the correlators is the same as for C/A. The I/NAV pages
+/// (Viterbi, CRC) give the time of week. Observations are C1X, L1X, D1X, S1X.
 struct SoftwareReceiverConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
@@ -33,6 +40,8 @@ struct SoftwareReceiverConfig {
     double dll_bandwidth_hz = 1.0;
     double pll_bandwidth_hz = 20.0;
     double early_late_spacing_chips = 0.5;
+    /// Galileo E1: inside the narrower BOC(1,1) peak.
+    double e1_early_late_spacing_chips = 0.2;
     double observation_interval_s = 0.1;
     /// GPS week of the capture (the LNAV HOW carries only the time of week).
     int gps_week = 0;
@@ -41,10 +50,11 @@ struct SoftwareReceiverConfig {
     /// a whole millisecond at the first sample (the usual cold-start rule);
     /// the SPP clock bias absorbs the offset.
     std::optional<double> capture_start_tow;
-    /// Only these PRNs, of caPrns(true) (empty: search GPS 1-32, with `qzss`
-    /// the QZSS ones too).
+    /// Only these satellites, by the numbers of l1Prns() (empty: search GPS
+    /// 1-32, with `qzss` and `galileo` those of the others too).
     std::vector<int> prns;
     bool qzss = false;
+    bool galileo = false;
     /// For a moving receiver, or signals that come and go: a channel ends when
     /// its signal is lost, and every second the PRNs without a channel are
     /// searched again. Each stretch of lock is one ChannelResult, and S1C
@@ -58,7 +68,7 @@ struct SoftwareReceiverConfig {
 };
 
 struct AcquisitionResult {
-    int prn = 0;
+    int prn = 0;  ///< see l1Prns()
     bool detected = false;
     double doppler_hz = 0.0;
     double code_phase_samples = 0.0;  ///< samples from the block start to a code epoch
@@ -102,7 +112,7 @@ struct ChannelResult {
     bool tow_propagated = false;
     bool inverted = false;        ///< Costas half-cycle: prompt I sign vs data
     double cn0_dbhz = 0.0;
-    std::vector<int8_t> bits;     ///< +1/-1 data bits from bit_edge_ms
+    std::vector<int8_t> bits;     ///< +1/-1 data bits (Galileo: I/NAV symbols) from bit_edge_ms
 };
 
 class SoftwareReceiver {
@@ -130,12 +140,19 @@ private:
     std::vector<AcquisitionResult> acquireAround(const std::vector<std::complex<float>>& samples,
                                                  const std::vector<int>& prns, double centre_hz,
                                                  double search_hz) const;
+    /// The same for Galileo E1.
+    std::vector<AcquisitionResult> acquireGalileo(const std::vector<std::complex<float>>& samples,
+                                                  const std::vector<int>& prns, double centre_hz,
+                                                  double search_hz) const;
+    /// Move an E1 code phase to the main peak of the BOC(1,1) correlation.
+    void refineGalileo(const std::vector<std::complex<float>>& samples, AcquisitionResult& acq) const;
     /// Track from sample `start`, which `acquisition` counts its code phase from.
     ChannelResult trackFrom(const std::vector<std::complex<float>>& samples,
                             const AcquisitionResult& acquisition, std::size_t start) const;
     std::vector<ChannelResult> processReacquiring(const std::vector<std::complex<float>>& samples,
                                                   const std::vector<int>& prns) const;
     void synchronise(ChannelResult& channel) const;
+    void synchroniseGalileo(ChannelResult& channel) const;
 
     SoftwareReceiverConfig config_;
 };

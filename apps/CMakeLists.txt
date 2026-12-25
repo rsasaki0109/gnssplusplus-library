@@ -203,6 +203,10 @@ install(FILES
     ${CMAKE_SOURCE_DIR}/docs/online_pva_provenance_v1.json
     DESTINATION share/libgnsspp/docs)
 install(FILES ${CMAKE_SOURCE_DIR}/LICENSE DESTINATION share/licenses/libgnsspp)
+# The terms of the Galileo codes inside gnss_signal_sim / gnss_signal_rx.
+install(FILES ${CMAKE_SOURCE_DIR}/third_party/galileo-e1-codes/README.md
+              ${CMAKE_SOURCE_DIR}/third_party/galileo-e1-codes/TERMS.txt
+        DESTINATION share/licenses/libgnsspp/galileo-e1-codes)
 
 file(GLOB GNSS_PYTHON_COMMAND_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/commands/*/*.py"

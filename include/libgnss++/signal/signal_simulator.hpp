@@ -16,10 +16,11 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS (and QZSS) L1 C/A baseband I/Q generator (CPU).
+/// GPS (and QZSS) L1 C/A and Galileo E1 baseband I/Q generator (CPU).
 ///
 /// Every satellite in `nav` that has a valid GPS ephemeris (with `qzss` also
-/// the QZSS ones, whose L1 C/A has the same structure) and is above the
+/// the QZSS ones, whose L1 C/A has the same structure, with `galileo` the
+/// Galileo ones, see below) and is above the
 /// elevation mask at `start` is synthesised: C/A code, 50 bit/s LNAV
 /// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
@@ -28,6 +29,12 @@ namespace signal {
 /// ReceiverTrack, with an ideal clock. Complex
 /// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
+///
+/// Galileo: E1-B with I/NAV pages that carry the time (see inavPageSymbols())
+/// minus the pilot E1-C with its secondary code, half the power each, both on
+/// a BOC(1,1) sub-carrier. The BOC(6,1) part of the real CBOC signal (1/11 of
+/// the power, 6 MHz off the carrier) is left out, and all of `cn0_dbhz` is in
+/// what is sent.
 ///
 /// Urban propagation (optional): an `UrbanCanyon` blocks line of sight behind
 /// building walls and adds the specular reflection off the far wall, so a
@@ -105,10 +112,11 @@ struct SignalSimulatorConfig {
     bool apply_troposphere = true;
     bool add_noise = true;
     uint32_t noise_seed = 1;
-    /// Only these PRNs, of caPrns(true) (empty: every visible GPS satellite,
-    /// with `qzss` the QZSS ones too).
+    /// Only these satellites, by the numbers of l1Prns() (empty: every visible
+    /// GPS satellite, with `qzss` and `galileo` those of the others too).
     std::vector<int> prns;
     bool qzss = false;
+    bool galileo = false;
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`
@@ -128,7 +136,7 @@ const char* propagationKindName(PropagationKind kind);
 
 /// One simulated satellite, as seen at the start time.
 struct SimulatedSatellite {
-    int prn = 0;
+    int prn = 0;  ///< see l1Prns()
     double elevation_deg = 0.0;
     double azimuth_deg = 0.0;
     double doppler_hz = 0.0;

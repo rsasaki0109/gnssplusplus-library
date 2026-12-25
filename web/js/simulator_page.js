@@ -53,16 +53,16 @@ const I18N = {
     cmdTitle: '同じ計算をコマンドラインで',
     play: '▶ 再生', pause: '⏸ 停止',
     warning: '電波として送信しないでください。GPS の周波数での送信は、多くの国で違法です。ファイルのまま使うか、ケーブル接続やシールド環境の中だけで使ってください。',
-    caveat: '前提：GPS と、選んだときはみちびき（QZSS）の L1 C/A だけです。みちびきはアジアとオセアニアでだけ見えます。衛星は 2024-07-23 の放送暦です。航法メッセージに軌道情報は入っていないので、測位には一緒に配る RINEX NAV を使います。建物は LOD1（箱型）、反射は 1 回だけです。確認したのは付属のソフトウェア受信機で、実機の受信機では試していません。',
+    caveat: '前提：GPS の L1 C/A と、選んだときはみちびき（QZSS）の L1 C/A、Galileo の E1。みちびきはアジアとオセアニアでだけ見えます。Galileo は BOC(1,1) だけで、BOC(6,1) の成分（電力の 1/11）は入っていません。衛星は 2024-07-23 の放送暦です。航法メッセージに軌道情報は入っていないので、測位には一緒に配る RINEX NAV を使います。建物は LOD1（箱型）、反射は 1 回だけです。確認したのは付属のソフトウェア受信機で、実機の受信機では試していません。',
     credits: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工、海外は © OpenStreetMap contributors（ODbL）。軌道：IGS 放送暦。計算：libgnss++（オープンソース）。',
+    codes: 'Galileo の E1 拡散符号：OS SIS ICD（© European Union）。EU の承認や推奨を受けたものではありません。', codesTerms: '利用条件（英語）',
     cardTitle: '{place}を走る GPS 信号を作った', cardSub: '{speed} km/h・{s} 秒・{int}',
     cardLine: '水平誤差 平均 {mean} m / 最大 {max} m', cardNone: '測位できず', cardMap: '3D 都市モデルで補正 平均 {mean} m / 最大 {max} m',
     cardPlateau: '建物：国土交通省 Project PLATEAU（CC BY 4.0）を加工 ・ 計算：libgnss++', cardOsm: '建物：© OpenStreetMap contributors（ODbL）・ 計算：libgnss++',
     postText: '{place}の道をなぞって、GPS の信号データ（I/Q）をブラウザで作った。{result}。ビルの反射も妨害も足せて無料 #GNSS #SDR',
     postMean: '走った結果の測位誤差は平均 {mean} m',
-    sigmf: 'Simulated GPS L1 C/A, not a recording',
-    sigmfQzss: 'Simulated GPS and QZSS L1 C/A, not a recording',
-    qzssLabel: 'みちびき（QZSS）も入れる',
+    sigmf: 'Simulated {signals}, not a recording',
+    qzssLabel: 'みちびき（QZSS）も入れる', galileoLabel: 'Galileo も入れる（時間は約 2 倍）',
   },
   en: {
     pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
@@ -103,22 +103,22 @@ const I18N = {
     cmdTitle: 'Same run on the command line',
     play: '▶ Play', pause: '⏸ Pause',
     warning: 'Do not transmit these signals. Transmitting on the GPS frequencies is illegal in many countries. Use the files as they are, or over a cable or inside a shielded enclosure only.',
-    caveat: 'Assumptions: L1 C/A of GPS and, if chosen, QZSS (in view in Asia and Oceania only), with the broadcast ephemerides of 2024-07-23. The navigation message carries no orbits, so positioning needs the RINEX NAV file offered here. Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++, not with a hardware receiver.',
+    caveat: 'Assumptions: GPS L1 C/A and, if chosen, QZSS L1 C/A (in view in Asia and Oceania only) and Galileo E1 (BOC(1,1) only, without the BOC(6,1) part, 1/11 of the power), with the broadcast ephemerides of 2024-07-23. The navigation message carries no orbits, so positioning needs the RINEX NAV file offered here. Buildings are LOD1 blocks; signals reflect once. Checked with the software receiver of libgnss++, not with a hardware receiver.',
     credits: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified (Japan); © OpenStreetMap contributors, ODbL (elsewhere). Orbits: IGS broadcast ephemerides. Computation: libgnss++ (open source).',
+    codes: 'Galileo E1 spreading codes: OS SIS ICD, © European Union, which has not approved or endorsed this page.', codesTerms: 'Terms of use',
     cardTitle: 'GPS signals for a drive in {place}', cardSub: '{speed} km/h · {s} s · {int}',
     cardLine: 'Off by {mean} m on average, {max} m at worst', cardNone: 'No position', cardMap: 'With the 3D city model: {mean} m on average, {max} m at worst',
     cardPlateau: 'Buildings: Project PLATEAU, MLIT (CC BY 4.0), modified · Computation: libgnss++', cardOsm: 'Buildings: © OpenStreetMap contributors (ODbL) · Computation: libgnss++',
     postText: 'I drew a route through {place} and made its GPS signal data (I/Q) in the browser. {result}. Building reflections and jamming included, free #GNSS #SDR',
     postMean: 'The fix is off by {mean} m on average',
-    sigmf: 'Simulated GPS L1 C/A, not a recording',
-    sigmfQzss: 'Simulated GPS and QZSS L1 C/A, not a recording',
-    qzssLabel: 'Add QZSS (Michibiki)',
+    sigmf: 'Simulated {signals}, not a recording',
+    qzssLabel: 'Add QZSS (Michibiki)', galileoLabel: 'Add Galileo (takes about twice as long)',
   },
 };
 
 const SPEEDS = [5, 15, 36, 60];
 const SECONDS = [10, 20, 30];
-const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, route: null };
+const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, galileo: false, route: null };
 const files = new Map(); // inputs of the tools
 const grids = new Map();
 let grid = null;
@@ -131,6 +131,7 @@ let message = null; // [key, vars, error] shown in #status
 
 /** The fixes corrected with the city model, when there are any and they are shown. */
 const shownMap = () => ($('#show-map').checked && result?.map?.stats ? result.map : null);
+const signals = () => `GPS${state.qzss ? ' + QZSS' : ''} L1 C/A${state.galileo ? ' + Galileo E1' : ''}`;
 const spotName = () => SKY_SPOTS[state.spot][currentLang()];
 const fmt = (v) => (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 const routeOf = () => state.route || SKY_SPOTS[state.spot].drive || SKY_SPOTS[state.spot].route;
@@ -153,7 +154,7 @@ function saveState() {
   writeHash({
     spot: state.spot, h: state.hour, v: state.speed, s: state.seconds, x: state.interference,
     js: state.interference && state.interference !== 'spoof' ? state.jam : '',
-    q: state.qzss ? 1 : '',
+    q: state.qzss ? 1 : '', e: state.galileo ? 1 : '',
     r: state.route ? state.route.map((p) => p.map((x) => x.toFixed(6)).join(',')).join(';') : '',
     lang: currentLang(),
   });
@@ -369,12 +370,12 @@ async function make() {
     files.set(job.csvName, new Blob([job.csv]));
     const track = JSON.parse(text((await steps('route', job.command)).outputs.get(`${state.spot}_track.json`)));
     const prns = [...new Set(track.points.flatMap((p) => p.sky[0].satellites.map((s) => s.id)))]
-      .filter((id) => 'GJ'.includes(id[0]));
+      .filter((id) => 'GJE'.includes(id[0]));
     // The capture starts 0.5 s before the 6 s subframe the receiver needs.
     const start = { week: time.week, tow: time.tow - 0.5 };
     const cmds = buildSimulatorCommands({
       spot: state.spot, points: track.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), ...start, prns,
-      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss,
+      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss, galileo: state.galileo,
     });
     files.set(cmds.csvName, new Blob([cmds.csv]));
     const sim = await steps('sim', cmds.sim);
@@ -396,9 +397,9 @@ async function make() {
     const truth = parseTruthCsv(text(sim.outputs.get('sim_truth.csv')), grid);
     const { fixes, stats } = compareTracks(truth, pos && parseSolution('sim.pos', text(pos)), start, grid);
     const map = mapPos ? compareTracks(truth, parseSolution('sim_map.pos', text(mapPos)), start, grid) : null;
-    const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.qzss ? '-qzss' : ''}${state.interference ? `-${state.interference}` : ''}`;
+    const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.qzss ? '-qzss' : ''}${state.galileo ? '-galileo' : ''}${state.interference ? `-${state.interference}` : ''}`;
     const utc = new Date(Date.parse(time.utc) - 500).toISOString();
-    const meta = sigmfMeta({ description: `${t(state.qzss ? 'sigmfQzss' : 'sigmf')}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
+    const meta = sigmfMeta({ description: `${t('sigmf', { signals: signals() })}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
     result = {
       duration: cmds.duration,
       truth,
@@ -439,7 +440,7 @@ function card() {
   const option = $('#interference').selectedOptions[0];
   return shareCard({
     title: t('cardTitle', { place: spotName() }),
-    subtitle: t('cardSub', { speed: state.speed, s: result.duration, int: state.interference ? option.textContent : `GPS${state.qzss ? ' + QZSS' : ''} L1 C/A I/Q` }),
+    subtitle: t('cardSub', { speed: state.speed, s: result.duration, int: state.interference ? option.textContent : `${signals()} I/Q` }),
     main: $('#map'),
     lines: [
       stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone'),
@@ -463,6 +464,7 @@ state.seconds = within(hash.s, SECONDS.filter((v) => v <= SIM_MAX_SECONDS), stat
 if (SIM_INTERFERENCE.includes(hash.x)) state.interference = hash.x;
 if (/^\d+$/.test(hash.js || '')) state.jam = Math.min(50, Math.max(10, Number(hash.js)));
 state.qzss = hash.q === '1';
+state.galileo = hash.e === '1';
 if (hash.r) {
   const route = hash.r.split(';').map((p) => p.split(',').map(Number));
   if (route.length >= 2 && route.length <= 50 && route.every((p) => p.length === 2 && p.every(Number.isFinite))) state.route = route;
@@ -481,8 +483,10 @@ for (const [key, type] of Object.entries(controls)) {
     if (key === 'spot') loadPlace();
   });
 }
-$('#qzss').checked = state.qzss;
-$('#qzss').onchange = () => { state.qzss = $('#qzss').checked; changed(); };
+for (const key of ['qzss', 'galileo']) {
+  $(`#${key}`).checked = state[key];
+  $(`#${key}`).onchange = () => { state[key] = $(`#${key}`).checked; changed(); };
+}
 $('#form').onsubmit = (event) => event.preventDefault();
 for (const button of $$('[data-lang]')) {
   button.onclick = () => {
