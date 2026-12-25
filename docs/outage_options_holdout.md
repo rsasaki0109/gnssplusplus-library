@@ -1,6 +1,7 @@
 # Frozen holdout: options for outages
 
 **Frozen before any arm ran on the data below.** It decides whether two options made after `gnss fuse --preset vehicle-attitude` join the preset. One decision, once; it is recorded whatever it is.
+**Result: [undecided](#result-undecided)**, too few usable tunnels. The preset stays as it is.
 The limits are those of the draft (`0d1bc64`).
 
 - **Pair:** [`--output-outage-return 10`](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return) and
@@ -74,6 +75,29 @@ and the limits for the tunnels were chosen with these figures at hand. Those for
 Worse on whole inputs: position p95 on `20240714_data00` with both IMUs (9.4 > 11.6 and 9.9 > 14.6 m), heading p95 on `HKMediumUrban1` (4.1 > 6.0 deg).
 
 The trio on top of the pair would **fail at once** on one of these tunnels: `HKHarshUrban1` 186322, 180 s, position p95 56 > 1049 m.
+
+## Result: undecided
+
+Run once on 2026-12-25. Only **2 of the 21 *stop* tunnels (2 drives) and 6 of the 57 *moving* ones (2 drives)** are usable, where the rule asks for 12 on 5 and 25 on 6. The two options do not join the preset.
+
+| ratio of the pair (better / worse) | stop, 2 windows | moving, 6 windows | whole, 12 drives |
+| --- | ---: | ---: | ---: |
+| error at the exit; whole: position p50 | 0.04 (2 / 0) | 0.57 (2 / 1) | 1.00 (0 / 0) |
+| position p95 | 0.26 (1 / 0) | 1.01 (0 / 0) | 0.99 (0 / 0) |
+| roll and pitch p95 | 0.14 (2 / 0) | 0.97 (0 / 0) | 1.00 (0 / 0) |
+| heading p95 | 1.12 (0 / 0) | 0.87 (0 / 0) | 1.00 (0 / 0) |
+
+- Nothing failed at once, and each of the five conditions is met on what is left. **That is not a pass:** eight tunnels on three drives carry no weight.
+- On whole drives the pair changes nothing beyond the bands: no harm on 12 new drives, and no gain, as they have no long outage.
+- The trio, not decided here, gives the same on the tunnels; on whole drives tilt p95 0.93 (1 / 1) and heading p95 0.97 (0 / 0).
+- **The run was interrupted twice,** by a restart of the machine and by a time limit, and went on with the same script, binary and files. After the first stop it began anew, after the second it kept the finished windows.
+  No score was read before the last window was done.
+
+**Why so few.** In 70 of the 78 tunnels the RTK positions after the exit are 11 to 23 m off in the median, although the fused position on the whole drives has a median error of 0.07 to 0.34 m on ten of the twelve. The rule leaves such tunnels out, as made for places
+without good signals, but here the signals are good. Looked at after the decision, on the first tunnel of `3.3`: after 60 s without rover epochs `gnss fuse` writes only code positions (status 1), for at least 5 minutes. With a gap of 2, 5, 10 or
+20 s RTK is back at the first epoch; after 40 s it is not. So **the RTK filter itself does not come back after a long gap** on these data, before the output filter with the two options has a say. The cause is not known yet.
+
+These drives have now been looked at for this and cannot decide on the pair again.
 
 ## Other sets looked at on 2026-12-25
 

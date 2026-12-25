@@ -126,6 +126,10 @@ What this says:
   five and four satellites, by refusing more (72 % against 96 %, and 15 % against
   81 % of the epochs).
 
+`scripts/promo/render_drone_attitude.py` draws the flight with tilts to 54° and
+one with four satellites as a video: the satellites the tilted antennas lose, the
+phases at each antenna and the error of all five methods.
+
 ## Limits
 
 - The flights, reflections and IMU are made up. The IMU biases are constant and
