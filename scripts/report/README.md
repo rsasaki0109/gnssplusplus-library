@@ -383,6 +383,7 @@ samples are more than 0.22 s apart. The threshold is unchanged.
   them FIX can stay away for long (12 % fewer usable FIX on two of three simulated
   drives, and the 702 above). So at 1 Hz add `--max-consec-nonfix-reset 60`, which
   restarts after 60 epochs without FIX: more FIX than before on every log tried.
-- At 5 Hz and faster nothing changes, apart from epochs after a gap.
+- At 5 Hz only epochs after a gap change: on the six PPC drives as recorded the number
+  of FIX is the same on every drive (32,148 in all).
 - More FIX is not the same as right FIX. Check a change against a reference, or on
   another log, before relying on it.
