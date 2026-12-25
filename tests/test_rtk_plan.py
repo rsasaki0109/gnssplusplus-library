@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/report"))
 import rtk_plan  # noqa: E402
 import score_rtk_plan  # noqa: E402
+import why_no_fix  # noqa: E402
 
 NAV = ROOT / "tests/fixtures/sky_forecast/brdc_2024205_thin.nav"
 GML = ROOT / "tests/fixtures/plateau/nishishinjuku_lod1.gml"
@@ -162,6 +163,50 @@ class DriveTest(unittest.TestCase):
             trust = result["trust"]
             self.assertEqual(trust["wrong"], trust["wrong_caught"] + trust["wrong_left"])
             self.assertEqual([(r["kind"], r["value"]) for r in result["recover"]], [("shift", 3.0)])
+
+
+class WhyNoFixTest(unittest.TestCase):
+    LOG = "".join(f"{text:<60}{label}\n" for text, label in (
+        ("     3.04           OBSERVATION DATA    M", "RINEX VERSION / TYPE"),
+        ("G    4 C1C L1C C2W L2W", "SYS / # / OBS TYPES"), ("", "END OF HEADER"))) + (
+        "> 2024 11 04 04 04 38.0000000  0  2\n"
+        "G05" + "  20000000.000 7" + " 105000000.00007" + "  20000001.000 7" + "  82000000.00007\n"
+        "G 7" + "  21000000.000 7" + " 110000000.00007" + "  21000001.000 7" + "  86000000.00007\n")
+
+    def test_leaves_out_one_satellite_or_one_band(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path, out = Path(tmp) / "r.obs", Path(tmp) / "o.obs"
+            path.write_text(self.LOG)
+            log = why_no_fix.read_rover(path)
+            why_no_fix.write_rover(out, log)
+            self.assertEqual(out.read_text(), self.LOG)
+            why_no_fix.write_rover(out, log, satellite="G07")
+            rows = out.read_text().splitlines()[3:]
+            self.assertEqual((rows[0][32:35], len(rows), rows[1][:3]), ("  1", 2, "G05"))
+            why_no_fix.write_rover(out, log, system="G")
+            row = out.read_text().splitlines()[4]
+            self.assertIn("105000000.000", row)
+            self.assertNotIn("82000000.000", row)
+            self.assertNotIn("20000001.000", row)
+
+    @unittest.skipUnless(APPS, "needs gnss_city_rtk_sim and gnss_solve")
+    def test_runs_on_a_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "t.csv").write_text("".join("%.2f,%.9f,%.9f\n" % r for r in street(40)))
+            subprocess.run([str(x) for x in (
+                APPS / "gnss_city_rtk_sim", "--nav", NAV, "--city-model", GML, "--center", LAT, LON, "--trajectory",
+                out / "t.csv", "--start", 2324, 187200, "--without", "buildings", "--out-dir", out / "s", "--quiet")],
+                check=True, capture_output=True)
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/report/why_no_fix.py"), *(str(x) for x in (
+                "--apps", APPS, "--rover", out / "s/rover.obs", "--base", out / "s/base.obs", "--nav", NAV,
+                "--reference", out / "s/reference.csv", "--out-dir", out / "w", "--only", "settings"))],
+                capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            result = json.loads((out / "w/why.json").read_text())
+            self.assertEqual(len(result["tried"]), len(why_no_fix.SETTINGS))
+            self.assertGreater(result["as_recorded"]["fix"], 0.5 * result["epochs"])
+            self.assertEqual(result["as_recorded"]["wrong_fix"], 0)
 
 
 if __name__ == "__main__":

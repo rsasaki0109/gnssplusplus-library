@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <libgnss++/algorithms/rtk.hpp>
+#include <libgnss++/algorithms/rtk_slip_detection.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/observation.hpp>
@@ -31,6 +32,7 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -48,12 +50,14 @@ struct Counts {
     int doppler_slips = 0;
     int ambiguity_resets = 0;
     int epochs = 0;
+    int satellites = 0;
 };
 
 // Rover receiver clock drifts at `drift_mps` (carrier phase and Doppler follow).
 // `force_rejections` makes the float-prefit gate reject (and reset after) every
 // epoch, so the last remembered solution time stops advancing.
-Counts run(bool force_rejections, double drift_mps, int epochs) {
+Counts run(bool force_rejections, double drift_mps, int epochs, double spacing_s = kSpacingS,
+           double drift_change_mps2 = 0.0, int jump_epoch = -1, double jump_cycles = 0.0) {
     const auto nav = constellation();
     const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
     EXPECT_GE(prns.size(), 6U);
@@ -75,16 +79,19 @@ Counts run(bool force_rejections, double drift_mps, int epochs) {
     processor->setBasePosition(kBase);
 
     Counts counts;
+    counts.satellites = static_cast<int>(prns.size());
     for (int epoch = 0; epoch < epochs; ++epoch) {
-        const double t = kSpacingS * epoch;
-        auto rover = observations(nav, epochTime(t), kRover, 30.0 + drift_mps * t, prns, 0.0,
+        const double t = spacing_s * epoch;
+        const double moved_m = drift_mps * t + 0.5 * drift_change_mps2 * t * t;
+        auto rover = observations(nav, epochTime(t), kRover, 30.0 + moved_m, prns, 0.0,
                                   /*with_doppler=*/true);
         auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0,
                                  /*with_doppler=*/true);
         rover.receiver_position = kRover;
         for (auto& obs : rover.observations) {
-            obs.carrier_phase += drift_mps * t / kWavelengthM;
-            obs.doppler -= drift_mps / kWavelengthM;
+            obs.carrier_phase += moved_m / kWavelengthM;
+            if (jump_epoch >= 0 && epoch >= jump_epoch) obs.carrier_phase += jump_cycles;
+            obs.doppler -= (drift_mps + drift_change_mps2 * t) / kWavelengthM;
         }
         processor->processRTKEpoch(rover, base, nav);
         const auto& telemetry = processor->getLastDebugTelemetry();
@@ -109,6 +116,31 @@ TEST(RtkDopplerSlipDtTest, RejectedEpochsDoNotCreateFalseDopplerSlips) {
     // refreshed each epoch. The interval must come from the history.
     const Counts counts = run(/*force_rejections=*/true, /*drift_mps=*/30.0, 12);
     EXPECT_EQ(counts.doppler_slips, 0);
+}
+
+TEST(RtkDopplerSlipDtTest, ChangeOfSpeedIsNoSlipAtOneHertz) {
+    // 0.6 m/s^2 leaves 0.3 m between the phase and the prediction from the last Doppler alone:
+    // over the 0.20 m threshold, on every satellite at every epoch.
+    EXPECT_EQ(run(false, 0.0, 12, 1.0, 0.6).doppler_slips, 0);
+    // Up to 5 Hz the last Doppler alone predicts, as before: 12.5 m/s^2 leaves 0.25 m.
+    EXPECT_GT(run(false, 0.0, 12, 0.2, 12.5).doppler_slips, 0);
+}
+
+TEST(RtkDopplerSlipDtTest, JumpAtOneHertzIsStillFound) {
+    // Two cycles (0.38 m) in the common phase of all satellites from the sixth epoch on.
+    const Counts counts = run(false, 0.0, 12, 1.0, 0.6, /*jump_epoch=*/6, /*jump_cycles=*/2.0);
+    EXPECT_GT(counts.doppler_slips, 0);
+    EXPECT_LE(counts.doppler_slips, counts.satellites);  // at that epoch only
+}
+
+TEST(RtkDopplerSlipDtTest, BothDopplersOnlyBeyondFiveHertz) {
+    using rtk_slip_detection::dopplerNeedsBothEnds;
+    for (const double span : {0.0, 0.05, 0.1, 0.2, 0.201, -0.2}) {
+        EXPECT_FALSE(dopplerNeedsBothEnds(span)) << span;
+    }
+    EXPECT_TRUE(dopplerNeedsBothEnds(1.0));
+    EXPECT_TRUE(dopplerNeedsBothEnds(-1.0));
+    EXPECT_FALSE(dopplerNeedsBothEnds(std::numeric_limits<double>::quiet_NaN()));
 }
 
 namespace {
