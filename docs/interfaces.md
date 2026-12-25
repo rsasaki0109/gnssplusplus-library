@@ -792,6 +792,10 @@ heading. Without it the attitude can tip over at the start
 `--output-latch-turn-covariance` goes with it and turns the covariance of position and velocity with the first heading
 ([details](attitude_ppc_validation.md#the-first-heading-turns-the-vehicle-not-its-covariance-gnss-fuse---output-latch-turn-covariance)). `--output-latch-course-sigma 8` waits with that heading until the Doppler velocities
 give a good course ([details](attitude_ppc_validation.md#waiting-for-a-good-first-heading-gnss-fuse---output-latch-course-sigma)). None of the three has been tested on a holdout.
+`--output-outage-return 10` sets position and velocity of the output filter to the new
+positions after an outage of 10 s or more, once they agree with their Doppler velocity
+([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).
+It has not been tested on a holdout either.
 
 `gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
 that leaves out signals in disagreement, also in epochs without an RTK position. It implies `--output-latch-tilt-limit`, which takes roll and pitch for good to 3 deg when
@@ -842,7 +846,7 @@ development inputs and rose on none
 ([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
 
 `gnss fuse --preset vehicle-attitude` sets the options from `--attitude-yaw-sigma-scaling` to the end of this section, except
-`--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
+`--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
 [passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
 ([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
 

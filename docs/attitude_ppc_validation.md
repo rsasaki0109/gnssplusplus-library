@@ -521,8 +521,45 @@ preset. All arms with `--output-rest-level-covariance --output-latch-turn-covari
 
 - **`Tunnel1` is not a matter of the start.** Its first heading is better. After 164 s without GNSS both arms are more than 2 km off, 40 times their own sigma. The first position after the tunnel then
   falls on either side of the gate of `--max-position-nis` (500): without the option it is let in, with it 17 s of positions are refused. With a gate of 1000 both return at once
-  (p95 27 and 82 m), with one of 400 neither does (without the option 2279 m). The preset has this weakness after every long outage.
+  (p95 27 and 82 m), with one of 400 neither does (without the option 2279 m). The preset has this weakness after every long outage;
+  the next section treats it.
 - **Development data,** as above.
+
+## Back to the positions after an outage (`gnss fuse --output-outage-return`)
+
+A long outage leaves the output filter further off than its covariance says. `--max-position-nis` then refuses good positions, or lets one in by luck. With `--output-outage-return <s>`, a position
+that is far outside the covariance and comes after that long without an accepted one opens a return. Once at least three positions over at least 2 s move as their Doppler velocity says (within
+10 m), position and velocity are set to them. The attitude and the biases stay. The RTK stream is unchanged. Off by default and not in the preset; all below with 10 s.
+
+**Pseudo tunnels:** 60 s of driving after a stand, then all rover observations taken out for 180 or 60 s, then 60 s with them; up to four in each of 59 inputs. Position p95 from 5 s after the end:
+
+| | 180 s, 162 tunnels | 60 s, 157 tunnels |
+| --- | --- | --- |
+| above 200 m, preset > with the option | 26 > 1 | 18 > 5 |
+| above 50 m | 37 > 12 | 23 > 9 |
+| 90 % of the tunnels below (m) | 647 > 31 | 238 > 22 |
+| never within 20 m for 5 s | 31 > 5 | 22 > 5 |
+| better / worse by 20 % and 1 m | 30 / 1 | 18 / 0 |
+
+- The one worse is 9 > 11 m. On top of the three options of the last sections it is 29 / 2 and 15 / 0; the worst is `HKDeepUrban1`, 20 > 31 m.
+- Setting the position alone left the wrong velocity to carry it off again. With the velocity too, 24 tunnels of 180 s were better and one worse (preset and three options together).
+- It does not mend an attitude: heading p95 above 20 deg stays at 25 and 15.
+
+**Whole runs,** 74 inputs, with the preset and with the three options. It acted in 5 inputs each; the lever arms 10 cm longer and shorter were run for those.
+
+| | position p95 (m) | other |
+| --- | --- | --- |
+| `Tunnel1` F9P, three options | 2560 > 17 | roll and pitch p95 2.3 > 3.1 deg |
+| `HKHarshUrban1`, preset | 399 > 302 | heading p95 21 > 17 deg; does not act with the other lever arms |
+| `Data12_20230104_rove03`, both | 12.6 > 10.7 | |
+| `20240720_data00`, two IMUs, both | 14.3 > 13.6, 13.5 > 13.1 | |
+| `HKMediumUrban1`, both | no change | position p50 10.1 > 5.5 and 9.4 > 5.1 |
+
+`Tunnel1` F9P with the preset alone does not change: there the first position is let in.
+
+**The 523 starts:** it acted in 6 with the preset, all with a broken attitude, and in none with the three options. One is better, none worse.
+
+These are development data, and the pseudo tunnels were used to choose between the two ways of returning.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
