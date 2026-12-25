@@ -133,6 +133,19 @@ class DriveTest(unittest.TestCase):
             self.assertNotIn(0.0, seen["sky"])
             self.assertGreater(len(seen["sky"]), len(seen["all"]))
 
+    def test_lock_loss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = {}
+            for name, options in (("none", ()), ("zero", ("--lock-loss", 0, 0, 1)), ("some", ("--lock-loss", 0.1, 0, 0.5))):
+                done = self.simulate(Path(tmp) / name, street(20), *options)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                rows[name] = (Path(tmp) / name / "nlos_truth.csv").read_text().splitlines()
+            self.assertEqual(rows["zero"], rows["none"])
+            self.assertLess(len(rows["some"]), 0.97 * len(rows["none"]))
+            self.assertGreater(len(rows["some"]), 0.6 * len(rows["none"]))
+            bad = self.simulate(Path(tmp) / "bad", street(20), "--lock-loss", 0.1, 0, 0)
+            self.assertNotEqual(bad.returncode, 0)
+
     def test_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)

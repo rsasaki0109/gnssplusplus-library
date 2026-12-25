@@ -317,8 +317,16 @@ Tokyo, 46 km, 929 segments, 283 with FIX):
   the FieldNav robot of section 1 it said usable FIX on 71 % of the epochs, and the
   recorded data gave 12 %. The number of satellites was right (20 per epoch in both),
   but the robot's receiver lost the carrier about ten times as often as the simulated
-  one (2.2 % against 0.2 % of the phases). Whether that is the cause has not been
-  tested. The model there is from OpenStreetMap, with a third of the heights unknown.
+  one (2.2 % against 0.2 % of the phases). The model there is from OpenStreetMap,
+  with a third of the heights unknown.
+- Giving the simulated receiver the lock losses of the real one
+  (`gnss_city_rtk_sim --lock-loss`, rates from the first half of each log, scored on
+  the second half) did not mend that: 80 % forecast, 16 % real. Nor did putting the
+  base where it was, 2.8 km away. **The cause is not known, so do not rely on the
+  forecast for a robot.** On the second halves of the six car drives the AUC within
+  speed bands went from 0.76 to 0.81, nearly all of it from two Tokyo drives (run 1
+  got worse, run 2 better); three seeds differ too much to say more. `rtk_plan.py`
+  does not use the option.
 - Start times, shifts and stops have only been compared in the simulation.
 - Trees, vehicles, people and roof details are not in the model.
 
