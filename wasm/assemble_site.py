@@ -9,6 +9,7 @@ Layout of --out:
     wasm/<tool>.js|.wasm       the Emscripten build (wasm/CMakeLists.txt)
     wasm/build-info.json       version / commit shown in the status bar
     samples/                   demo inputs copied from tracked fixtures
+    licenses/                  terms of the data inside the wasm tools
 
 The result needs no server-side support: any static host (GitHub Pages,
 ``python3 -m http.server``) can serve it.
@@ -151,6 +152,13 @@ def main() -> int:
     for name, source in SAMPLES.items():
         shutil.copy2(ROOT / source, samples_out / name)
     (samples_out / "README.txt").write_text(SAMPLE_NOTES, encoding="utf-8")
+
+    # The Galileo codes in gnss_signal_sim / gnss_signal_rx go with their terms.
+    codes = ROOT / "third_party" / "galileo-e1-codes"
+    licenses_out = out / "licenses" / codes.name
+    licenses_out.mkdir(parents=True)
+    for name in ("README.md", "TERMS.txt"):
+        shutil.copy2(codes / name, licenses_out / name)
 
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"assembled {out} ({size / 1e6:.1f} MB){' without wasm tools' if missing else ''}")

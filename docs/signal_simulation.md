@@ -3,9 +3,9 @@
 Two CLI tools and a library module (`libgnss++/signal/`) that close the loop
 from signal to position on the CPU:
 
-1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS (and, with
-   `--qzss`, QZSS) L1 C/A for a static or moving receiver, from a RINEX
-   navigation file.
+1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A
+   (with `--qzss` QZSS L1 C/A, with `--galileo` Galileo E1) for a static or
+   moving receiver, from a RINEX navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
    capture in the same format), decodes the LNAV time of week, and writes
    RINEX 3 observations.
@@ -47,7 +47,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - Output is interleaved `int8` (sc8) or `int16` (sc16) I/Q, at any IF.
 - **Satellites.** Every GPS satellite with an ephemeris that is above
   `--elevation-mask-deg` at the start time is simulated, and with `--qzss`
-  every QZSS satellite too (see [QZSS](#qzss)).
+  every QZSS satellite too (see [QZSS](#qzss)), with `--galileo` every Galileo
+  one (see [Galileo E1](#galileo-e1)).
 - **Urban propagation** (optional, see [Urban canyon](#urban-canyon)):
   - wall blocking and wall reflections (`--urban-canyon`);
   - extra echoes per PRN (`--echo`);
@@ -145,6 +146,48 @@ gnss spp --obs qzss.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav 
   Newer satellites can send L1 C/B in place of C/A; here every one sends C/A.
 - **Without the option** nothing changes: the samples are those of GPS alone.
 - **City model.** `gnss spp --city-model` uses QZSS with `--city-multi-gnss`.
+
+## Galileo E1
+
+`--galileo` adds the Galileo satellites of the navigation file, on the Open
+Service signals E1-B and E1-C at the frequency of GPS L1.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out galileo.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 4 --galileo
+gnss signal-rx --iq galileo.bin --gps-week 2324 --obs-out galileo.obs --galileo
+gnss spp --obs galileo.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out galileo.pos
+```
+
+- **Signal** (OS SIS ICD).
+  - E1-B carries the I/NAV data and E1-C, the pilot, its 25-chip secondary
+    code. Each has half the power and a 4092-chip code of 4 ms, on a BOC(1,1)
+    sub-carrier.
+  - The real signal is CBOC: 1/11 of its power is on BOC(6,1). At 2.048 MHz
+    that part is outside the band, so it is left out. `--cn0` counts what is
+    sent, E1-B and E1-C together.
+- **Data.** I/NAV pages with the convolutional code, the interleaver, the CRC
+  and the synchronisation patterns. Every page is a spare word (type 0) with
+  the time. There is no ephemeris, as in the LNAV data, and the authentication
+  (OSNMA) and SAR fields are zero.
+- **Acquisition.** The BOC(1,1) correlation has side peaks half a chip (147 m)
+  from the main one. The search adds the power on a sine and a cosine
+  sub-carrier, which has one broad peak, and then picks the main peak in steps
+  of 0.05 chip. It integrates 4 ms at a time, with Doppler steps of 125 Hz.
+- **Tracking.** The same loops as for C/A, on E1-B plus E1-C, with early and
+  late at ±0.2 chip. The sign of the sum is chosen every millisecond.
+- **Time.** A page (2 s) that passes the CRC gives the time of week, so a
+  capture needs up to about 4.5 s. The Viterbi decoder is in
+  `src/signal/galileo_e1.cpp`.
+- **Observations.** C1X, L1X, D1X and S1X. In the test
+  (`tests/test_signal_sim.cpp`) the pseudoranges of three satellites are 0.1 to
+  0.4 m off on average and at most 1.2 m, at 45 dB-Hz.
+- **Names.** Options take `E11`. The JSON files give 311, the extended NMEA
+  number (E01 is 301); RINEX has E11.
+- **City model.** `gnss spp --city-model` uses Galileo with `--city-multi-gnss`.
+- **The codes** are data of the European Union, with terms of their own, not
+  under the MIT License: see `third_party/galileo-e1-codes/`. The European Union
+  has not approved or endorsed this software.
 
 ## Moving receiver
 
@@ -259,6 +302,37 @@ there (azimuth 207° and 201°), and both arrive only as reflections, with 146 m
 and 124 m of extra path. `gnss spp` leaves out one satellite at a time, so it
 cannot find two that agree with each other, and the filter starts from its
 position.
+
+*Add Galileo* does the same with `--galileo`. GPS and Galileo:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 40 | 15.9 / 101.4 | 2.2 / 4.8 |
+| Nishi-Shinjuku | 39 | 23.6 / 64.1 | 5.5 / 15.5 |
+| Shibuya | 39 | 5.5 / 36.1 | 2.4 / 5.0 |
+| Umeda | 38 | 29.1 / 189.5 | 21.3 / 208.3 |
+| New York, Midtown | 39 | 14.7 / 72.5 | 4.2 / 20.1 |
+| London, the City | 32 | 2.5 / 7.3 | 2.2 / 4.0 |
+| Hong Kong, Central | 40 | 8.9 / 98.2 | 1.6 / 4.0 |
+| Singapore, Raffles Place | 39 | 5.9 / 49.3 | 1.8 / 5.5 |
+
+GPS, QZSS and Galileo:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 33.8 / 116.8 | 9.4 / 44.3 |
+| Nishi-Shinjuku | 39 | 13.7 / 73.5 | 5.6 / 14.8 |
+| Shibuya | 39 | 3.0 / 17.3 | 2.6 / 4.4 |
+| Umeda | 40 | 9.6 / 82.1 | 4.7 / 9.7 |
+| Hong Kong, Central | 40 | 3.2 / 44.0 | 0.7 / 3.7 |
+| Singapore, Raffles Place | 39 | 2.7 / 11.8 | 1.4 / 4.2 |
+
+More satellites give a fix almost all the time, but not always a better one:
+the added satellites arrive as reflections too. In Marunouchi E05 and E14 have
+up to 130 m of extra path, much like G13 in the same part of the sky, and
+Umeda gets worse with Galileo as the only addition. With all three systems,
+every place but Marunouchi has a smaller mean error than with GPS alone. Galileo makes a run take about 1.7
+times as long.
 
 This is a best case: the correction uses the very model that made the signals.
 A real street has buildings and vehicles that no model has. The page leaves the
@@ -1453,10 +1527,11 @@ signals is also the one that solves for them.
 
 ## Limits
 
-- **Signals.** L1 C/A of GPS and QZSS only.
+- **Signals.** L1 C/A of GPS and QZSS, and Galileo E1 without its BOC(6,1)
+  part.
 - **Checked in software only.** The samples have been received with
   `gnss signal-rx`, not with a hardware receiver. The LNAV data carries no
-  ephemeris, so a receiver that needs it from the signal cannot get a fix.
+  ephemeris (nor do the Galileo pages), so a receiver that needs it from the signal cannot get a fix.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   Bridges only block.

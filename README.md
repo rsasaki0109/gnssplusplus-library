@@ -22,7 +22,7 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Inputs/tools: RINEX, RTCM, UBX, SBF, NMEA, BINEX, QZSS L6
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
-- Signal level: GPS and QZSS L1 C/A I/Q simulator (static or moving receiver, with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)), jammers and a notch against them (`gnss signal-sim --jam`, `gnss signal-rx --notch`, [guide](docs/signal_simulation.md#jamming)) and a street-level visibility map `gnss city-visibility` ([guide](docs/city_visibility.md))
+- Signal level: GPS/QZSS L1 C/A and Galileo E1 I/Q simulator (static or moving receiver, with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)), jammers and a notch against them (`gnss signal-sim --jam`, `gnss signal-rx --notch`, [guide](docs/signal_simulation.md#jamming)) and a street-level visibility map `gnss city-visibility` ([guide](docs/city_visibility.md))
 - Urban RTK integrity: 3D-map NLOS detection `gnss city-nlos`, false-fix detection `gnss solve --max-fix-misfit` and an honest FIX covariance `--fixed-covariance`, benchmarked on PLATEAU city drives simulated by `gnss city-rtk-sim` and on the six PPC runs (`--min-fix-satellites 5`: wrong FIX 3.89 to 1.43 %; with 3D-map NLOS exclusion on PLATEAU LOD2 walls corrected by C/N0 and a sustained-NIS hold check, correct FIX 76.2 %, wrong 0.55 %, misleading epochs 851 / 1040 to 5 / 140; also checking each FIX against a carrier-phase motion track, `--max-fixed-carrier-track 0.3`, 75.6 %, 0.05 %, 0 / 7) ([guide](docs/city_rtk_integrity.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
@@ -606,6 +606,8 @@ ctest --test-dir build --output-on-failure
 
 ## License
 
-MIT License. See [LICENSE](LICENSE). Permissive third-party attributions and
+MIT License. See [LICENSE](LICENSE). The Galileo E1 codes in
+`third_party/galileo-e1-codes/` are under the European Union's own terms, not MIT.
+Permissive third-party attributions and
 the separate GPL-only competitor-benchmark boundary are documented in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
