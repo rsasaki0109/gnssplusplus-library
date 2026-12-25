@@ -153,6 +153,8 @@ set(GNSS_SOURCES
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp
     src/signal/spoofing_monitor.cpp
+    src/fusion/multi_antenna_attitude.cpp
+    src/fusion/multi_antenna_inertial.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
     src/fusion/preintegration.cpp

@@ -1,0 +1,305 @@
+#include <gtest/gtest.h>
+
+#include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/fusion/attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_inertial.hpp>
+#include <libgnss++/io/rinex.hpp>
+#include <libgnss++/signal/signal_simulator.hpp>
+#include <libgnss++/signal/software_receiver.hpp>
+
+#include <cmath>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace libgnss;
+using namespace libgnss::attitude;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+constexpr double kStartTow = 187199.5;
+
+Eigen::Matrix3Xd square() {
+    Eigen::Matrix3Xd body(3, 4);
+    body << 0.2, 0.2, -0.2, -0.2, 0.2, -0.2, -0.2, 0.2, 0.0, 0.0, 0.0, 0.0;
+    return body;
+}
+
+NavigationData loadNav() {
+    NavigationData nav;
+    io::RINEXReader reader;
+    EXPECT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) + "/tests/fixtures/signal_sim/base.nav"));
+    EXPECT_TRUE(reader.readNavigationData(nav));
+    return nav;
+}
+
+/// An epoch made from an attitude: integers, a clock per antenna, noise.
+MultiAntennaEpoch makeEpoch(const Eigen::Quaterniond& q, const Eigen::Matrix3Xd& body, int satellites,
+                            std::mt19937& rng, double noise_m = 0.002) {
+    const double az[] = {10, 80, 130, 200, 250, 310, 340, 60, 170};
+    const double el[] = {75, 40, 55, 35, 50, 30, 45, 22, 18};
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    std::uniform_int_distribution<int> integer(-50, 50);
+    MultiAntennaEpoch e;
+    e.wavelength_m = 0.19029367;
+    e.direction.resize(3, satellites);
+    e.carrier_m.resize(body.cols(), satellites);
+    e.range_rate_mps = Eigen::MatrixXd::Zero(body.cols(), satellites);
+    e.sigma_m = Eigen::MatrixXd::Constant(body.cols(), satellites, 0.004);
+    for (int j = 0; j < satellites; ++j) {
+        e.satellites.emplace_back(GNSSSystem::GPS, static_cast<uint8_t>(j + 1));
+        e.direction.col(j) << std::sin(az[j] * kDeg) * std::cos(el[j] * kDeg),
+            std::cos(az[j] * kDeg) * std::cos(el[j] * kDeg), std::sin(el[j] * kDeg);
+    }
+    for (int i = 0; i < body.cols(); ++i) {
+        const double clock = 30.0 * gauss(rng);
+        for (int j = 0; j < satellites; ++j) {
+            e.carrier_m(i, j) = clock + 7.0 * j - e.direction.col(j).dot(q * body.col(i)) +
+                                e.wavelength_m * integer(rng) + noise_m * gauss(rng);
+        }
+    }
+    return e;
+}
+
+Eigen::Quaterniond pose(double yaw_deg, double tilt_deg, double towards_deg) {
+    const Eigen::Vector3d axis(std::cos(towards_deg * kDeg), std::sin(towards_deg * kDeg), 0.0);
+    return smallAngleQuaternion(tilt_deg * kDeg * axis) *
+           smallAngleQuaternion(Eigen::Vector3d(0.0, 0.0, yaw_deg * kDeg));
+}
+
+TEST(MultiAntennaAttitudeTest, OneEpochGivesTheAttitudeWithoutAPrior) {
+    std::mt19937 rng(1);
+    for (int k = 0; k < 12; ++k) {
+        const Eigen::Quaterniond truth = pose(30.0 * k, 4.0 * k, 77.0 * k);
+        const auto fix = solveMultiAntennaAttitude(makeEpoch(truth, square(), 8, rng), square(), {}, {});
+        EXPECT_TRUE(fix.fixed) << k;
+        EXPECT_LT(fix.q.angularDistance(truth) / kDeg, 1.5) << k;
+        EXPECT_GT(fix.margin, 25.0);
+        const auto pairs = solveBaselineWiseAttitude(makeEpoch(truth, square(), 8, rng), square(), {});
+        EXPECT_TRUE(pairs.fixed) << k;
+        EXPECT_LT(pairs.q.angularDistance(truth) / kDeg, 1.5) << k;
+    }
+}
+
+TEST(MultiAntennaAttitudeTest, ABadSatelliteIsDroppedAndGapsAreAllowed) {
+    std::mt19937 rng(2);
+    const Eigen::Quaterniond truth = pose(200.0, 15.0, 40.0);
+    auto epoch = makeEpoch(truth, square(), 8, rng);
+    epoch.carrier_m(1, 3) += 0.07;  // a reflection
+    epoch.carrier_m(2, 5) = std::nan("");
+    const auto fix = solveMultiAntennaAttitude(epoch, square(), {}, {});
+    EXPECT_TRUE(fix.fixed);
+    EXPECT_EQ(fix.satellites, 7);
+    EXPECT_LT(fix.q.angularDistance(truth) / kDeg, 1.5);
+}
+
+TEST(MultiAntennaAttitudeTest, TooFewSatellitesAreRefusedWithoutAndUsedWithAPrediction) {
+    std::mt19937 rng(3);
+    const Eigen::Quaterniond truth = pose(100.0, 10.0, 0.0);
+    const auto epoch = makeEpoch(truth, square(), 3, rng);
+    EXPECT_FALSE(solveMultiAntennaAttitude(epoch, square(), {}, {}).fixed);
+    AttitudePrior prior;
+    prior.q = truth * smallAngleQuaternion(Eigen::Vector3d(0.02, -0.02, 0.03));
+    prior.covariance = 0.0009 * Eigen::Matrix3d::Identity();
+    MultiAntennaConfig config;
+    config.min_dof = 1;
+    const auto fix = solveMultiAntennaAttitude(epoch, square(), prior, config);
+    EXPECT_TRUE(fix.fixed);
+    EXPECT_LT(fix.q.angularDistance(truth), prior.q->angularDistance(truth));
+}
+
+TEST(MultiAntennaAttitudeTest, ReportedInformationMatchesTheScatter) {
+    std::mt19937 rng(4);
+    const Eigen::Quaterniond truth = pose(45.0, 5.0, 10.0);
+    double sum = 0.0;
+    const int runs = 150;
+    AttitudePrior prior;
+    prior.q = truth;
+    prior.covariance = 0.01 * Eigen::Matrix3d::Identity();
+    for (int k = 0; k < runs; ++k) {
+        const auto fix = solveMultiAntennaAttitude(makeEpoch(truth, square(), 8, rng, 0.004), square(), prior, {});
+        ASSERT_TRUE(fix.fixed);
+        const Eigen::Matrix3d h = fix.information + prior.covariance.inverse();
+        const Eigen::Vector3d d = quaternionToRotationVector(truth.conjugate() * fix.q);
+        sum += d.dot(h * d);
+    }
+    EXPECT_NEAR(sum / runs, 3.0, 0.7);
+}
+
+/// Four simulated receivers on a vehicle that tilts and turns.
+struct Flight {
+    NavigationData nav = loadNav();
+    GNSSTime start{2324, kStartTow};
+    Vector3d origin = geodetic2ecef(35.6812 * kDeg, 139.7671 * kDeg, 60.0);
+    double lat = 0.0, lon = 0.0, height = 0.0;
+
+    Flight() { ecef2geodetic(origin, lat, lon, height); }
+    static Eigen::Quaterniond attitude(double t) {
+        return pose(100.0 + 20.0 * t, 20.0 * std::sin(1.5 * t), 30.0 * t);
+    }
+    signal::SignalSimulatorConfig config(int antenna) const {
+        signal::SignalSimulatorConfig c;
+        c.start = start;
+        c.receiver_ecef = origin;
+        const Eigen::Vector3d place = square().col(antenna);
+        c.receiver_motion = [this, place](double t) {
+            const Vector3d enu = attitude(t) * place + Vector3d(3.0 * t, 1.0 * t, 0.0);
+            return Vector3d(origin + enu2ecef(enu, lat, lon));
+        };
+        c.antenna_boresight = [this](double t) {
+            return enu2ecef(attitude(t) * Vector3d::UnitZ(), lat, lon);
+        };
+        c.noise_seed = static_cast<uint32_t>(antenna + 1);
+        return c;
+    }
+};
+
+ObservationData toObservations(const Flight& flight, const signal::SignalSimulator& sim, double t, int salt) {
+    ObservationData out(flight.start + t);
+    for (const auto& m : sim.measure(t)) {
+        Observation obs(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(m.prn)), SignalType::GPS_L1CA);
+        obs.pseudorange = m.pseudorange_m;
+        obs.has_pseudorange = true;
+        obs.carrier_phase = m.carrier_cycles + 13 * salt * m.prn;
+        obs.has_carrier_phase = true;
+        obs.doppler = m.doppler_hz;
+        obs.has_doppler = true;
+        obs.snr = m.cn0_dbhz;
+        obs.valid = true;
+        out.addObservation(obs);
+    }
+    return out;
+}
+
+TEST(MultiAntennaAttitudeTest, SimulatedReceiversGiveAttitudeAndVelocity) {
+    const Flight flight;
+    std::vector<signal::SignalSimulator> sims;
+    for (int a = 0; a < 4; ++a) {
+        sims.emplace_back(flight.config(a), flight.nav);
+    }
+    for (const double t : {0.5, 1.7, 3.1}) {
+        std::vector<ObservationData> antennas;
+        for (int a = 0; a < 4; ++a) {
+            antennas.push_back(toObservations(flight, sims[static_cast<std::size_t>(a)], t, a));
+        }
+        Vector3d position;
+        ASSERT_TRUE(approximatePosition(antennas[0], flight.nav, &position));
+        EXPECT_LT((position - flight.origin).norm(), 100.0);
+        const auto epoch = prepareMultiAntennaEpoch(antennas, flight.nav, position, {});
+        const auto fix = solveMultiAntennaAttitude(epoch, square(), {}, {});
+        ASSERT_TRUE(fix.fixed) << t;
+        EXPECT_LT(fix.q.angularDistance(Flight::attitude(t)) / kDeg, 0.02) << t;
+        const Eigen::Vector3d rate = quaternionToRotationVector(Flight::attitude(t - 5e-4).conjugate() *
+                                                                Flight::attitude(t + 5e-4)) / 1e-3;
+        Eigen::Vector3d velocity;
+        Eigen::Matrix3d covariance;
+        ASSERT_TRUE(solveMultiAntennaVelocity(epoch, square(), fix.q, rate, 0.1, &velocity, &covariance));
+        EXPECT_LT((velocity - Eigen::Vector3d(3.0, 1.0, 0.0)).norm(), 0.02) << t;
+    }
+}
+
+TEST(MultiAntennaAttitudeTest, FilterFollowsWithoutARestart) {
+    const Flight flight;
+    std::vector<signal::SignalSimulator> sims;
+    for (int a = 0; a < 4; ++a) {
+        sims.emplace_back(flight.config(a), flight.nav);
+    }
+    MultiAntennaInertialConfig config;
+    config.rest_s = 0.1;
+    MultiAntennaInertial filter(square(), {}, config);
+    std::mt19937 rng(5);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    // At rest in the attitude of t = 0, then the flight; constant velocity.
+    const auto when = [](double t) { return std::max(0.0, t - 0.3); };
+    double worst = 0.0;
+    for (int k = 0; k <= 860; ++k) {
+        const double t = 0.005 * k;
+        const Eigen::Quaterniond q = Flight::attitude(when(t));
+        ImuSample s;
+        s.time = flight.start + t;
+        const Eigen::Vector3d noise(gauss(rng), gauss(rng), gauss(rng));
+        s.gyro_raw_radps = quaternionToRotationVector(Flight::attitude(when(t - 5e-4)).conjugate() *
+                                                      Flight::attitude(when(t + 5e-4))) / 1e-3 +
+                           Eigen::Vector3d(0.01, -0.02, 0.005) + 0.002 * noise;
+        s.accel_raw = q.conjugate() * Eigen::Vector3d(0.0, 0.0, 9.80665);
+        filter.processImu(s);
+        if (k % 20 != 0 || t < 0.3) {
+            continue;
+        }
+        std::vector<ObservationData> antennas;
+        for (int a = 0; a < 4; ++a) {
+            antennas.push_back(toObservations(flight, sims[static_cast<std::size_t>(a)], when(t), a));
+            antennas.back().time = flight.start + when(t);
+        }
+        Vector3d position;
+        ASSERT_TRUE(approximatePosition(antennas[0], flight.nav, &position));
+        auto epoch = prepareMultiAntennaEpoch(antennas, flight.nav, position, {});
+        epoch.time = flight.start + t;
+        const auto fix = filter.processEpoch(epoch);
+        EXPECT_TRUE(fix.fixed) << t;
+        ASSERT_TRUE(filter.initialized());
+        worst = std::max(worst, filter.attitude().angularDistance(q) / kDeg);
+    }
+    EXPECT_LT(worst, 1.0);
+    EXPECT_EQ(filter.restarts(), 0);
+    EXPECT_NEAR(filter.gyroBias().x(), 0.01, 0.004);
+}
+
+TEST(MultiAntennaSignalTest, ReceiverTracksAMovingAntennaToTheCarrierPhase) {
+    const Flight flight;
+    auto config = flight.config(1);
+    config.duration_s = 2.0;
+    config.prns = {5, 20};
+    const signal::SignalSimulator truth(config, flight.nav);
+    signal::SignalSimulator sim(config, flight.nav);
+    signal::SoftwareReceiverConfig rx;
+    rx.capture_start_tow = kStartTow;
+    rx.gps_week = 2324;
+    const signal::SoftwareReceiver receiver(rx);
+    const auto channels = receiver.process(sim.generateAll());
+    const auto epochs = receiver.observations(channels, 2.0);
+    ASSERT_GT(epochs.size(), 8u);
+    const double lambda = 0.19029367;
+    double first = 0.0;
+    int count = 0;
+    for (const auto& epoch : epochs) {
+        double value[2] = {0.0, 0.0};
+        int found = 0;
+        for (const auto& m : truth.measure(epoch.time - flight.start)) {
+            const auto* obs = epoch.getObservation(SatelliteId(GNSSSystem::GPS, static_cast<uint8_t>(m.prn)),
+                                                   SignalType::GPS_L1CA);
+            if (obs != nullptr) {
+                EXPECT_NEAR(obs->pseudorange, m.pseudorange_m, 20.0);
+                value[m.prn == 5 ? 0 : 1] = obs->carrier_phase - m.carrier_cycles;
+                ++found;
+            }
+        }
+        if (found == 2) {
+            const double between = value[0] - value[1];
+            if (count++ == 0) {
+                first = std::round(between);
+            }
+            EXPECT_LT(std::abs(between - first) * lambda, 0.012);
+        }
+    }
+    EXPECT_GT(count, 8);
+}
+
+TEST(MultiAntennaSignalTest, ASatelliteBelowTheTiltedAntennaIsNotReceived) {
+    const Flight flight;
+    auto config = flight.config(0);
+    const signal::SignalSimulator level(config, flight.nav);
+    const std::size_t all = level.measure(0.0).size();
+    // Point the antenna at the horizon: about half of the sky goes.
+    config.antenna_boresight = [&flight](double) {
+        return enu2ecef(Vector3d::UnitX(), flight.lat, flight.lon);
+    };
+    const signal::SignalSimulator tilted(config, flight.nav);
+    EXPECT_LT(tilted.measure(0.0).size(), all);
+    EXPECT_GT(tilted.measure(0.0).size(), 0u);
+}
+
+}  // namespace

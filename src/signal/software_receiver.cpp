@@ -43,6 +43,28 @@ int samplesPerCodePeriod(double fs) {
     return static_cast<int>(std::llround(fs * kCodeEpochS));
 }
 
+// Per code epoch: the carrier loop held its phase over the last 20 ms.
+std::vector<bool> phaseLocked(const std::vector<TrackingEpoch>& ep, double threshold) {
+    constexpr std::size_t kWindow = 20;
+    std::vector<bool> locked(ep.size(), false);
+    double difference = 0.0;
+    double power = 0.0;
+    for (std::size_t m = 0; m < ep.size(); ++m) {
+        const auto add = [&](const TrackingEpoch& e, double sign) {
+            const double i2 = static_cast<double>(e.prompt_i) * e.prompt_i;
+            const double q2 = static_cast<double>(e.prompt_q) * e.prompt_q;
+            difference += sign * (i2 - q2);
+            power += sign * (i2 + q2);
+        };
+        add(ep[m], 1.0);
+        if (m >= kWindow) {
+            add(ep[m - kWindow], -1.0);
+            locked[m] = difference >= threshold * power;
+        }
+    }
+    return locked;
+}
+
 }  // namespace
 
 SoftwareReceiver::SoftwareReceiver(const SoftwareReceiverConfig& config) : config_(config) {
@@ -337,9 +359,13 @@ void SoftwareReceiver::synchronise(ChannelResult& ch) const {
     ch.cn0_dbhz = pn > 0.0 ? 10.0 * std::log10(ps / pn / (2.0 * kCodeEpochS)) : 0.0;
 
     // Bit sync: the most frequent prompt sign change modulo 20 ms.
+    // Noise while a satellite is out of view would flood the count.
+    const std::vector<bool> locked = config_.min_phase_lock > 0.0
+                                         ? phaseLocked(ep, config_.min_phase_lock)
+                                         : std::vector<bool>(ep.size(), true);
     std::array<int, 20> hist{};
     for (std::size_t m = settle + 1; m < ep.size(); ++m) {
-        if ((ep[m].prompt_i > 0.0f) != (ep[m - 1].prompt_i > 0.0f)) {
+        if (locked[m] && (ep[m].prompt_i > 0.0f) != (ep[m - 1].prompt_i > 0.0f)) {
             ++hist[m % 20];
         }
     }
@@ -412,6 +438,65 @@ void SoftwareReceiver::synchronise(ChannelResult& ch) const {
     }
 }
 
+// Per code epoch: +1 / -1 (half a cycle off) in lock, 0 where the phase is not to be used.
+std::vector<int8_t> SoftwareReceiver::polarity(const ChannelResult& ch) const {
+    const auto& ep = ch.epochs;
+    if (!(config_.min_phase_lock > 0.0)) {
+        return std::vector<int8_t>(ep.size(), ch.inverted ? -1 : 1);
+    }
+    constexpr int kSubframeMs = 6000;
+    std::vector<int8_t> out(ep.size(), 0);
+    const std::vector<bool> locked = phaseLocked(ep, config_.min_phase_lock);
+    const auto word = [&ep](std::size_t start) {
+        LnavWord bits{};
+        for (std::size_t b = 0; b < bits.size(); ++b) {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 20; ++k) {
+                sum += ep[start + 20 * b + k].prompt_i;
+            }
+            bits[b] = sum < 0.0 ? 1 : 0;
+        }
+        return bits;
+    };
+    for (std::size_t a = 0; a < ep.size();) {
+        if (!locked[a]) {
+            ++a;
+            continue;
+        }
+        std::size_t b = a;
+        while (b < ep.size() && locked[b]) {
+            ++b;
+        }
+        // The first subframe start with the word before it, TLM and HOW in lock.
+        int8_t sign = 0;
+        for (int s = ch.subframe_start_ms % kSubframeMs; sign == 0 && s + 1200 <= static_cast<int>(b);
+             s += kSubframeMs) {
+            if (s - 600 < static_cast<int>(a)) {
+                continue;
+            }
+            const std::size_t at = static_cast<std::size_t>(s);
+            const LnavWord before = word(at - 600);
+            const LnavWord tlm = word(at);
+            const LnavWord how = word(at + 600);
+            std::array<uint8_t, 24> d{};
+            if (!checkLnavWord(tlm, before[28], before[29], &d) || !checkLnavWord(how, tlm[28], tlm[29], &d)) {
+                continue;
+            }
+            int count = 0;
+            for (std::size_t i = 0; i < 17; ++i) {
+                count = (count << 1) | d[i];
+            }
+            const double tow = ch.subframe_start_tow + (s - ch.subframe_start_ms) * 1e-3;
+            if (static_cast<int>(std::lround(tow / kLnavSubframePeriodS)) + 1 == count) {
+                sign = before[29] == 1 ? -1 : 1;  // that word ends in D30* = 0
+            }
+        }
+        std::fill(out.begin() + static_cast<std::ptrdiff_t>(a), out.begin() + static_cast<std::ptrdiff_t>(b), sign);
+        a = b;
+    }
+    return out;
+}
+
 std::vector<ChannelResult> SoftwareReceiver::process(
     const std::vector<std::complex<float>>& samples) const {
     std::vector<int> prns = config_.prns;
@@ -434,13 +519,14 @@ std::vector<ObservationData> SoftwareReceiver::observations(
     struct Usable {
         const ChannelResult* ch;
         std::size_t first;  // first epoch with a settled loop
+        std::vector<int8_t> polarity;
     };
     const std::size_t settle = static_cast<std::size_t>(
         std::llround((config_.fll_pull_in_s + 0.1) / kCodeEpochS));
     std::vector<Usable> usable;
     for (const auto& ch : channels) {
         if (ch.frame_synced && ch.epochs.size() > settle + 2) {
-            usable.push_back({&ch, settle});
+            usable.push_back({&ch, settle, polarity(ch)});
         }
     }
     std::vector<ObservationData> out;
@@ -508,6 +594,10 @@ std::vector<ObservationData> SoftwareReceiver::observations(
             if (!sv_tow_at(ch, usable[u].first, t, &tow, &m)) {
                 continue;
             }
+            const int8_t sign = usable[u].polarity[m];
+            if (sign == 0) {
+                continue;
+            }
             double dt = rx_tow - tow;
             if (dt < -302400.0) {
                 dt += 604800.0;
@@ -521,7 +611,7 @@ std::vector<ObservationData> SoftwareReceiver::observations(
                 const double span = ep.code_epoch_s - old.code_epoch_s;
                 doppler = (ep.carrier_cycles - old.carrier_cycles) / span - config_.if_hz;
             }
-            double phase = config_.if_hz * t - nco + (ch.inverted ? 0.5 : 0.0);
+            double phase = config_.if_hz * t - nco + (sign < 0 ? 0.5 : 0.0);
             const double pr = dt * constants::SPEED_OF_LIGHT;
             if (std::isnan(phase_offset[u])) {
                 phase_offset[u] = std::round(pr / lambda - phase);

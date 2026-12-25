@@ -70,6 +70,7 @@ if(GTest_FOUND)
         test_smartphone_upstream_preprocessing.cpp
         test_smartphone_upstream_state_contract.cpp
         test_attitude.cpp
+        test_multi_antenna_attitude.cpp
         test_mechanization.cpp
         test_preintegration.cpp
         test_tight_coupling_processor.cpp
@@ -542,6 +543,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_long_stands.py
     )
     add_test(
+        NAME python_drone_attitude_scripts_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_drone_attitude_scripts.py
+    )
+    add_test(
         NAME python_replay_outages_holdout_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_outages_holdout.py
     )
@@ -990,6 +995,7 @@ if(GTest_FOUND)
         python_move_reference_to_antenna_tests
         python_replay_long_stands_tests
         python_replay_outages_holdout_tests
+        python_drone_attitude_scripts_tests
         python_output_options_holdout_tests
         python_output_options_conversion_tests
         python_smartpnt_msf_conversion_tests

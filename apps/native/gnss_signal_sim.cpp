@@ -1,13 +1,18 @@
 // GPS L1 C/A baseband I/Q simulator: broadcast nav + static receiver -> sc8/sc16 file.
 #include "cli_numbers.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -25,6 +30,8 @@ struct Options {
     std::string nav_path;
     std::string out_path;
     std::string summary_json_path;
+    std::string obs_path;
+    double obs_interval_s = 0.1;
     libgnss::signal::SignalSimulatorConfig sim;
     bool has_position = false;
     bool has_week = false;
@@ -41,10 +48,23 @@ struct Options {
 void printUsage(const char* program_name) {
     std::cout
         << "Usage: " << program_name << " --nav <nav.rnx> --out <capture.bin> (--receiver-llh <lat> <lon> <h> | --receiver-ecef <x> <y> <z>) [options]\n"
-        << "Writes GPS L1 C/A complex baseband samples (interleaved I/Q) for a static receiver.\n"
+        << "Writes GPS L1 C/A complex baseband samples (interleaved I/Q) for a static receiver,\n"
+        << "or a moving one with --motion.\n"
         << "Options:\n"
         << "  --gps-week <week> --tow <s>      Start time of the first sample (default: the earliest GPS\n"
         << "                                   ephemeris toe in the nav file)\n"
+        << "  --motion <csv>                   Move the antenna: rows seconds,x,y,z (ECEF m, seconds from\n"
+        << "                                   the first sample, linear in between); replaces --receiver-*.\n"
+        << "                                   Three more columns are the ECEF direction the antenna points\n"
+        << "                                   to: satellites below its own horizon are not received\n"
+        << "  --antenna-edge-loss <dB>         With those columns: C/N0 lost at 90 deg off the direction\n"
+        << "                                   (default: 0)\n"
+        << "  --body-reflector <m>,<dB>        With those columns: a plane of the vehicle this far below\n"
+        << "                                   the antenna adds an echo this much weaker (try 0.05,14)\n"
+        << "  --obs-out <rnx>                  Write what a receiver would measure as RINEX, with thermal\n"
+        << "                                   noise from the C/N0, instead of or besides the samples\n"
+        << "                                   (thousands of times faster than --out and signal-rx)\n"
+        << "  --obs-interval <s>               Interval of --obs-out (default: 0.1)\n"
         << "  --duration <s>                   Capture length (default: 1)\n"
         << "  --sample-rate <Hz>               Complex sample rate (default: 2048000)\n"
         << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
@@ -104,6 +124,121 @@ std::vector<int> parsePrns(const std::string& arg, const std::string& value) {
     return prns;
 }
 
+/// Rows `seconds,x,y,z[,ux,uy,uz]`: position and, if given, boresight; a header line is skipped.
+void loadMotion(const std::string& path, libgnss::signal::SignalSimulatorConfig& sim) {
+    struct Row {
+        double t = 0.0;
+        libgnss::Vector3d position;
+        libgnss::Vector3d boresight;
+    };
+    std::ifstream in(path);
+    auto rows = std::make_shared<std::vector<Row>>();
+    std::string line;
+    int columns = 0;
+    while (std::getline(in, line)) {
+        double v[7] = {};
+        const int got = std::sscanf(line.c_str(), "%lf,%lf,%lf,%lf,%lf,%lf,%lf", &v[0], &v[1], &v[2],
+                                    &v[3], &v[4], &v[5], &v[6]);
+        if (got < 1) {
+            continue;
+        }
+        if ((got != 4 && got != 7) || (columns != 0 && got != columns)) {
+            throw std::invalid_argument("--motion: every row needs seconds,x,y,z or seconds,x,y,z,ux,uy,uz in " + path);
+        }
+        columns = got;
+        if (!rows->empty() && v[0] <= rows->back().t) {
+            throw std::invalid_argument("--motion: times must increase in " + path);
+        }
+        rows->push_back({v[0], libgnss::Vector3d(v[1], v[2], v[3]), libgnss::Vector3d(v[4], v[5], v[6])});
+    }
+    if (rows->empty()) {
+        throw std::invalid_argument("--motion: no rows seconds,x,y,z in " + path);
+    }
+    const auto at = [rows](double t, auto member) {
+        const auto after = std::upper_bound(rows->begin(), rows->end(), t,
+                                            [](double v, const Row& row) { return v < row.t; });
+        if (after == rows->begin()) {
+            return libgnss::Vector3d(rows->front().*member);
+        }
+        if (after == rows->end()) {
+            return libgnss::Vector3d(rows->back().*member);
+        }
+        const Row& a = *(after - 1);
+        const double f = (t - a.t) / (after->t - a.t);
+        return libgnss::Vector3d((1.0 - f) * a.*member + f * (*after).*member);
+    };
+    sim.receiver_ecef = rows->front().position;
+    sim.receiver_motion = [at](double t) { return at(t, &Row::position); };
+    if (columns == 7) {
+        sim.antenna_boresight = [at](double t) { return at(t, &Row::boresight); };
+    }
+}
+
+/// `--obs-out`: what a receiver would measure, with thermal noise from the
+/// C/N0 (20 Hz carrier loop, 1 Hz code loop, 1 chip between early and late).
+bool writeObservations(const libgnss::signal::SignalSimulator& sim,
+                       const libgnss::signal::SignalSimulatorConfig& config, double interval_s,
+                       const std::string& path, std::size_t* epochs) {
+    constexpr double kChipM = 293.05;
+    constexpr double kLostDbHz = 28.0;
+    libgnss::io::RINEXReader::RINEXHeader header;
+    header.version = 3.04;
+    header.file_type = libgnss::io::RINEXReader::FileType::OBSERVATION;
+    header.satellite_system = "G";
+    header.program = "gnss_signal_sim";
+    header.run_by = "libgnss++";
+    header.marker_name = "SIGNAL_SIM";
+    header.receiver_type = "LIBGNSS++ SIM";
+    header.antenna_type = "UNKNOWN";
+    header.interval = interval_s;
+    libgnss::io::RINEXWriter writer;
+    if (!writer.createObservationFile(path, header)) {
+        return false;
+    }
+    std::mt19937 rng(config.noise_seed);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    std::uniform_int_distribution<int> integer(-100000, 100000);
+    std::map<int, int> ambiguity;  // drawn anew after every loss of lock
+    const long long count = static_cast<long long>(std::floor(config.duration_s / interval_s + 1e-9));
+    for (long long k = 0; k < count; ++k) {
+        const double t = static_cast<double>(k) * interval_s;
+        libgnss::ObservationData epoch(config.start + t);
+        std::map<int, int> kept;
+        for (const auto& m : sim.measure(t)) {
+            if (m.cn0_dbhz < kLostDbHz) {
+                continue;
+            }
+            const auto before = ambiguity.find(m.prn);
+            const int n = before != ambiguity.end() ? before->second : integer(rng);
+            kept[m.prn] = n;
+            const double cn0 = std::pow(10.0, m.cn0_dbhz / 10.0);
+            const double noise = config.add_noise ? 1.0 : 0.0;
+            const double carrier = std::sqrt(20.0 / cn0 * (1.0 + 500.0 / cn0)) / (2.0 * kPi);
+            libgnss::Observation obs(libgnss::SatelliteId(libgnss::GNSSSystem::GPS, static_cast<uint8_t>(m.prn)),
+                                     libgnss::SignalType::GPS_L1CA);
+            obs.pseudorange = m.pseudorange_m + noise * kChipM * std::sqrt(0.5 / cn0) * gauss(rng);
+            obs.has_pseudorange = true;
+            obs.pseudorange_observation_type = "C1C";
+            obs.carrier_phase = m.carrier_cycles + n + noise * carrier * gauss(rng);
+            obs.has_carrier_phase = true;
+            obs.carrier_phase_observation_type = "L1C";
+            // Phase difference over 20 ms, as gnss signal-rx.
+            obs.doppler = m.doppler_hz + noise * std::sqrt(2.0) * carrier / 0.02 * gauss(rng);
+            obs.has_doppler = true;
+            obs.snr = m.cn0_dbhz;
+            obs.loss_of_lock = k > 0 && before == ambiguity.end();
+            obs.valid = true;
+            epoch.addObservation(obs);
+        }
+        ambiguity = std::move(kept);
+        if (!epoch.observations.empty()) {
+            writer.writeObservationEpoch(epoch);
+            ++*epochs;
+        }
+    }
+    return true;
+}
+
 Options parseArguments(int argc, char* argv[]) {
     Options o;
     for (int i = 1; i < argc; ++i) {
@@ -130,6 +265,29 @@ Options parseArguments(int argc, char* argv[]) {
                                                     libgnss_apps::optionDouble(arg, argv[i + 3]));
             i += 3;
             o.has_position = true;
+        } else if (arg == "--motion" && i + 1 < argc) {
+            const std::string path = argv[++i];
+            try {
+                loadMotion(path, o.sim);
+            } catch (const std::exception& e) {
+                argumentError(e.what(), argv[0]);
+            }
+            o.has_position = true;
+        } else if (arg == "--antenna-edge-loss" && i + 1 < argc) {
+            o.sim.antenna_edge_loss_db = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--body-reflector" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string depth;
+            std::string loss;
+            if (!std::getline(ss, depth, ',') || !std::getline(ss, loss, ',')) {
+                argumentError("--body-reflector needs <m>,<dB>", argv[0]);
+            }
+            o.sim.body_reflector_m = libgnss_apps::optionDouble(arg, depth);
+            o.sim.body_reflection_loss_db = libgnss_apps::optionDouble(arg, loss);
+        } else if (arg == "--obs-out" && i + 1 < argc) {
+            o.obs_path = argv[++i];
+        } else if (arg == "--obs-interval" && i + 1 < argc) {
+            o.obs_interval_s = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--gps-week" && i + 1 < argc) {
             o.sim.start.week = libgnss_apps::optionInt(arg, argv[++i]);
             o.has_week = true;
@@ -232,8 +390,14 @@ Options parseArguments(int argc, char* argv[]) {
     if (o.nav_path.empty()) {
         argumentError("--nav is required", argv[0]);
     }
-    if (o.out_path.empty()) {
-        argumentError("--out is required", argv[0]);
+    if (o.out_path.empty() && o.obs_path.empty()) {
+        argumentError("--out or --obs-out is required", argv[0]);
+    }
+    if (o.obs_interval_s <= 0.0) {
+        argumentError("--obs-interval must be positive", argv[0]);
+    }
+    if ((o.sim.body_reflector_m > 0.0 || o.sim.antenna_edge_loss_db != 0.0) && !o.sim.antenna_boresight) {
+        argumentError("--antenna-edge-loss and --body-reflector need the direction columns of --motion", argv[0]);
     }
     if (!o.has_position || o.sim.receiver_ecef.norm() < 1.0) {
         argumentError("--receiver-llh or --receiver-ecef is required", argv[0]);
@@ -322,16 +486,23 @@ int main(int argc, char* argv[]) {
                       << o.sim.start.week << " tow " << o.sim.start.tow << "\n";
             return 1;
         }
-        std::ofstream out(o.out_path, std::ios::binary);
-        if (!out) {
-            std::cerr << "Error: cannot write " << o.out_path << "\n";
+        std::size_t epochs = 0;
+        if (!o.obs_path.empty() && !writeObservations(sim, o.sim, o.obs_interval_s, o.obs_path, &epochs)) {
+            std::cerr << "Error: cannot write " << o.obs_path << "\n";
             return 1;
         }
-        const float scale = static_cast<float>(o.scale);
-        sim.generate([&](const std::complex<float>* s, std::size_t n) {
-            libgnss::signal::writeIqSamples(out, s, n, o.bits, scale);
-        });
-        out.close();
+        if (!o.out_path.empty()) {
+            std::ofstream out(o.out_path, std::ios::binary);
+            if (!out) {
+                std::cerr << "Error: cannot write " << o.out_path << "\n";
+                return 1;
+            }
+            const float scale = static_cast<float>(o.scale);
+            sim.generate([&](const std::complex<float>* s, std::size_t n) {
+                libgnss::signal::writeIqSamples(out, s, n, o.bits, scale);
+            });
+            out.close();
+        }
 
         if (!o.summary_json_path.empty()) {
             std::ofstream js(o.summary_json_path);
@@ -382,10 +553,15 @@ int main(int argc, char* argv[]) {
         }
 
         if (!o.quiet) {
-            std::cout << "Simulated " << sim.totalSamples() << " samples (" << o.sim.duration_s
-                      << " s at " << o.sim.sample_rate_hz << " Hz, sc" << o.bits << ") from week "
-                      << o.sim.start.week << " tow " << std::fixed << std::setprecision(3)
-                      << o.sim.start.tow << " -> " << o.out_path << "\n";
+            if (!o.out_path.empty()) {
+                std::cout << "Simulated " << sim.totalSamples() << " samples (" << o.sim.duration_s
+                          << " s at " << o.sim.sample_rate_hz << " Hz, sc" << o.bits << ") from week "
+                          << o.sim.start.week << " tow " << std::fixed << std::setprecision(3)
+                          << o.sim.start.tow << " -> " << o.out_path << "\n";
+            }
+            if (!o.obs_path.empty()) {
+                std::cout << "Wrote " << epochs << " epochs -> " << o.obs_path << "\n";
+            }
             std::cout << " PRN   el[deg]  az[deg]  doppler[Hz]  code[chip]  path\n";
             for (const auto& s : sim.satellites()) {
                 std::cout << " G" << std::setw(2) << std::setfill('0') << s.prn << std::setfill(' ')

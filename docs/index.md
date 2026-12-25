@@ -47,6 +47,7 @@ This is an offline plumbing check, not a field-accuracy claim.
 - **Fusion**: GNSS + IMU FGO, NHC/ZUPT constraints, integrity gates.
 - **I/O & interfaces**: RINEX 3/4, RTCM, UBX, NTRIP/serial streaming, ROS2, Python, browser UI.
 - **Signal level**: GPS L1 C/A I/Q simulator and software receiver ([guide](signal_simulation.md)).
+- **Attitude from several antennas** on a drone, with simulated radio signals ([guide](multi_antenna_attitude.md)).
 
 | Understand the design | Validate results | Explore interfaces |
 |---|---|---|

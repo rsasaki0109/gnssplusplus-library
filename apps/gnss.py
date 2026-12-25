@@ -319,12 +319,17 @@ COMMANDS = {
     "signal-sim": {
         "kind": "binary",
         "target": "gnss_signal_sim",
-        "summary": "Simulate GPS L1 C/A baseband I/Q samples for a static receiver from broadcast nav.",
+        "summary": "Simulate GPS L1 C/A baseband I/Q samples, or the RINEX observations of them, for a static or moving antenna.",
     },
     "signal-rx": {
         "kind": "binary",
         "target": "gnss_signal_rx",
         "summary": "Software GPS L1 C/A receiver: I/Q samples to RINEX observations.",
+    },
+    "multi-antenna": {
+        "kind": "binary",
+        "target": "gnss_multi_antenna",
+        "summary": "Roll, pitch and heading of a small vehicle from the carrier phase of several antennas, alone or with an IMU.",
     },
     "city-visibility": {
         "kind": "binary",

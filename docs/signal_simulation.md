@@ -37,8 +37,9 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The geometry is evaluated every millisecond and interpolated linearly
     in between.
 - **Receiver side.**
-  - The receiver is static and its clock is ideal, so the first sample is at
-    `--tow`.
+  - The receiver is static, or moves along `--motion` (see
+    [several antennas on a drone](multi_antenna_attitude.md)). Its clock is ideal,
+    so the first sample is at `--tow`.
   - Complex white noise has unit variance per component. Every satellite's
     amplitude is set from `--cn0`, less `--cn0-elevation-loss` dB × (1 − sin el)
     when given.

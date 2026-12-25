@@ -116,7 +116,7 @@ void SignalSimulator::addChannels(bool spoofed) {
             info.code_phase_chips += kCaCodeLength;
         }
         info.pseudorange_m = d0.code_s * constants::SPEED_OF_LIGHT;
-        const auto ps = paths(ch, geom.azimuth, geom.elevation);
+        const auto ps = paths(ch, config_.start, geom.azimuth, geom.elevation);
         bool los = false;
         const Path* strongest_echo = nullptr;
         for (const auto& path : ps) {
@@ -151,8 +151,14 @@ std::size_t SignalSimulator::totalSamples() const {
     return static_cast<std::size_t>(std::llround(config_.duration_s * config_.sample_rate_hz));
 }
 
+Vector3d SignalSimulator::receiverAt(const Channel& ch, const GNSSTime& t_rx) const {
+    return config_.receiver_motion && !ch.spoofed ? config_.receiver_motion(t_rx - config_.start)
+                                                  : ch.receiver_ecef;
+}
+
 SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTime& t_rx) const {
     const double c = constants::SPEED_OF_LIGHT;
+    const Vector3d receiver = receiverAt(ch, t_rx);
     double tau = 0.075;
     Vector3d pos = Vector3d::Zero();
     double clk = 0.0;
@@ -164,19 +170,19 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
         const Vector3d rotated(std::cos(theta) * pos.x() + std::sin(theta) * pos.y(),
                                -std::sin(theta) * pos.x() + std::cos(theta) * pos.y(), pos.z());
         pos = rotated;
-        tau = (pos - ch.receiver_ecef).norm() / c;
+        tau = (pos - receiver).norm() / c;
     }
     const double range = tau * c;
 
     double iono = 0.0;
     double tropo = 0.0;
-    const auto geom = nav_.calculateGeometry(ch.receiver_ecef, pos);
+    const auto geom = nav_.calculateGeometry(receiver, pos);
     if (config_.apply_ionosphere && nav_.ionosphere_model.valid) {
         iono = models::ionoDelayKlobuchar(ch.lat, ch.lon, geom.azimuth, geom.elevation, t_rx.tow,
                                           nav_.ionosphere_model.alpha, nav_.ionosphere_model.beta);
     }
     if (config_.apply_troposphere) {
-        tropo = models::tropDelaySaastamoinen(ch.receiver_ecef, geom.elevation);
+        tropo = models::tropDelaySaastamoinen(receiver, geom.elevation);
     }
     // An L1-only receiver sees the broadcast clock minus TGD.
     const double sat_clock = clk - ch.eph->tgd;
@@ -188,8 +194,8 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
     return d;
 }
 
-std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, double azimuth,
-                                                          double elevation) const {
+std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, const GNSSTime& t_rx,
+                                                          double azimuth, double elevation) const {
     std::vector<Path> out;
     if (ch.spoofed) {
         // One antenna in line of sight of the victim: no street, no echoes.
@@ -217,7 +223,7 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, dou
         }
     }
     if (config_.city) {
-        const auto city = config_.city->paths(config_.city->toEnu(config_.receiver_ecef), azimuth,
+        const auto city = config_.city->paths(config_.city->toEnu(receiverAt(ch, t_rx)), azimuth,
                                               elevation, config_.city_max_reflections);
         los = los && city.los;
         for (const auto& r : city.reflections) {
@@ -239,6 +245,75 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, dou
     }
     if (los) {
         out.insert(out.begin(), Path{});
+    }
+    if (config_.antenna_boresight) {
+        const Vector3d enu(std::sin(azimuth) * std::cos(elevation),
+                           std::cos(azimuth) * std::cos(elevation), std::sin(elevation));
+        double lat = 0.0;
+        double lon = 0.0;
+        double h = 0.0;
+        ecef2geodetic(receiverAt(ch, t_rx), lat, lon, h);
+        const double cos_angle = enu2ecef(enu, lat, lon)
+                                     .dot(config_.antenna_boresight(t_rx - config_.start).normalized());
+        if (cos_angle <= 0.0) {
+            out.clear();
+            return out;
+        }
+        if (los && config_.body_reflector_m > 0.0) {
+            Path echo;
+            echo.excess_m = 2.0 * config_.body_reflector_m * cos_angle;
+            echo.gain = std::pow(10.0, -config_.body_reflection_loss_db / 20.0);
+            echo.phase_cycles = 0.5;
+            out.push_back(echo);
+        }
+        for (auto& path : out) {
+            path.gain *= std::pow(10.0, -config_.antenna_edge_loss_db * (1.0 - cos_angle) / 20.0);
+        }
+    }
+    return out;
+}
+
+std::vector<SignalMeasurement> SignalSimulator::measure(double t) const {
+    std::vector<SignalMeasurement> out;
+    const GNSSTime t_rx = config_.start + t;
+    for (const auto& ch : channels_) {
+        if (ch.spoofed) {
+            continue;
+        }
+        std::complex<double> lagged(0.0, 0.0);
+        const auto added = [&](const GNSSTime& at, const Delays& delay, std::complex<double>* lag) {
+            std::complex<double> total(0.0, 0.0);
+            for (const auto& path : paths(ch, at, delay.azimuth, delay.elevation)) {
+                const double cycles = path.phase_cycles -
+                                      constants::GPS_L1_FREQ * path.excess_m / constants::SPEED_OF_LIGHT;
+                const auto w = std::polar(path.gain, 2.0 * kPi * (cycles - std::floor(cycles)));
+                total += w;
+                if (lag != nullptr) {
+                    *lag += w * path.excess_m;
+                }
+            }
+            return total;
+        };
+        const Delays d = delays(ch, t_rx);
+        const std::complex<double> sum = added(t_rx, d, &lagged);
+        if (std::abs(sum) < 1e-6) {
+            continue;
+        }
+        const GNSSTime later = t_rx + 1e-3;
+        const GNSSTime earlier = t_rx + -1e-3;
+        const Delays after = delays(ch, later);
+        const Delays before = delays(ch, earlier);
+        // The echoes turn against the direct signal while the vehicle does.
+        const double turned = std::arg(added(later, after, nullptr) * std::conj(added(earlier, before, nullptr))) /
+                              (2.0 * kPi);
+        SignalMeasurement m;
+        m.prn = ch.prn;
+        m.pseudorange_m = d.code_s * constants::SPEED_OF_LIGHT + (lagged / sum).real();
+        m.carrier_cycles = constants::GPS_L1_FREQ * d.phase_s - std::arg(sum) / (2.0 * kPi);
+        m.doppler_hz = (turned - constants::GPS_L1_FREQ * (after.phase_s - before.phase_s)) / 2e-3;
+        const double amplitude = ch.amplitude * std::abs(sum);
+        m.cn0_dbhz = 10.0 * std::log10(amplitude * amplitude * config_.sample_rate_hz / 2.0);
+        out.push_back(m);
     }
     return out;
 }
@@ -314,8 +389,8 @@ void SignalSimulator::generate(
             st.prev = d1;
             const auto& code = caCode(ch.prn);
 
-            if (first % (20 * block) == 0) {
-                st.paths = paths(ch, d0.azimuth, d0.elevation);
+            if (first % (config_.receiver_motion || config_.antenna_boresight ? block : 20 * block) == 0) {
+                st.paths = paths(ch, rx0, d0.azimuth, d0.elevation);
             }
             path_states.clear();
             for (const auto& path : st.paths) {

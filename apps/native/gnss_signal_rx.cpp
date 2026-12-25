@@ -42,6 +42,9 @@ void printUsage(const char* program_name) {
         << "  --start-tow <s>                  GPS time of week of the first sample, if known\n"
         << "                                   (default: set from the decoded transmit times)\n"
         << "  --interval <s>                   Observation interval (default: 0.1)\n"
+        << "  --min-phase-lock <0-1>           Drop observations whose carrier loop is not in lock and\n"
+        << "                                   check the half cycle again after every loss (default: 0,\n"
+        << "                                   off; 0.6 suits a moving or shadowed antenna)\n"
         << "  --prns <a,b,...>                 Only search these GPS PRNs\n"
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
@@ -88,6 +91,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.rx.capture_start_tow = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--interval" && i + 1 < argc) {
             o.rx.observation_interval_s = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--min-phase-lock" && i + 1 < argc) {
+            o.rx.min_phase_lock = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--max-seconds" && i + 1 < argc) {
             o.max_seconds = libgnss_apps::optionDouble(arg, argv[++i]);
         } else if (arg == "--doppler-search-hz" && i + 1 < argc) {

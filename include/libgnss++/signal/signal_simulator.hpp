@@ -22,8 +22,9 @@ namespace signal {
 /// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
 /// it), Klobuchar ionosphere (code delay, carrier advance) and Saastamoinen
-/// troposphere, all against a static receiver with an ideal clock. Complex
-/// white noise of unit variance per component is added, and each satellite's
+/// troposphere, all against a receiver with an ideal clock, static or moving
+/// along `receiver_motion`. Complex white
+/// noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
 ///
 /// Urban propagation (optional): an `UrbanCanyon` blocks line of sight behind
@@ -71,6 +72,23 @@ struct SignalSimulatorConfig {
     double duration_s = 1.0;
     GNSSTime start;
     Vector3d receiver_ecef = Vector3d::Zero();
+    /// ECEF position of the antenna, seconds after `start`. Empty: it stays
+    /// at `receiver_ecef`, which otherwise only serves to pick the satellites
+    /// above the mask and the atmosphere. Several antennas of one vehicle are
+    /// several simulators with the same start and their own motion and seed.
+    std::function<Vector3d(double)> receiver_motion;
+    /// ECEF unit vector the antenna points along (its zenith), seconds after
+    /// `start`. Empty: up. When set, a satellite below the antenna's own
+    /// horizon is not received, and one at `a` from the boresight loses
+    /// `antenna_edge_loss_db` * (1 - cos a).
+    std::function<Vector3d(double)> antenna_boresight;
+    double antenna_edge_loss_db = 0.0;
+    /// A reflecting plane of the vehicle, perpendicular to the boresight and
+    /// this far below the antenna (<= 0: none). It adds one echo per
+    /// satellite in view, `body_reflection_loss_db` weaker, half a cycle
+    /// shifted: the near-field multipath of a small vehicle.
+    double body_reflector_m = 0.0;
+    double body_reflection_loss_db = 14.0;
     double cn0_dbhz = 45.0;
     /// C/N0 lost from the zenith to the horizon, scaled by 1 - sin(elevation)
     /// (antenna gain pattern and path): 0 gives every satellite `cn0_dbhz`.
@@ -85,7 +103,8 @@ struct SignalSimulatorConfig {
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`
-    /// each). Re-traced every 20 ms.
+    /// each). Re-traced every 20 ms, every 1 ms for a
+    /// moving antenna.
     std::shared_ptr<const models::CityModel> city;
     int city_max_reflections = 2;
     std::vector<SignalEcho> echoes;
@@ -114,6 +133,15 @@ struct SimulatedSatellite {
     double cn0_dbhz = 0.0;
 };
 
+/// What a receiver channel in lock would measure, without making samples.
+struct SignalMeasurement {
+    int prn = 0;
+    double pseudorange_m = 0.0;
+    double carrier_cycles = 0.0;  ///< same sign as RINEX L1C, no integer ambiguity
+    double doppler_hz = 0.0;
+    double cn0_dbhz = 0.0;        ///< of the sum of the paths
+};
+
 class SignalSimulator {
 public:
     SignalSimulator(const SignalSimulatorConfig& config, const NavigationData& nav);
@@ -124,6 +152,12 @@ public:
     /// azimuth, Doppler) and at the victim (code phase, pseudorange).
     const std::vector<SimulatedSatellite>& spoofedSatellites() const { return spoofed_; }
     std::size_t totalSamples() const;
+
+    /// Code, carrier and Doppler `t` seconds after `start`, from the delays
+    /// and paths generate() uses: noise free, with the pull of the echoes on
+    /// the carrier (exact) and on the code (for echoes much shorter than a
+    /// chip). Satellites without a path are left out. Spoofed ones too.
+    std::vector<SignalMeasurement> measure(double t) const;
 
     /// Generate the whole capture, delivering consecutive 1 ms blocks of
     /// samples to `sink` (one call per block; the final block can be short).
@@ -161,7 +195,8 @@ private:
     };
 
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
-    std::vector<Path> paths(const Channel& ch, double azimuth, double elevation) const;
+    std::vector<Path> paths(const Channel& ch, const GNSSTime& t_rx, double azimuth, double elevation) const;
+    Vector3d receiverAt(const Channel& ch, const GNSSTime& t_rx) const;
     void addChannels(bool spoofed);
 
     SignalSimulatorConfig config_;

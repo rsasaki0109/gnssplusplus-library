@@ -560,6 +560,7 @@ docker run --rm -it -p 8085:8085 -v "$PWD:/workspace" \
 - [Interfaces](docs/interfaces.md)
 - [Architecture](docs/architecture.md)
 - [GPS L1 C/A signal simulator and software receiver](docs/signal_simulation.md)
+- [Attitude from several antennas on a drone](docs/multi_antenna_attitude.md)
 - [Reference analyses](docs/references/index.md)
 - [Community onboarding](docs/community.md)
 - [Contributing](CONTRIBUTING.md)
