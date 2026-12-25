@@ -689,9 +689,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                                Needs --output-lateral-constraint.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-reseed-settle <s>   For this long after --rtk-reseed-after-spp-gate has\n"
-        << "                                restarted the RTK (above 0 to 60), give its FLOAT and\n"
-        << "                                FIXED positions to the independent output filter with\n"
-        << "                                the error of the code position added.\n"
+        << "                                restarted the RTK (above 0 to 60), the independent\n"
+        << "                                output filter takes the code position instead of an RTK\n"
+        << "                                position more than 6 m from it horizontally.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-rest-by-vibration   Without a GNSS speed for 2 s, the independent output\n"
         << "                                filter takes the car to stand still only if the IMU is\n"
@@ -2547,7 +2547,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                           << counters.output_filter_float_covariance_epochs << " epochs\n";
             }
             if (options.output_reseed_settle_s > 0.0) {
-                std::cout << "RTK positions taken as code-level after a restart: "
+                std::cout << "RTK positions replaced by the code position after a restart: "
                           << counters.output_filter_settling_epochs << " epochs\n";
             }
             if (options.output_doppler_sigma_from_imu) {

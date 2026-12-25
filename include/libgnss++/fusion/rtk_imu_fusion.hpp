@@ -18,10 +18,12 @@
 namespace libgnss {
 
 /// The first seconds after the RTK has restarted from the code position
-/// (Config::output_filter_reseed_settle_s): its positions are taken for no
-/// better than the code position.
+/// (Config::output_filter_reseed_settle_s): a position far from the code
+/// position of the epoch is replaced by it.
 class RtkReseedSettling {
 public:
+    static constexpr double kMaxHorizontalDifferenceM = 6.0;
+
     /// One valid RTK epoch. `reseeded`: the RTK restarts after this epoch.
     /// True if `solution` was changed.
     bool apply(bool reseeded, double settle_s, const PositionSolution& spp, PositionSolution& solution);
@@ -120,9 +122,9 @@ public:
         double output_filter_outage_return_s = 0.0;
         /// --output-reseed-settle: for this long after
         /// RTKConfig::ins_prior_reseed_after_spp_gate restarted the RTK from
-        /// the code position, its FLOAT and FIXED positions reach the output
-        /// filter as FLOAT with the covariance of the epoch SPP added: they
-        /// may be tens of metres off. The RTK stream is unchanged. 0: off.
+        /// the code position, the output filter takes the epoch SPP instead of
+        /// a FLOAT or FIXED position more than 6 m from it horizontally. The
+        /// RTK stream is unchanged. 0: off.
         double output_filter_reseed_settle_s = 0.0;
         /// --output-rest-by-vibration: Config::zupt_gnss_speed_max_age_s and
         /// Config::zupt_strict_rest_without_gnss of the output filter. The

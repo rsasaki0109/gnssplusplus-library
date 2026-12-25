@@ -56,33 +56,38 @@ TEST(RtkImuFusionProcessorTest, InsPriorAndTimeUpdateSetTheirOwnRtkFields) {
     EXPECT_FALSE(time_update.rtk().getRTKConfig().enable_cp_pr_fixed_gate);
 }
 
-TEST(RtkReseedSettlingTest, TakesTheRtkForACodePositionForAWhileAfterARestart) {
+TEST(RtkReseedSettlingTest, TakesTheCodePositionForAFarRtkPositionForAWhileAfterARestart) {
     EXPECT_EQ(RtkImuFusionProcessor::Config{}.output_filter_reseed_settle_s, 0.0);
     PositionSolution spp;
+    spp.position_ecef = Eigen::Vector3d(6378137.0, 0.0, 0.0);  // up is x
     spp.position_covariance = 9.0 * Eigen::Matrix3d::Identity();
-    const auto epoch = [&](RtkReseedSettling& settling, double t, SolutionStatus status, bool reseeded,
-                           double settle_s, bool expect_changed) {
+    const Eigen::Vector3d far(0.0, 5.0, 5.0), near(0.0, 5.0, 3.0), above(20.0, 0.0, 0.0);
+    const auto epoch = [&](RtkReseedSettling& settling, double t, SolutionStatus status, const Eigen::Vector3d& offset,
+                           bool reseeded, double settle_s, bool expect_changed) {
         PositionSolution rtk;
         rtk.time = GNSSTime(2200, 1000.0 + t);
         rtk.status = status;
-        rtk.position_ecef = Eigen::Vector3d(1.0, 2.0, 3.0);
+        rtk.position_ecef = spp.position_ecef + offset;
         rtk.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        const Eigen::Vector3d before = rtk.position_ecef;
         EXPECT_EQ(settling.apply(reseeded, settle_s, spp, rtk), expect_changed) << t;
-        EXPECT_EQ(rtk.position_ecef, Eigen::Vector3d(1.0, 2.0, 3.0));
-        EXPECT_EQ(rtk.status, expect_changed ? SolutionStatus::FLOAT : status) << t;
-        EXPECT_DOUBLE_EQ(rtk.position_covariance(0, 0), expect_changed ? 9.01 : 0.01) << t;
+        EXPECT_EQ(rtk.position_ecef, expect_changed ? spp.position_ecef : before) << t;
+        EXPECT_EQ(rtk.status, expect_changed ? SolutionStatus::SPP : status) << t;
+        EXPECT_DOUBLE_EQ(rtk.position_covariance(0, 0), expect_changed ? 9.0 : 0.01) << t;
     };
     RtkReseedSettling on;
-    epoch(on, 0.0, SolutionStatus::FIXED, false, 10.0, false);  // no restart yet
-    epoch(on, 1.0, SolutionStatus::SPP, true, 10.0, false);     // the code position itself
-    epoch(on, 2.0, SolutionStatus::FIXED, false, 10.0, true);
-    epoch(on, 11.0, SolutionStatus::FLOAT, false, 10.0, true);
-    epoch(on, 12.0, SolutionStatus::FIXED, false, 10.0, false);
-    epoch(on, 13.0, SolutionStatus::SPP, true, 10.0, false);    // the next restart
-    epoch(on, 14.0, SolutionStatus::FLOAT, false, 10.0, true);
+    epoch(on, 0.0, SolutionStatus::FIXED, far, false, 10.0, false);  // no restart yet
+    epoch(on, 1.0, SolutionStatus::SPP, far, true, 10.0, false);     // the code position itself
+    epoch(on, 2.0, SolutionStatus::FIXED, far, false, 10.0, true);
+    epoch(on, 3.0, SolutionStatus::FIXED, near, false, 10.0, false);
+    epoch(on, 4.0, SolutionStatus::FIXED, above, false, 10.0, false);
+    epoch(on, 11.0, SolutionStatus::FLOAT, far, false, 10.0, true);
+    epoch(on, 12.0, SolutionStatus::FIXED, far, false, 10.0, false);
+    epoch(on, 13.0, SolutionStatus::SPP, far, true, 10.0, false);    // the next restart
+    epoch(on, 14.0, SolutionStatus::FLOAT, far, false, 10.0, true);
     RtkReseedSettling off;
-    epoch(off, 1.0, SolutionStatus::SPP, true, 0.0, false);
-    epoch(off, 2.0, SolutionStatus::FIXED, false, 0.0, false);
+    epoch(off, 1.0, SolutionStatus::SPP, far, true, 0.0, false);
+    epoch(off, 2.0, SolutionStatus::FIXED, far, false, 0.0, false);
 }
 
 TEST(RtkImuFusionProcessorTest, EpochWithoutObservationsIsInvalidAndHasNoOutput) {

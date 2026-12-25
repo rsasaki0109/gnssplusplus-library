@@ -840,9 +840,9 @@ add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for
 moves it on with the IMU at every epoch, so it may be rejected for good. With the option the next epoch
 starts from the code position. On 335 simulated tunnels that it changed, RTK came back on most, with more
 wrong FIX and some worse exits ([details](navi776_techniques.md#rtk-after-a-long-outage---rtk-reseed-after-spp-gate)).
-`--output-reseed-settle <s>` (default off, needs that option) gives the RTK positions of the first seconds after
-such a restart to the independent output filter with the error of the code position added, as they may be
-tens of metres off. The RTK stream is unchanged. Its effect is still being measured.
+`--output-reseed-settle <s>` (default off, needs that option) gives the independent output filter, for the first seconds
+after such a restart, the code position instead of an RTK position more than 6 m from it horizontally. The RTK
+stream is unchanged.
 
 `gnss fuse --output-float-covariance` (default off) gives the independent output filter
 an estimated error of each FLOAT position instead of 0.1 m for all, and counts

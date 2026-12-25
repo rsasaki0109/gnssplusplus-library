@@ -100,11 +100,16 @@ bool RtkReseedSettling::apply(bool reseeded, double settle_s, const PositionSolu
     }
     if (!have_reseed_ || solution.time - reseed_time_ > settle_s ||
         (!solution.isFixed() && solution.status != SolutionStatus::FLOAT) ||
-        !spp.position_covariance.allFinite()) {
+        !spp.position_ecef.allFinite() || !spp.position_covariance.allFinite()) {
         return false;
     }
-    solution.status = SolutionStatus::FLOAT;
-    solution.position_covariance += spp.position_covariance;
+    // Horizontal only: the code position can be off by 15 m in height alone.
+    const Eigen::Vector3d up = spp.position_ecef.normalized();
+    const Eigen::Vector3d difference = solution.position_ecef - spp.position_ecef;
+    if ((difference - up * up.dot(difference)).norm() <= kMaxHorizontalDifferenceM) return false;
+    solution.status = SolutionStatus::SPP;
+    solution.position_ecef = spp.position_ecef;
+    solution.position_covariance = spp.position_covariance;
     return true;
 }
 
