@@ -760,3 +760,84 @@ The bridge resolves the Tokyo2 ON tail and preserves fix statuses, but it
 is not a universal preset: bridged OFF is better on tokyo3 and the bridge
 hurts the tokyo2 OFF p95. Keep it as an explicit offline recovery option,
 not an automatic part of `--navi776-tc`.
+
+## RTK after a long outage (`--rtk-reseed-after-spp-gate`)
+
+After a gap of a minute, RTK often did not come back: `gnss fuse --preset
+vehicle-attitude` wrote only code positions (status 1), in one case for at
+least 5 minutes with good signals.
+
+**Cause.** The IMU carries the RTK position through the gap and it drifts. The
+first FLOAT is then more than 150 m from the code position and is rejected, but
+the filter keeps it and moves it on with the IMU at the next epoch, so the next
+FLOAT is rejected too (see "A float far from SPP can lock in" above).
+
+**Option.** With `--rtk-reseed-after-spp-gate` (default off, not in the preset)
+the epoch after such a rejection starts from the code position.
+
+**Check on development data (2026-12-25).** All of these data had been used
+before, so this is no holdout. Preset with and without the option:
+
+- 399 simulated tunnels of 60 or 180 s without rover epochs: 321 on 74
+  development inputs, 78 on the GICI drives; scored over the 60 s after the
+  exit.
+- the same 86 inputs as whole runs, nothing removed.
+
+The option changed the RTK output in 335 of the 399 tunnels. For those, the median
+over tunnels of each tunnel's median RTK error, and the number of tunnels at
+least 20% better / 25% worse:
+
+| Data | Gap | Tunnels | Without | With | Better / worse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 60 s | 123 | 3.88 m | 0.83 m | 90 / 14 |
+| Development | 180 s | 136 | 4.23 m | 0.86 m | 97 / 9 |
+| GICI | 60 s | 44 | 14.93 m | 0.12 m | 41 / 1 |
+| GICI | 180 s | 32 | 14.79 m | 0.07 m | 29 / 0 |
+
+RTK status over the 60 s, share of the seconds with a reference. A FIX is
+wrong above 0.5 m. Left out are 29 inputs where over 90% of the FIX epochs of the
+whole run are above 0.5 m (on most, the offset from the reference looks
+constant, so they cannot tell right from wrong), and tunnels whose status and
+reference epochs could not be paired:
+
+| Data | Option | Correct FIX | Wrong FIX | FLOAT | Code only |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Development (162 tunnels) | without | 10.3% | 0.2% | 10.2% | 79.3% |
+| | with | 44.0% | 2.2% | 47.7% | 6.1% |
+| GICI (70 tunnels) | without | 3.4% | 0.7% | 0.9% | 95.1% |
+| | with | 67.5% | 8.1% | 23.0% | 1.4% |
+
+Fused position, P95 over the 60 s, median over the changed tunnels:
+
+| Data | Gap | Without | With | Better / worse |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 60 s | 6.76 m | 3.55 m | 75 / 18 |
+| Development | 180 s | 8.15 m | 7.00 m | 74 / 26 |
+| GICI | 60 s | 8.89 m | 1.03 m | 37 / 2 |
+| GICI | 180 s | 20.86 m | 3.94 m | 19 / 2 |
+
+**What gets worse.**
+
+- More wrong FIX in absolute terms, as the tables show. Of all FIX, the wrong
+  share rises from 1.7% to 4.7% on the development data and falls from 18% to
+  11% on GICI.
+- The first positions after a re-seed can be far off and still pull the fused
+  position. On a GICI `5.1` tunnel (60 s) it was about 47 m off for five
+  seconds, against 5 to 16 m without the option. On nagoya/run3 (180 s) its P95
+  went from 31 to 121 m.
+- With `--output-outage-return 10 --output-rest-by-vibration` as well, the
+  changed tunnels gain more (180 s: 5.66 to 3.84 m, GICI 13.21 to 0.81 m), but
+  one drive whose fused position was already kilometres off took 6 s
+  instead of 2 s to return.
+- Attitude hardly changes. Tilt P95 got 25% worse on 76 tunnels and
+  20% better on 48; its median moved by 0.05° at most.
+
+**Whole runs.** 61 of the 86 score the same. On the 24 development inputs that
+change, the fused position P95 is over 5% lower on 6 and higher on 1
+(`Data02_20220309`, 5.39 to 6.28 m), and heading P95 lower on 3 and higher on 2 (by
+0.03° at most). On the 45 development inputs left for the FIX check, correct FIX
+goes from 57.6% to 58.0% and wrong FIX stays at 2.0%. On GICI `4.3` the median
+error of the fused position falls from 6.88 to 0.45 m, but wrong FIX rises
+from 1 to 44 epochs and heading P95 from 1.16° to 1.52°. On `HKHarshUrban1`,
+heading P95 falls from 21.3° to 12.8°, but with the two output options
+it rises from 10.1° to 17.1°.

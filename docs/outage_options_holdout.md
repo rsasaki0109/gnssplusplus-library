@@ -95,7 +95,8 @@ Run once on 2026-12-25. Only **2 of the 21 *stop* tunnels (2 drives) and 6 of th
 
 **Why so few.** In 70 of the 78 tunnels the RTK positions after the exit are 11 to 23 m off in the median, although the fused position on the whole drives has a median error of 0.07 to 0.34 m on ten of the twelve. The rule leaves such tunnels out, as made for places
 without good signals, but here the signals are good. Looked at after the decision, on the first tunnel of `3.3`: after 60 s without rover epochs `gnss fuse` writes only code positions (status 1), for at least 5 minutes. With a gap of 2, 5, 10 or
-20 s RTK is back at the first epoch; after 40 s it is not. So **the RTK filter itself does not come back after a long gap** on these data, before the output filter with the two options has a say. The cause is not known yet.
+20 s RTK is back at the first epoch; after 40 s it is not. So **the RTK filter itself does not come back after a long gap** on these data, before the output filter with the two options has a say. The cause was found later: a rejected FLOAT stays in the filter
+([details and an option](navi776_techniques.md#rtk-after-a-long-outage---rtk-reseed-after-spp-gate)). The decision above stands.
 
 These drives have now been looked at for this and cannot decide on the pair again.
 

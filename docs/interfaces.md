@@ -838,7 +838,8 @@ add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for
 `gnss fuse --rtk-reseed-after-spp-gate` (default off) lets RTK return after a long outage with
 `--navi776-tc`. A FLOAT over 150 m from the code position is rejected, but the filter keeps it and
 moves it on with the IMU at every epoch, so it may be rejected for good. With the option the next epoch
-starts from the code position.
+starts from the code position. On 335 simulated tunnels that it changed, RTK came back on most, with more
+wrong FIX and some worse exits ([details](navi776_techniques.md#rtk-after-a-long-outage---rtk-reseed-after-spp-gate)).
 
 `gnss fuse --output-float-covariance` (default off) gives the independent output filter
 an estimated error of each FLOAT position instead of 0.1 m for all, and counts
