@@ -313,7 +313,12 @@ Tokyo, 46 km, 929 segments, 283 with FIX):
   70 % of them.
 - Counting the satellites in view, without simulating the receiver, did not work: it
   scored 0.51 on UrbanNav Shinjuku.
-- The drives were by car. No robot route has been predicted and then driven.
+- The drives were by car. **On the one robot log tried, the forecast was wrong**: for
+  the FieldNav robot of section 1 it said usable FIX on 71 % of the epochs, and the
+  recorded data gave 12 %. The number of satellites was right (20 per epoch in both),
+  but the robot's receiver lost the carrier about ten times as often as the simulated
+  one (2.2 % against 0.2 % of the phases). Whether that is the cause has not been
+  tested. The model there is from OpenStreetMap, with a third of the heights unknown.
 - Start times, shifts and stops have only been compared in the simulation.
 - Trees, vehicles, people and roof details are not in the model.
 
