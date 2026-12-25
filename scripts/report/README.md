@@ -294,19 +294,19 @@ gains well above the difference between seeds.
 `score_rtk_plan.py` simulates recorded drives at their true track and time and
 compares every 50 m with what the recorded data gave. The simulator was adjusted
 on UrbanNav Odaiba only and then scored on the six PPC-Dataset drives (Nagoya and
-Tokyo, 46 km, 928 segments, 279 with FIX):
+Tokyo, 46 km, 929 segments, 283 with FIX):
 
-| | first run | bridges corrected |
+| | first run | with recorded antenna heights |
 |---|---|---|
-| AUC (0.5 is guessing) | 0.70 | 0.77 |
-| AUC within speed bands | 0.64 | 0.77 |
-| said FIX and was right | 53 % | 60 % |
+| AUC (0.5 is guessing) | 0.70 | 0.76 |
+| AUC within speed bands | 0.64 | 0.76 |
+| said FIX and was right | 53 % | 59 % |
 | said no FIX and was right | 79 % | 83 % |
 
 - The bar set beforehand was 0.70, and 0.65 within speed bands: **the first run
   missed the second one**. 89 segments were on bridges, where the simulator had put
-  the car on the street below. The second column gives it the recorded antenna
-  height. That was changed after seeing the result, so it is not an independent
+  the car on the street below. The second column, which the script gives, uses the
+  recorded antenna height. That was changed after seeing the result, so it is not an independent
   check.
 - Tokyo run 2 stays at chance level (AUC 0.49); the reason is not known.
 - 70 % of the segments have no FIX, so always saying "no FIX" would be right for
