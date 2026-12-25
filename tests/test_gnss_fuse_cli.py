@@ -514,6 +514,9 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual((work / "course.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             for bad in ("0", "-1", "31", "nan"):
                 self.assertIn("must be above 0 and at most 30", self.run_fuse("--output-latch-course-sigma", bad).stderr)
+            fuse("vibration", "--output-rest-by-vibration", "--rtk-pos-out", str(work / "vibration.rtk"))
+            self.assertEqual((work / "vibration.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            self.assertIn("needs the independent output filter", self.run_fuse("--output-rest-by-vibration").stderr)
             fuse("return", "--output-lateral-constraint", "--output-outage-return", "10", "--rtk-pos-out", str(work / "return.rtk"))
             self.assertEqual((work / "return.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             for bad in ("0", "4", "601", "nan"):

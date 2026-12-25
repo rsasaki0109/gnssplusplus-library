@@ -59,6 +59,10 @@ public:
         // the gate. The IMU test alone also passes a car that creeps smoothly
         // through a car park. 0 = the last GNSS speed counts for ever.
         double zupt_gnss_speed_max_age_s = 0.0;
+        // The above without its false stand-stills in smooth driving and slow
+        // creeping: the IMU has to be steady for 2 s (RestVibration::steady())
+        // and the filter's own speed at most 0.5 m/s plus three sigma.
+        bool zupt_strict_rest_without_gnss = false;
 
         // A parked vehicle does not turn. After the heading latch, while the
         // ZUPT stationarity test holds and the yaw rate averaged over 0.5 s is
@@ -821,6 +825,7 @@ private:
     int yaw_rate_block_count_ = 0;
     double steady_white_sigma_ = 0.0;
     bool gnssSpeedGateAllowsZupt() const;
+    bool ownSpeedAllowsRest() const;
     /// False while config_.nhc_max_tilt_sigma_rad > 0 and roll or pitch is less certain than it.
     bool nhcTiltConverged() const;
     /// True if config_.nhc_min_interval_s has passed since the last NHC update.

@@ -104,6 +104,10 @@ public:
         double output_filter_latch_course_sigma_deg = 0.0;
         /// --output-outage-return: Config::outage_return_after_s of the output filter.
         double output_filter_outage_return_s = 0.0;
+        /// --output-rest-by-vibration: Config::zupt_gnss_speed_max_age_s and
+        /// Config::zupt_strict_rest_without_gnss of the output filter. The
+        /// first comes with output_filter_robust_doppler too.
+        bool output_filter_rest_by_vibration = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

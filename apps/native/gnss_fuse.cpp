@@ -221,6 +221,7 @@ struct FuseOptions {
     bool output_latch_turn_covariance = false;
     double output_latch_course_sigma_deg = 0.0;
     double output_outage_return_s = 0.0;
+    bool output_rest_by_vibration = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -684,6 +685,12 @@ void printAdvancedUsage(const char* program_name) {
         << "                                with the Doppler velocity, even if --max-position-nis\n"
         << "                                refuses them.\n"
         << "                                Needs --output-lateral-constraint.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-rest-by-vibration   Without a GNSS speed for 2 s, the independent output\n"
+        << "                                filter takes the car to stand still only if the IMU is\n"
+        << "                                as quiet as it was at rest so far, its acceleration\n"
+        << "                                steady, and the filter's own speed near zero; not\n"
+        << "                                because the last GNSS speed was zero.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
@@ -1211,6 +1218,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             if (!(options.output_latch_course_sigma_deg > 0.0 && options.output_latch_course_sigma_deg <= 30.0)) {
                 argumentError("--output-latch-course-sigma must be above 0 and at most 30 deg", argv[0]);
             }
+        } else if (arg == "--output-rest-by-vibration") {
+            options.output_rest_by_vibration = true;
         } else if (arg == "--output-outage-return") {
             options.output_outage_return_s = std::stod(requireValue(arg, i, argc, argv));
             if (!(options.output_outage_return_s >= 5.0 && options.output_outage_return_s <= 600.0)) {
@@ -1531,6 +1540,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         argumentError(
             "--output-rest-level-covariance, --output-latch-turn-covariance and --output-latch-course-sigma "
             "need the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_rest_by_vibration && !options.independent_output_filter) {
+        argumentError(
+            "--output-rest-by-vibration needs the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -2093,6 +2109,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_latch_turn_covariance = options.output_latch_turn_covariance;
     rtk_imu_config.output_filter_latch_course_sigma_deg = options.output_latch_course_sigma_deg;
     rtk_imu_config.output_filter_outage_return_s = options.output_outage_return_s;
+    rtk_imu_config.output_filter_rest_by_vibration = options.output_rest_by_vibration;
     constexpr double kLatchTiltSigmaDeg = 3.0;
     if (options.output_latch_tilt_limit) {
         const double sigma_deg =

@@ -1832,11 +1832,14 @@ TEST(FusionProcessorSyntheticTest, FixedReanchorAfterAnOutageNeedsThreeRejection
 
 // Rest, drive, stop; then GNSS is lost and the car creeps off at 2 m/s, too
 // smoothly for the thresholds of the ZUPT test. Returns the speed at the end.
-double speedAfterCreepingWithoutGnss(double max_age_s, bool velocity_only_epochs, bool lose_rest_level = false) {
+// `quiet_drive`: the vibration does not rise, only the acceleration shows the start.
+double speedAfterCreepingWithoutGnss(double max_age_s, bool velocity_only_epochs, bool lose_rest_level = false,
+                                     bool strict = false, bool quiet_drive = false) {
     LooseCouplingProcessor::Config config;
     config.align_static_window_s = 0.5;
     config.lever_arm_body.setZero();
     config.zupt_gnss_speed_max_age_s = max_age_s;
+    config.zupt_strict_rest_without_gnss = strict;
     LooseCouplingProcessor processor(config);
     Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
     double speed = 0.0, distance = 0.0;
@@ -1847,7 +1850,7 @@ double speedAfterCreepingWithoutGnss(double max_age_s, bool velocity_only_epochs
         if (i == 500) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
         speed += accel * kDt;
         distance += speed * kDt;
-        const double vibration = (moving ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
+        const double vibration = (moving && !quiet_drive ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
         ImuSample sample;
         sample.time = GNSSTime(2200, 100000.0 + t);
         sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity + 0.02 * vibration);
@@ -1881,6 +1884,35 @@ TEST(FusionProcessorSyntheticTest, AnOldGnssSpeedDoesNotStopACreepingCar) {
     EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false), 2.0, 0.2);
     // Without a level learned at rest the last speed still decides.
     EXPECT_LT(speedAfterCreepingWithoutGnss(2.0, false, true), 1.0);
+}
+
+TEST(FusionProcessorSyntheticTest, AQuietStartWithoutGnssIsNoStandStill) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().zupt_strict_rest_without_gnss);
+    EXPECT_LT(speedAfterCreepingWithoutGnss(2.0, false, false, false, true), 1.0);  // vibration alone misses it
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false, false, true, true), 2.0, 0.2);
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false, false, true), 2.0, 0.2);
+}
+
+TEST(RestVibrationTest, SteadyNeedsTwoQuietSecondsWithoutAChangeOfTheMeanAcceleration) {
+    RestVibration rest;
+    const GNSSTime start(2200, 1000.0);
+    // The times at which steady() holds: at rest until 20 s, 0.3 m/s^2 for 5 s, then a constant 1.5 m/s.
+    std::vector<double> steady;
+    for (int i = 0; i <= 3500; ++i) {
+        const double t = i * kDt, sign = i % 2 == 0 ? 1.0 : -1.0;
+        rest.addImu(start + t, Eigen::Vector3d(t > 20.0 && t <= 25.0 ? 0.3 : 0.0, 0.0, kGravity + 0.02 * sign),
+                    Eigen::Vector3d(0.001 * sign, 0.0, 0.0));
+        if (i % 20 == 0 && t < 18.0) rest.addGnssSpeed(0.0);
+        EXPECT_FALSE(t > 20.1 && t < 22.0 && !rest.quiet()) << t;
+        if (rest.steady(start + t)) steady.push_back(t);
+    }
+    ASSERT_FALSE(steady.empty());
+    const auto count = [&](double from, double to) {
+        return std::count_if(steady.begin(), steady.end(), [&](double t) { return t > from && t < to; });
+    };
+    EXPECT_GT(count(10.0, 20.0), 950);
+    EXPECT_EQ(count(20.4, 23.5), 0);  // the start
+    EXPECT_EQ(count(25.4, 28.5), 0);  // the end of the acceleration
 }
 
 TEST(FusionProcessorSyntheticTest, VelocityWithoutAPositionCorrectsTheSpeed) {

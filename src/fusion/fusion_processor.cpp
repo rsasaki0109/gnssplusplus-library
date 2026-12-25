@@ -308,9 +308,21 @@ bool LooseCouplingProcessor::gnssSpeedGateAllowsZupt() const {
     }
     if (config_.zupt_gnss_speed_max_age_s > 0.0 && heading_aligned_ &&
         state_.nominal.time - last_gnss_velocity_time_ > config_.zupt_gnss_speed_max_age_s) {
-        if (rest_vibration_.learned()) return rest_vibration_.quiet();
+        if (rest_vibration_.learned()) {
+            return config_.zupt_strict_rest_without_gnss
+                ? rest_vibration_.steady(state_.nominal.time) && ownSpeedAllowsRest()
+                : rest_vibration_.quiet();
+        }
     }
     return last_gnss_velocity_speed_mps_ <= config_.zupt_gnss_speed_gate_threshold_mps;
+}
+
+bool LooseCouplingProcessor::ownSpeedAllowsRest() const {
+    constexpr double kMaxOwnSpeedMps = 0.5;
+    const double variance =
+        state_.covariance.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY).trace();
+    return state_.nominal.velocity_enu.norm() <=
+           kMaxOwnSpeedMps + 3.0 * std::sqrt(std::max(variance, 0.0));
 }
 
 void LooseCouplingProcessor::resetYawSigmaScale() {
