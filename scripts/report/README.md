@@ -339,3 +339,7 @@ once, run `gnss city-nlos` on the result, solve again with
 six PPC drives, FIX off by more than 0.5 m went from 23 to 2 of about 32,000
 epochs, and among grade A from 10 to 0. It is not a way to get more FIX: there
 were 4 % fewer, on Nagoya run 2 28 % fewer.
+
+All six are car drives. The robot log of section 1 cannot show the effect: of its 666
+FIX none was off by more than 0.5 m to begin with (median 0.03 m, largest 0.25 m), and
+with the map 658 were left.
