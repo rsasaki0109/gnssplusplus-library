@@ -1,6 +1,7 @@
-# Draft rule: outage and start options
+# Frozen holdout: options for outages
 
-**A draft, not frozen.** Nothing in it has run on the data below. It is to decide whether options made after `gnss fuse --preset vehicle-attitude` may join the preset.
+**Frozen before any arm ran on the data below.** It decides whether two options made after `gnss fuse --preset vehicle-attitude` join the preset. One decision, once; it is recorded whatever it is.
+The limits are those of the draft (`0d1bc64`).
 
 - **Pair:** [`--output-outage-return 10`](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return) and
   [`--output-rest-by-vibration`](attitude_ppc_validation.md#starts-without-gnss-gnss-fuse---output-rest-by-vibration). Decided here.
@@ -19,26 +20,32 @@ Counted on the truth alone. A tunnel has at least 60 s of driving before and 60 
 
 | | windows | drives |
 | --- | ---: | ---: |
-| tunnel of 60 s, any place / beginning at a stop | 41 / 9 | 9 / 7 |
-| tunnel of 180 s, any place / beginning at a stop | 21 / 12 | 8 / 7 |
+| tunnel of 60 s, beginning at a stop / while moving | 9 / 37 | 7 / 9 |
+| tunnel of 180 s, beginning at a stop / while moving | 12 / 20 | 7 / 8 |
 | starts after a stand of 20 s or more | 23 | 7 |
 
 **Weak points:** one vehicle, one IMU model, one city; `5.1` and `5.2` hold over half of the windows, so scores are averaged per drive; the outages are made by leaving out rover epochs, without the poor signals at a real tunnel mouth.
 
 ## Arms and windows
 
-Same files, one binary (commit and SHA256 to be added when this is frozen): **base** `--preset vehicle-attitude`; **pair** adds the two options; **all** adds the trio too.
+`gnss_fuse` built from `fe7fe4e`, SHA256 `2e134fde8e61d527bf55f3c0934edfa88c8a4a3a5d258a11375d524be5fd83ef`. Same files for all: **base** `--preset vehicle-attitude`; **pair** adds the two options; **all** adds the trio too.
 
-- **Files:** those with Doppler, with the ephemeris times of `4.1`, `5.1` and `5.2` back inside their week, as `gnss_convert` writes them since. SHA256 to be added.
+- **Files:** those with Doppler, with the ephemeris times of `4.1`, `5.1` and `5.2` back inside their week, as `gnss_convert` writes them since. SHA256 of the 60 files: [`outage_options_holdout.sha256`](outage_options_holdout.sha256).
+  Lever arm -0.042, -0.354, -0.029 m.
 - **Whole drives:** all 12, unchanged.
-- **Pseudo tunnels:** 60 and 180 s without rover epochs, the drive from its beginning to 60 s after. *Stop:* begins 2.5 to 3 s into a stand of at least 5 s, where the last did not end less than 60 s before;
-  *moving:* a grid from 60 s after the first motion in steps of 10 s, the next one 60 s after the end of the last, without those that begin at a stand.
+- **Pseudo tunnels:** 60 and 180 s without rover epochs, the drive from its beginning to 60 s after. None begins earlier than 60 s after the vehicle first exceeds 2 m/s.
+  - *Stop:* begins 3 s, or half the stand if that is less, into a stand (at most 0.5 m/s) of at least 5 s.
+  - *Moving:* begins on a grid of 10 s, not in a stand.
+  - Within each kind and length a tunnel begins at least 60 s after the end of the last one.
 - **Usable tunnel:** the RTK positions in the 60 s after it are within 10 m in the median. They are the same in all arms.
+- **Usable whole drive:** position p50 of base or pair at most 10 m.
+
+`scripts/analysis/replay_outages_holdout.py` places the tunnels, runs the arms and applies the rule (`list`, `run`, `score`).
 
 ## Rule for the pair
 
 **Scores after the exit:** position error at the first epoch; position p95 from 5 s on; roll and pitch p95; heading p95 above 1 m/s. *Better* and *worse:* by more than 10 % and 1 m, 0.2 deg (tilt) or
-0.5 deg (heading). Ratios are geometric means over the drives of the means over their windows. Whole drives are scored as in the [options holdout](output_options_holdout.md#rule).
+0.5 deg (heading). Ratios are geometric means over the drives of the geometric means over their windows. Whole drives are scored as in the [options holdout](output_options_holdout.md#rule).
 
 - **Fail at once:** a usable tunnel with a position p95 more than 5 times and 50 m above the base's; a heading p50 above 30 deg where the base has none; under 99 % of the epochs; another RTK stream;
   a usable whole drive with a position p95 more than twice and 5 m above the base's.
@@ -52,17 +59,19 @@ Same files, one binary (commit and SHA256 to be added when this is frozen): **ba
 
 Pass: the pair joins the preset. Fail or undecided: both stay options. Run once, recorded whatever it is.
 
-### On the development tunnels
+### On the development data
 
-The same rule on the 296 usable tunnels of the development, 55 of which begin at a stop. **No evidence:** the options were made there, and the limits were chosen with these figures at hand. Conditions 1 to 4 are met, and
-no case of *fail at once* occurred. Condition 5 has not been checked with the two options together.
+The same rule on the 296 usable tunnels of the development, 55 of which begin at a stop, and on its 74 whole inputs (54 drives without the receivers and IMUs counted apart): **pass**. **No evidence:** the options were made there,
+and the limits for the tunnels were chosen with these figures at hand. Those for the whole drives were written before the two options had run together on them. No case of *fail at once* occurred.
 
-| ratio (better / worse) | stop, 24 drives | moving, 41 drives |
-| --- | ---: | ---: |
-| error at the exit | 0.05 (41 / 3) | 0.87 (53 / 14) |
-| position p95 | 0.04 (46 / 1) | 0.90 (33 / 7) |
-| roll and pitch p95 | 0.14 (37 / 3) | 0.96 (7 / 3) |
-| heading p95 | 0.40 (35 / 6) | 1.00 (51 / 52) |
+| ratio (better / worse) | stop, 24 drives | moving, 41 drives | whole, 54 drives |
+| --- | ---: | ---: | ---: |
+| error at the exit; whole: position p50 | 0.05 (41 / 3) | 0.87 (53 / 14) | 0.98 (1 / 0) |
+| position p95 | 0.04 (46 / 1) | 0.90 (33 / 7) | 0.93 (9 / 2) |
+| roll and pitch p95 | 0.14 (37 / 3) | 0.96 (7 / 3) | 0.96 (2 / 0) |
+| heading p95 | 0.40 (35 / 6) | 1.00 (51 / 52) | 0.99 (2 / 1) |
+
+Worse on whole inputs: position p95 on `20240714_data00` with both IMUs (9.4 > 11.6 and 9.9 > 14.6 m), heading p95 on `HKMediumUrban1` (4.1 > 6.0 deg).
 
 The trio on top of the pair would **fail at once** on one of these tunnels: `HKHarshUrban1` 186322, 180 s, position p95 56 > 1049 m.
 
