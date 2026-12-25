@@ -880,3 +880,23 @@ exit, median; better / worse (20% / 25%) against the run without either option:
   10.1°, 17.1° and 10.0°.
 - **Tried and dropped:** distrusting every RTK position for the first 10 s. It lost
   most of the gain, because most first positions are good.
+
+### All four outage options together
+
+Preset `vehicle-attitude` without and with `--output-outage-return 10
+--output-rest-by-vibration --rtk-reseed-after-spp-gate --output-reseed-settle 10`,
+on all 399 simulated tunnels, changed or not. Fused position P95 over the 60 s
+after the exit:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| median, without > with | 6.99 > 2.01 m | 10.73 > 3.04 m |
+| above 50 m | 32 > 9 | 53 > 10 |
+| 20% better / 25% worse | 137 / 18 | 139 / 21 |
+| more than 10 m worse | 0 | 2 |
+
+Development data again, no holdout.
+`scripts/promo/render_tunnel_exit.py` shows one of them as a video (PPC-Dataset
+`tokyo/run1`, 60 s, 1151 > 3.1 m), picked because the effect is large. There
+the first gain comes from `--output-rest-by-vibration`: without it the filter
+takes the start of the car for a slope and is 468 m off at the exit, with it 5 m.
