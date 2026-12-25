@@ -222,6 +222,7 @@ struct FuseOptions {
     bool output_latch_turn_covariance = false;
     double output_latch_course_sigma_deg = 0.0;
     double output_outage_return_s = 0.0;
+    double output_reseed_settle_s = 0.0;
     bool output_rest_by_vibration = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
@@ -686,6 +687,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                                with the Doppler velocity, even if --max-position-nis\n"
         << "                                refuses them.\n"
         << "                                Needs --output-lateral-constraint.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-reseed-settle <s>   For this long after --rtk-reseed-after-spp-gate has\n"
+        << "                                restarted the RTK (above 0 to 60), give its FLOAT and\n"
+        << "                                FIXED positions to the independent output filter with\n"
+        << "                                the error of the code position added.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-rest-by-vibration   Without a GNSS speed for 2 s, the independent output\n"
         << "                                filter takes the car to stand still only if the IMU is\n"
@@ -1231,6 +1237,11 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             if (!(options.output_outage_return_s >= 5.0 && options.output_outage_return_s <= 600.0)) {
                 argumentError("--output-outage-return must be from 5 to 600 s", argv[0]);
             }
+        } else if (arg == "--output-reseed-settle") {
+            options.output_reseed_settle_s = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_reseed_settle_s > 0.0 && options.output_reseed_settle_s <= 60.0)) {
+                argumentError("--output-reseed-settle must be above 0 and at most 60 s", argv[0]);
+            }
         } else if (arg == "--output-latch-tilt-sigma") {
             options.output_latch_tilt_limit = true;
             options.output_latch_tilt_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
@@ -1555,6 +1566,14 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     if (options.output_rest_by_vibration && !options.independent_output_filter) {
         argumentError(
             "--output-rest-by-vibration needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_reseed_settle_s > 0.0 &&
+        !(options.independent_output_filter && options.rtk_reseed_after_spp_gate)) {
+        argumentError(
+            "--output-reseed-settle needs --rtk-reseed-after-spp-gate and the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
     }
@@ -2118,6 +2137,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_latch_turn_covariance = options.output_latch_turn_covariance;
     rtk_imu_config.output_filter_latch_course_sigma_deg = options.output_latch_course_sigma_deg;
     rtk_imu_config.output_filter_outage_return_s = options.output_outage_return_s;
+    rtk_imu_config.output_filter_reseed_settle_s = options.output_reseed_settle_s;
     rtk_imu_config.output_filter_rest_by_vibration = options.output_rest_by_vibration;
     constexpr double kLatchTiltSigmaDeg = 3.0;
     if (options.output_latch_tilt_limit) {
@@ -2525,6 +2545,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             if (options.output_float_covariance) {
                 std::cout << "FLOAT positions with an estimated error: "
                           << counters.output_filter_float_covariance_epochs << " epochs\n";
+            }
+            if (options.output_reseed_settle_s > 0.0) {
+                std::cout << "RTK positions taken as code-level after a restart: "
+                          << counters.output_filter_settling_epochs << " epochs\n";
             }
             if (options.output_doppler_sigma_from_imu) {
                 std::cout << "Doppler velocities with a lowered sigma: "

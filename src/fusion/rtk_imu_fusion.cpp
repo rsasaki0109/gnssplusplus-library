@@ -91,6 +91,23 @@ TightCouplingProcessor::Config makeClosedLoopConfig(const RtkImuFusionProcessor:
 
 }  // namespace
 
+bool RtkReseedSettling::apply(bool reseeded, double settle_s, const PositionSolution& spp,
+                              PositionSolution& solution) {
+    if (!(settle_s > 0.0)) return false;
+    if (reseeded) {
+        have_reseed_ = true;
+        reseed_time_ = solution.time;
+    }
+    if (!have_reseed_ || solution.time - reseed_time_ > settle_s ||
+        (!solution.isFixed() && solution.status != SolutionStatus::FLOAT) ||
+        !spp.position_covariance.allFinite()) {
+        return false;
+    }
+    solution.status = SolutionStatus::FLOAT;
+    solution.position_covariance += spp.position_covariance;
+    return true;
+}
+
 RtkImuFusionProcessor::RtkImuFusionProcessor(const Config& config,
                                              RTKProcessor::RTKConfig rtk_config,
                                              const Eigen::Vector3d& base_position_ecef)
@@ -326,6 +343,10 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
                 output_input.position_covariance +=
                     Eigen::Matrix3d::Identity() * RTKProcessor::RTKConfig::kLegacyReportedVarianceM2;
                 ++counters_.output_filter_float_covariance_epochs;
+            }
+            if (reseed_settling_.apply(rtk_processor_.getLastDebugTelemetry().ins_prior_spp_gate_reseed,
+                                       config_.output_filter_reseed_settle_s, spp, output_input)) {
+                ++counters_.output_filter_settling_epochs;
             }
             output_filter_.processGnssSolution(output_input);
             if (config_.output_filter_float_covariance && pos_solution.rtk_reported_covariance_replaced) {

@@ -523,6 +523,13 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertIn("must be from 5 to 600", self.run_fuse("--output-outage-return", bad).stderr)
             self.assertIn("needs --output-lateral-constraint",
                           self.run_fuse("--output-outage-return", "10").stderr)
+            # Without an outage there is no restart: nothing changes.
+            fuse("settle", "--rtk-reseed-after-spp-gate", "--output-reseed-settle", "10", "--rtk-pos-out", str(work / "settle.rtk"))
+            self.assertEqual((work / "settle.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            self.assertEqual((work / "settle.pos").read_bytes(), (work / "plain.pos").read_bytes())
+            for bad in ("0", "-1", "61", "nan"):
+                self.assertIn("must be above 0 and at most 60", self.run_fuse("--output-reseed-settle", bad).stderr)
+            self.assertIn("needs --rtk-reseed-after-spp-gate", self.run_fuse("--output-reseed-settle", "10").stderr)
             for option in (("--output-rest-level-covariance",), ("--output-latch-turn-covariance",),
                            ("--output-latch-course-sigma", "5")):
                 self.assertIn("need the independent output filter", self.run_fuse(*option).stderr)

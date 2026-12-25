@@ -17,6 +17,20 @@
 
 namespace libgnss {
 
+/// The first seconds after the RTK has restarted from the code position
+/// (Config::output_filter_reseed_settle_s): its positions are taken for no
+/// better than the code position.
+class RtkReseedSettling {
+public:
+    /// One valid RTK epoch. `reseeded`: the RTK restarts after this epoch.
+    /// True if `solution` was changed.
+    bool apply(bool reseeded, double settle_s, const PositionSolution& spp, PositionSolution& solution);
+
+private:
+    bool have_reseed_ = false;
+    GNSSTime reseed_time_;
+};
+
 /**
  * Epoch-synchronous RTK + IMU fusion: the per-epoch pipeline behind
  * `gnss fuse --base`.
@@ -104,6 +118,12 @@ public:
         double output_filter_latch_course_sigma_deg = 0.0;
         /// --output-outage-return: Config::outage_return_after_s of the output filter.
         double output_filter_outage_return_s = 0.0;
+        /// --output-reseed-settle: for this long after
+        /// RTKConfig::ins_prior_reseed_after_spp_gate restarted the RTK from
+        /// the code position, its FLOAT and FIXED positions reach the output
+        /// filter as FLOAT with the covariance of the epoch SPP added: they
+        /// may be tens of metres off. The RTK stream is unchanged. 0: off.
+        double output_filter_reseed_settle_s = 0.0;
         /// --output-rest-by-vibration: Config::zupt_gnss_speed_max_age_s and
         /// Config::zupt_strict_rest_without_gnss of the output filter. The
         /// first comes with output_filter_robust_doppler too.
@@ -200,6 +220,7 @@ public:
         int output_filter_robust_doppler_epochs = 0;
         int output_filter_velocity_only_epochs = 0;  // epochs without an RTK position
         int output_filter_float_covariance_epochs = 0;
+        int output_filter_settling_epochs = 0;
         // INS position prior: epochs eligible to fire (initialized,
         // anchored, heading-converged) and epochs that injected a prior.
         int ins_prior_eligible_epochs = 0;
@@ -265,6 +286,7 @@ private:
     TightCouplingProcessor tc_closed_loop_processor_;
     double tc_anchor_lat_rad_ = 0.0;
     double tc_anchor_lon_rad_ = 0.0;
+    RtkReseedSettling reseed_settling_;
     Counters counters_;
 };
 
