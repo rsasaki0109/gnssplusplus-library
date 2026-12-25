@@ -159,7 +159,8 @@ InavPart decodeInavPart(const float* soft) {
     return bits;
 }
 
-std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(int week, double tow) {
+std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(int week, double tow,
+                                                         const std::array<uint8_t, 128>* content) {
     long long t = std::llround(tow);
     long long gst_week = static_cast<long long>(week) - 1024;
     while (t < 0) {
@@ -173,6 +174,9 @@ std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(int week, double tow) {
     putBits(word, 6, 2, 2);           // "10": the time is valid
     putBits(word, 96, 12, static_cast<unsigned>(((gst_week % 4096) + 4096) % 4096));
     putBits(word, 108, 20, static_cast<unsigned>(t));
+    if (content != nullptr) {
+        word = *content;
+    }
 
     InavPart even{};  // even/odd 0, page type 0, data (1/2), tail
     std::copy(word.begin(), word.begin() + 112, even.begin() + 2);
@@ -195,7 +199,7 @@ std::array<uint8_t, kInavSymbolsPerPage> inavPageSymbols(int week, double tow) {
     return out;
 }
 
-std::optional<InavTime> decodeInavPage(const float* soft) {
+std::optional<InavPage> decodeInavPage(const float* soft) {
     int agree = 0;
     for (int part = 0; part < 2; ++part) {
         for (std::size_t i = 0; i < kInavSync.size(); ++i) {
@@ -207,23 +211,25 @@ std::optional<InavTime> decodeInavPage(const float* soft) {
     if (std::abs(agree) != all) {
         return std::nullopt;
     }
-    InavTime time;
-    time.inverted = agree < 0;
+    InavPage page;
+    page.inverted = agree < 0;
     std::array<uint8_t, kInavCrcBits + 24> covered{};
     for (int part = 0; part < 2; ++part) {
         std::array<float, std::tuple_size<InavSymbols>::value> values{};
         for (std::size_t i = 0; i < values.size(); ++i) {
             const float v = soft[static_cast<std::size_t>(part * kInavSymbolsPerPart) +
                                  kInavSync.size() + i];
-            values[i] = time.inverted ? -v : v;
+            values[i] = page.inverted ? -v : v;
         }
         const InavPart bits = decodeInavPart(values.data());
         if (bits[0] != part || bits[1] != 0) {
             return std::nullopt;  // the odd part first, or an alert page
         }
         if (part == 0) {
+            page.even = bits;
             std::copy(bits.begin(), bits.begin() + 114, covered.begin());
         } else {
+            page.odd = bits;
             std::copy(bits.begin(), bits.begin() + 106, covered.begin() + 114);
         }
     }
@@ -233,21 +239,20 @@ std::optional<InavTime> decodeInavPage(const float* soft) {
     std::array<uint8_t, 128> word{};
     std::copy(covered.begin() + 2, covered.begin() + 114, word.begin());
     std::copy(covered.begin() + 116, covered.begin() + 132, word.begin() + 112);
+    const auto ssp = std::find(kInavSsp.begin(), kInavSsp.end(), getBits(page.odd.data(), 106, 8));
+    if (ssp != kInavSsp.end()) {
+        page.tow_mod6 = static_cast<int>(ssp - kInavSsp.begin()) * 2 + 1;
+    }
     const unsigned type = getBits(word.data(), 0, 6);
-    int first = 0;
-    if (type == 0 && getBits(word.data(), 6, 2) == 2) {
-        first = 96;
-    } else if (type == 5) {
-        first = 73;
-    } else {
-        return std::nullopt;
+    if (type == 5 || (type == 0 && getBits(word.data(), 6, 2) == 2)) {
+        const int first = type == 5 ? 73 : 96;
+        const int tow = static_cast<int>(getBits(word.data(), first + 12, 20));
+        if (tow < 604800) {
+            page.gst_week = static_cast<int>(getBits(word.data(), first, 12));
+            page.tow = tow;
+        }
     }
-    time.gst_week = static_cast<int>(getBits(word.data(), first, 12));
-    time.tow = static_cast<int>(getBits(word.data(), first + 12, 20));
-    if (time.tow >= 604800) {
-        return std::nullopt;
-    }
-    return time;
+    return page;
 }
 
 }  // namespace signal

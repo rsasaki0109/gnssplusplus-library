@@ -594,6 +594,9 @@ try {
   assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d [^]*^E\d\d /m);
   await page.uncheck('#qzss');
   await page.uncheck('#galileo');
+  await page.check('#open');
+  assert.match(page.url(), /&o=1/);
+  await page.uncheck('#open');
   await page.selectOption('#interference', 'chirp');
   assert.equal(await page.isVisible('#result'), false); // the old data no longer match the settings
   await page.fill('#jam', '45');

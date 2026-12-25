@@ -15,6 +15,7 @@
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
 #include <libgnss++/signal/interference_filter.hpp>
+#include <libgnss++/signal/nav_message.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 #include <libgnss++/signal/spoofing_monitor.hpp>
 
@@ -23,6 +24,7 @@ namespace {
 struct Options {
     std::string iq_path;
     std::string obs_path;
+    std::string nav_path;
     std::string summary_json_path;
     std::string profile_json_path;
     std::string spectrum_json_path;
@@ -37,9 +39,9 @@ struct Options {
 void printUsage(const char* program_name) {
     std::cout
         << "Usage: " << program_name << " --iq <capture.bin> --gps-week <week> --obs-out <out.obs> [options]\n"
-        << "Acquires and tracks GPS L1 C/A in a complex baseband capture, decodes the LNAV time\n"
-        << "of week and writes C1C/L1C/D1C/S1C observations. Solve them with gnss spp and the\n"
-        << "broadcast nav of the same day.\n"
+        << "Acquires and tracks GPS L1 C/A (QZSS, Galileo E1 on request) in a complex baseband\n"
+        << "capture, decodes the time of week and writes code, carrier, Doppler and C/N0. Solve\n"
+        << "them with gnss spp and the broadcast nav of the same day, or that of --nav-out.\n"
         << "Options:\n"
         << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
         << "  --sample-rate <Hz>               Complex sample rate; samples per ms must be a power\n"
@@ -58,6 +60,8 @@ void printUsage(const char* program_name) {
         << "                                   its signal is lost, and search again every second\n"
         << "  --notch                          Zero the frequencies where narrowband or swept\n"
         << "                                   interference stands out before acquisition\n"
+        << "  --nav-out <out.nav>              Write the ephemerides decoded from the signals as a\n"
+        << "                                   RINEX nav file (each takes 18 to 36 s of signal)\n"
         << "  --summary-json <path>            Write per-channel results, the interference and the\n"
         << "                                   spoofing checks as JSON\n"
         << "  --acq-profile-json <path>        Write each channel's acquisition correlation over the\n"
@@ -85,6 +89,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.iq_path = argv[++i];
         } else if (arg == "--obs-out" && i + 1 < argc) {
             o.obs_path = argv[++i];
+        } else if (arg == "--nav-out" && i + 1 < argc) {
+            o.nav_path = argv[++i];
         } else if (arg == "--summary-json" && i + 1 < argc) {
             o.summary_json_path = argv[++i];
         } else if (arg == "--acq-profile-json" && i + 1 < argc) {
@@ -222,6 +228,24 @@ int main(int argc, char* argv[]) {
         }
         writer.close();
 
+        std::size_t ephemerides = 0;
+        if (!o.nav_path.empty()) {
+            const auto decoded = libgnss::signal::decodeNavigation(channels, o.rx.gps_week);
+            ephemerides = decoded.ephemerides.size();
+            auto nav_header = header;
+            nav_header.file_type = libgnss::io::RINEXReader::FileType::NAVIGATION;
+            nav_header.satellite_system = "M";
+            libgnss::io::RINEXWriter nav_writer;
+            if (!nav_writer.createNavigationFile(o.nav_path, nav_header, decoded.ionosphere)) {
+                std::cerr << "Error: cannot write " << o.nav_path << "\n";
+                return 1;
+            }
+            for (const auto& eph : decoded.ephemerides) {
+                nav_writer.writeNavigationMessage(eph);
+            }
+            nav_writer.close();
+        }
+
         if (!o.summary_json_path.empty()) {
             std::ofstream js(o.summary_json_path);
             js << std::setprecision(12) << "{\n  \"samples\": " << samples.size()
@@ -318,6 +342,9 @@ int main(int argc, char* argv[]) {
                 std::cout << "\n";
             }
             std::cout << "Wrote " << epochs.size() << " epochs -> " << o.obs_path << "\n";
+            if (!o.nav_path.empty()) {
+                std::cout << "Decoded " << ephemerides << " ephemerides -> " << o.nav_path << "\n";
+            }
             std::cout << "Interference: ";
             if (interference.detected) {
                 std::cout << "narrowband or swept, +" << std::setprecision(1)

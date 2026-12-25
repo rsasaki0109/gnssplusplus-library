@@ -777,14 +777,45 @@ void SoftwareReceiver::synchroniseGalileo(ChannelResult& ch) const {
         ch.bits.push_back(v >= 0.0f ? 1 : -1);
     }
     for (std::size_t j = 0; j + kInavSymbolsPerPage <= soft.size(); ++j) {
-        const auto time = decodeInavPage(&soft[j]);
-        if (time) {
-            ch.frame_synced = true;
+        const auto page = decodeInavPage(&soft[j]);
+        if (!page) {
+            continue;
+        }
+        if (page->tow >= 0 || (ch.page_tow_mod6 < 0 && page->tow_mod6 >= 0)) {
             ch.subframe_start_ms = static_cast<int>(edge + 4 * j);
-            ch.subframe_start_tow = time->tow;
-            ch.inverted = time->inverted;
+            ch.inverted = page->inverted;
+            ch.page_tow_mod6 = page->tow_mod6;
+        }
+        if (page->tow >= 0) {
+            ch.frame_synced = true;
+            ch.subframe_start_tow = page->tow;
             return;
         }
+    }
+}
+
+void SoftwareReceiver::shareTime(std::vector<ChannelResult>& channels) {
+    const auto synced = std::find_if(channels.begin(), channels.end(),
+                                     [](const ChannelResult& ch) { return ch.frame_synced; });
+    if (synced == channels.end()) {
+        return;
+    }
+    // Satellite time minus receiver time differs by under 0.1 s between satellites.
+    const auto epochSeconds = [](const ChannelResult& ch) {
+        return ch.epochs.front().code_epoch_s + ch.subframe_start_ms * kCodeEpochS;
+    };
+    const double offset = synced->subframe_start_tow - epochSeconds(*synced);
+    for (ChannelResult& ch : channels) {
+        if (ch.frame_synced || ch.page_tow_mod6 < 0) {
+            continue;
+        }
+        const double about = offset + epochSeconds(ch);
+        double tow = ch.page_tow_mod6 + 6.0 * std::round((about - ch.page_tow_mod6) / 6.0);
+        if (std::abs(tow - about) > 0.5) {
+            continue;
+        }
+        ch.subframe_start_tow = std::fmod(tow + 604800.0, 604800.0);
+        ch.frame_synced = true;
     }
 }
 
@@ -803,6 +834,7 @@ std::vector<ChannelResult> SoftwareReceiver::process(
             results.push_back(track(samples, acq));
         }
     }
+    shareTime(results);
     return results;
 }
 
@@ -857,6 +889,7 @@ std::vector<ChannelResult> SoftwareReceiver::processReacquiring(
         }
     }
 
+    shareTime(results);
     // A stretch without a subframe start gets its time of week from the nearest
     // one that has it: the Doppler carries the transmit time across the gap far
     // better than the code period that has to be resolved.
@@ -1040,7 +1073,14 @@ std::vector<std::complex<float>> readIqFile(const std::string& path, int bits,
     if (!in) {
         throw std::runtime_error("cannot open I/Q file: " + path);
     }
+    // Reserved in one go: growing would hold the samples twice.
+    in.seekg(0, std::ios::end);
+    const std::size_t available = static_cast<std::size_t>(std::max<std::streamoff>(0, in.tellg())) /
+                                  (bits == 16 ? 4 : 2);
+    in.clear();
+    in.seekg(0, std::ios::beg);
     std::vector<std::complex<float>> out;
+    out.reserve(max_samples ? std::min(max_samples + (1 << 16), available) : available);
     if (bits == 8) {
         std::vector<int8_t> buf(1 << 16);
         while (in) {

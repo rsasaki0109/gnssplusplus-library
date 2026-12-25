@@ -9,6 +9,7 @@
 #include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
+#include <libgnss++/signal/nav_message.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -330,7 +331,8 @@ void SignalSimulator::generate(
     for (std::size_t i = 0; i < channels_.size(); ++i) {
         states[i].prev = delays(channels_[i], config_.start);
     }
-    const auto subframe_bits = [](State& st, long long sf) -> const std::array<uint8_t, kLnavBitsPerSubframe>& {
+    const int week = config_.start.week;
+    const auto subframe_bits = [this, week](const Channel& ch, State& st, long long sf) -> const std::array<uint8_t, kLnavBitsPerSubframe>& {
         for (int i = 0; i < 2; ++i) {
             if (st.subframe[i] == sf) {
                 return st.bits[i];
@@ -338,13 +340,18 @@ void SignalSimulator::generate(
         }
         const int slot = st.subframe[0] < st.subframe[1] ? 0 : 1;
         st.subframe[slot] = sf;
-        st.bits[slot] = lnavSubframeBits(static_cast<double>(sf) * kLnavSubframePeriodS);
+        const double tow = static_cast<double>(sf) * kLnavSubframePeriodS;
+        if (config_.send_ephemeris) {
+            const LnavData data = lnavData(week, tow, *ch.eph, nav_.ionosphere_model);
+            st.bits[slot] = lnavSubframeBits(tow, &data);
+        } else {
+            st.bits[slot] = lnavSubframeBits(tow);
+        }
         return st.bits[slot];
     };
 
     // The I/NAV page that starts at `page` * 2 s + 1 s of the week.
-    const int week = config_.start.week;
-    const auto page_symbols = [week](State& st, long long page) -> const std::array<uint8_t, kInavSymbolsPerPage>& {
+    const auto page_symbols = [this, week](const Channel& ch, State& st, long long page) -> const std::array<uint8_t, kInavSymbolsPerPage>& {
         for (int i = 0; i < 2; ++i) {
             if (st.subframe[i] == page) {
                 return st.symbols[i];
@@ -352,8 +359,13 @@ void SignalSimulator::generate(
         }
         const int slot = st.subframe[0] < st.subframe[1] ? 0 : 1;
         st.subframe[slot] = page;
-        st.symbols[slot] =
-            inavPageSymbols(week, static_cast<double>(page) * kInavPagePeriodS + kInavPageOffsetS);
+        const double tow = static_cast<double>(page) * kInavPagePeriodS + kInavPageOffsetS;
+        if (config_.send_ephemeris) {
+            const InavWord word = inavWord(week, tow, *ch.eph);
+            st.symbols[slot] = inavPageSymbols(week, tow, &word);
+        } else {
+            st.symbols[slot] = inavPageSymbols(week, tow);
+        }
         return st.symbols[slot];
     };
 
@@ -460,7 +472,7 @@ void SignalSimulator::generate(
                             r += kInavPagePeriodS;
                             --pg;
                         }
-                        const auto& symbols = page_symbols(st, pg);
+                        const auto& symbols = page_symbols(ch, st, pg);
                         const int symbol =
                             std::min(static_cast<int>(r / kE1CodePeriodS), kInavSymbolsPerPage - 1);
                         const double phase =
@@ -501,7 +513,7 @@ void SignalSimulator::generate(
                         r += kLnavSubframePeriodS;
                         --sf;
                     }
-                    const auto& bits = subframe_bits(st, sf);
+                    const auto& bits = subframe_bits(ch, st, sf);
                     const int bit_index =
                         std::min(static_cast<int>(r / kLnavBitPeriodS), kLnavBitsPerSubframe - 1);
                     const int chip = std::min(

@@ -13,6 +13,7 @@
 #include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
+#include <libgnss++/signal/nav_message.hpp>
 #include <libgnss++/algorithms/phase_coherence.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
@@ -570,7 +571,7 @@ TEST(SignalSimulatorTest, GalileoE1IsTrackedAndReadsItsTime) {
                             "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
     ASSERT_TRUE(reader.readNavigationData(nav));
     SignalSimulatorConfig config;
-    config.start = GNSSTime(2324, 187200.6);
+    config.start = GNSSTime(2324, 187206.6);  // before a page with the time
     config.receiver_ecef = tokyoEcef();
     config.duration_s = 2.8;
     config.prns = {5, 304, 311, 314};
@@ -585,7 +586,7 @@ TEST(SignalSimulatorTest, GalileoE1IsTrackedAndReadsItsTime) {
     ASSERT_EQ(channels.size(), 3u);  // not E01, which is not in view
     for (const auto& ch : channels) {
         EXPECT_TRUE(ch.frame_synced) << ch.prn;
-        EXPECT_EQ(ch.subframe_start_tow, 187201.0) << ch.prn;
+        EXPECT_EQ(ch.subframe_start_tow, 187207.0) << ch.prn;
         EXPECT_NEAR(ch.cn0_dbhz, 43.5, 1.5) << ch.prn;
     }
     const auto epochs = receiver.observations(channels, config.duration_s);
@@ -619,6 +620,124 @@ TEST(SignalSimulatorTest, GalileoE1IsTrackedAndReadsItsTime) {
             std::minmax_element(code_minus_carrier[prn].begin(), code_minus_carrier[prn].end());
         EXPECT_LT(*high - *low, 0.05) << prn;  // the carrier follows the range, no slips
     }
+}
+
+TEST(SignalSimulatorTest, GalileoTakesTheTimeFromGps) {
+    // The pages from 187201 to 187206 carry orbits, not the time.
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig config;
+    config.start = GNSSTime(2324, 187199.5);
+    config.receiver_ecef = tokyoEcef();
+    config.duration_s = 4.2;
+    SoftwareReceiverConfig rx;
+    rx.gps_week = 2324;
+    for (const std::vector<int>& prns : {std::vector<int>{304, 311}, std::vector<int>{5, 304, 311}}) {
+        config.prns = prns;
+        rx.prns = prns;
+        SignalSimulator sim(config, nav);
+        const auto channels = SoftwareReceiver(rx).process(sim.generateAll());
+        ASSERT_EQ(channels.size(), prns.size());
+        for (const auto& ch : channels) {
+            EXPECT_EQ(ch.frame_synced, prns.size() == 3) << ch.prn;
+            if (ch.frame_synced && isGalileoPrn(ch.prn)) {
+                EXPECT_EQ(ch.subframe_start_tow, 187201.0) << ch.prn;
+            }
+        }
+    }
+}
+
+TEST(SignalSimulatorTest, OrbitsAreInTheSignal) {
+    // The decoder is the one for u-blox logs (a port of RTKLIB), not the
+    // inverse of the encoder.
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    ASSERT_TRUE(nav.ionosphere_model.valid);
+    const GNSSTime start(2324, 187200.0);
+    // Perfect reception: the channels as synchronise() leaves them.
+    std::vector<ChannelResult> channels;
+    std::map<SatelliteId, const Ephemeris*> sent;
+    for (int prn : l1Prns(true, true)) {
+        const SatelliteId sat = l1Satellite(prn);
+        const Ephemeris* eph = nav.getEphemeris(sat, start);
+        if (eph == nullptr) {
+            continue;
+        }
+        sent[sat] = eph;
+        ChannelResult ch;
+        ch.prn = prn;
+        ch.frame_synced = true;
+        const auto push = [&ch](uint8_t bit) { ch.bits.push_back(bit ? -1 : 1); };
+        if (isGalileoPrn(prn)) {
+            ch.bit_edge_ms = 0;
+            ch.subframe_start_ms = 0;
+            ch.subframe_start_tow = 187211.0;  // from the middle of a set
+            for (int page = 0; page < 16; ++page) {
+                const double tow = ch.subframe_start_tow + 2.0 * page;
+                const InavWord word = inavWord(2324, tow, *eph);
+                for (uint8_t symbol : inavPageSymbols(2324, tow, &word)) {
+                    push(symbol);
+                }
+            }
+        } else {
+            ch.bit_edge_ms = 0;
+            ch.subframe_start_ms = 40;  // the two parity bits before it
+            push(0);
+            push(0);
+            ch.subframe_start_tow = 187206.0;
+            for (int subframe = 0; subframe < 5; ++subframe) {
+                const double tow = ch.subframe_start_tow + 6.0 * subframe;
+                const LnavData data = lnavData(2324, tow, *eph, nav.ionosphere_model);
+                for (uint8_t bit : lnavSubframeBits(tow, &data)) {
+                    push(bit);
+                }
+            }
+        }
+        channels.push_back(ch);
+    }
+    ASSERT_GT(sent.size(), 40u);
+    const DecodedNavigation decoded = decodeNavigation(channels, 2324);
+    EXPECT_EQ(decoded.ephemerides.size(), sent.size());
+    ASSERT_TRUE(decoded.ionosphere.valid);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(decoded.ionosphere.alpha[i], nav.ionosphere_model.alpha[i], 1e-11);
+        EXPECT_NEAR(decoded.ionosphere.beta[i], nav.ionosphere_model.beta[i], 10.0);
+    }
+    for (const Ephemeris& got : decoded.ephemerides) {
+        const Ephemeris& eph = *sent.at(got.satellite);
+        const std::string name = got.satellite.toString();
+        EXPECT_NEAR(got.toe - eph.toe, 0.0, 1e-6) << name;
+        EXPECT_NEAR(got.toc - eph.toc, 0.0, 1e-6) << name;
+        EXPECT_EQ(got.iode, eph.iode) << name;
+        EXPECT_NEAR(got.tgd, eph.tgd, 1.2e-10) << name;
+        if (got.satellite.system == GNSSSystem::Galileo) {
+            EXPECT_NEAR(got.tgd_secondary, eph.tgd_secondary, 1.2e-10) << name;
+        } else {
+            EXPECT_EQ(got.iodc, eph.iodc) << name;
+            EXPECT_EQ(got.health, eph.health & 0x3F) << name;
+        }
+        for (double dt : {0.0, 3600.0}) {
+            Vector3d pos[2];
+            Vector3d vel[2];
+            double clk[2];
+            double drift[2];
+            ASSERT_TRUE(got.calculateSatelliteState(eph.toe + dt, pos[0], vel[0], clk[0], drift[0]));
+            ASSERT_TRUE(eph.calculateSatelliteState(eph.toe + dt, pos[1], vel[1], clk[1], drift[1]));
+            EXPECT_LT((pos[0] - pos[1]).norm(), 0.02) << name;
+            EXPECT_NEAR(clk[0], clk[1], 1e-12) << name;
+        }
+    }
+    // Around the end of a week.
+    const Ephemeris& eph = *sent.begin()->second;
+    EXPECT_EQ(lnavData(2324, 604800.0, eph, nav.ionosphere_model),
+              lnavData(2325, 0.0, eph, nav.ionosphere_model));
+    EXPECT_EQ(inavWord(2324, -5.0, eph), inavWord(2323, 604795.0, eph));
 }
 
 TEST(SignalSimulatorTest, UrbanCanyonBlocksAndReflects) {

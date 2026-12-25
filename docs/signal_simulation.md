@@ -7,9 +7,14 @@ from signal to position on the CPU:
    (with `--qzss` QZSS L1 C/A, with `--galileo` Galileo E1) for a static or
    moving receiver, from a RINEX navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
-   capture in the same format), decodes the LNAV time of week, and writes
-   RINEX 3 observations.
-3. **`gnss spp`** solves those observations with the same navigation file.
+   capture in the same format), decodes the time of week, and writes
+   RINEX 3 observations. From 36 s on it can also read the satellite orbits
+   from the signals (`--nav-out`).
+3. **`gnss spp`** solves those observations with the same navigation file, or
+   with the decoded one.
+
+The samples carry the orbits, so other receiver software can use them too:
+see [Receiving with GNSS-SDR](#receiving-with-gnss-sdr).
 
 ```bash
 gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out capture.bin \
@@ -25,8 +30,13 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The C/A Gold code of each PRN (IS-GPS-200 G2 taps).
   - 50 bit/s LNAV data. Each subframe has the TLM preamble and a HOW with the
     true time of week and subframe ID, both with IS-GPS-200 parity.
-  - Words 3–10 carry zero data with valid parity. The receiver takes the
-    ephemeris from the RINEX nav file instead (assisted mode).
+  - Subframes 1–3 carry the clock and the orbit of the RINEX record that the
+    signal is made from.
+  - Subframe 4 is always page 18: the Klobuchar coefficients of the nav header
+    and the leap seconds. Real satellites send it once in 12.5 minutes.
+    Without coefficients, and for QZSS, it is a dummy page.
+  - Subframe 5 is a dummy page. There is no almanac.
+  - `--no-ephemeris` sends only the time (zero data with valid parity).
 - **Signal path.**
   - The satellite position comes from the broadcast ephemeris at transmit
     time, iterated with Earth rotation (Sagnac).
@@ -167,17 +177,22 @@ gnss spp --obs galileo.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.n
     that part is outside the band, so it is left out. `--cn0` counts what is
     sent, E1-B and E1-C together.
 - **Data.** I/NAV pages with the convolutional code, the interleaver, the CRC
-  and the synchronisation patterns. Every page is a spare word (type 0) with
-  the time. There is no ephemeris, as in the LNAV data, and the authentication
-  (OSNMA) and SAR fields are zero.
+  and the synchronisation patterns, in the order of the ICD (30 s).
+  - Words 1–5 carry the clock, the orbit, the group delays and the health, and
+    word 6 the leap seconds.
+  - The pages for the almanac, the reduced ephemeris and FEC2 are spare words
+    (type 0) with the time. The ionosphere coefficients, the authentication
+    (OSNMA) and the SAR fields are zero.
 - **Acquisition.** The BOC(1,1) correlation has side peaks half a chip (147 m)
   from the main one. The search adds the power on a sine and a cosine
   sub-carrier, which has one broad peak, and then picks the main peak in steps
   of 0.05 chip. It integrates 4 ms at a time, with Doppler steps of 125 Hz.
 - **Tracking.** The same loops as for C/A, on E1-B plus E1-C, with early and
   late at ±0.2 chip. The sign of the sum is chosen every millisecond.
-- **Time.** A page (2 s) that passes the CRC gives the time of week, so a
-  capture needs up to about 4.5 s. The Viterbi decoder is in
+- **Time.** Words 0 and 5 give the time of week. Other pages (2 s each) give
+  it modulo 6 s, by their secondary synchronisation pattern; the rest then
+  comes from any other satellite with the time. So a capture with GPS needs up
+  to about 8 s, and Galileo alone up to about 11 s. The Viterbi decoder is in
   `src/signal/galileo_e1.cpp`.
 - **Observations.** C1X, L1X, D1X and S1X. In the test
   (`tests/test_signal_sim.cpp`) the pseudoranges of three satellites are 0.1 to
@@ -188,6 +203,46 @@ gnss spp --obs galileo.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.n
 - **The codes** are data of the European Union, with terms of their own, not
   under the MIT License: see `third_party/galileo-e1-codes/`. The European Union
   has not approved or endorsed this software.
+
+## Receiving with GNSS-SDR
+
+[GNSS-SDR](https://gnss-sdr.org) is an open-source receiver that shares no code
+with this repository. It finds the position with the samples alone: no RINEX
+file, no assistance.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out gps.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187196.5 --duration 50 --galileo
+gnss-sdr --config_file=gnss-sdr.conf      # e.g. from apt-get install gnss-sdr
+```
+
+The configuration comes from the
+[simulator page](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+(*No buildings*, 36 s or more), where only `SignalSource.filename` has to be
+changed: `File_Signal_Source` with `ibyte` samples at 2.048 MHz, then
+GNSS-SDR's own GPS L1 C/A and Galileo E1 blocks.
+
+GNSS-SDR 0.0.19 on that capture (with `--qzss` too, which it does not receive),
+once with its GPS channels only and once with its Galileo channels
+only:
+
+| | First fix after | Horizontal error | Satellites |
+|---|---|---|---|
+| GPS L1 C/A | 47 s | 1.2 to 2.5 m (4 fixes) | 9 |
+| Galileo E1 | 40 s | 0.7 to 7.5 m (10 fixes) | 5 |
+
+It read the right date and time (2024-07-23 04:00:28 UTC at the end) from the
+signals. The GPS fix is late because GNSS-SDR began to track most satellites
+too late for their first subframe 1.
+
+- **Length.** All of an orbit is sent every 30 s, and a message can be cut at
+  the start of the capture: use 36 s or more, better 45 s.
+- **Buildings.** A 37 s drive through Marunouchi gave no fix: the signals broke
+  off before the orbits were received. `gnss spp` gets around that with the
+  RINEX nav file.
+- **The same with this receiver.** `gnss signal-rx --nav-out decoded.nav` writes
+  the received ephemerides as RINEX, with the clock and orbit values of the
+  original records (`tests/test_signal_sim.cpp`).
 
 ## Moving receiver
 
@@ -262,7 +317,9 @@ speed and a jammer or a spoofer, and download the result.
   positions, the per-satellite conditions and the route of the command line.
 - **Heights** come from the city model, 1.5 m above the ground
   (`gnss city-visibility --track-csv`).
-- **Limits.** Up to 30 s, because the receiver holds the capture in memory.
+- **Other receivers.** With *No buildings* and 36 s or more there is also a
+  configuration for [GNSS-SDR](#receiving-with-gnss-sdr).
+- **Limits.** Up to 45 s, because the receiver holds the capture in memory.
   The ephemerides are those of 2024-07-23. Where few satellites are in
   view there may be no position; the data are valid all the same.
 
@@ -275,29 +332,30 @@ interference), horizontal error in metres:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 4.6 / 16.7 | 2.0 / 4.3 |
-| Nishi-Shinjuku | 37 | 20.7 / 76.3 | 3.6 / 9.8 |
-| Shibuya | 16 | 15.7 / 39.5 | 3.2 / 11.5 |
-| Umeda | 24 | 24.5 / 103.9 | 6.7 / 22.9 |
-| New York, Midtown | 30 | 15.0 / 70.2 | 3.3 / 15.8 |
-| London, the City | 31 | 5.2 / 37.5 | 2.5 / 4.5 |
-| Hong Kong, Central | 40 | 9.6 / 72.0 | 1.5 / 3.9 |
-| Singapore, Raffles Place | 35 | 6.5 / 25.4 | 3.1 / 6.2 |
+| Marunouchi | 39 | 4.5 / 20.1 | 2.0 / 4.7 |
+| Nishi-Shinjuku | 37 | 21.2 / 133.7 | 5.8 / 41.7 |
+| Shibuya | 33 | 46.1 / 179.3 | 34.8 / 135.6 |
+| Umeda | 33 | 14.8 / 43.6 | 4.8 / 8.2 |
+| New York, Midtown | 30 | 14.1 / 55.6 | 4.1 / 13.8 |
+| London, the City | 31 | 4.8 / 33.4 | 2.8 / 9.2 |
+| Hong Kong, Central | 40 | 11.4 / 94.8 | 1.7 / 3.3 |
+| Singapore, Raffles Place | 35 | 5.8 / 19.2 | 2.7 / 8.4 |
 
 *Add QZSS* puts the QZSS satellites into the signals (`--qzss`). The same
 drives where QZSS is in view:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 32.7 / 119.0 | 15.4 / 125.2 |
-| Nishi-Shinjuku | 39 | 16.9 / 83.4 | 5.2 / 44.7 |
-| Shibuya | 39 | 10.9 / 67.9 | 3.1 / 10.3 |
-| Umeda | 39 | 5.3 / 39.2 | 3.3 / 6.4 |
-| Hong Kong, Central | 40 | 5.1 / 58.8 | 1.4 / 3.8 |
-| Singapore, Raffles Place | 39 | 4.9 / 47.5 | 1.7 / 7.4 |
+| Marunouchi | 39 | 32.8 / 113.7 | 9.8 / 43.8 |
+| Nishi-Shinjuku | 39 | 22.3 / 96.0 | 7.6 / 55.8 |
+| Shibuya | 39 | 8.3 / 69.2 | 3.0 / 9.5 |
+| Umeda | 39 | 8.8 / 54.3 | 5.5 / 11.4 |
+| Hong Kong, Central | 40 | 6.1 / 55.1 | 1.5 / 2.6 |
+| Singapore, Raffles Place | 39 | 6.1 / 41.0 | 2.1 / 10.7 |
 
-There are more fixes (39 instead of 16 in Shibuya), and most drives are more
-accurate. Marunouchi gets much worse. G13 and J07 stand in the same direction
+There is a fix almost all the time. Shibuya, Umeda and Hong Kong are more
+accurate, Nishi-Shinjuku and Singapore about the same, and Marunouchi gets much
+worse. G13 and J07 stand in the same direction
 there (azimuth 207° and 201°), and both arrive only as reflections, with 146 m
 and 124 m of extra path. `gnss spp` leaves out one satellite at a time, so it
 cannot find two that agree with each other, and the filter starts from its
@@ -307,25 +365,25 @@ position.
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 40 | 15.9 / 101.4 | 2.2 / 4.8 |
-| Nishi-Shinjuku | 39 | 23.6 / 64.1 | 5.5 / 15.5 |
-| Shibuya | 39 | 5.5 / 36.1 | 2.4 / 5.0 |
-| Umeda | 38 | 29.1 / 189.5 | 21.3 / 208.3 |
-| New York, Midtown | 39 | 14.7 / 72.5 | 4.2 / 20.1 |
-| London, the City | 32 | 2.5 / 7.3 | 2.2 / 4.0 |
-| Hong Kong, Central | 40 | 8.9 / 98.2 | 1.6 / 4.0 |
-| Singapore, Raffles Place | 39 | 5.9 / 49.3 | 1.8 / 5.5 |
+| Marunouchi | 40 | 15.9 / 100.0 | 1.3 / 4.9 |
+| Nishi-Shinjuku | 39 | 16.4 / 59.8 | 5.0 / 16.8 |
+| Shibuya | 39 | 23.0 / 113.4 | 3.6 / 6.3 |
+| Umeda | 38 | 27.6 / 189.4 | 19.4 / 208.3 |
+| New York, Midtown | 39 | 14.7 / 70.5 | 3.6 / 20.1 |
+| London, the City | 32 | 3.0 / 29.0 | 1.6 / 4.6 |
+| Hong Kong, Central | 40 | 12.0 / 98.9 | 2.2 / 4.6 |
+| Singapore, Raffles Place | 39 | 6.3 / 51.2 | 1.9 / 6.7 |
 
 GPS, QZSS and Galileo:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 33.8 / 116.8 | 9.4 / 44.3 |
-| Nishi-Shinjuku | 39 | 13.7 / 73.5 | 5.6 / 14.8 |
-| Shibuya | 39 | 3.0 / 17.3 | 2.6 / 4.4 |
-| Umeda | 40 | 9.6 / 82.1 | 4.7 / 9.7 |
-| Hong Kong, Central | 40 | 3.2 / 44.0 | 0.7 / 3.7 |
-| Singapore, Raffles Place | 39 | 2.7 / 11.8 | 1.4 / 4.2 |
+| Marunouchi | 39 | 33.6 / 114.2 | 9.3 / 46.9 |
+| Nishi-Shinjuku | 39 | 14.2 / 66.4 | 4.9 / 9.2 |
+| Shibuya | 39 | 20.1 / 113.1 | 2.7 / 5.1 |
+| Umeda | 40 | 9.9 / 50.8 | 4.5 / 9.5 |
+| Hong Kong, Central | 40 | 4.8 / 58.4 | 1.4 / 2.6 |
+| Singapore, Raffles Place | 39 | 4.0 / 31.9 | 1.6 / 8.0 |
 
 More satellites give a fix almost all the time, but not always a better one:
 the added satellites arrive as reflections too. In Marunouchi E05 and E14 have
@@ -1530,8 +1588,7 @@ signals is also the one that solves for them.
 - **Signals.** L1 C/A of GPS and QZSS, and Galileo E1 without its BOC(6,1)
   part.
 - **Checked in software only.** The samples have been received with
-  `gnss signal-rx`, not with a hardware receiver. The LNAV data carries no
-  ephemeris (nor do the Galileo pages), so a receiver that needs it from the signal cannot get a fix.
+  `gnss signal-rx` and GNSS-SDR, not with a hardware receiver.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   Bridges only block.
@@ -1543,10 +1600,9 @@ signals is also the one that solves for them.
 - **City-model tests use the same ray tracer for the scene and the
   solver.** A real street differs from LOD1 boxes, so the PLATEAU numbers
   are an upper bound on what a perfect model would give.
-- **Navigation data.** The simulated LNAV holds no ephemeris, and the GPS
-  week comes from `--gps-week`. A real capture works the same way when its
-  broadcast nav is available as RINEX.
+- **Navigation data.** There is no almanac, and the orbits do not change during
+  a capture. `gnss signal-rx` takes the GPS week from `--gps-week`.
 - **Sample rate.** The receiver loads the whole capture into memory. Samples
   per millisecond must be a power of two (2.048, 4.096, 8.192 MHz …).
-- **Ionosphere.** The fixture nav has no Klobuchar header. The ionosphere
-  path is therefore not exercised by the tests.
+- **Ionosphere.** `tests/fixtures/signal_sim/base.nav` has no Klobuchar header,
+  so the captures made from it have no ionospheric delay.

@@ -112,6 +112,9 @@ struct ChannelResult {
     bool tow_propagated = false;
     bool inverted = false;        ///< Costas half-cycle: prompt I sign vs data
     double cn0_dbhz = 0.0;
+    /// Galileo without a frame sync: a page starts at epoch
+    /// `subframe_start_ms`, at this time of week modulo 6 s.
+    int page_tow_mod6 = -1;
     std::vector<int8_t> bits;     ///< +1/-1 data bits (Galileo: I/NAV symbols) from bit_edge_ms
 };
 
@@ -153,6 +156,9 @@ private:
                                                   const std::vector<int>& prns) const;
     void synchronise(ChannelResult& channel) const;
     void synchroniseGalileo(ChannelResult& channel) const;
+    /// Galileo channels whose pages did not carry the time take it from any
+    /// other satellite: their pages tell it modulo 6 s.
+    static void shareTime(std::vector<ChannelResult>& channels);
 
     SoftwareReceiverConfig config_;
 };

@@ -709,7 +709,7 @@ export function buildPropagationCommands(opts) {
 // GPS and QZSS L1 C/A and Galileo E1 I/Q of a receiver driven along a route through a SKY_SPOTS city
 // model, then the software receiver (RINEX) and SPP.
 export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof']);
-export const SIM_MAX_SECONDS = 30; // the receiver holds the whole capture in memory
+export const SIM_MAX_SECONDS = 45; // the receiver holds the whole capture in memory
 export const SIM_SAMPLE_RATE_HZ = 2048000;
 
 /**
@@ -717,7 +717,7 @@ export const SIM_SAMPLE_RATE_HZ = 2048000;
  * week, tow, speed (m/s), seconds (at most), interference ('' or
  * SIM_INTERFERENCE), jamJs (dB), prns (satellites above the horizon, 5 or
  * 'G05', 'J02' or 'E11', so that the receiver need not search for the others),
- * qzss, galileo (add those satellites), nav, cn0, seed }
+ * qzss, galileo (add those satellites), openSky (no buildings), nav, cn0, seed }
  * Returns { csvName, csv, duration, sim, rx, spp, map }: write `csv` to
  * `csvName` before running. map: the same observations positioned with the
  * city model (3D-map-aided particle filter); null with a spoofer, whose signals
@@ -759,7 +759,7 @@ export function buildSimulatorCommands(opts) {
   sim.input('--nav', nav).output('--out', 'sim.bin').input('--track', csvName);
   sim.flag('--track-speed', round(speed, 3), '--duration', duration, '--gps-week', week, '--tow', tow);
   sim.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
-  sim.input('--city-model', spot.file);
+  if (!opts.openSky) sim.input('--city-model', spot.file);
   if (opts.qzss) sim.flag('--qzss');
   if (opts.galileo) sim.flag('--galileo');
   if (interference === 'spoof') {
@@ -790,7 +790,7 @@ export function buildSimulatorCommands(opts) {
   map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
   if (opts.qzss || opts.galileo) map.flag('--city-multi-gnss');
   return {
-    csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' ? null : map.result(),
+    csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(),
   };
 }
 
@@ -812,6 +812,62 @@ export function sigmfMeta({ description, utc }) {
     captures: [{ 'core:sample_start': 0, 'core:frequency': 1575420000, 'core:datetime': utc }],
     annotations: [],
   };
+}
+
+/// Seconds of signal in which every satellite's orbit has been sent once.
+export const SIM_ORBIT_SECONDS = 36;
+
+/// Configuration for GNSS-SDR (gnss-sdr.org), an independent open-source
+/// receiver, that positions with the samples alone. It has no QZSS.
+export function gnssSdrConfig({ fileName, galileo }) {
+  const entries = [
+    ['GNSS-SDR.internal_fs_sps', SIM_SAMPLE_RATE_HZ],
+    ['SignalSource.implementation', 'File_Signal_Source'],
+    ['SignalSource.filename', fileName],
+    ['SignalSource.item_type', 'ibyte'],
+    ['SignalSource.sampling_frequency', SIM_SAMPLE_RATE_HZ],
+    ['SignalSource.samples', 0],
+    ['SignalConditioner.implementation', 'Signal_Conditioner'],
+    ['DataTypeAdapter.implementation', 'Ibyte_To_Complex'],
+    ['InputFilter.implementation', 'Pass_Through'],
+    ['InputFilter.item_type', 'gr_complex'],
+    ['Resampler.implementation', 'Pass_Through'],
+    ['Resampler.item_type', 'gr_complex'],
+    ['Channels_1C.count', 10],
+    ...(galileo ? [['Channels_1B.count', 9]] : []),
+    ['Channels.in_acquisition', 1],
+    ['Acquisition_1C.implementation', 'GPS_L1_CA_PCPS_Acquisition'],
+    ['Acquisition_1C.item_type', 'gr_complex'],
+    ['Acquisition_1C.pfa', 0.0001],
+    ['Acquisition_1C.doppler_max', 5000],
+    ['Acquisition_1C.doppler_step', 250],
+    ['Tracking_1C.implementation', 'GPS_L1_CA_DLL_PLL_Tracking'],
+    ['Tracking_1C.item_type', 'gr_complex'],
+    ['Tracking_1C.pll_bw_hz', 35],
+    ['Tracking_1C.dll_bw_hz', 2],
+    ['TelemetryDecoder_1C.implementation', 'GPS_L1_CA_Telemetry_Decoder'],
+    ...(galileo ? [
+      ['Acquisition_1B.implementation', 'Galileo_E1_PCPS_Ambiguous_Acquisition'],
+      ['Acquisition_1B.item_type', 'gr_complex'],
+      ['Acquisition_1B.pfa', 0.0001],
+      ['Acquisition_1B.doppler_max', 5000],
+      ['Acquisition_1B.doppler_step', 125],
+      ['Tracking_1B.implementation', 'Galileo_E1_DLL_PLL_VEML_Tracking'],
+      ['Tracking_1B.item_type', 'gr_complex'],
+      ['Tracking_1B.track_pilot', true],
+      ['Tracking_1B.pll_bw_hz', 15],
+      ['Tracking_1B.dll_bw_hz', 2],
+      ['TelemetryDecoder_1B.implementation', 'Galileo_E1B_Telemetry_Decoder'],
+    ] : []),
+    ['Observables.implementation', 'Hybrid_Observables'],
+    ['PVT.implementation', 'RTKLIB_PVT'],
+    ['PVT.positioning_mode', 'Single'],
+    ['PVT.iono_model', 'Broadcast'],
+    ['PVT.trop_model', 'Saastamoinen'],
+    ['PVT.output_rate_ms', 100],
+    ['PVT.display_rate_ms', 1000],
+  ];
+  return `; gnss-sdr --config_file=<this file>, in the folder of the samples\n[GNSS-SDR]\n${entries.map((e) => e.join('=')).join('\n')}\n`;
 }
 
 // ---------------------------------------------------------------- spoofing demo

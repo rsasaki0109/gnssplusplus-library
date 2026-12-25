@@ -28,7 +28,7 @@ import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhT
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
   buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands,
-  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity, sigmfMeta,
+  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity, gnssSdrConfig, sigmfMeta,
 } from '../js/commands.js';
 import {
   direction, errorSeries, localScene, makeCamera, nlosError, routeRun, satellitesFor, stateCounts,
@@ -1234,6 +1234,14 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.throws(() => buildSimulatorCommands({ ...opts, points: [points[0], [35.68181, 139.76264, 41]] }), /too short/);
   assert.throws(() => buildSimulatorCommands({ ...opts, interference: 'laser' }), /unknown interference/);
   assert.throws(() => buildSimulatorCommands({ ...opts, seconds: 60 }), /Length/);
+  const open = buildSimulatorCommands({ ...opts, openSky: true });
+  assert.doesNotMatch(open.sim.commandLine, /city-model/);
+  assert.equal(open.map, null);
+  const sdr = gnssSdrConfig({ fileName: 'a.sigmf-data', galileo: true });
+  assert.match(sdr, /^SignalSource.filename=a.sigmf-data$/m);
+  assert.match(sdr, /^SignalSource.sampling_frequency=2048000$/m);
+  assert.match(sdr, /1B/);
+  assert.doesNotMatch(gnssSdrConfig({ fileName: 'a' }), /1B/);
   for (const bad of [0, 33, 'E37', 'J00', 'C05']) assert.throws(() => buildSimulatorCommands({ ...opts, prns: [bad], qzss: true, galileo: true }), /PRN/);
 
   const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
