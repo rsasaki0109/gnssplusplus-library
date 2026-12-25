@@ -9,6 +9,10 @@ the raw log after the drive, without a reference trajectory:
 2. [find where the vehicle's own localizer is off, and why](#2-check-a-localizer)
 3. [look for signs of jamming or false signals](#3-look-for-jamming-and-false-signals)
 
+And before the drive, without a log:
+
+4. [will RTK fix on this route, and if not, why and what helps](#4-before-the-drive-will-rtk-fix-on-this-route)
+
 They need the receiver's raw observations (RINEX), a base station, wheel speed
 and a gyro. Indoor robots have no GNSS and are out of scope.
 
@@ -257,3 +261,68 @@ What it cannot do:
 ```bash
 python3 scripts/report/score_interference.py <JammerTest folder>   # the table above
 ```
+
+## 4. Before the drive: will RTK fix on this route?
+
+`rtk_plan.py` drives the planned track through a 3D city model with the
+broadcast orbits (`gnss city-rtk-sim`), solves the simulated receiver data with
+the real solver and answers four questions: where it gets a FIX, why not
+elsewhere, how many FIX are wrong, and what helps.
+
+```bash
+# plan.csv: "seconds,lat,lon" lines, where the robot is and when, stops included
+python3 scripts/report/rtk_plan.py --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav \
+    --city-model shinjuku.gml --track plan.csv --start 2324 187200 --out-dir output/plan \
+    --try-starts -5 -4 -3 -2 -1 1 2 3 4 5 --try-shifts -6 -3 3 6 --try-stops 30 60
+```
+
+```text
+Predict: usable FIX on 37 % of 698 m
+Diagnose: 300-698 m has 1 %; without reflections 56 %, without lock breaks 7 %, without blocked sky 100 % -> reflections
+Trust: 55 of 3406 FIX epochs are off by more than 0.5 m, 23 of them thrown out, 32 left
+Recover: start 1 h later: 54 %
+Recover: start 5 h earlier: 52 %
+Recover: stop 60 s before the longest stretch without FIX: 48 %
+```
+
+The city model comes from `scripts/signal/fetch_plateau_area.py` (Japan) or
+`fetch_osm_area.py` (elsewhere). The best of many tries is partly luck: look for
+gains well above the difference between seeds.
+
+### Checked against recorded drives
+
+`score_rtk_plan.py` simulates recorded drives at their true track and time and
+compares every 50 m with what the recorded data gave. The simulator was adjusted
+on UrbanNav Odaiba only and then scored on the six PPC-Dataset drives (Nagoya and
+Tokyo, 46 km, 928 segments, 279 with FIX):
+
+| | first run | bridges corrected |
+|---|---|---|
+| AUC (0.5 is guessing) | 0.70 | 0.77 |
+| AUC within speed bands | 0.64 | 0.77 |
+| said FIX and was right | 53 % | 60 % |
+| said no FIX and was right | 79 % | 83 % |
+
+- The bar set beforehand was 0.70, and 0.65 within speed bands: **the first run
+  missed the second one**. 89 segments were on bridges, where the simulator had put
+  the car on the street below. The second column gives it the recorded antenna
+  height. That was changed after seeing the result, so it is not an independent
+  check.
+- Tokyo run 2 stays at chance level (AUC 0.49); the reason is not known.
+- 70 % of the segments have no FIX, so always saying "no FIX" would be right for
+  70 % of them.
+- Counting the satellites in view, without simulating the receiver, did not work: it
+  scored 0.51 on UrbanNav Shinjuku.
+- The drives were by car. No robot route has been predicted and then driven.
+- Start times, shifts and stops have only been compared in the simulation.
+- Trees, vehicles, people and roof details are not in the model.
+
+### Fewer wrong FIX with the map
+
+The same city model can drop the reflected satellites of a recorded log: solve
+once, run `gnss city-nlos` on the result, solve again with
+`--nlos-weights nlos.csv --nlos-weight-mode exclude --nlos-min-los-sats 6`
+(commands in [city_rtk_integrity.md](../../docs/city_rtk_integrity.md)). On the
+six PPC drives, FIX off by more than 0.5 m went from 23 to 2 of about 32,000
+epochs, and among grade A from 10 to 0. It is not a way to get more FIX: there
+were 4 % fewer, on Nagoya run 2 28 % fewer.

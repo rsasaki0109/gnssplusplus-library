@@ -399,6 +399,14 @@ if(GTest_FOUND)
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
+        NAME python_rtk_plan_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_rtk_plan.py
+    )
+    set_tests_properties(
+        python_rtk_plan_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
         NAME python_plateau_extract_route_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_plateau_extract_route.py
     )
@@ -932,6 +940,7 @@ if(GTest_FOUND)
         python_fisheye_nlos_cli_tests
         python_signal_sim_cli_tests
         python_city_rtk_cli_tests
+        python_rtk_plan_tests
         python_plateau_extract_route_tests
         python_urbannav_skymask_nlos_tests
         python_realtime_stress_tests
