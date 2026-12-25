@@ -12,13 +12,16 @@
 #include "cli_numbers.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -55,6 +58,7 @@ struct Options {
     double lon = 0.0;
     bool has_center = false;
     std::vector<Vector3d> route;  // ENU waypoints (z ignored)
+    std::string trajectory_path;  // instead of the route: where the rover is and when
     double speed_mps = 8.0;
     double rate_hz = 5.0;
     double duration_s = 0.0;  // 0: one pass of the route
@@ -68,6 +72,9 @@ struct Options {
     std::string systems = "GEJ";
     unsigned seed = 1;
     bool no_multipath = false;
+    bool no_nlos = false;       // what-if: echoes are not tracked
+    bool no_lock_breaks = false;  // what-if: the carrier count survives a gap
+    bool open_sky = false;      // what-if: no buildings
     bool quiet = false;
     std::string rays_path;
 };
@@ -77,12 +84,18 @@ void printUsage(const char* program) {
         << "Usage: " << program
         << " --nav <nav.rnx> --city-model <gml> --center <lat> <lon> --route <x,y;x,y;...>\n"
         << "       --start <week> <tow> --out-dir <dir> [options]\n"
+        << "   or: ... --trajectory <csv> --start <week> <tow> ... instead of --route\n"
         << "Simulate base and rover RINEX for RTK in a 3D city: the rover drives the route\n"
         << "(ENU metres from --center) as a loop with rounded corners, every satellite is ray-traced through the buildings.\n"
         << "Writes <dir>/rover.obs, base.obs, reference.csv (truth, PPC layout),\n"
         << "nlos_truth.csv (tow,sat,los_prob of every tracked rover satellite).\n"
         << "Options:\n"
         << "  --speed <m/s>              Rover speed along the route (default: 8)\n"
+        << "  --trajectory <csv>         Drive a recorded or planned track, stops included, instead of\n"
+        << "                             --route / --speed: \"seconds,lat,lon\" per line, seconds from\n"
+        << "                             --start. The antenna is --antenna-height above the street;\n"
+        << "                             on a bridge give its ellipsoidal height (m) as a 4th column.\n"
+        << "                             Points inside a building have no signal\n"
         << "  --rate <Hz>                Epoch rate (default: 5)\n"
         << "  --duration <s>             Simulated time (default: one lap)\n"
         << "  --base <x> <y> <up>        Base antenna, ENU metres (default: route start, 60 m up);\n"
@@ -93,6 +106,10 @@ void printUsage(const char* program) {
         << "  --systems <letters>        Among G E J (default: GEJ)\n"
         << "  --seed <n>                 Noise and ambiguity seed (default: 1)\n"
         << "  --no-multipath             No composite multipath on line-of-sight signals\n"
+        << "  --without <cause>          What if one cause of trouble were gone (repeatable):\n"
+        << "                             nlos (a satellite behind a wall is lost, not tracked on its\n"
+        << "                             echo), lock-breaks (the carrier count goes on after a gap),\n"
+        << "                             buildings (open sky on the same track)\n"
         << "  --rays-csv <path>          Also write every tracked rover satellite's ray per epoch\n"
         << "                             (tow,sat,azimuth_deg,elevation_deg,los,reflection E/N/U),\n"
         << "                             for drawing\n"
@@ -146,6 +163,9 @@ Options parseArguments(int argc, char* argv[]) {
         } else if (arg == "--route") {
             need(1);
             o.route = parseRoute(argv[++i]);
+        } else if (arg == "--trajectory") {
+            need(1);
+            o.trajectory_path = argv[++i];
         } else if (arg == "--start") {
             need(2);
             o.week = static_cast<int>(parseDouble(argv[++i], "--start"));
@@ -182,6 +202,18 @@ Options parseArguments(int argc, char* argv[]) {
             o.seed = static_cast<unsigned>(parseDouble(argv[++i], "--seed"));
         } else if (arg == "--no-multipath") {
             o.no_multipath = true;
+        } else if (arg == "--without") {
+            need(1);
+            const std::string cause = argv[++i];
+            if (cause == "nlos") {
+                o.no_nlos = true;
+            } else if (cause == "lock-breaks") {
+                o.no_lock_breaks = true;
+            } else if (cause == "buildings") {
+                o.open_sky = true;
+            } else {
+                argumentError("--without takes nlos, lock-breaks or buildings", argv[0]);
+            }
         } else if (arg == "--rays-csv") {
             need(1);
             o.rays_path = argv[++i];
@@ -195,7 +227,12 @@ Options parseArguments(int argc, char* argv[]) {
         argumentError("--nav, --city-model and --out-dir are required", argv[0]);
     }
     if (!o.has_center) argumentError("--center is required", argv[0]);
-    if (o.route.size() < 2) argumentError("--route needs at least two points", argv[0]);
+    if (!o.trajectory_path.empty() && !o.route.empty()) {
+        argumentError("--route and --trajectory exclude each other", argv[0]);
+    }
+    if (o.trajectory_path.empty() && o.route.size() < 2) {
+        argumentError("--route needs at least two points", argv[0]);
+    }
     if (o.tow < 0.0 || o.week <= 0) argumentError("--start <week> <tow> is required", argv[0]);
     if (!(o.speed_mps > 0.0) || !(o.rate_hz > 0.0) || o.rate_hz > 20.0) {
         argumentError("--speed must be positive and --rate in (0, 20]", argv[0]);
@@ -266,6 +303,84 @@ struct Route {
         const std::size_t i = static_cast<std::size_t>(it - cumulative.begin());
         const double seg = cumulative[i] - cumulative[i - 1];
         const double f = seg > 0.0 ? (d - cumulative[i - 1]) / seg : 0.0;
+        return points[i - 1] + f * (points[i] - points[i - 1]);
+    }
+};
+
+// Position along a recorded or planned track: "seconds,lat,lon" lines, linear
+// in between. Heights come from the city model (standOn), or from a fourth
+// column: the model's ground is the street, also where the track is on a bridge.
+struct Trajectory {
+    std::vector<double> seconds;
+    std::vector<Vector3d> points;
+    bool has_height = false;
+
+    Trajectory(const std::string& path, double lat0, double lon0) {
+        std::ifstream in(path);
+        if (!in) throw std::runtime_error("cannot read " + path);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (line.empty() || line == "\r") continue;
+            double t = 0.0;
+            double lat = 0.0;
+            double lon = 0.0;
+            double height = 0.0;
+            const int cells = std::sscanf(line.c_str(), "%lf,%lf,%lf,%lf", &t, &lat, &lon, &height);
+            if (cells < 3) {
+                if (points.empty() && std::isalpha(static_cast<unsigned char>(line[0]))) continue;  // header
+                throw std::runtime_error(path + ": expected seconds,lat,lon: " + line);
+            }
+            if (points.empty()) has_height = cells == 4;
+            if (has_height != (cells == 4)) {
+                throw std::runtime_error(path + ": a height on every line or on none: " + line);
+            }
+            if (!seconds.empty() && !(t > seconds.back())) {
+                throw std::runtime_error(path + ": the times must increase: " + line);
+            }
+            seconds.push_back(t);
+            const Vector3d enu = libgnss::ecef2enu(libgnss::geodetic2ecef(lat * kDeg, lon * kDeg, height) -
+                                                       libgnss::geodetic2ecef(lat0 * kDeg, lon0 * kDeg, 0.0),
+                                                   lat0 * kDeg, lon0 * kDeg);
+            points.emplace_back(enu.x(), enu.y(), has_height ? enu.z() : 0.0);
+        }
+        if (points.size() < 2) throw std::runtime_error(path + ": needs at least two points");
+    }
+
+    // Antenna height at every point: the model's ground, which it knows only
+    // near buildings, carried along the track where it has none, and averaged
+    // over 10 m to each side so that its raster steps do not shake the rover.
+    void standOn(const libgnss::models::CityModel& city, double antenna_height_m) {
+        const std::size_t n = points.size();
+        std::vector<double> ground(n);
+        std::vector<double> along(n, 0.0);
+        std::size_t known = n;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i) along[i] = along[i - 1] + (points[i] - points[i - 1]).head<2>().norm();
+            ground[i] = city.groundUp(points[i].x(), points[i].y());
+            if (!std::isfinite(ground[i])) {
+                if (known < n) ground[i] = ground[known];
+                continue;
+            }
+            if (known == n) std::fill(ground.begin(), ground.begin() + static_cast<std::ptrdiff_t>(i), ground[i]);
+            known = i;
+        }
+        if (known == n) throw std::runtime_error("no building of the city model is near the trajectory");
+        std::vector<double> sum(n + 1, 0.0);
+        for (std::size_t i = 0; i < n; ++i) sum[i + 1] = sum[i] + ground[i];
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto a = std::lower_bound(along.begin(), along.end(), along[i] - 10.0) - along.begin();
+            const auto b = std::upper_bound(along.begin(), along.end(), along[i] + 10.0) - along.begin();
+            points[i].z() = (sum[static_cast<std::size_t>(b)] - sum[static_cast<std::size_t>(a)]) /
+                                static_cast<double>(b - a) + antenna_height_m;
+        }
+    }
+
+    Vector3d at(double t) const {
+        if (t <= seconds.front()) return points.front();
+        if (t >= seconds.back()) return points.back();
+        const std::size_t i = static_cast<std::size_t>(
+            std::upper_bound(seconds.begin(), seconds.end(), t) - seconds.begin());
+        const double f = (t - seconds[i - 1]) / (seconds[i] - seconds[i - 1]);
         return points[i - 1] + f * (points[i] - points[i - 1]);
     }
 };
@@ -366,7 +481,7 @@ public:
                 const auto paths = city_.paths(rx_enu, geom.azimuth, geom.elevation, 1, 150.0, true);
                 los = paths.los;
                 if (!los) {
-                    if (paths.reflections.empty()) {
+                    if (paths.reflections.empty() || o_.no_nlos) {
                         arc.tracked = false;
                         if (counts) ++counts->blocked;
                         continue;
@@ -387,7 +502,7 @@ public:
             if (counts) ++(los ? counts->los : counts->nlos);
             if (states) states->emplace_back(id, los);
             if (rays) rays->push_back({id, geom.azimuth, geom.elevation, los, reflection_point});
-            const bool new_arc = !arc.tracked;
+            const bool new_arc = !arc.tracked && !(o_.no_lock_breaks && !arc.ambiguity_cycles.empty());
             arc.tracked = true;
 
             const double range = (s.pos - rx_ecef).norm();
@@ -496,26 +611,44 @@ int main(int argc, char* argv[]) {
             const double g = city.groundUp(x, y);
             return std::isfinite(g) ? g : 0.0;
         };
-        for (auto& p : o.route) {
-            p.z() = ground(p.x(), p.y()) + o.antenna_height_m;
-            if (city.indoor(p)) {
-                std::cerr << "Error: route point " << p.x() << "," << p.y() << " is inside a building\n";
-                return 1;
+        std::function<Vector3d(double)> position;  // ENU of the rover, seconds from the start
+        double length = 0.0;
+        double full_duration = 0.0;
+        if (!o.trajectory_path.empty()) {
+            const auto track = std::make_shared<Trajectory>(o.trajectory_path, o.lat, o.lon);
+            for (std::size_t i = 1; i < track->points.size(); ++i) {
+                length += (track->points[i] - track->points[i - 1]).head<2>().norm();
             }
-        }
-        const Route route(o.route);
-        for (double d = 0.0; d < route.length; d += 1.0) {
-            const Vector3d p = route.at(d);
-            if (city.indoor(p)) {
-                std::cerr << "Error: the route goes through a building at " << p.x() << "," << p.y() << "\n";
-                return 1;
+            if (!track->has_height) track->standOn(city, o.antenna_height_m);
+            full_duration = track->seconds.back();
+            position = [track](double t) { return track->at(t); };
+        } else {
+            for (auto& p : o.route) {
+                p.z() = ground(p.x(), p.y()) + o.antenna_height_m;
+                if (city.indoor(p)) {
+                    std::cerr << "Error: route point " << p.x() << "," << p.y() << " is inside a building\n";
+                    return 1;
+                }
             }
+            const auto route = std::make_shared<Route>(o.route);
+            for (double d = 0.0; d < route->length; d += 1.0) {
+                const Vector3d p = route->at(d);
+                if (city.indoor(p)) {
+                    std::cerr << "Error: the route goes through a building at " << p.x() << "," << p.y() << "\n";
+                    return 1;
+                }
+            }
+            length = route->length;
+            full_duration = route->length / o.speed_mps;
+            const double speed = o.speed_mps;
+            position = [route, speed](double t) { return route->at(speed * t); };
         }
+        const Vector3d start = o.route.empty() ? position(0.0) : o.route.front();
         if (!o.has_base) {
-            o.base_enu = Vector3d(o.route.front().x(), o.route.front().y(), o.route.front().z() + 60.0);
+            o.base_enu = Vector3d(start.x(), start.y(), start.z() + 60.0);
         }
         const Vector3d base_ecef = city.toEcef(o.base_enu);
-        const double duration = o.duration_s > 0.0 ? o.duration_s : route.length / o.speed_mps;
+        const double duration = o.duration_s > 0.0 ? o.duration_s : full_duration;
         const int epochs = static_cast<int>(std::floor(duration * o.rate_hz + 1e-9)) + 1;
 
         std::filesystem::create_directories(o.out_dir);
@@ -525,7 +658,7 @@ int main(int argc, char* argv[]) {
         rover_writer.setCheckpointInterval(-1.0);
         base_writer.setCheckpointInterval(-1.0);
         if (!rover_writer.createObservationFile(dir + "rover.obs",
-                                                obsHeader("ROVER", city.toEcef(o.route.front()), 1.0 / o.rate_hz)) ||
+                                                obsHeader("ROVER", city.toEcef(start), 1.0 / o.rate_hz)) ||
             !base_writer.createObservationFile(dir + "base.obs", obsHeader("BASE", base_ecef, 1.0 / o.rate_hz))) {
             std::cerr << "Error: cannot create the observation files in " << o.out_dir << "\n";
             return 1;
@@ -557,16 +690,16 @@ int main(int argc, char* argv[]) {
         for (int k = 0; k < epochs; ++k) {
             const double dt = k / o.rate_hz;
             const GNSSTime t = GNSSTime(o.week, o.tow) + dt;
-            const Vector3d enu = route.at(o.speed_mps * dt);
+            const Vector3d enu = position(dt);
             const Vector3d rover_ecef = city.toEcef(enu);
             const Vector3d rover_velocity =
-                (city.toEcef(route.at(o.speed_mps * (dt + 0.05))) - city.toEcef(route.at(o.speed_mps * (dt - 0.05)))) /
+                (city.toEcef(position(dt + 0.05)) - city.toEcef(position(dt - 0.05))) /
                 0.1;
             std::vector<std::pair<std::string, bool>> states;
             std::vector<Ray> rays;
             EpochCounts counts;
             const auto rover = sim.observe(t, rover_ecef, clock_m(dt, 1500.0, 0.12, 97.0), rover_velocity,
-                                           clock_rate(dt, 0.12, 97.0), true, enu, route.at(o.speed_mps * (dt + 0.5)),
+                                           clock_rate(dt, 0.12, 97.0), !o.open_sky, enu, position(dt + 0.5),
                                            rover_arcs, &states, &counts, &rays);
             const auto base = sim.observe(t, base_ecef, clock_m(dt, -800.0, -0.05, 131.0), Vector3d::Zero(),
                                           clock_rate(dt, -0.05, 131.0), false, o.base_enu, o.base_enu, base_arcs, nullptr,
@@ -602,7 +735,7 @@ int main(int argc, char* argv[]) {
         if (!o.quiet) {
             const double n = std::max(1, total.los + total.nlos + total.blocked);
             std::cout << "Simulated " << epochs << " epochs, route " << std::setprecision(1) << std::fixed
-                      << route.length << " m, " << city.buildingCount() << " buildings\n"
+                      << length << " m, " << city.buildingCount() << " buildings\n"
                       << "Rover satellite-epochs: LOS " << total.los << " (" << 100.0 * total.los / n
                       << "%), NLOS " << total.nlos << " (" << 100.0 * total.nlos / n << "%), blocked "
                       << total.blocked << " (" << 100.0 * total.blocked / n << "%)\n"

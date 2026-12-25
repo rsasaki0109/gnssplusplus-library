@@ -136,6 +136,13 @@ python3 apps/gnss.py city-rtk-sim --nav tests/fixtures/sky_forecast/brdc_2024205
     --out-dir output/city_rtk/nishishinjuku
 ```
 
+`--trajectory track.csv` ("seconds,lat,lon" lines, optionally with the antenna's
+ellipsoidal height) drives a recorded or planned track instead, stops included.
+`--without nlos`, `--without lock-breaks` and `--without buildings` take one cause
+of trouble away on the same drive.
+[`scripts/report/rtk_plan.py`](https://github.com/rsasaki0109/gnssplusplus-library/blob/develop/scripts/report/README.md#4-before-the-drive-will-rtk-fix-on-this-route)
+builds a route forecast on them.
+
 ## Benchmark
 
 ```bash
