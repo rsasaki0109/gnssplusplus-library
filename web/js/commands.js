@@ -781,12 +781,12 @@ export function buildSimulatorCommands(opts) {
   rx.output('--obs-out', 'sim.obs').flag('--interval', 0.5, '--quiet');
 
   const spp = new Command('gnss_spp');
-  spp.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim.pos').flag('--elevation-mask-deg', 5);
+  spp.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim.pos').flag('--elevation-mask-deg', 5, '--joint-fde', 4);
 
   // --city-terrain: the antenna 1.5 m above the ground, as in the route, instead
   // of the given height.
   const map = new Command('gnss_spp');
-  map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5);
+  map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5, '--joint-fde', 4);
   map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
   if (opts.qzss || opts.galileo) map.flag('--city-multi-gnss');
   return {

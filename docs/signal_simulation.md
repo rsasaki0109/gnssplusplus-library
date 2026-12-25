@@ -327,18 +327,19 @@ The page also positions the same observations with the city model
 (`gnss spp --city-model ... --city-filter --city-terrain 1.5`), which corrects
 the reflections the model predicts. Where only four or five satellites are
 received and one or two of them arrive as reflections, `gnss spp` alone cannot
-tell which are wrong. The example drives (13:00, 20 s at 36 km/h, no
+tell which are wrong. Both runs use `--joint-fde 4` (see
+[Several reflections at once](#several-reflections-at-once)). The example drives (13:00, 20 s at 36 km/h, no
 interference), horizontal error in metres:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 4.5 / 20.1 | 2.0 / 4.7 |
-| Nishi-Shinjuku | 37 | 21.2 / 133.7 | 5.8 / 41.7 |
+| Marunouchi | 39 | 3.7 / 9.9 | 1.9 / 4.7 |
+| Nishi-Shinjuku | 37 | 22.0 / 157.2 | 4.6 / 30.4 |
 | Shibuya | 33 | 46.1 / 179.3 | 34.8 / 135.6 |
 | Umeda | 33 | 14.8 / 43.6 | 4.8 / 8.2 |
 | New York, Midtown | 30 | 14.1 / 55.6 | 4.1 / 13.8 |
 | London, the City | 31 | 4.8 / 33.4 | 2.8 / 9.2 |
-| Hong Kong, Central | 40 | 11.4 / 94.8 | 1.7 / 3.3 |
+| Hong Kong, Central | 40 | 12.6 / 105.1 | 1.3 / 4.8 |
 | Singapore, Raffles Place | 35 | 5.8 / 19.2 | 2.7 / 8.4 |
 
 *Add QZSS* puts the QZSS satellites into the signals (`--qzss`). The same
@@ -346,51 +347,88 @@ drives where QZSS is in view:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 32.8 / 113.7 | 9.8 / 43.8 |
-| Nishi-Shinjuku | 39 | 22.3 / 96.0 | 7.6 / 55.8 |
-| Shibuya | 39 | 8.3 / 69.2 | 3.0 / 9.5 |
-| Umeda | 39 | 8.8 / 54.3 | 5.5 / 11.4 |
-| Hong Kong, Central | 40 | 6.1 / 55.1 | 1.5 / 2.6 |
-| Singapore, Raffles Place | 39 | 6.1 / 41.0 | 2.1 / 10.7 |
+| Marunouchi | 39 | 3.6 / 9.7 | 1.2 / 2.9 |
+| Nishi-Shinjuku | 39 | 5.7 / 26.2 | 2.1 / 3.6 |
+| Shibuya | 39 | 7.4 / 69.2 | 3.0 / 9.5 |
+| Umeda | 39 | 4.1 / 20.7 | 4.0 / 9.7 |
+| Hong Kong, Central | 40 | 7.7 / 94.1 | 1.7 / 2.9 |
+| Singapore, Raffles Place | 39 | 5.2 / 28.5 | 1.8 / 10.7 |
 
-There is a fix almost all the time. Shibuya, Umeda and Hong Kong are more
-accurate, Nishi-Shinjuku and Singapore about the same, and Marunouchi gets much
-worse. G13 and J07 stand in the same direction
-there (azimuth 207° and 201°), and both arrive only as reflections, with 146 m
-and 124 m of extra path. `gnss spp` leaves out one satellite at a time, so it
-cannot find two that agree with each other, and the filter starts from its
-position.
+There is a fix almost all the time, and the mean error of `gnss spp` is smaller
+at every place.
 
 *Add Galileo* does the same with `--galileo`. GPS and Galileo:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 40 | 15.9 / 100.0 | 1.3 / 4.9 |
-| Nishi-Shinjuku | 39 | 16.4 / 59.8 | 5.0 / 16.8 |
-| Shibuya | 39 | 23.0 / 113.4 | 3.6 / 6.3 |
-| Umeda | 38 | 27.6 / 189.4 | 19.4 / 208.3 |
-| New York, Midtown | 39 | 14.7 / 70.5 | 3.6 / 20.1 |
+| Marunouchi | 40 | 2.8 / 8.4 | 1.5 / 3.4 |
+| Nishi-Shinjuku | 39 | 7.8 / 127.1 | 3.2 / 12.9 |
+| Shibuya | 39 | 4.0 / 36.1 | 2.8 / 10.1 |
+| Umeda | 38 | 20.6 / 189.4 | 16.2 / 208.3 |
+| New York, Midtown | 39 | 18.1 / 112.3 | 4.4 / 20.4 |
 | London, the City | 32 | 3.0 / 29.0 | 1.6 / 4.6 |
-| Hong Kong, Central | 40 | 12.0 / 98.9 | 2.2 / 4.6 |
+| Hong Kong, Central | 40 | 12.5 / 105.6 | 1.0 / 3.0 |
 | Singapore, Raffles Place | 39 | 6.3 / 51.2 | 1.9 / 6.7 |
 
 GPS, QZSS and Galileo:
 
 | Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
 |---|---|---|---|
-| Marunouchi | 39 | 33.6 / 114.2 | 9.3 / 46.9 |
-| Nishi-Shinjuku | 39 | 14.2 / 66.4 | 4.9 / 9.2 |
-| Shibuya | 39 | 20.1 / 113.1 | 2.7 / 5.1 |
-| Umeda | 40 | 9.9 / 50.8 | 4.5 / 9.5 |
-| Hong Kong, Central | 40 | 4.8 / 58.4 | 1.4 / 2.6 |
+| Marunouchi | 39 | 5.9 / 118.4 | 1.4 / 4.5 |
+| Nishi-Shinjuku | 39 | 6.3 / 30.2 | 4.0 / 12.2 |
+| Shibuya | 39 | 2.8 / 10.1 | 2.7 / 4.7 |
+| Umeda | 40 | 5.7 / 50.8 | 3.7 / 8.6 |
+| Hong Kong, Central | 40 | 5.5 / 100.7 | 0.9 / 2.6 |
 | Singapore, Raffles Place | 39 | 4.0 / 31.9 | 1.6 / 8.0 |
 
 More satellites give a fix almost all the time, but not always a better one:
-the added satellites arrive as reflections too. In Marunouchi E05 and E14 have
-up to 130 m of extra path, much like G13 in the same part of the sky, and
-Umeda gets worse with Galileo as the only addition. With all three systems,
-every place but Marunouchi has a smaller mean error than with GPS alone. Galileo makes a run take about 1.7
-times as long.
+the added satellites arrive as reflections too. Umeda and Midtown get worse with
+Galileo as the only addition. With all three systems, every place but
+Marunouchi (one position there is 118 m off) has a smaller mean error than with
+GPS alone. Galileo makes a run take about 1.7 times as long.
+
+#### Several reflections at once
+
+In Marunouchi G13 and J07 stand in the same direction (azimuth 207° and 201°),
+and both arrive only as reflections, with 146 m and 124 m of extra path. The
+tests that `gnss spp` runs by default either leave out one satellite at a time
+or judge the residuals of all satellites together, and cannot find two that
+agree with each other. `--joint-fde 4` searches for the smallest set of up to
+four satellites whose removal makes the rest consistent
+(`spp_utils::findFaultyRows()`):
+
+- **Test.** The weighted square sum of the residuals against a chi-square limit.
+  The noise it expects is 0.3 times the sigma of the weights, which allow for
+  reflections themselves and would let 100 m pass.
+- **Choice between sets of the same size.** It prefers to remove weak signals,
+  and ranges that are too long rather than too short.
+- **Limit.** With few satellites a wrong set can pass too. That is why the option
+  is off by default.
+
+Mean horizontal error in metres. The first two rows are the 28 runs of the
+tables above, which the settings were chosen on; the next two are 8 new runs at
+09:00 with all three systems (GPS and Galileo in New York and London):
+
+| Data | Fixes | Default | `--joint-fde 4` |
+|---|---|---|---|
+| 13:00, `gnss spp` | 1055 | 14.7 | 9.2 |
+| 13:00, with the city model | 1055 | 5.3 | 4.0 |
+| 09:00, `gnss spp` | 304 | 14.9 | 7.7 |
+| 09:00, with the city model | 304 | 7.4 | 2.6 |
+
+At single places it can lose: Hong Kong with GPS goes from 11.4 to 12.6 m, and
+Midtown with Galileo from 14.7 to 18.1 m.
+
+Real drives gain less, because gross reflections are rarer there: UrbanNav Tokyo,
+whole runs, `gnss spp` with its other defaults. The settings were chosen on the
+first 3000 epochs of each run.
+
+| Run, receiver | Fixes | Mean, default → `--joint-fde 4` | 95 % |
+|---|---|---|---|
+| Shinjuku, u-blox | 10475 | 5.42 → 5.01 | 19.8 → 18.9 |
+| Shinjuku, Trimble | 20055 | 3.85 → 3.64 | 17.5 → 16.2 |
+| Odaiba, u-blox | 6204 | 3.52 → 3.16 | 9.9 → 8.1 |
+| Odaiba, Trimble | 12199 | 5.01 → 5.02 | 9.9 → 9.3 |
 
 This is a best case: the correction uses the very model that made the signals.
 A real street has buildings and vehicles that no model has. The page leaves the
