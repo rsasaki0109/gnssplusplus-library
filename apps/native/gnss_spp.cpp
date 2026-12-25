@@ -334,6 +334,9 @@ void printUsage(const char* program_name) {
         << "  --disable-outlier-detection       Disable robust residual outlier rejection\n"
         << "  --outlier-threshold-sigma <n>     Residual outlier threshold (default: 3)\n"
         << "  --disable-raim-fde                Disable leave-one-out RAIM/FDE\n"
+        << "  --joint-fde <n>                   Search for up to n faulty satellites at once, for\n"
+        << "                                    streets with several reflections (default: 0, off)\n"
+        << "  --joint-fde-noise <f>             Noise it expects, as a fraction of the weighting sigma (default: 0.3)\n"
         << "  --raim-fde-min-improvement-ratio <r>\n"
         << "                                    Minimum fractional RMS improvement (default: 0.25)\n"
         << "  --raim-fde-min-improvement-m <m>  Minimum absolute RMS improvement (default: 1)\n"
@@ -535,6 +538,15 @@ Options parseArguments(int argc, char* argv[]) {
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--disable-raim-fde") {
             options.spp_config.enable_raim_fde = false;
+        } else if (arg == "--joint-fde") {
+            options.spp_config.joint_fde_max_exclusions =
+                libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
+            if (options.spp_config.joint_fde_max_exclusions < 0) {
+                argumentError("--joint-fde must be non-negative", argv[0]);
+            }
+        } else if (arg == "--joint-fde-noise") {
+            options.spp_config.joint_fde_noise_scale =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--raim-fde-min-improvement-ratio") {
             options.spp_config.raim_fde_min_rms_improvement_ratio =
                 libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));

@@ -1205,8 +1205,8 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
     + '--gps-week 2324 --tow 187217.5 --cn0 45 --seed 1 --city-model city_marunouchi.gml --truth-csv sim_truth.csv --summary-json sim_summary.json --quiet');
   assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'sim_route.csv', 'city_marunouchi.gml']);
   assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq sim.bin --gps-week 2324 --reacquire --prns 5,13 --obs-out sim.obs --interval 0.5 --quiet');
-  assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos/);
-  assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 '
+  assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos --elevation-mask-deg 5 --joint-fde 4$/);
+  assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 --joint-fde 4 '
     + '--city-model city_marunouchi.gml 35.6812 139.765 41 --city-filter --city-terrain 1.5');
   assert.equal(buildSimulatorCommands({ ...opts, interference: 'spoof' }).map, null);
   // QZSS: in the signals, the search and the map-aided fix, or in none of them.
