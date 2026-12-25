@@ -542,6 +542,10 @@ if(GTest_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_long_stands.py
     )
     add_test(
+        NAME python_replay_outages_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_outages_holdout.py
+    )
+    add_test(
         NAME python_output_options_holdout_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_options_holdout.py
     )
@@ -985,6 +989,7 @@ if(GTest_FOUND)
         python_doppler_robust_holdout_tests
         python_move_reference_to_antenna_tests
         python_replay_long_stands_tests
+        python_replay_outages_holdout_tests
         python_output_options_holdout_tests
         python_output_options_conversion_tests
         python_smartpnt_msf_conversion_tests
