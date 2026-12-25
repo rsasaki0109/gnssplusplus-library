@@ -437,6 +437,18 @@ public:
         /// small for the drift, and a FLOAT in between restarts the count (at one).
         double fixed_reanchor_after_outage_s = 0.0;
 
+        /// The first position after this long without an accepted one starts a
+        /// return if it is above
+        /// position_consider_attitude_above_nis_per_observation, which this
+        /// needs. The return lasts until a position is below that. Once a run of
+        /// positions of any class agrees with its own Doppler velocity
+        /// (ReturnRunTracker), position and velocity are set to them, whatever
+        /// the innovation gates say; 0 = off. The covariance
+        /// of a long outage does not hold all of its drift, and the gate then
+        /// refuses good positions, or lets the filter share the miss between
+        /// position, velocity and attitude.
+        double outage_return_after_s = 0.0;
+
         // Reverse-start check (docs/imu_fusion.md#reverse-starts). The latch
         // takes the GNSS course, which is the body heading only when the
         // vehicle moves forward. When true, DirectionEvidence compares the raw
@@ -772,6 +784,8 @@ private:
     // fusion_initialization::HeadingAlignmentTracker).
     fusion_initialization::HeadingAlignmentTracker heading_tracker_;
     fusion_initialization::CourseOffsetTracker course_offsets_;
+    bool outage_return_ = false;  // Config::outage_return_after_s
+    fusion_initialization::ReturnRunTracker return_run_;
     double velocity_nis_ema_ = 0.0;
     int consecutive_bad_heading_epochs_ = 0;
     int recovery_cooldown_remaining_epochs_ = 0;
@@ -839,6 +853,11 @@ private:
     bool reanchorVelocityFromGnssSolution(
         const Eigen::Vector3d& antenna_velocity_enu,
         const Eigen::Matrix3d& velocity_covariance_enu);
+    void setVelocityFromGnss(const Eigen::Vector3d& antenna_velocity_enu,
+                             const Eigen::Matrix3d& velocity_covariance_enu);
+    /// Config::outage_return_after_s, once per GNSS position; true if it moved the state.
+    bool returnAfterOutage(const PositionSolution& solution, const Eigen::Vector3d& antenna_position_enu,
+                           const Eigen::Matrix3d& position_covariance_enu, bool gross);
     void injectAndReset();
     void updateHeadingHealthAndMaybeRecover(const fusion_update::FusionUpdateResult& velocity_result);
     void inflateYawUncertainty();

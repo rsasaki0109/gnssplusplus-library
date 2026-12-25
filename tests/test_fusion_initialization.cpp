@@ -312,6 +312,33 @@ CourseResult courseResult(const fusion_initialization::CourseOffsetTracker& trac
 }
 }  // namespace
 
+TEST(ReturnRunTrackerTest, NeedsThreePositionsOverTwoSecondsThatMoveAsTheVelocitySays) {
+    const GNSSTime start(2200, 1000.0);
+    const Eigen::Vector3d velocity(10.0, 5.0, 0.0);
+    // Positions every dt with `drift` m/s that the velocity does not have; the time until true.
+    const auto readyAfter = [&](double dt, double drift) {
+        fusion_initialization::ReturnRunTracker run;
+        for (double t = 0.0; t < 20.0; t += dt) {
+            if (run.add(start + t, (velocity + Eigen::Vector3d(drift, 0.0, 0.0)) * t, velocity)) return t;
+        }
+        return -1.0;
+    };
+    EXPECT_NEAR(readyAfter(0.2, 0.0), 2.0, 1e-9);
+    EXPECT_NEAR(readyAfter(1.0, 4.0), 2.0, 1e-9);
+    EXPECT_NEAR(readyAfter(2.0, 0.0), 4.0, 1e-9);
+    EXPECT_LT(readyAfter(1.0, 11.0), 0.0);
+    EXPECT_LT(readyAfter(4.0, 0.0), 0.0);  // too far apart
+
+    // A jump starts again; the height does not count.
+    fusion_initialization::ReturnRunTracker run;
+    const Eigen::Vector3d rest = Eigen::Vector3d::Zero();
+    EXPECT_FALSE(run.add(start, rest, rest));
+    EXPECT_FALSE(run.add(start + 1.0, rest, rest));
+    EXPECT_FALSE(run.add(start + 2.0, Eigen::Vector3d(30.0, 0.0, 0.0), rest));
+    EXPECT_FALSE(run.add(start + 3.0, Eigen::Vector3d(30.0, 0.0, 40.0), rest));
+    EXPECT_TRUE(run.add(start + 4.0, Eigen::Vector3d(33.0, 0.0, 0.0), rest));
+}
+
 TEST(CourseOffsetTrackerTest, WaitsWhileTheVehicleIsSlowForItsVelocityError) {
     fusion_initialization::CourseOffsetTracker slow, fast;
     GNSSTime time(2100, 500.0);

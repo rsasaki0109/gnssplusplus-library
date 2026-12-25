@@ -102,6 +102,8 @@ public:
         /// --output-latch-course-sigma:
         /// Config::heading_latch_max_course_sigma_deg of the output filter.
         double output_filter_latch_course_sigma_deg = 0.0;
+        /// --output-outage-return: Config::outage_return_after_s of the output filter.
+        double output_filter_outage_return_s = 0.0;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

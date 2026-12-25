@@ -192,5 +192,26 @@ private:
     std::deque<Sample> samples_;
 };
 
+/**
+ * @brief Positions after an outage that move as their Doppler velocity says.
+ *
+ * Each has to lie within 10 m, horizontally, of the first one carried on with the
+ * velocities; else the run starts again with it. It does too after 3 s without one.
+ */
+class ReturnRunTracker {
+public:
+    /// True once at least three positions over at least 2 s agree.
+    bool add(const GNSSTime& time, const Eigen::Vector3d& position_enu, const Eigen::Vector3d& velocity_enu);
+
+    void reset() { count_ = 0; }
+
+private:
+    int count_ = 0;
+    GNSSTime first_time_;
+    GNSSTime last_time_;
+    Eigen::Vector3d predicted_enu_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d last_velocity_enu_ = Eigen::Vector3d::Zero();
+};
+
 }  // namespace fusion_initialization
 }  // namespace libgnss

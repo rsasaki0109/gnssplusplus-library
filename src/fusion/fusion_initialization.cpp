@@ -278,6 +278,30 @@ bool HeadingAlignmentTracker::ready(int min_samples, double max_scatter_deg, dou
 
 void HeadingAlignmentTracker::reset() { samples_.clear(); }
 
+bool ReturnRunTracker::add(const GNSSTime& time, const Eigen::Vector3d& position_enu,
+                           const Eigen::Vector3d& velocity_enu) {
+    constexpr double kMaxGapS = 3.0;
+    constexpr double kMaxMissM = 10.0;
+    constexpr double kMinSpanS = 2.0;
+    constexpr int kMinPositions = 3;
+    if (count_ > 0) {
+        const double dt = time - last_time_;
+        predicted_enu_ += 0.5 * dt * (last_velocity_enu_ + velocity_enu);
+        if (!(dt > 0.0 && dt <= kMaxGapS) ||
+            !((position_enu - predicted_enu_).head<2>().norm() <= kMaxMissM)) {
+            count_ = 0;
+        }
+    }
+    if (count_ == 0) {
+        first_time_ = time;
+        predicted_enu_ = position_enu;
+    }
+    ++count_;
+    last_time_ = time;
+    last_velocity_enu_ = velocity_enu;
+    return count_ >= kMinPositions && time - first_time_ >= kMinSpanS - 1e-6;
+}
+
 void CourseOffsetTracker::addSample(const GNSSTime& time, const Eigen::Vector3d& gnss_velocity_enu,
                                     double sigma_mps, double carried_heading_rad, double min_speed_mps) {
     constexpr double kWindowS = 10.0;

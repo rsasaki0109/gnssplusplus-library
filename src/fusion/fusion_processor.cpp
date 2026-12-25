@@ -215,6 +215,8 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     initialized_ = true;
     static_window_.clear();
     course_offsets_.reset();
+    outage_return_ = false;
+    return_run_.reset();
     prelatch_still_gyro_sum_.setZero();
     prelatch_still_accel_sum_.setZero();
     prelatch_still_count_ = 0.0;
@@ -684,6 +686,48 @@ bool LooseCouplingProcessor::reanchorVelocityFromGnssSolution(
     error_state_.segment<3>(fusion_index::VELOCITY).setZero();
     last_gnss_velocity_correction_enu_ = velocity_correction;
     return last_gnss_velocity_correction_enu_.allFinite();
+}
+
+void LooseCouplingProcessor::setVelocityFromGnss(const Eigen::Vector3d& antenna_velocity_enu,
+                                                 const Eigen::Matrix3d& velocity_covariance_enu) {
+    state_.nominal.velocity_enu =
+        antenna_velocity_enu -
+        state_.nominal.attitude_body_to_enu * last_angular_rate_body_.cross(config_.lever_arm_body);
+    state_.covariance.block<3, 15>(fusion_index::VELOCITY, 0).setZero();
+    state_.covariance.block<15, 3>(0, fusion_index::VELOCITY).setZero();
+    mounting_cross_covariance_.segment<3>(fusion_index::VELOCITY).setZero();
+    state_.covariance.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY) = velocity_covariance_enu;
+    error_state_.segment<3>(fusion_index::VELOCITY).setZero();
+}
+
+bool LooseCouplingProcessor::returnAfterOutage(const PositionSolution& solution,
+                                               const Eigen::Vector3d& antenna_position_enu,
+                                               const Eigen::Matrix3d& position_covariance_enu, bool gross) {
+    if (!(config_.outage_return_after_s > 0.0)) return false;
+    // Before last_position_update_time_ moves on to this epoch.
+    const bool first_after_outage =
+        have_position_update_time_ &&
+        solution.time - last_position_update_time_ > config_.outage_return_after_s;
+    outage_return_ = heading_aligned_ && gross && (outage_return_ || first_after_outage);
+    if (!outage_return_ || !solution.has_velocity || !solution.velocity_ecef.allFinite()) {
+        return_run_.reset();
+        return false;
+    }
+    const Eigen::Matrix3d r_e2n = ecefToEnuRotation(origin_lat_, origin_lon_);
+    const Eigen::Vector3d antenna_velocity_enu = r_e2n * solution.velocity_ecef;
+    if (!return_run_.add(solution.time, antenna_position_enu, antenna_velocity_enu)) return false;
+    const Eigen::Vector3d before = state_.nominal.position_enu;
+    if (!reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) return false;
+    setVelocityFromGnss(antenna_velocity_enu,
+                        regularizeCovariance3x3(r_e2n * solution.velocity_covariance * r_e2n.transpose(),
+                                                kDefaultVelocitySigmaMps));
+    outage_return_ = false;
+    return_run_.reset();
+    if (debugHeadingEnabled()) {
+        std::cerr << "[HEADING] OUTAGE_RETURN tow=" << solution.time.tow
+                  << " miss_m=" << (state_.nominal.position_enu - before).norm() << "\n";
+    }
+    return true;
 }
 
 void LooseCouplingProcessor::inflateYawUncertainty() {
@@ -1464,6 +1508,12 @@ void LooseCouplingProcessor::processGnssSolutionImpl(const PositionSolution& sol
             solution.isFixed() && config_.max_consecutive_gate_rejections > 0 &&
             position_consecutive_gate_rejections_ >= patience &&
             reanchorPositionFromFixedSolution(antenna_position_enu, position_covariance_enu)) {
+            position_result.ok = true;
+            position_consecutive_gate_rejections_ = 0;
+            last_gnss_position_update_applied_ = true;
+            last_gnss_position_reanchored_ = true;
+        }
+        if (returnAfterOutage(solution, antenna_position_enu, position_covariance_enu, gross)) {
             position_result.ok = true;
             position_consecutive_gate_rejections_ = 0;
             last_gnss_position_update_applied_ = true;

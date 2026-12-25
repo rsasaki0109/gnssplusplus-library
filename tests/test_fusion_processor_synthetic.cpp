@@ -1956,6 +1956,73 @@ TEST(FusionProcessorSyntheticTest, AFixThatEndsAFloatErrorDoesNotTiltTheVehicle)
     EXPECT_EQ(on_alone, off_alone);
 }
 
+// Position error (m) at the given seconds after 60 s without GNSS in which the
+// accelerometer is off by 0.3 m/s^2. `drift`: m/s of the new positions that their
+// Doppler velocity does not have.
+std::vector<double> errorsAfterAnOutage(double return_after_s, double drift, const std::vector<double>& at) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body = Eigen::Vector3d(0.5, 0.0, 1.0);
+    config.zupt_enable = false;
+    config.max_position_update_nis_per_observation = 9.0;
+    config.max_velocity_update_nis_per_observation = 500.0;
+    config.position_consider_attitude_above_nis_per_observation = 9.0;
+    config.outage_return_after_s = return_after_s;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    std::vector<double> errors;
+    for (int i = 0; i <= 10000 && errors.size() < at.size(); ++i) {
+        const double t = i * kDt;
+        const double accel = t > 3.0 && t <= 8.0 ? 1.0 : 0.0;
+        const bool outage = t > 20.0 && t < 80.0;
+        if (i == 300) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel + (outage ? 0.3 : 0.0), 0.0, kGravity);
+        processor.processImuSample(sample);
+        if (!processor.isInitialized() || i % 20 != 0 || outage) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d truth = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        const Eigen::Vector3d position =
+            truth + r0 * (config.lever_arm_body + Eigen::Vector3d(0.0, t >= 80.0 ? drift * (t - 80.0) : 0.0, 0.0));
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.status = SolutionStatus::SPP;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = 0.25 * Eigen::Matrix3d::Identity();
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+        if (t - 80.0 >= at[errors.size()] - 1e-6) {
+            // The origin is the first antenna position.
+            const Eigen::Vector3d imu = processor.state().nominal.position_enu + r0 * config.lever_arm_body;
+            errors.push_back((imu - truth).norm());
+        }
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return errors;
+}
+
+TEST(FusionProcessorSyntheticTest, ReturnsToThePositionsAfterAnOutage) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().outage_return_after_s, 0.0);
+    const auto off = errorsAfterAnOutage(0.0, 0.0, {1.0, 3.0, 10.0});
+    const auto on = errorsAfterAnOutage(10.0, 0.0, {1.0, 3.0, 10.0});
+    ASSERT_EQ(on.size(), 3u);
+    EXPECT_GT(off[0], 100.0);
+    EXPECT_GT(off[1], 100.0);
+    EXPECT_EQ(on[0], off[0]);  // not before 2 s
+    EXPECT_LT(on[1], 2.0);
+    EXPECT_LT(on[2], 2.0);
+    // Shorter than asked for, or positions that do not move as their velocity says.
+    EXPECT_EQ(errorsAfterAnOutage(100.0, 0.0, {10.0}), errorsAfterAnOutage(0.0, 0.0, {10.0}));
+    EXPECT_EQ(errorsAfterAnOutage(10.0, 20.0, {10.0}), errorsAfterAnOutage(0.0, 20.0, {10.0}));
+}
+
 // velocity_consistency_v8 (l): reanchor_requires_prefit_gate_pass. Both
 // re-anchors refuse a solution flagged float_prefit_gate_exceeded.
 TEST(FusionProcessorSyntheticTest, ReanchorPrefitGateDefaultsOffAndFlagIsIgnored) {
