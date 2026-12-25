@@ -129,8 +129,11 @@ void RTKProcessor::reset() {
     gf_l1l2_history_.clear();
     gf_l1l5_history_.clear();
     doppler_phase_history_l1_m_.clear();
+    doppler_history_l1_hz_.clear();
     doppler_phase_history_l2_m_.clear();
+    doppler_history_l2_hz_.clear();
     doppler_phase_history_l5_m_.clear();
+    doppler_history_l5_hz_.clear();
     has_doppler_history_time_ = false;
     has_doppler_history_base_time_ = false;
     half_cycle_lli_history_.clear();

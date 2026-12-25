@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:NS;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-700-normal.woff2)}
+@font-face{font-family:NS;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-900-normal.woff2)}
+@font-face{font-family:NL;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-700-normal.woff2)}
+@font-face{font-family:NL;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-900-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+body{width:1080px;height:1920px;overflow:hidden;background:#060a13;color:#fff;font-family:NL,NS,"DejaVu Sans","Liberation Sans",sans-serif;font-weight:700;font-feature-settings:"palt"}
+canvas{position:absolute;inset:0}
+.shade{position:absolute;inset:0;background:linear-gradient(#060a13 0,#060a13d0 13%,#060a1300 30%,#060a1300 70%,#060a13e0 86%,#060a13 100%)}
+.s{position:absolute;left:0;right:0;opacity:0;text-align:center}.top{top:215px}
+h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-shadow:0 4px 30px #060a13c0,0 0 10px #060a13}
+.m{color:#4df0b4}.w{color:#ff6b78}.y{color:#ffe04d}.o{color:#ffa04a}
+#cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:170px;font-size:142px;line-height:1.16;letter-spacing:0;text-shadow:0 0 18px #060a13,0 0 60px #060a13}
+#cover .four{position:absolute;left:60px;right:60px;top:1440px;display:grid;grid-template-columns:1fr 1fr;gap:22px}#cover .four span{font-size:52px;padding:14px 0;border-radius:20px;background:#16264cf2;border:3px solid #5b7fc4}
+#cover .key{position:absolute;left:0;right:0;top:1585px;font-size:42px;text-shadow:0 0 12px #060a13,0 0 12px #060a13}
+#cover .key p{display:inline-block;padding:6px 30px;border-radius:16px;background:#0a1220e8}
+#foot{position:absolute;left:30px;right:30px;bottom:140px;text-align:center;font-size:25px;line-height:1.5;color:#a3b0c6}
+.tiles{display:inline-flex;gap:56px;background:#0a1220f0;border-radius:30px;padding:20px 52px 26px;font-size:38px;font-variant-numeric:tabular-nums}.tiles b{display:block;font-size:96px;line-height:1.15;font-weight:900}.tiles small{font-size:52px}
+.panel{width:1000px;margin:auto;background:#0a1020f2;border-radius:28px}
+#full{position:absolute;inset:0;background:#060a13;opacity:0}
+.btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
+</style>
+</head><body>
+<div class="shade"></div><div id="full"></div>
+<div class="s top" id="p1"><h1>ロボットが、<br><span class="y">62 分走った。</span></h1></div>
+<div class="s top" id="p2"><h1 id="hp2"></h1></div>
+<div class="s" id="shr" style="top:1370px"><div class="tiles"><div class="m"><b id="sg"></b>FIX した</div><div class="w"><b id="sr"></b>FIX しない</div></div></div>
+<div class="s top" id="d1"><h1>ビルのせい？<br>衛星のせい？</h1></div>
+<div class="s top" id="d2"><h1 id="hd2"></h1></div>
+<div class="s" id="dp" style="top:560px"><div class="panel" id="dg"></div></div>
+<div class="s top" id="e1"><h1>犯人は、<br><span class="w">ソフトの見張り役。</span></h1></div>
+<div class="s" id="ep" style="top:560px"><div class="panel" id="eg"></div></div>
+<div class="s top" id="r1"><h1 id="hr1"></h1></div>
+<div class="s" id="rs" style="top:1370px"><div class="tiles"><div class="m"><b id="ra"></b>FIX した</div><div><b id="rb"></b>ズレの中央値</div><div><b id="rc"></b>50 cm 超のズレ</div></div></div>
+<div class="s top" id="q"><h1>別の記録でも、<br><span class="y">増えた。</span></h1></div>
+<div class="s" id="qp" style="top:560px"><div class="panel" id="qg"></div></div>
+<div class="s" id="f" style="top:600px"><h1 style="font-size:112px">なぜ FIX しない？<br><span class="m">を、突き止める。</span></h1>
+ <div class="btn">オープンソース libgnss++</div>
+ <p style="margin-top:44px;font-size:38px;color:#c4cede">github.com/rsasaki0109/gnssplusplus-library</p></div>
+<div id="cover"><h1>FIX しない<br>犯人は、<br><span class="y">ソフトだった。</span></h1><div class="key"><p><span class="m">━ FIX した</span>　<span class="w">━ FIX しない</span></p></div>
+ <div class="four"><span class="w" id="ca"></span><span class="m" id="cb"></span></div></div>
+<div id="foot"></div>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from '/node_modules/three/examples/jsm/postprocessing/EffectComposer.js';
+import {RenderPass} from '/node_modules/three/examples/jsm/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from '/node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from '/node_modules/three/examples/jsm/postprocessing/OutputPass.js';
+const $=i=>document.getElementById(i),get=async f=>(await fetch('/why/'+f)).json();
+const P=await get('data.json'),MAP=await get('city.json');
+await Promise.all(['700','900'].flatMap(w=>[document.fonts.load(w+' 40px NS','走'),document.fonts.load(w+' 40px NL','a')]));
+const R=new THREE.WebGLRenderer({preserveDrawingBuffer:true});R.toneMapping=THREE.NeutralToneMapping;R.toneMappingExposure=1.15;R.setSize(1080,1920);document.body.prepend(R.domElement);
+const cam=new THREE.PerspectiveCamera(52,1080/1920,.5,4000);cam.up.set(0,0,1);
+// Night-street reflections for the paint: a dark room with long lamps.
+const env=(()=>{const s=new THREE.Scene(),b=(w,l,h,x,y,z,c)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,l,h),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));m.position.set(x,y,z);s.add(m)};
+ b(60,60,60,0,0,29,new THREE.Color(.035,.055,.11));b(60,60,.1,0,0,-1.5,new THREE.Color(.02,.03,.05));
+ for(const x of[-9,9])for(let y=-24;y<=24;y+=12)b(1.2,6,.3,x,y,9,new THREE.Color(9,9.5,11));b(20,.3,5,0,-28,7,new THREE.Color(1.6,2,3));for(const x of[-28,28])b(.3,40,6,x,0,5,new THREE.Color(.5,.7,1.3));
+ const p=new THREE.PMREMGenerator(R);return p.fromScene(s,.02).texture})();
+const rt=new THREE.WebGLRenderTarget(1080,1920,{type:THREE.HalfFloatType,samples:4}),post=new EffectComposer(R,rt),pass=new RenderPass(new THREE.Scene(),cam);
+post.addPass(pass);post.addPass(new UnrealBloomPass(new THREE.Vector2(540,960),.32,.55,.82));post.addPass(new OutputPass());
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),ease=x=>{x=cl(x);return x*x*(3-2*x)},mix=(a,b,k)=>a+(b-a)*k,pct=x=>Math.round(100*x),num=x=>(+x).toLocaleString('en-US');
+const sc=new THREE.Scene();sc.fog=new THREE.Fog('#0e1a36',160,1500);
+sc.add(new THREE.HemisphereLight('#8fb0ff','#1c2740',1.5));const sun=new THREE.DirectionalLight('#cfe0ff',1.5);sun.position.set(-1,.6,1.3);sc.add(sun);
+const glowTex=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const q=c.getContext('2d'),d=q.createImageData(w,h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=4*(y*w+x);d.data[i]=d.data[i+1]=d.data[i+2]=255;d.data[i+3]=255*cl(f((x+.5)/w*2-1,1-(y+.5)/h))}
+ q.putImageData(d,0,0);return new THREE.CanvasTexture(c)};
+const blob=glowTex(128,128,(x,y)=>Math.pow(cl(1-Math.hypot(x,y*2-1)),1.3));
+const std=(color,roughness,metalness,o={})=>new THREE.MeshStandardMaterial({color,roughness,metalness,envMap:env,...o});
+function flat(G,w,l,y,z,map,color,opacity,add){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,l),new THREE.MeshBasicMaterial({map,color,transparent:true,opacity,depthWrite:false,blending:add?THREE.AdditiveBlending:THREE.NormalBlending}));m.position.set(0,y,z);m.renderOrder=2;G.add(m);return m}
+// A skid-steer robot after the Scout-Mini that recorded the data, 0.61 m long, with antenna and lidar; forward is +y.
+function robot(k,ghost){const G=new THREE.Group(),M=(g,m,x,y,z)=>{const q=new THREE.Mesh(g,m);q.position.set(x,y,z);G.add(q);return q};
+ const box=(w,l,h,r)=>{const q=new THREE.Shape(),x=w/2-r,y=l/2-r;q.absarc(x,y,r,0,Math.PI/2);q.absarc(-x,y,r,Math.PI/2,Math.PI);q.absarc(-x,-y,r,Math.PI,1.5*Math.PI);q.absarc(x,-y,r,1.5*Math.PI,2*Math.PI);
+  return new THREE.ExtrudeGeometry(q,{depth:h-.024,bevelEnabled:true,bevelThickness:.012,bevelSize:.012,bevelSegments:4,curveSegments:10}).translate(0,0,.012)};
+ const shell=std('#eef2f8',.32,.15),dark=std('#1b2230',.5,.5),rub=std('#0f1218',.85,.05),metal=std('#aab4c4',.25,.95),mint=new THREE.MeshBasicMaterial({color:new THREE.Color(.35,1.6,1.05)}),lamp=new THREE.MeshBasicMaterial({color:new THREE.Color(2.2,.25,.3)});
+ M(box(.33,.56,.09,.03),dark,0,0,.085);M(box(.36,.5,.075,.05),shell,0,0,.17);M(box(.24,.3,.016,.03),dark,0,-.02,.245);
+ for(const x of[-.1,.1])M(new THREE.BoxGeometry(.07,.008,.018),lamp,x,-.267,.205);M(new THREE.BoxGeometry(.3,.006,.007),mint,0,-.292,.135);
+ for(const x of[-.232,.232])for(const y of[-.19,.19]){const w=new THREE.Group();w.position.set(x,y,.0875);const c=(r,l,m,o)=>{const q=new THREE.Mesh(new THREE.CylinderGeometry(r,r,l,40),m);q.rotation.z=Math.PI/2;q.position.x=o;w.add(q)};
+  c(.082,.085,rub,0);c(.052,.09,metal,0);c(.018,.1,dark,0);for(let i=0;i<20;i++){const a=i*Math.PI/10,b=new THREE.Mesh(new THREE.BoxGeometry(.084,.012,.012),rub);b.position.set(0,Math.cos(a)*.083,Math.sin(a)*.083);b.rotation.x=a;w.add(b)}G.add(w);G.wheels=(G.wheels||[]).concat(w)}
+ const cy=(r,h,m,x,y,z)=>{const q=M(new THREE.CylinderGeometry(r,r,h,40),m,x,y,z);q.rotation.x=Math.PI/2};
+ for(const x of[-.09,.09])cy(.008,.16,metal,x,-.12,.335);M(box(.24,.1,.014,.02),dark,0,-.12,.41);cy(.052,.022,shell,0,-.12,.437);cy(.045,.06,dark,0,.1,.29);cy(.0455,.012,mint,0,.1,.292);
+ flat(G,.75,.95,0,.004,blob,'#000410',.8);G.scale.setScalar(k);
+ if(ghost){shell.color.set('#ff1f3a');shell.emissive=new THREE.Color('#ff1230');shell.emissiveIntensity=.28;dark.color.set('#3a0d18');mint.color.setRGB(2.4,.3,.35);metal.color.set('#ff9aa6');flat(G,2.2,2.2,0,.006,blob,'#ff2f45',.38,true)}
+ return G}
+const sky=new THREE.Mesh(new THREE.SphereGeometry(2400,32,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+ vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'varying vec3 d;void main(){float h=clamp(normalize(d).z*2.,0.,1.);gl_FragColor=vec4(mix(vec3(.02,.045,.13),vec3(.0025,.005,.018),pow(h,.6)),1.);}'}));sky.frustumCulled=false;sc.add(sky);
+{const im=new Image();im.src='/why/city.png';await im.decode();const tx=new THREE.Texture(im);tx.needsUpdate=true;tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=16;
+ const [sw,se,nw,ne]=MAP.basemap,g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([...sw,0,...se,0,...nw,0,...ne,0],3));
+ g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));g.setIndex([0,1,2,2,1,3]);sc.add(new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:tx,color:new THREE.Color(1.5,1.5,1.5)})))}
+const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(await (await fetch('/why/city.bin')).arrayBuffer()),3));bg.computeVertexNormals();
+ // Windows are drawn by the shader: the building data has walls but no openings.
+ const bm=new THREE.MeshLambertMaterial({color:'#4a5f92',transparent:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});bm.onBeforeCompile=q=>{
+  q.vertexShader='varying vec3 wp,wn;\n'+q.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nwp=position;wn=normal;');
+  q.fragmentShader='varying vec3 wp,wn;float h1(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}\n'+q.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+   vec3 N=normalize(wn);if(abs(N.z)<.4){vec2 T=normalize(vec2(-N.y,N.x));vec2 uv=vec2(dot(wp.xy,T)/2.6,wp.z/3.5),c=floor(uv),f=fract(uv);vec2 w=fwidth(uv)+1e-4;
+    float face=floor(dot(wp.xy,N.xy)*.5+.5);vec2 a=smoothstep(vec2(.14,.28)-w,vec2(.14,.28)+w,f)*(1.-smoothstep(vec2(.86,.80)-w,vec2(.86,.80)+w,f));float win=mix(a.x*a.y,.37,smoothstep(.35,.9,max(w.x,w.y)));
+    float r=h1(vec3(c,face)),fl=h1(vec3(c.y,face,3.));float on=mix(step(.74-.22*step(.7,fl),r),.3,smoothstep(.35,.9,max(w.x,w.y)));vec3 lit=mix(vec3(1.,.72,.40),vec3(.62,.80,1.),step(.62,fract(r*17.)));
+    diffuseColor.rgb*=1.-.55*win;totalEmissiveRadiance+=win*(on*lit*(.35+.9*fract(r*31.))+vec3(.008,.014,.03));
+   }else diffuseColor.rgb*=.8;`)};
+ sc.add(new THREE.Mesh(bg,bm));
+const city=new THREE.Mesh(bg,bm);sc.add(city);const em=new THREE.LineBasicMaterial({color:'#5b7fc4',transparent:true,opacity:.35});sc.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg,35),em));
+
+// The drive: rows of [t, east, north, up, FIX before, FIX after].
+const GREEN=new THREE.Color(.16,1.25,.72),RED=new THREE.Color(1.6,.16,.24),FIX=.5;
+const at=(T,t)=>{t=cl(t,T[0][0],T.at(-1)[0]);let i=T.findIndex(r=>r[0]>=t);if(i<1)return T[0];const a=T[i-1],b=T[i],k=(t-a[0])/(b[0]-a[0]);return a.map((v,j)=>j<4?mix(v,b[j],k):(k<.5?a:b)[j])};
+const along=T=>{let s=0;return T.map((r,i)=>s+=i?Math.hypot(r[1]-T[i-1][1],r[2]-T[i-1][2]):0)};
+const head=(T,t)=>{for(let d=.5;d<240;d+=.5){const a=at(T,t-d),b=at(T,t+d),x=b[1]-a[1],y=b[2]-a[2];if(Math.hypot(x,y)>3)return Math.atan2(x,y)}return 0};
+// The road the robot has driven, for a camera that follows in the same street.
+const back=(T,D,t,m)=>{const s=at(T.map((r,i)=>[r[0],D[i],0,0]),t)[1]-m;if(s<=0){const h=head(T,T[0][0]+1),p=T[0];return[p[1]+Math.sin(h)*s,p[2]+Math.cos(h)*s]}
+ let i=D.findIndex(v=>v>=s);if(i<1)return[T[0][1],T[0][2]];const k=(s-D[i-1])/Math.max(1e-6,D[i]-D[i-1]);return[mix(T[i-1][1],T[i][1],k),mix(T[i-1][2],T[i][2],k)]};
+function ribbon(T,z,J){const v=[],c=[],tt=[],w0=[];for(let i=1;i<T.length;i++){const a=T[i-1],b=T[i],dx=b[1]-a[1],dy=b[2]-a[2],L=Math.hypot(dx,dy);if(L<1e-3)continue;
+  const n=[-dy/L,dx/L],e=[dx/L,dy/L];for(const[p,s,o]of[[a,1,-1],[a,-1,-1],[b,1,1],[b,1,1],[a,-1,-1],[b,-1,1]]){v.push(p[1],p[2],z);w0.push(n[0]*s+e[0]*o*.4,n[1]*s+e[1]*o*.4,0);const q=b[J]>=FIX?GREEN:RED;c.push(q.r,q.g,q.b)}tt.push(b[0])}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setAttribute('off',new THREE.Float32BufferAttribute(w0,3));g.setAttribute('color',new THREE.Float32BufferAttribute(c,3));
+ const uW={value:1},M=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:false,transparent:true});M.onBeforeCompile=q=>{q.uniforms.uW=uW;q.vertexShader='attribute vec3 off;uniform float uW;\n'+q.vertexShader.replace('#include <begin_vertex>','vec3 transformed=position+off*uW;')};
+ const m=new THREE.Mesh(g,M);m.frustumCulled=false;m.renderOrder=8;sc.add(m);
+ return(t,w,top,o=1)=>{m.visible=t!=null&&o>0;if(!m.visible)return;uW.value=w;M.opacity=o;M.depthTest=!top;g.setDrawRange(0,6*tt.filter(x=>x<=t+1e-6).length)}}
+const T=P.track,DT=along(T),rA=ribbon(T,.12,4),rB=ribbon(T,.16,5),bot=robot(1);sc.add(bot);
+// Drawn after the route, which ignores depth when it is seen from above.
+bot.traverse(o=>{if(o.material){o.renderOrder=o.renderOrder?19:20;o.material.transparent=true}});
+// From above the robot is a dot of light: at that scale it would hide behind the roofs.
+const top=(g,c,o,n)=>{const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:o,depthTest:false,fog:false}));m.renderOrder=n;sc.add(m);return m},halo=top(new THREE.CircleGeometry(1,48),new THREE.Color('#0a1226'),.85,21),spot=top(new THREE.CircleGeometry(.62,48),new THREE.Color(2.2,2.2,2.4),1,22);
+const dot=p=>{for(const m of[halo,spot]){m.visible=true;m.position.set(p[1],p[2],.3);m.scale.setScalar(ext*.026)}};
+function place(g,x,y,h,k){g.visible=true;g.position.set(x,y,.02);g.rotation.z=-h;g.scale.setScalar(k)}
+
+const look=(p,q,dy,fov=52)=>{cam.fov=fov;cam.far=6000;sc.fog.near=fov<40?3e3:160;sc.fog.far=fov<40?9e3:1500;cam.position.set(...p);cam.lookAt(...q);cam.setViewOffset(1080,1920,0,dy,1080,1920);cam.updateMatrixWorld()};
+const box=[1,2].map(j=>[Math.min(...T.map(r=>r[j])),Math.max(...T.map(r=>r[j]))]),mid=box.map(b=>(b[0]+b[1])/2),ext=Math.max((box[0][1]-box[0][0])/.72,(box[1][1]-box[1][0])/1.0,60);
+// The whole route from above; tilt in radians from straight down.
+const above=(tilt,turn,zoom,dy)=>{const D=ext*4.7/zoom; // from far with a long lens, so that towers do not hide the streets
+ look([mid[0]-Math.sin(turn)*Math.sin(tilt)*D,mid[1]-Math.cos(turn)*Math.sin(tilt)*D,Math.cos(tilt)*D],[mid[0],mid[1],0],dy,24)};
+const follow=(X,D,t,m,z,dy,up=2)=>{const p=at(X,t),b=back(X,D,t,m);look([b[0],b[1],z],[p[1],p[2],up],dy)};
+
+const span=(c,s)=>`<span class="${c}">${s}</span>`,A=P.before,B=P.after,Q=P.drives,NT=P.tried.length;
+$('hp2').innerHTML='cm 精度の「FIX」は、<br>'+span('w',`たった ${pct(A.share)}%。`);
+$('hd2').innerHTML=`1 つずつ変えて、<br>${span('y',NT+' 回、解き直す。')}`;
+$('hr1').innerHTML='見張り方を直すと、<br>'+span('m',`FIX ${pct(A.share)} → ${pct(B.share)}%。`);
+$('ca').textContent=`FIX ${pct(A.share)}%`;$('cb').textContent=`→ ${pct(B.share)}%`;
+function tiles(id,rows,k){$(id).innerHTML=`<svg width="1000" height="${rows.length*230+40}" style="font-family:inherit;font-weight:700">`+rows.map(([n,v,f,c],i)=>{const a=ease((k-i*.15)/.6),y=30+i*230;return(i?`<path d="M60 ${y}H940" stroke="#22335c" stroke-width="2"/>`:'')+`<text x="60" y="${y+128}" font-size="42" fill="#c9d4ea">${n.split('|').map((q,j,A)=>`<tspan x="60" dy="${j?54:A.length>1?-26:0}">${q}</tspan>`).join('')}</text><text x="940" y="${y+150}" font-size="116" font-weight="900" text-anchor="end" fill="${c}">${f(v*a)}</text>`}).join('')+'</svg>'}
+
+// One thin bar per change, in the order tried; the one that matters comes last.
+const HIT='no Doppler slip check',TRY=[...P.tried].filter(q=>q.name!==HIT).sort((a,b)=>a.name<b.name?1:-1),WIN=P.tried.find(q=>q.name===HIT);
+function tries(k){const w=880/(NT+4),X=i=>60+i*w,Y=v=>690-v*880,last=ease((k-2.5)/.5);
+ let s=`<svg width="1000" height="830" style="font-family:inherit;font-weight:700"><text x="60" y="72" font-size="38" fill="#a9b7d0">FIX した割合</text>`;
+ TRY.forEach((q,i)=>{const a=ease((k-.1-i*2/NT)/.18);if(a>0)s+=`<rect x="${X(i)}" y="${Y(q.share*a)}" width="${w*.7}" height="${690-Y(q.share*a)}" rx="3" fill="${last>0?'#46598a':'#7f98d0'}"/>`});
+ if(last>0)s+=`<rect x="${X(NT)}" y="${Y(WIN.share*last)}" width="${w*3}" height="${690-Y(WIN.share*last)}" rx="8" fill="#4df0b4"/><text x="${X(NT)-24}" y="${Y(WIN.share)+48}" text-anchor="end" font-size="84" font-weight="900" fill="#4df0b4" opacity="${last}">${pct(WIN.share)}%</text><text x="${X(NT)-24}" y="${Y(WIN.share)+112}" text-anchor="end" font-size="44" fill="#4df0b4" opacity="${last}">見張りの検査を外した</text>`;
+ s+=`<path d="M60 ${Y(A.share)}H940" stroke="#ff6b78" stroke-width="4" stroke-dasharray="14 10"/><text x="66" y="${Y(A.share)-190}" font-size="42" fill="#ff6b78">- - そのまま ${pct(A.share)}%</text><path d="M60 690H940" stroke="#5b7fc4" stroke-width="3"/><text x="60" y="762" font-size="38" fill="#c9d4ea">衛星を 1 機ずつ外す、設定を 1 つずつ変える</text>`;
+ $('dg').innerHTML=s+'</svg>'}
+function flagged(k){let s='<svg width="1000" height="800" style="font-family:inherit;font-weight:700"><text x="60" y="84" font-size="42" fill="#fff">電波の数え間違いを見張り、</text><text x="60" y="144" font-size="42" fill="#fff">怪しければ計算をやり直す検査。</text><text x="60" y="246" font-size="38" fill="#a9b7d0">「異常」と判定した割合</text>';
+ [['止まっているとき',P.flagged.standing,'#6d86bd'],['速さが変わるとき',P.flagged.speed_change,'#ff6b78']].forEach(([n,v,c],i)=>{const y=330+i*170,a=ease((k-.3-i*.35)/.6);
+  s+=`<text x="60" y="${y}" font-size="46" fill="#fff">${n}</text><rect x="60" y="${y+24}" width="690" height="70" rx="12" fill="#17233f"/><rect x="60" y="${y+24}" width="${Math.max(6,690*v*a)}" height="70" rx="12" fill="${c}"/><text x="940" y="${y+84}" text-anchor="end" font-size="76" font-weight="900" fill="${c}">${pct(v*a)}%</text>`});
+ s+=`<text x="60" y="715" font-size="48" font-weight="900" fill="#ffe04d" opacity="${ease((k-1.3)/.4)}">動いただけで、異常あつかい。</text>`;$('eg').innerHTML=s+'</svg>'}
+
+const t0=T[0][0],t1=T.at(-1)[0],SHOT=16,move=(a,b)=>at(T.map((r,i)=>[r[0],DT[i],0,0]),b)[1]-at(T.map((r,i)=>[r[0],DT[i],0,0]),a)[1];
+// The first shot: a straight stretch where the robot moves and FIX comes and goes, close to buildings.
+const V=bg.getAttribute('position'),near=p=>{let d=1e9;for(let i=0;i<V.count;i+=3)d=Math.min(d,Math.hypot(V.getX(i)-p[1],V.getY(i)-p[2]));return d};
+const pick=(()=>{let best=[-9,t0];for(let t=t0+30;t+SHOT<=t1;t+=5){const m=move(t,t+SHOT);if(m<8)continue;const q=T.filter(r=>r[0]>=t-20&&r[0]<=t+SHOT+20),g=q.reduce((a,r)=>a+r[4],0)/q.length,turn=Math.abs(Math.sin((head(T,t)-head(T,t+SHOT))/2));
+ const v=cl(m/14)-Math.abs(g-.35)-2*turn-cl(near(at(T,t+8))/60);if(v>best[0])best=[v,t]}return best[1]})();
+const seg={p1:[0,3],p2:[3,6.6],d1:[6.6,8.6],d2:[8.6,13.2],e1:[13.2,17],r1:[17,21.2],q:[21.2,24.4],f:[24.4,27]},COVER=1;window.DURATION=27+COVER;
+const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
+const IDS=['p1','p2','d1','d2','e1','r1','q','f','shr','dp','ep','rs','qp','full'];
+const credit='実走データ: FieldNav（香港）／ 地図: © OpenStreetMap contributors';
+function scene(t){bot.visible=halo.visible=spot.visible=false;rA(null);rB(null);bm.opacity=1;
+ const street=(s,m,z)=>{const p=at(T,s),k=4.2;place(bot,p[1],p[2],head(T,s),k);rA(t1,1.3,false);follow(T,DT,s,m,z,190,5)};
+ const map=(r,u,tilt)=>{const k=ease(u/2.4),s=mix(t0,t1,k);rA(t1,ext*.008,true,.3);r(s,ext*.011,true);dot(at(T,s));above(tilt,.2,1,70);bm.opacity=.8;return k};
+ if(t<seg.p2[0])street(pick+SHOT*t/3.8,25,10);
+ else if(t<seg.d1[0]){const k=map(rA,t-seg.p2[0],.55),n=T.filter(r=>r[0]<=mix(t0,t1,k)).reduce((a,r)=>a+r[4],0)/P.epochs;$('sg').textContent=pct(k<1?n:A.share)+'%';$('sr').textContent=(k<1?Math.round(100*k)-pct(n):100-pct(A.share))+'%'}
+ else if(t<seg.r1[0])street(pick+SHOT*Math.min(1,(t-seg.d1[0])/6),24,mix(9,13,ease((t-seg.d1[0])/3)));
+ else{const k=map(rB,t-seg.r1[0],.5),n=T.filter(r=>r[0]<=mix(t0,t1,k)).reduce((a,r)=>a+r[5],0)/P.epochs;$('ra').textContent=pct(k<1?n:B.share)+'%';$('rb').innerHTML=(100*B.median_m).toFixed(1)+'<small> cm</small>';$('rc').innerHTML=B.wrong+'<small> 件</small>'}
+ pass.scene=sc;post.render()}
+window.renderAt=t=>{
+ for(const i of IDS)$(i).style.opacity=0;$('cover').style.opacity=t<COVER?1:0;R.domElement.style.opacity=1;
+ if(t<COVER){bot.visible=halo.visible=spot.visible=false;rB(null);bm.opacity=.75;rA(t1,ext*.017,true);above(.6,.2,.93+.03*t,-60);pass.scene=sc;post.render();$('foot').innerHTML='ロボットの実走記録 1 本で見つけた、libgnss++ 自身の弱点<br>'+credit;return}
+ t-=COVER;if(t<seg.q[0]+.3)scene(Math.min(t,seg.q[0]-.01));
+ for(const i of['p1','p2','d1','d2','e1','r1','q'])$(i).style.opacity=vis(t,seg[i]);
+ $('shr').style.opacity=vis(t,seg.p2);$('rs').style.opacity=vis(t,seg.r1);
+ $('full').style.opacity=Math.max(.72*Math.max(vis(t,seg.d2),vis(t,seg.e1)),cl((t-seg.q[0]+.1)/.3));
+ if(t>=seg.d2[0]&&t<seg.d2[1]){$('dp').style.opacity=vis(t,seg.d2);tries(t-seg.d2[0])}
+ if(t>=seg.e1[0]&&t<seg.e1[1]){$('ep').style.opacity=vis(t,seg.e1);flagged(t-seg.e1[0])}
+ if(t>=seg.q[0]&&t<seg.q[1]){$('qp').style.opacity=vis(t,seg.q);const I=v=>num(Math.round(v));tiles('qg',[[`${Q.runs} 本の FIX|直す前`,Q.before,I,'#fff'],['直した後',Q.after,I,'#4df0b4'],['うち 50 cm 超のズレ|直す前は '+Q.wrong_before+' 件',Q.wrong_after,I,Q.wrong_after?'#ffa04a':'#4df0b4']],t-seg.q[0])}
+ $('f').style.opacity=cl((t-seg.f[0]-.1)/.35);if(t>=seg.q[0]+.3)R.domElement.style.opacity=0;
+ $('foot').innerHTML=(t<seg.p2[0]?'小型ロボットの公開記録、受信は 1 秒に 1 回。ロボットは拡大表示'
+  :t<seg.d1[0]?'公開記録を libgnss++ で解いた結果（修正前）。緑 = FIX'
+  :t<seg.d2[0]?'建物の高さの一部は推定。緑 = FIX（修正前）'
+  :t<seg.e1[0]?'公開記録 1 本を、条件を 1 つずつ変えて解き直した実際の結果'
+  :t<seg.r1[0]?'サイクルスリップ検査。衛星ごと・1 秒ごとに、ドップラーの予測と 20 cm 以上ずれた割合'
+  :t<seg.q[0]?'検査は残して予測を修正。60 秒 FIX しなければやり直す設定。ズレは水平距離'
+  :t<seg.f[0]?'車で取った公開記録 PPC-Dataset（1 秒間隔に間引き）。原因探しには未使用、設定は同じ'
+  :'受信間隔が長い記録（1 秒に 1 回など）での改善。5 Hz の記録ではほぼ変わらない')+'<br>'+credit}
+window.READY=true;
+</script></body></html>

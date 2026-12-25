@@ -140,6 +140,8 @@ python3 apps/gnss.py city-rtk-sim --nav tests/fixtures/sky_forecast/brdc_2024205
 ellipsoidal height) drives a recorded or planned track instead, stops included.
 `--without nlos`, `--without lock-breaks` and `--without buildings` take one cause
 of trouble away on the same drive.
+`--lock-loss <a> <b> <c>` adds a receiver that loses each satellite `a` times a second,
+gets it back `c` times a second, and has `b` carrier breaks a second without a gap.
 [`scripts/report/rtk_plan.py`](https://github.com/rsasaki0109/gnssplusplus-library/blob/develop/scripts/report/README.md#4-before-the-drive-will-rtk-fix-on-this-route)
 builds a route forecast on them.
 

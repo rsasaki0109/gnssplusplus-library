@@ -13,6 +13,10 @@ And before the drive, without a log:
 
 4. [will RTK fix on this route, and if not, why and what helps](#4-before-the-drive-will-rtk-fix-on-this-route)
 
+When a log has little FIX:
+
+5. [change one thing at a time and see what gives more](#5-why-is-there-so-little-fix)
+
 They need the receiver's raw observations (RINEX), a base station, wheel speed
 and a gyro. Indoor robots have no GNSS and are out of scope.
 
@@ -75,7 +79,7 @@ ROVER=$F/gnss/rover/BFN15430184_2024-11-04_12-04-19.24O
 NAV=$F/gnss/ephemeris/BRDM00DLR_S_20243090000_01D_MN.rnx
 build/apps/gnss_solve --rover $ROVER --base <hksc_1s.obs> --nav $NAV --no-kml --preset urban \
     --max-fixed-carrier-track 0.3 --fixed-covariance --rtk-reported-covariance spp-consistency \
-    --pos-uncertainty --out $O/track.pos
+    --pos-uncertainty --max-consec-nonfix-reset 60 --out $O/track.pos
 python3 scripts/report/fieldnav_imu.py --imu-odometer $F/imu_odometer/imu_odometer_GNSSpos.txt \
     --pos $O/track.pos --out $O/imu.csv
 python3 scripts/report/log_diagnosis.py --pos $O/track.pos --rover-obs $ROVER --out-dir $O
@@ -85,21 +89,22 @@ python3 scripts/report/bridge_track.py --graded $O/track_graded.csv --imu $O/imu
 | Checked against the reference afterwards | Epochs | Median | Largest | Within 1 m |
 |---|---|---|---|---|
 | `gnss_spp`, no corrections | 3,730 | 5.0 m | 11.0 m | 0 % |
-| Usable epochs (A and D) | 2,161 of 3,730 (58 %) | 0.05 m | 0.85 m | 100 % |
+| Usable epochs (A and D) | 3,197 of 3,730 (86 %) | 0.05 m | 0.54 m | 100 % |
 
 Errors are at the antenna: the head of the reference file puts it 0.13 m ahead and
 0.17 m to the left of the reference point. Without that, the median reads 0.2 m.
 
 - The uncorrected median is 5.0 m at the usable epochs alone. Its track also runs
   through a building for 20 epochs (outline from OpenStreetMap); no usable epoch does.
-- Only 12 % of the epochs are FIX in a stable run (0.02 m median); wheel and gyro
-  carry the rest (0.07 m), so the result depends on them.
-- The estimated 95 % radius holds for all bridged epochs. This log leaves too
+- 30 % of the epochs are FIX in a stable run (0.03 m median); wheel and gyro
+  carry the rest (0.07 m), so the result depends on them. Before the solver change of
+  [section 5](#5-why-is-there-so-little-fix) it was 12 %, and 58 % of the epochs were usable.
+- The estimated 95 % radius holds for 99.7 % of the bridged epochs. This log leaves too
   few moving epochs to calibrate it, and the script says so.
-- Without the reference: 48 runs of FIX hidden in turn, 46 inside the circle predicted
+- Without the reference: 181 runs of FIX hidden in turn, 180 inside the circle predicted
   from wheel and gyro.
 - Most of what is left out was fine: the grading is cautious here.
-- Of the 1,569 unusable epochs, 537 have no wheel and gyro data.
+- Of the 533 unusable epochs, 344 have no wheel and gyro data.
 
 This log led to three changes in `bridge_track.py`: the start heading (a robot
 turning on the spot got a wrong one, and epochs up to 62 m off were graded usable),
@@ -313,7 +318,19 @@ Tokyo, 46 km, 929 segments, 283 with FIX):
   70 % of them.
 - Counting the satellites in view, without simulating the receiver, did not work: it
   scored 0.51 on UrbanNav Shinjuku.
-- The drives were by car. No robot route has been predicted and then driven.
+- The drives were by car. **On the one robot log tried, the forecast was wrong**: for
+  the FieldNav robot of section 1 it said usable FIX on 71 % of the epochs, and the
+  recorded data gave 12 %. Part of that was a weakness of the solver at 1 Hz
+  ([section 5](#5-why-is-there-so-little-fix)); with it mended it is 82 % against 30 %,
+  so do not rely on the forecast for a robot. The model there is from OpenStreetMap,
+  with a third of the heights unknown.
+- Two things that did not explain it: giving the simulated receiver the lock losses of
+  the real one (`gnss_city_rtk_sim --lock-loss`, rates from the first half of each log,
+  scored on the second half: 80 % forecast, 16 % real), and putting the base where it
+  was, 2.8 km away. On the second halves of the six car drives the lock losses took the
+  AUC within speed bands from 0.76 to 0.81, nearly all of it from two Tokyo drives (run
+  1 got worse, run 2 better); three seeds differ too much to say more. `rtk_plan.py`
+  does not use the option.
 - Start times, shifts and stops have only been compared in the simulation.
 - Trees, vehicles, people and roof details are not in the model.
 
@@ -326,3 +343,47 @@ once, run `gnss city-nlos` on the result, solve again with
 six PPC drives, FIX off by more than 0.5 m went from 23 to 2 of about 32,000
 epochs, and among grade A from 10 to 0. It is not a way to get more FIX: there
 were 4 % fewer, on Nagoya run 2 28 % fewer.
+
+All six are car drives. The robot log of section 1 cannot show the effect: before the
+change of section 5 none of its 666 FIX was off by more than 0.5 m to begin with, and
+with the map 658 were left.
+
+## 5. Why is there so little FIX?
+
+`why_no_fix.py` solves a log again and again with one thing changed: without each
+satellite, without the second frequency of each system, with other solver settings. With
+some forty tries one of them looks good by luck, so a change counts only if it gives at
+least 10 % more FIX in the first half of the log and in the second half:
+
+```bash
+python3 scripts/report/why_no_fix.py --rover $ROVER --base <hksc_1s.obs> --nav $NAV --out-dir why
+```
+
+On the robot log of section 1 (62 minutes, 1 Hz) it pointed at our own solver. FIX was
+18 %, and one change stood out: no Doppler slip check, 54 %. That check compares how
+far the carrier phase moved since the last epoch with what the last Doppler predicts, and
+restarts the ambiguity if they differ by 0.20 m. At 1 Hz a change of speed on the way is
+enough: it fired on 9 % of the satellites with the robot standing and on 38 % while it
+changed speed. It now predicts from the mean of the Dopplers at both ends when the
+samples are more than 0.22 s apart. The threshold is unchanged.
+
+| 1 Hz | FIX before | now | now, with `--max-consec-nonfix-reset 60` |
+|---|---|---|---|
+| Robot log | 666 of 3,730 (18 %) | 1,687 (45 %) | 1,711 (46 %) |
+| of them off by more than 0.5 m | 0 | 0 | 0 |
+| Six PPC drives thinned to 1 Hz | 3,594 | 5,065 | 5,434 |
+| of them off by more than 0.5 m | 0 | 4 | 0 |
+| The robot's two shorter logs (no reference) | 543, 801 | 612, 702 | 612, 865 |
+
+- The PPC drives and the shorter logs were not used to find the cause. The PPC drives
+  had been scored once before, with a first attempt that only loosened the threshold
+  (4,716 FIX, 5 wrong). It was dropped because one simulated drive then got no FIX
+  for 35 minutes: a check that is too loose keeps a wrong ambiguity.
+- False restarts also had a good side: they ended a wrong ambiguity by chance. Without
+  them FIX can stay away for long (12 % fewer usable FIX on two of three simulated
+  drives, and the 702 above). So at 1 Hz add `--max-consec-nonfix-reset 60`, which
+  restarts after 60 epochs without FIX: more FIX than before on every log tried.
+- At 5 Hz only epochs after a gap change: on the six PPC drives as recorded the number
+  of FIX is the same on every drive (32,148 in all).
+- More FIX is not the same as right FIX. Check a change against a reference, or on
+  another log, before relying on it.

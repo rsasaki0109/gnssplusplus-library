@@ -1984,6 +1984,10 @@ private:
     std::map<SatelliteId, double> doppler_phase_history_l1_m_;
     std::map<SatelliteId, double> doppler_phase_history_l2_m_;
     std::map<SatelliteId, double> doppler_phase_history_l5_m_;  // Phase 18 Step 5
+    // The Dopplers (rover, base) of the same samples, Hz.
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l1_hz_;
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l2_hz_;
+    std::map<SatelliteId, std::pair<double, double>> doppler_history_l5_hz_;
     // Time of the observations the doppler_phase_history_* maps hold. The
     // Doppler/phase slip test must use the interval between the stored sample
     // and the current one; the generic state dt (time since the last

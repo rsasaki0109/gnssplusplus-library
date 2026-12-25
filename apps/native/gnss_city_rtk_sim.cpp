@@ -74,6 +74,9 @@ struct Options {
     bool no_multipath = false;
     bool no_nlos = false;       // what-if: echoes are not tracked
     bool no_lock_breaks = false;  // what-if: the carrier count survives a gap
+    double lost_per_s = 0.0;    // a rover satellite is lost, and comes back at return_per_s
+    double slip_per_s = 0.0;    // its carrier count breaks without a gap
+    double return_per_s = 0.0;
     bool open_sky = false;      // what-if: no buildings
     bool quiet = false;
     std::string rays_path;
@@ -110,6 +113,10 @@ void printUsage(const char* program) {
         << "                             nlos (a satellite behind a wall is lost, not tracked on its\n"
         << "                             echo), lock-breaks (the carrier count goes on after a gap),\n"
         << "                             buildings (open sky on the same track)\n"
+        << "  --lock-loss <a> <b> <c>    How well the rover's receiver holds a satellite: lost a times a\n"
+        << "                             second, back c times a second, and b breaks a second of the\n"
+        << "                             carrier count without a gap, independent for every satellite\n"
+        << "                             (default: only what the buildings do)\n"
         << "  --rays-csv <path>          Also write every tracked rover satellite's ray per epoch\n"
         << "                             (tow,sat,azimuth_deg,elevation_deg,los,reflection E/N/U),\n"
         << "                             for drawing\n"
@@ -213,6 +220,14 @@ Options parseArguments(int argc, char* argv[]) {
                 o.open_sky = true;
             } else {
                 argumentError("--without takes nlos, lock-breaks or buildings", argv[0]);
+            }
+        } else if (arg == "--lock-loss") {
+            need(3);
+            o.lost_per_s = parseDouble(argv[++i], "--lock-loss");
+            o.slip_per_s = parseDouble(argv[++i], "--lock-loss");
+            o.return_per_s = parseDouble(argv[++i], "--lock-loss");
+            if (o.lost_per_s < 0.0 || o.slip_per_s < 0.0 || !(o.return_per_s > 0.0)) {
+                argumentError("--lock-loss needs rates of at least 0 and a positive return rate", argv[0]);
             }
         } else if (arg == "--rays-csv") {
             need(1);
@@ -417,6 +432,7 @@ SatState satelliteFor(const libgnss::NavigationData& nav, const SatelliteId& sat
 
 struct Arc {
     bool tracked = false;
+    bool lost = false;  // by the receiver (--lock-loss)
     std::map<SignalType, double> ambiguity_cycles;
 };
 
@@ -437,7 +453,7 @@ struct EpochCounts {
 class Simulator {
 public:
     Simulator(const Options& o, const libgnss::NavigationData& nav, const libgnss::models::CityModel& city)
-        : o_(o), nav_(nav), city_(city), rng_(o.seed) {}
+        : o_(o), nav_(nav), city_(city), rng_(o.seed), lock_rng_(o.seed + 7919u) {}
 
     // Observations of one receiver at `t`; with `city_paths` false every
     // satellite above the mask is line of sight (the base).
@@ -497,6 +513,20 @@ public:
                     }
                 } else if (!paths.reflections.empty()) {
                     mp_excess = paths.reflections.front().excess_m;
+                }
+            }
+            // The rover's receiver (the base has no states) loses lock by itself, on top
+            // of what the buildings do.
+            if (states && (o_.lost_per_s > 0.0 || o_.slip_per_s > 0.0)) {
+                const auto happens = [&](double per_s) {
+                    return uniform_(lock_rng_) < 1.0 - std::exp(-per_s / o_.rate_hz);
+                };
+                arc.lost = arc.lost ? !happens(o_.return_per_s) : happens(o_.lost_per_s);
+                if (arc.lost || happens(o_.slip_per_s)) {
+                    arc.tracked = false;
+                }
+                if (arc.lost) {
+                    continue;
                 }
             }
             if (counts) ++(los ? counts->los : counts->nlos);
@@ -568,6 +598,7 @@ private:
     const libgnss::NavigationData& nav_;
     const libgnss::models::CityModel& city_;
     std::mt19937 rng_;
+    std::mt19937 lock_rng_;
     std::normal_distribution<double> gauss_{0.0, 1.0};
     std::uniform_real_distribution<double> uniform_{0.0, 1.0};
 };

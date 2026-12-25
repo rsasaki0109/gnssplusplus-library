@@ -14,8 +14,8 @@ SR, DUR, BEAT = 48000, 29.0, 0.5  # 120 bpm
 CUTS = [3.0, 7.6, 12.4, 20.4, 25.0]  # scene changes in scene.html
 if sys.argv[2:] == ["blame"]:
     DUR, CUTS = 25.0, [5.0, 8.6, 12.0, 16.0, 17.8, 20.0, 22.4]
-if sys.argv[2:] == ["four"]:  # four.html
-    DUR, CUTS = 28.0, [1.0, 4.8, 8.4, 10.6, 13.8, 16.0, 18.4, 19.6, 21.3, 23.2, 25.8]
+if sys.argv[2:] == ["why"]:  # why.html
+    DUR, CUTS = 28.0, [1.0, 4.0, 7.6, 9.6, 12.1, 14.2, 18.0, 22.2, 25.4]
 HIT = 2.6 if sys.argv[2:] == ["blame"] else None  # the robot meets the wall
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
