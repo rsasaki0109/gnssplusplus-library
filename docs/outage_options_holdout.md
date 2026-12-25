@@ -118,5 +118,13 @@ From public pages only. None can be used now.
 | [ECMD](https://arclab-hku.github.io/ecmd/download/) | 81 drives, some in tunnels | no raw GNSS file on the download page |
 | [Oxford RobotCar](https://arxiv.org/abs/2002.10152) | 72 traversals | site answered 503; raw observations not confirmed |
 
+**[LUCOOP](https://data.uni-hannover.de/dataset/lucoop-leibniz-university-cooperative-perception-and-urban-navigation-dataset), Hannover, 9 December 2021, three vans, CC BY-NC 3.0:** downloaded on 2026-12-25 without its
+LiDAR data, looked into, and **not usable** here. No solver ran on it.
+
+- **No Doppler** in the rover files, although the README lists it. `--output-outage-return` needs it.
+- **Two archives hold the wrong files.** `GNSS_raw_data/Reference_stations.zip` contains the GNSS file of vehicle 3, and `IMU/Vehicle3.zip` the IMU files of vehicle 2; both match the published checksums.
+  So there is no station and no IMU of the third van. `Updates.zip` was not downloaded.
+- **Only 770 s of IMU data** per van, at up to 6.3 m/s. By the rule above that gives 5 *stop* and 8 *moving* tunnels on 2 drives.
+
 [MUN-FRL](https://mun-frl-vil-dataset.readthedocs.io/) has no car, and [awesome-gins-datasets](https://github.com/i2Nav-WHU/awesome-gins-datasets) no raw observations. The Google smartphone challenge could not be read beyond what is noted
 [elsewhere](doppler_robust_holdout.md#candidates-on-2026-12-24).
