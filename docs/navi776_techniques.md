@@ -900,3 +900,31 @@ Development data again, no holdout.
 `tokyo/run1`, 60 s, 1151 > 3.1 m), picked because the effect is large. There
 the first gain comes from `--output-rest-by-vibration`: without it the filter
 takes the start of the car for a slope and is 468 m off at the exit, with it 5 m.
+
+**The 39 that got 25% worse.** They are 27 different outages (some drives were
+recorded with two IMUs). Their median P95 goes from 3.7 to 7.2 m; most lose a few
+metres where the preset was already good.
+
+- **36 come from the RTK re-seed.** 28 of the 39 are from one data set, SmartPNT-MSF
+  (28 of its 144 tunnels, 11 of the other 255). The re-seeded RTK starts from the
+  code position of the first epoch and keeps part of its error until the integers
+  are fixed. Its FLOAT claims far too little error in that time: 5 to 10 s after
+  the restart 0.35 m against 2.1 m real (medians, 97 replayed tunnels).
+- **3 come from `--output-rest-by-vibration`,** among them the largest loss:
+  `HKHarshUrban1`, 180 s, 288 to 417 m.
+- **Not seen beforehand:** at the restart the code position error, its sigma, the
+  number of satellites and the sigma of the filter look alike in both groups.
+
+**Tried and dropped: a larger error for the FLOAT until the first FIXED.** Replayed
+on the 37 worse tunnels that the re-seed changes and on 60 drawn at random from the
+other 362; better / worse than the four options as they are:
+
+| | the 37 | the 60 |
+| --- | ---: | ---: |
+| 1 m more per axis | 2 / 0 | 1 / 9 |
+| 2 m more per axis | 7 / 0 | 3 / 15 |
+| 2 m more, first 10 s only | 5 / 0 | 2 / 13 |
+| three times the sigma | 6 / 0 | 3 / 12 |
+
+At least 30 of the 37 stay worse than the preset, and the 60 stand for six times as
+many tunnels: in most of them the FLOAT is soon good, and the filter needs it.
