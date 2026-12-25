@@ -4,8 +4,9 @@
 // visibility map and the spoofing lab. --story logcheck (~23 s) shows the log
 // check page on the log of a phone taken over by false signals, --story
 // simulator (~30 s) the signal simulator page: draw a route, make the data,
-// correct the reflections with the city model, add a jammer or a spoofer. Runs them on the assembled site in headless Chromium
-// with a paused page clock, steps it one frame at a time, adds captions over a
+// correct the reflections with the city model, add a jammer, and the positions
+// GNSS-SDR got from such data. Runs them on the assembled site in headless
+// Chromium with a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
 //
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
@@ -46,7 +47,7 @@ const FADE = 0.3;
 const STORIES = {
   demos: { file: 'promo', scenes: ['prop', 'sky', 'spoof'], segments: ['intro', 'prop', 'sky', 'spoof', 'outro'] },
   logcheck: { file: 'logcheck', scenes: ['logDrop', 'logAttack', 'logBus'], segments: ['intro', 'drop', 'attack', 'bus', 'outro'] },
-  simulator: { file: 'simulator', scenes: ['simMake', 'simAided', 'simJam', 'simSpoof'], segments: ['intro', 'draw', 'make', 'drive', 'plain', 'aided', 'files', 'jam', 'spoof', 'outro'] },
+  simulator: { file: 'simulator', scenes: ['simMake', 'simAided', 'simJam', 'simSdr'], segments: ['intro', 'draw', 'make', 'drive', 'plain', 'aided', 'files', 'jam', 'sdr', 'outro'] },
 };
 if (!STORIES[story]) throw new Error(`unknown story ${story}`);
 const SEGMENTS = STORIES[story].segments;
@@ -88,7 +89,7 @@ const TEXT = {
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
     simIntroTitle: 'GPS の信号データ、<br>機材なしで<br>作れます',
-    simIntroSub: '街の道をなぞるだけ',
+    simIntroSub: '街の道をなぞるだけ<br><small>GPS・みちびき・Galileo</small>',
     simDrawTag: '① 道をなぞる',
     simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
     simMakeTag: '② 信号を作る',
@@ -103,10 +104,11 @@ const TEXT = {
     simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
     simJamTag: '妨害電波を足すと…',
     simJamCap: '同じ道なのに<b class="r">測位できない</b>',
-    simSpoofTag: '偽の GPS 信号を足すと…',
-    simSpoofCap: '受信機は出発点の <b class="r">300 m 北</b>に<br>いると思いこむ',
+    simSdrTag: '別の受信ソフト GNSS-SDR に渡すと…',
+    simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
+    simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
     simOutroTitle: '街を走る受信機の<br>信号データを作ろう',
-    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS L1 C/A。確認は付属のソフトウェア受信機のみ<br>電波として送信しないでください</small>',
+    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo（L1/E1）<br>ソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
     simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
     simDataOsm: '建物: © OpenStreetMap contributors　計算: libgnss++　補正は信号を作ったのと同じモデルを使う理想条件',
     outroTitle: 'ぜんぶブラウザで動く',
@@ -135,7 +137,7 @@ const TEXT = {
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
     simIntroTitle: 'Make GPS signal<br>data without<br>any hardware',
-    simIntroSub: 'Just draw a route through a city',
+    simIntroSub: 'Just draw a route through a city<br><small>GPS, QZSS and Galileo</small>',
     simDrawTag: '① Draw a route',
     simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
     simMakeTag: '② Make the signals',
@@ -150,10 +152,11 @@ const TEXT = {
     simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
     simJamTag: 'Add a jammer…',
     simJamCap: 'Same street, <b class="r">no position</b>',
-    simSpoofTag: 'Add fake GPS signals…',
-    simSpoofCap: 'The receiver believes it is<br><b class="r">300 m north</b> of the start',
+    simSdrTag: 'Feed it to another receiver: GNSS-SDR',
+    simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
+    simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
     simOutroTitle: 'Make the signals<br>of a city drive',
-    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS L1 C/A, checked with its software receiver only<br>Do not transmit the signals</small>',
+    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo (L1/E1)<br>Checked with software receivers, not hardware<br>Do not transmit the signals</small>',
     simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
     simDataOsm: 'Buildings: © OpenStreetMap contributors · libgnss++ · Best case: same model as the signals',
     outroTitle: 'All in your browser',
@@ -162,6 +165,31 @@ const TEXT = {
   },
 };
 let T, lang, outDir;
+
+// GNSS-SDR 0.0.19 on the I/Q samples of simulator.html#s=45&o=1 (the example
+// drive of Marunouchi, no buildings), with the configuration offered there:
+// its positions from 04:00:30.1 to 04:00:36.7 UTC, every 0.2 s, 1.5 m off on
+// average (4.1 m at most).
+const SDR_FIXES = [
+  [35.681812, 139.765331], [35.681836, 139.765342], [35.681860, 139.765327], [35.681881, 139.765352],
+  [35.681911, 139.765334], [35.681916, 139.765318], [35.681936, 139.765302], [35.681962, 139.765325],
+  [35.681991, 139.765312], [35.681991, 139.765303], [35.682006, 139.765309], [35.682025, 139.765284],
+  [35.682027, 139.765264], [35.682039, 139.765253], [35.682048, 139.765244], [35.682098, 139.765242],
+  [35.682098, 139.765238], [35.682135, 139.765259], [35.682147, 139.765254], [35.682174, 139.765233],
+  [35.682179, 139.765237], [35.682190, 139.765215], [35.682197, 139.765230], [35.682233, 139.765215],
+  [35.682244, 139.765204], [35.682263, 139.765195], [35.682285, 139.765205], [35.682306, 139.765189],
+  [35.682329, 139.765176], [35.682344, 139.765163], [35.682350, 139.765176], [35.682369, 139.765159],
+  [35.682391, 139.765135], [35.682414, 139.765143],
+];
+const SDR_LOG = [ // some of its lines, shortened
+  'Tracking of GPS L1 C/A signal started: PRN 30',
+  'Tracking of GPS L1 C/A signal started: PRN 29',
+  'Tracking of GPS L1 C/A signal started: PRN 11',
+  'New GPS NAV message: subframe 1, PRN 11',
+  'New GPS NAV message: subframe 2, PRN 11',
+  'New GPS NAV message: subframe 3, PRN 11',
+  'First position fix at 2024-Jul-23 04:00:30 UTC',
+];
 
 const CSS = `
 #promo-stage { position: fixed; inset: 0; z-index: 9000; background: #070b14; display: flex; flex-direction: column;
@@ -179,6 +207,12 @@ const CSS = `
   font-weight: 800; font-size: 17px; box-shadow: 0 12px 30px rgba(0,0,0,.6); white-space: nowrap; }
 #promo-tap { pointer-events: none; position: fixed; z-index: 9600; width: 44px; height: 44px; margin: -22px; border-radius: 50%; box-sizing: border-box;
   border: 3px solid #facc15; background: rgba(250,204,21,.25); }
+#promo-frame { position: relative; height: 340px; flex: none; overflow: hidden; border-radius: 12px; }
+#promo-frame #map { position: absolute; width: 1500px !important; height: 1500px !important; max-width: none; }
+#promo-frame #promo-dots { position: absolute; inset: 0; width: 100% !important; height: 100%; }
+#promo-term { font: 600 12.5px/1.75 ui-monospace, monospace; color: #cbd5e1; background: #0b1020; border: 1px solid #334155; border-radius: 12px;
+  padding: 10px 12px; white-space: nowrap; overflow: hidden; }
+#promo-term div:first-child { color: #94a3b8; } #promo-term .line:last-child { color: #4ade80; }
 #promo-data { position: fixed; left: 0; right: 0; bottom: 5px; z-index: 9900; text-align: center; font-size: 8.5px; color: #94a3b8; white-space: nowrap; }
 #promo-full { position: fixed; inset: 0; z-index: 9800; display: flex; flex-direction: column; justify-content: center;
   align-items: center; text-align: center; color: #fff; background: rgba(7,11,20,.78); padding: 30px; box-sizing: border-box; }
@@ -436,7 +470,7 @@ const scenes = {
       [...document.querySelectorAll('#steps li')].forEach((li, k) => { li.className = s > (k + 1) * 0.5 ? 'done' : s > k * 0.5 ? 'running' : ''; });
     }, i / FPS));
     await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simDriveTag, T.simDriveCap);
-    await replay(page, 'drive', 4.6);
+    await replay(page, 'drive', 3.8);
     await layoutSimulator(page, ['#files'], T.simFilesTag, T.simFilesCap);
     await page.evaluate(() => { document.querySelector('#files').style.cssText = 'font-size:17px;margin-top:20px'; });
     await record(page, `${outDir}/files`, Math.round(2.4 * FPS));
@@ -460,12 +494,61 @@ const scenes = {
     await replay(page, 'jam', 2.8);
     await page.close();
   },
-  async simSpoof() {
-    // From the south, so that the false position is on the map too.
-    const page = await openSimulator('&x=spoof&r=35.680391,139.764352;35.681279,139.764498;35.681871,139.765065', T.simSpoofTag, T.simSpoofCap);
-    await runSimulator(page);
-    await layoutSimulator(page, ['#map', '#verdict'], T.simSpoofTag, T.simSpoofCap);
-    await replay(page, 'spoof', 3.5);
+  // GNSS-SDR's own fixes on the page's data for this drive, over its end.
+  async simSdr() {
+    const page = await openSimulator('&o=1', T.simSdrTag, T.simSdrCap);
+    await page.evaluate(({ log, note }) => {
+      const frame = document.createElement('div');
+      frame.id = 'promo-frame';
+      const map = document.querySelector('#map');
+      map.before(frame);
+      frame.append(map, Object.assign(document.createElement('canvas'), { id: 'promo-dots' }));
+      const term = document.createElement('div');
+      term.id = 'promo-term';
+      term.innerHTML = `<div>$ gnss-sdr --config_file=gnss-sdr.conf</div>${log.map((line) => `<div class="line">${line}</div>`).join('')}`;
+      frame.after(term);
+      document.querySelector('#promo-stage').style.paddingTop = '132px';
+      document.querySelector('#promo-data').prepend(note, document.createElement('br'));
+      window.dispatchEvent(new Event('resize'));
+    }, { log: SDR_LOG, note: T.simSdrNote });
+    await page.clock.runFor(300);
+    const seconds = 4.6;
+    const first = 1.9; // of the video, when the log reaches the first fix
+    await record(page, `${outDir}/sdr`, Math.round(seconds * FPS), (i) => page.evaluate(async ({ s, first, fixes }) => {
+      const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
+      const { lat, lon, route } = SKY_SPOTS.marunouchi;
+      [...document.querySelectorAll('#promo-term .line')].forEach((el, k, all) => { el.style.visibility = s >= 0.3 + k * (first - 0.3) / (all.length - 1) ? 'visible' : 'hidden'; });
+      const map = document.querySelector('#map');
+      const dots = document.querySelector('#promo-dots');
+      const [w, h] = [dots.clientWidth, dots.clientHeight];
+      const scale = map.clientWidth / 520; // the map is 520 m wide, north up
+      const local = ([la, lo]) => [(lo - lon) * 111320 * Math.cos(lat * Math.PI / 180) * scale, -(la - lat) * 111320 * scale];
+      const [cx, cy] = local(fixes[fixes.length >> 1]);
+      map.style.left = `${w / 2 - cx - map.clientWidth / 2}px`;
+      map.style.top = `${h / 2 - cy - map.clientHeight / 2}px`;
+      const dpr = window.devicePixelRatio;
+      dots.width = w * dpr;
+      dots.height = h * dpr;
+      const ctx = dots.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const at = (p) => { const [x, y] = local(p); return [x - cx + w / 2, y - cy + h / 2]; };
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (const p of route) ctx.lineTo(...at(p));
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#070b14';
+      ctx.lineWidth = 1;
+      const n = Math.ceil(Math.max(0, (s - first) / 2) * fixes.length);
+      fixes.slice(0, n).forEach((p, k, shown) => {
+        ctx.beginPath();
+        ctx.arc(...at(p), k === shown.length - 1 ? 9 : 5, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }, { s: i / FPS, first, fixes: SDR_FIXES }));
     await full(page, `<h1>${T.simOutroTitle}</h1><p>${T.simOutroSub}</p><div class="url">${T.url}<br>/app/simulator.html</div>`);
     await page.evaluate(() => { document.querySelector('#promo-full').style.background = 'rgba(7,11,20,.94)'; });
     await record(page, `${outDir}/outro`, Math.round(3.6 * FPS));
