@@ -23,13 +23,14 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from trimesh.creation import extrude_polygon
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "report"))
 from osm_map import cut, draw  # noqa: E402
 
 HALF_M, ZOOM = 520.0, 18
+NEAR_M = 10.0  # "right beside a building"
 
 
 def buildings(path, lat0, lon0, half):
@@ -94,21 +95,27 @@ def main():
                for t, (lat, lon, fix) in found.items() if fix and t in truth]
         sides[name] = {"fix": len(off), "share": len(off) / why["epochs"], "wrong": sum(e > 0.5 for e in off),
                        "median_m": float(np.median(off)), "max_m": max(off), "at": found}
+    shapes = buildings(a.gml, lat0, lon0, HALF_M)
+    beside = {t for t, p in truth.items() if min(q.distance(Point(p)) for q, _ in shapes) < NEAR_M}
+    near = {"limit_m": NEAR_M, "seconds": len(beside)}
+    for name, side in sides.items():
+        off = [math.hypot((lon - lon0) * k * c - truth[t][0], (lat - lat0) * k - truth[t][1])
+               for t, (lat, lon, fix) in side["at"].items() if fix and t in beside]
+        near[name] = {"share": len(off) / len(beside), "median_m": float(np.median(off)), "wrong": sum(e > 0.5 for e in off)}
     track = [[t, *(round(v, 2) for v in truth[t]), 0,
-              *(int(sides[n]["at"].get(t, (0, 0, False))[2]) for n in ("before", "after"))] for t in sorted(truth)]
+              *(int(sides[n]["at"].get(t, (0, 0, False))[2]) for n in ("before", "after")), int(t in beside)] for t in sorted(truth)]
     for side in sides.values():
         del side["at"]
     tried = [{"name": r["change"], "share": r["fix"] / why["epochs"]} for r in why["tried"]]
-    data = {"track": track, "epochs": why["epochs"], "tried": tried, "helps": why["helps"], **sides,
+    data = {"track": track, "epochs": why["epochs"], "tried": tried, "helps": why["helps"], "near": near, **sides,
             **json.loads(a.numbers.read_text())}
-    shapes = buildings(a.gml, lat0, lon0, HALF_M)
     tri = np.concatenate([m.vertices[m.faces] for m in (extrude_polygon(q, h, engine="earcut") for q, h in shapes)])
     tri.astype("<f4").tofile(a.out / "city.bin")
     (a.out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     city = a.out / "city.json"
     if not (city.exists() and json.loads(city.read_text()).get("center") == [lat0, lon0]):  # the map takes a minute
         city.write_text(json.dumps({"center": [lat0, lon0], "basemap": ground(a.pbf, lat0, lon0, a.out)}))
-    print(f"{len(shapes)} footprints, {len(track)} s of track, {json.dumps(sides)}, {len(tried)} changes")
+    print(f"{len(shapes)} footprints, {len(track)} s of track, {json.dumps(sides)}, {json.dumps(near)}, {len(tried)} changes")
 
 
 if __name__ == "__main__":

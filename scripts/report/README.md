@@ -375,6 +375,9 @@ samples are more than 0.22 s apart. The threshold is unchanged.
 | of them off by more than 0.5 m | 0 | 4 | 0 |
 | The robot's two shorter logs (no reference) | 543, 801 | 612, 702 | 612, 865 |
 
+- Right beside buildings (robot within 10 m of an outline in OpenStreetMap, 177 s) FIX
+  went from 23 % to 66 %, none off by more than 0.5 m. Among high-rises it stays rare:
+  on the Shinjuku log of section 1 thinned to 1 Hz, 403 to 533 FIX in 35 minutes.
 - The PPC drives and the shorter logs were not used to find the cause. The PPC drives
   had been scored once before, with a first attempt that only loosened the threshold
   (4,716 FIX, 5 wrong). It was dropped because one simulated drive then got no FIX
