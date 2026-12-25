@@ -562,7 +562,50 @@ that is far outside the covariance and comes after that long without an accepted
 These are development data, and the pseudo tunnels were used to choose between the two ways of returning.
 
 `scripts/promo/render_outage_return.py` shows one of the 60 s tunnels (PPC-Dataset `tokyo/run1`, position p95 1159 > 16 m) with and without the option as a video. Most of its error comes from a
-start in the tunnel: the filter takes the acceleration for a slope, pitch goes from 2 to 10 deg while the road rises by 1, and the speed stays behind.
+start in the tunnel: the filter takes the acceleration for a slope, pitch goes from 2 to 10 deg while the road rises by 1, and the speed stays behind. The next section treats that.
+
+## Starts without GNSS (`gnss fuse --output-rest-by-vibration`)
+
+The zero-velocity update needs a quiet IMU and a last GNSS speed below 0.5 m/s, however old. When GNSS goes away at a stop, the updates go on after the car has pulled away, as the IMU limits also
+pass smooth driving. The filter then takes the acceleration for a slope: on the `tokyo/run1` tunnel of the last section it is 468 m off after 60 s, with a pitch 4 deg wrong. With
+`--output-rest-by-vibration` it is 5 m and 0.5 deg. Off by default and not in the preset; the RTK stream is unchanged.
+
+Without a GNSS speed for 2 s, the car stands only if
+
+1. the vibration is at most twice the median at rest so far (as in `--output-doppler-robust`),
+2. the mean acceleration over 1 s has stayed within 0.05 m/s^2 of that 1 s earlier, for 2 s, and
+3. the filter's own speed is at most 0.5 m/s plus three sigma.
+
+The first alone also takes smooth driving for a stand-still. On the IMU data of 164 pseudo tunnels of 180 s it does so for 625 s in all (above 0.3 m/s); with the second 51 s, and it still finds 72 % of
+the real stand-still instead of 84 %. If the vibration at rest has not been learned yet, the last GNSS speed decides as before.
+
+**Pseudo tunnels** of the last section, preset > with the option. Better and worse mean 20 % and 1 m, or 0.3 deg:
+
+| | 180 s, 162 tunnels | 60 s, 157 tunnels |
+| --- | --- | --- |
+| error at the exit above 50 m | 41 > 12 | 27 > 14 |
+| error at the exit, 90 % below (m) | 554 > 22 | 262 > 34 |
+| error at the exit, better / worse | 67 / 14 | 36 / 3 |
+| position p95 from 5 s after the exit, better / worse | 53 / 7 | 23 / 1 |
+| the same with the first condition alone | 45 / 28 | - |
+| roll and pitch p95 above 2 deg | 32 > 12 | 31 > 19 |
+| heading p95, better / worse | 54 / 40 | 39 / 34 |
+
+- **Worse:** `MELC_20241114_3` Leica, whose attitude was broken before (1.7 > 106 km; the wrong updates had held it back), and `Data03_20150722`, which creeps at 3 m/s (4 > 289 m).
+- **With `--output-outage-return 10`** the position p95 after the exit is above 50 m in 9 tunnels each (12 and 9 with the return alone), and a return is needed in 6 instead of 33 and in 6 instead of 19.
+- **With the three start options and the return too,** the exit error is above 50 m in 11 instead of 40 and in 8 instead of 23.
+
+**Whole runs,** 74 inputs with the preset: 57 are identical; 14 change by more than 3 % and were also run with the lever arm 10 cm longer and shorter. Position p95 (m):
+
+| better | worse |
+| --- | --- |
+| `Data16_20211118` 49.8 > 8.0, `HKHarshUrban1` 399 > 150 (251 > 150, 266 > 151), `HKMediumUrban1` 123 > 41, `HKDeepUrban1` 39 > 37, `20240709` and `20240715`, two IMUs each, by 11 to 14 % | `20240714`, two IMUs, 9.4 > 11.6 and 9.9 > 14.6 |
+
+The heading p95 falls on `HKHarshUrban1` (21 > 10 deg), `HKDeepUrban1` and `Data16_20211118`, and rises on `HKMediumUrban1` (4.1 > 6.0 deg) and `20240720_data00` (0.7 > 1.2 deg).
+
+**The 523 starts:** 11 change; position p95 better in 3 and worse in none, heading worse in one.
+
+These are development data: the conditions were chosen on the pseudo tunnels.
 
 ## Yaw sigma from the yaw corrections (`gnss fuse --attitude-yaw-sigma-scaling`)
 
