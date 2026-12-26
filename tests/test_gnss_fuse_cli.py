@@ -542,6 +542,9 @@ class GnssFuseCliTest(unittest.TestCase):
             fuse("overrides", "--output-rest-by-vibration", "--output-rest-overrides-speed", "--rtk-pos-out", str(work / "overrides.rtk"))
             self.assertEqual((work / "overrides.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             self.assertIn("needs --output-rest-by-vibration", self.run_fuse("--output-rest-overrides-speed").stderr)
+            fuse("noise", "--output-gyro-noise-from-rest", "--rtk-pos-out", str(work / "noise.rtk"))
+            self.assertEqual((work / "noise.rtk").read_bytes(), (work / "again.rtk").read_bytes())
+            self.assertIn("needs the independent output filter", self.run_fuse("--output-gyro-noise-from-rest").stderr)
             fuse("return", "--output-lateral-constraint", "--output-outage-return", "10", "--rtk-pos-out", str(work / "return.rtk"))
             self.assertEqual((work / "return.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             for bad in ("0", "4", "601", "nan"):

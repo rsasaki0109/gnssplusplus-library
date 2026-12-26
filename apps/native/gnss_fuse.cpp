@@ -225,6 +225,7 @@ struct FuseOptions {
     double output_reseed_settle_s = 0.0;
     bool output_rest_by_vibration = false;
     bool output_rest_overrides_speed = false;
+    bool output_gyro_noise_from_rest = false;
     bool output_prelatch_guard = false;
     bool output_heading_from_positions = false;
     bool output_float_covariance = false;
@@ -726,6 +727,11 @@ void printAdvancedUsage(const char* program_name) {
         << "  --output-rest-overrides-speed With --output-rest-by-vibration: an IMU that is steady\n"
         << "                                for 3 s overrules an own speed above 4 m/s, and any own\n"
         << "                                speed after 12 s. For road vehicles only.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-gyro-noise-from-rest Measure the noise of the gyros while the car stands\n"
+        << "                                (from the 11th steady second on) and let the independent\n"
+        << "                                output filter use it instead of the density of\n"
+        << "                                --imu-grade where it is higher.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
         << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
         << "                                filter with signals weighted by C/N0 and outliers\n"
@@ -1267,6 +1273,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_rest_by_vibration = true;
         } else if (arg == "--output-rest-overrides-speed") {
             options.output_rest_overrides_speed = true;
+        } else if (arg == "--output-gyro-noise-from-rest") {
+            options.output_gyro_noise_from_rest = true;
         } else if (arg == "--output-outage-return") {
             options.output_outage_return_s = std::stod(requireValue(arg, i, argc, argv));
             if (!(options.output_outage_return_s >= 5.0 && options.output_outage_return_s <= 600.0)) {
@@ -1607,6 +1615,13 @@ FuseOptions parseArguments(int argc, char* argv[]) {
 
     if (options.output_rest_overrides_speed && !options.output_rest_by_vibration) {
         argumentError("--output-rest-overrides-speed needs --output-rest-by-vibration", argv[0]);
+    }
+
+    if (options.output_gyro_noise_from_rest && !options.independent_output_filter) {
+        argumentError(
+            "--output-gyro-noise-from-rest needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
     }
 
     if (options.output_reseed_settle_s > 0.0 &&
@@ -2179,6 +2194,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_reseed_settle_s = options.output_reseed_settle_s;
     rtk_imu_config.output_filter_rest_by_vibration = options.output_rest_by_vibration;
     rtk_imu_config.output_filter_rest_overrides_speed = options.output_rest_overrides_speed;
+    rtk_imu_config.output_filter_gyro_noise_from_rest = options.output_gyro_noise_from_rest;
     constexpr double kLatchTiltSigmaDeg = 3.0;
     if (options.output_latch_tilt_limit) {
         const double sigma_deg =
@@ -2571,6 +2587,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << (rtk_imu.outputFilter().isHeadingAligned() ? "yes" : "no")
                       << ", converged: " << (rtk_imu.outputFilter().isHeadingConverged() ? "yes" : "no")
                       << ")\n";
+            if (options.output_gyro_noise_from_rest) {
+                std::cout << "Gyro noise density at rest (1e-5 rad/s/sqrt(Hz), 0: unknown): "
+                          << 1e5 * rtk_imu.outputFilter().gyroNoiseDensityAtRest() << "\n";
+            }
             if (options.output_prelatch_guard) {
                 std::cout << "Returns to the RTK position before the heading latch: "
                           << rtk_imu.outputFilter().prelatchReanchorCount() << "\n";

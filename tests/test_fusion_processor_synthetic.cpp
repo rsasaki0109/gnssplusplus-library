@@ -1945,6 +1945,61 @@ TEST(FusionProcessorSyntheticTest, ASteadyImuOverridesAWrongOwnSpeed) {
     }
 }
 
+TEST(GyroRestNoiseTest, MeasuresTheDensityWhateverTheBiasAndASingleKnock) {
+    std::mt19937 random(1);
+    std::normal_distribution<double> normal;
+    const double density = 1e-3, sigma = density / std::sqrt(kDt);
+    GyroRestNoise noise;
+    const GNSSTime start(2200, 1000.0);
+    for (int i = 0; i <= 20000; ++i) {
+        const double t = i * kDt;
+        Eigen::Vector3d gyro(0.01, -0.02, 0.03);
+        for (int k = 0; k < 3; ++k) gyro(k) += sigma * normal(random);
+        if (t > 50.0 && t < 50.5) gyro.y() += 0.2;
+        const bool at_rest = t < 80.0 || t > 100.0;
+        noise.add(start + t, at_rest ? gyro : Eigen::Vector3d(1.0, 1.0, 1.0), at_rest);
+        if (t < 10.0) EXPECT_EQ(noise.density(), 0.0);
+    }
+    EXPECT_NEAR(noise.density(), density, 0.15 * density);
+}
+
+// Rest with GNSS until 40 s, then without. Returns the pitch sigma at 60 s.
+double pitchSigmaAfterRest(bool from_rest, double gyro_density) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.gyro_noise_from_rest = from_rest;
+    LooseCouplingProcessor processor(config);
+    std::mt19937 random(2);
+    std::normal_distribution<double> normal;
+    for (int i = 0; i <= 6000; ++i) {
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + i * kDt);
+        sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity + 0.01 * normal(random));
+        for (int k = 0; k < 3; ++k) sample.gyro_raw_radps(k) = gyro_density / std::sqrt(kDt) * normal(random);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || i > 4000 || !processor.isInitialized()) continue;
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef.setZero();
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        fix.status = SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0, 0.0, 0.0);
+        fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+    }
+    if (from_rest) EXPECT_NEAR(processor.gyroNoiseDensityAtRest(), gyro_density, 0.3 * gyro_density);
+    constexpr int kPitch = fusion_index::ATTITUDE + 1;
+    return std::sqrt(processor.state().covariance(kPitch, kPitch));
+}
+
+TEST(FusionProcessorSyntheticTest, NoisyGyrosAtRestRaiseTheGyroNoise) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().gyro_noise_from_rest);
+    EXPECT_GT(pitchSigmaAfterRest(true, 1e-3), 1.5 * pitchSigmaAfterRest(false, 1e-3));
+    EXPECT_EQ(pitchSigmaAfterRest(true, 1e-5), pitchSigmaAfterRest(false, 1e-5));  // never lower
+}
+
 TEST(RestVibrationTest, SteadyNeedsTwoQuietSecondsWithoutAChangeOfTheMeanAcceleration) {
     RestVibration rest;
     const GNSSTime start(2200, 1000.0);

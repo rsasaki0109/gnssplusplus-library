@@ -1046,4 +1046,35 @@ above 4 m/s, and after 12 s in any case. The six options > with this one as well
   0.1 m and 0.1 deg.
 - **Limits:** the thresholds were chosen on these data, no holdout. A train or a boat can be steady at speed: not for those.
   Off by default; part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#revision-of-2026-12-26) says.
-- **Not mended:** the pitch that follows the gyro at rest.
+- **Not mended:** the pitch that follows the gyro at rest, see next.
+
+**Gyros noisier than the table says (`gnss fuse --output-gyro-noise-from-rest`).** Why the pitch follows the gyro there: the filter
+takes 4.0e-5 rad/s/sqrt(Hz), the `tactical` default of `--imu-grade`. Measured from the differences of 1 s means at rest:
+
+| IMU | density, noisiest axis (1e-5 rad/s/sqrt(Hz)) |
+| --- | ---: |
+| UrbanNav and UrbanV2X, Hong Kong | 127 to 152 |
+| GICI | 14 to 31 |
+| the others | 0.3 to 15, one Melbourne input 31 |
+
+Means over 2 and 5 s give about the same, so it is white noise. Over 5 s it turns the pitch by 0.13 deg in the median at Hong Kong, while
+the accelerometers move by 0.02 deg.
+
+The option measures it while the IMU is steady (`GyroRestNoise`, from the 11th second on) and uses it where it is higher than the table.
+The seven options of `--preset vehicle-attitude-outage` > with this one as well, 399 tunnels, changes above 10 % and 0.3 m, 0.3 deg or, for roll and pitch, 0.1 deg:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| position P95, better / worse | 7 / 1 | 4 / 1 |
+| heading P95, better / worse | 2 / 0 | 8 / 0 |
+| roll and pitch P95, better / worse | 4 / 1 | 3 / 1 |
+
+- **Mostly Hong Kong:** `HKHarshUrban1` 185 > 62 m (heading 35 > 3.7 deg), 131 > 48 m, 23 > 11 m. Its tunnel 185535 is now at 48 m, 289 m with
+  `--preset vehicle-attitude`.
+- **Worse:** `tokyo_run2` 8.4 > 10.3 m, `HKDeepUrban1` 2.7 > 3.4 m, and roll and pitch of `tokyo_run2` 0.98 > 1.42 deg.
+- **86 whole runs:** position P95 better on 3 (`HKDeepUrban1` 37 > 8 m, `HKHarshUrban1` 43 > 31 m, `HKMediumUrban1` 26 > 21 m) and worse on none,
+  heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
+- **What helped less:** holding roll and pitch at rest, or levelling them with the accelerometers. On 14 Hong Kong tunnels the mean ratio of the
+  heading P95 was 0.78 and 1.00, with the measured noise 0.51.
+- **Limits:** development data, no holdout, in no preset. It needs 11 steady seconds at rest with GNSS before; until then the table counts.
+  Vibration of the engine at rest is part of what it measures.

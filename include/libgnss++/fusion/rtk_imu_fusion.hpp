@@ -133,6 +133,9 @@ public:
         /// --output-rest-overrides-speed: Config::zupt_rest_overrides_speed of
         /// the output filter; acts only with output_filter_rest_by_vibration.
         bool output_filter_rest_overrides_speed = false;
+        /// --output-gyro-noise-from-rest: Config::gyro_noise_from_rest of the
+        /// output filter.
+        bool output_filter_gyro_noise_from_rest = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

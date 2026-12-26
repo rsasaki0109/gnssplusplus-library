@@ -10,6 +10,7 @@
 
 #include <Eigen/Dense>
 
+#include <libgnss++/fusion/gyro_rest_noise.hpp>
 #include <libgnss++/fusion/rest_vibration.hpp>
 #include <libgnss++/fusion/direction_evidence.hpp>
 #include <libgnss++/core/solution.hpp>
@@ -69,6 +70,11 @@ public:
         // vehicles were not that steady at such speeds
         // (docs/navi776_techniques.md). Not for trains or boats.
         bool zupt_rest_overrides_speed = false;
+
+        // process_noise.gyro_noise_density is a table value. Where the gyros
+        // are noisier at rest (GyroRestNoise, while RestVibration::steady()),
+        // take the measured density instead; never a lower one.
+        bool gyro_noise_from_rest = false;
 
         // A parked vehicle does not turn. After the heading latch, while the
         // ZUPT stationarity test holds and the yaw rate averaged over 0.5 s is
@@ -605,6 +611,8 @@ public:
 
     /** Number of applied loose-coupling ZUPT updates (diagnostic). */
     std::size_t zuptUpdateCount() const { return zupt_updates_; }
+    /// Config::gyro_noise_from_rest, rad/s/sqrt(Hz); 0 while unknown.
+    double gyroNoiseDensityAtRest() const { return gyro_rest_noise_.density(); }
 
     /** Signed longitudinal body velocity integrated for the heading-latch
      * direction test (Config::heading_latch_direction_test); 0 while the
@@ -747,7 +755,8 @@ private:
     bool has_gnss_velocity_ = false;
     double last_gnss_velocity_speed_mps_ = 0.0;
     GNSSTime last_gnss_velocity_time_;
-    RestVibration rest_vibration_;  // Config::zupt_gnss_speed_max_age_s
+    RestVibration rest_vibration_;  // Config::zupt_gnss_speed_max_age_s, gyro_noise_from_rest
+    GyroRestNoise gyro_rest_noise_;  // Config::gyro_noise_from_rest
     std::size_t zupt_updates_ = 0;
 
     // velocity_consistency_v6 gyro-bias seed for the next initialization.

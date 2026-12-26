@@ -984,7 +984,14 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
 
     const auto phi = fusion_process_noise::transitionMatrix(state_.nominal, specific_force_body,
                                                             angular_rate_body, dt);
-    const auto qd = fusion_process_noise::processNoiseCovariance(phi, config_.process_noise, dt);
+    ProcessNoiseConfig process_noise = config_.process_noise;
+    if (config_.gyro_noise_from_rest) {
+        gyro_rest_noise_.add(sample_body_flu.time, sample_body_flu.gyro_raw_radps,
+                             rest_vibration_.steady(sample_body_flu.time));
+        process_noise.gyro_noise_density =
+            std::max(process_noise.gyro_noise_density, gyro_rest_noise_.density());
+    }
+    const auto qd = fusion_process_noise::processNoiseCovariance(phi, process_noise, dt);
 
     const Eigen::Vector3d velocity_before_enu = state_.nominal.velocity_enu;
     state_.nominal = mechanization::propagate(state_.nominal, propagated_sample, dt,
@@ -1016,7 +1023,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     dd_transition_since_update_ = phi * dd_transition_since_update_;
 
     zupt_window_.push_back(sample_body_flu);
-    if (config_.zupt_gnss_speed_max_age_s > 0.0) {
+    if (config_.zupt_gnss_speed_max_age_s > 0.0 || config_.gyro_noise_from_rest) {
         rest_vibration_.addImu(sample_body_flu.time, sample_body_flu.accel_raw, sample_body_flu.gyro_raw_radps);
     }
     while (zupt_window_.size() > kZuptWindowSize) {

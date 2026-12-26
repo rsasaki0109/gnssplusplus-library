@@ -50,6 +50,7 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     }
     output_filter_config.zupt_strict_rest_without_gnss = config.output_filter_rest_by_vibration;
     output_filter_config.zupt_rest_overrides_speed = config.output_filter_rest_overrides_speed;
+    output_filter_config.gyro_noise_from_rest = config.output_filter_gyro_noise_from_rest;
     if (config.output_filter_robust_doppler) {
         output_filter_config.fixed_reanchor_after_outage_s = 10.0;
         output_filter_config.gross_position_keeps_velocity = true;
