@@ -123,7 +123,7 @@ def score_exit(stem: Path, truth: dict[float, tuple], end: float, reference: lis
             **{k: attitude[k] for k in ("tilt_p95_deg", "heading_p50_deg", "heading_p95_deg")}}
 
 
-def replay(job: tuple) -> dict:
+def replay(job: tuple, arms: dict[str, list[str]] = ARMS) -> dict:
     drive, binary, lever, own, work, window = job
     trust.reference_mounting_deg = lambda _: own  # of the whole drive, a cut one can be too slow for it
     with tempfile.TemporaryDirectory(dir=work) as folder:
@@ -146,7 +146,7 @@ def replay(job: tuple) -> dict:
         if window:
             tow, _, place = read_truth(data / "reference.csv")
             truth = {round(t, 1): p for t, p in zip(tow, place)}
-        for arm, options in ARMS.items():
+        for arm, options in arms.items():
             stem = data / f"out.{arm}"
             fuse(binary, options, source, lever, stem)
             if window:
