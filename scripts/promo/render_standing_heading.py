@@ -6,7 +6,8 @@
 
 The scenes and figures are those of UrbanNav HKHarshUrban1 (NovAtel), tow 185430 to 185775, the rover observations between
 --outage left out.  <prefix>.coast.csv holds the state of the output filter every 0.1 s from a debug print, as for
-render_outage_return.py; --after is NEW.  Both cars are drawn at the true position, only their attitude is the estimated one; the
+render_outage_return.py; --after is NEW with the preset of commit fc02a1b (it holds both options and
+another one since then).  Both cars are drawn at the true position, only their attitude is the estimated one; the
 estimated position is on the small maps.  Needs Pillow, NumPy and ffmpeg with libx264.
 """
 

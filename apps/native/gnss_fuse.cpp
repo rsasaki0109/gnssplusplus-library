@@ -461,6 +461,8 @@ const std::vector<std::string>& vehicleAttitudeOutagePresetArguments() {
         "--output-reseed-settle", "10",
         "--output-rest-level-covariance",
         "--output-heading-hold-steady-rate",
+        "--output-gyro-noise-from-rest",
+        "--output-doppler-robust",
     };
     return arguments;
 }
