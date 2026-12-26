@@ -40,7 +40,7 @@ MAP = 250                 # small map, pixels square
 DIST, RING_M = 21.0, 5.2  # camera distance, compass ring on the ground
 STILL_MPS = 0.2
 # Position and heading P95 after the 399 pseudo tunnels of docs/navi776_techniques.md: label, before, new
-STUDY = (("399 test outages: position above 50 m", "85", "10"), ("399 test outages: heading above 30°", "46", "28"))
+STUDY = (("399 test outages: position above 50 m", "85", "10"), ("399 test outages: heading above 30°", "24", "5"))
 WORSE = 37
 CREDIT = ("Data: UrbanNav (PolyU), HK-Data20200314 Harsh-Urban-1. GNSS taken out for 180 s on purpose. Road drawn along the true track. "
           "Solved and drawn with libgnss++.")

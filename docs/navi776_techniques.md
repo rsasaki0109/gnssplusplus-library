@@ -1071,7 +1071,15 @@ The seven options of `--preset vehicle-attitude-outage` > with this one as well,
 - **Mostly Hong Kong:** `HKHarshUrban1` 185 > 62 m (heading 35 > 3.7 deg), 131 > 48 m, 23 > 11 m. Its tunnel 185535 is now at 48 m, 289 m with
   `--preset vehicle-attitude`. `scripts/promo/render_standing_heading.py` shows it as a video.
 - **All eight options against `--preset vehicle-attitude`:** position P95 above 50 m on 10 instead of 85 of the 399, heading P95 above 30 deg on
-  28 instead of 46; position P95 at least 25 % worse on 37.
+  5 instead of 24; position P95 at least 25 % worse on 37.
+- **Corrected 2026-12-26:** this said 28 instead of 46. The score takes the heading only while the car moves, and gives 180 deg where it never
+  does. On 28 of the 399 the car stood for all of the 60 s, and 24 (preset) or 23 (all eight) of those counted as reversed, though only 2 and
+  none were above 30 deg. They are now scored over all epochs. The better / worse counts above leave them out as equal, or nearly so.
+- **The 5 that remain are 3 cases, two of them with two IMUs each:**
+  - `20240720_data00`: the heading was latched while RTK was 30 to 50 m off, 48 deg wrong with a sigma of 3 deg. Turning it back while driving left a
+    wrong gyro bias of about 0.8 deg/s, which the outage integrates to 153 deg while the sigma says 1 deg. The only one of the three that a filter could avoid.
+  - `20240715_data01`: no position before the outage and no usable Doppler after it, so the heading was never latched. The sigma says 180 deg.
+  - `HKHarshUrban1`: hardly any driving with GNSS before the outage, none after it, never latched. The sigma says 180 deg, but the position runs off by 4 km.
 - **Worse:** `tokyo_run2` 8.4 > 10.3 m, `HKDeepUrban1` 2.7 > 3.4 m, and roll and pitch of `tokyo_run2` 0.98 > 1.42 deg.
 - **86 whole runs:** position P95 better on 3 (`HKDeepUrban1` 37 > 8 m, `HKHarshUrban1` 43 > 31 m, `HKMediumUrban1` 26 > 21 m) and worse on none,
   heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
