@@ -130,6 +130,9 @@ public:
         /// Config::zupt_strict_rest_without_gnss of the output filter. The
         /// first comes with output_filter_robust_doppler too.
         bool output_filter_rest_by_vibration = false;
+        /// --output-rest-overrides-speed: Config::zupt_rest_overrides_speed of
+        /// the output filter; acts only with output_filter_rest_by_vibration.
+        bool output_filter_rest_overrides_speed = false;
         /// --heading-latch-direction-check on the output filter
         /// (LooseCouplingProcessor::Config::heading_latch_direction_check).
         bool output_filter_direction_check = false;

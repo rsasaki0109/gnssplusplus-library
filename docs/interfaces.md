@@ -797,6 +797,8 @@ positions after an outage of 10 s or more, once they agree with their Doppler ve
 ([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).
 `--output-rest-by-vibration` keeps the output filter from taking a start without GNSS for
 a stand-still ([details](attitude_ppc_validation.md#starts-without-gnss-gnss-fuse---output-rest-by-vibration)).
+With it, `--output-rest-overrides-speed` lets a steady IMU overrule a wrong own speed
+([details](navi776_techniques.md#all-four-outage-options-together)); road vehicles only, tested on development data only.
 Their holdout ended [undecided](outage_options_holdout.md#result-undecided), so neither is part of the preset.
 
 `gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
@@ -857,7 +859,7 @@ development inputs and rose on none
 ([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
 
 `gnss fuse --preset vehicle-attitude` sets the options from `--attitude-yaw-sigma-scaling` to the end of this section, except
-`--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return`, `--output-rest-by-vibration` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
+`--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return`, `--output-rest-by-vibration`, `--output-rest-overrides-speed` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
 [passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
 ([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
 `gnss fuse --preset vehicle-attitude-outage` is that preset with six of them for GNSS outages, tested on development data only

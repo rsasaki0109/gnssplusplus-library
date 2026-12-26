@@ -1893,6 +1893,58 @@ TEST(FusionProcessorSyntheticTest, AQuietStartWithoutGnssIsNoStandStill) {
     EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false, false, true), 2.0, 0.2);
 }
 
+// GNSS is lost at a stop, then the car drives and stops again while the IMU
+// reads `missed` m/s^2 too little. Returns the speed after 20 s at rest.
+double speedAtRestAfterAWrongDrive(bool overrides, double missed) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_gnss_speed_max_age_s = 2.0;
+    config.zupt_strict_rest_without_gnss = true;
+    config.zupt_rest_overrides_speed = overrides;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    for (int i = 0; i <= 6000; ++i) {
+        const double t = i * kDt;
+        const bool first = t > 5.0 && t <= 17.0, second = t > 20.0 && t <= 40.0;
+        const double accel = first ? (t <= 11.0 ? 1.0 : -1.0) : second ? (t <= 30.0 ? 1.0 : -1.0) : 0.0;
+        if (i == 500) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        const double vibration = (first || second ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel - (second ? missed : 0.0), 0.0, kGravity + 0.02 * vibration);
+        sample.gyro_raw_radps = Eigen::Vector3d(0.001 * vibration, 0.0, 0.0);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || !processor.isInitialized() || t > 18.0) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d position = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        fix.status = SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return processor.state().nominal.velocity_enu.norm();
+}
+
+TEST(FusionProcessorSyntheticTest, ASteadyImuOverridesAWrongOwnSpeed) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().zupt_rest_overrides_speed);
+    for (const double missed : {0.3, 0.6}) {  // 6 and 12 m/s off
+        EXPECT_GT(speedAtRestAfterAWrongDrive(false, missed), 4.0) << missed;
+        // The tilt learned from the wrong drive leaves some speed.
+        EXPECT_LT(speedAtRestAfterAWrongDrive(true, missed), 1.5) << missed;
+    }
+}
+
 TEST(RestVibrationTest, SteadyNeedsTwoQuietSecondsWithoutAChangeOfTheMeanAcceleration) {
     RestVibration rest;
     const GNSSTime start(2200, 1000.0);

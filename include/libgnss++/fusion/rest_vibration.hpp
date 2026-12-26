@@ -65,7 +65,8 @@ public:
     }
     /// quiet() for 2 s in which the mean acceleration did not change either.
     /// A car that pulls away or creeps smoothly is quiet, but not steady.
-    bool steady(const GNSSTime& now) const { return steady_ && now - steady_since_ >= kSteadyS; }
+    bool steady(const GNSSTime& now) const { return steadyFor(now) >= kSteadyS; }
+    double steadyFor(const GNSSTime& now) const { return steady_ ? now - steady_since_ : 0.0; }
 
 private:
     static constexpr double kWindowS = 1.0;

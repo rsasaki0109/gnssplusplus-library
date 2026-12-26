@@ -63,6 +63,12 @@ public:
         // creeping: the IMU has to be steady for 2 s (RestVibration::steady())
         // and the filter's own speed at most 0.5 m/s plus three sigma.
         bool zupt_strict_rest_without_gnss = false;
+        // The above believes the filter's own speed for ever, also a wrong one
+        // whose sigma is too small. With this a steady IMU overrules it after
+        // 3 s if that speed is above 4 m/s, and after 12 s in any case: road
+        // vehicles were not that steady at such speeds
+        // (docs/navi776_techniques.md). Not for trains or boats.
+        bool zupt_rest_overrides_speed = false;
 
         // A parked vehicle does not turn. After the heading latch, while the
         // ZUPT stationarity test holds and the yaw rate averaged over 0.5 s is

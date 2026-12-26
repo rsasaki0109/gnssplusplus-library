@@ -1015,3 +1015,35 @@ All 399 tunnels, the four options > with both added:
   `HKDeepUrban1` 2.9 > 2.3 deg), worse on 1 (`Tunnel1` NovAtel 4.0 > 8.1 deg).
 
 Development data, no holdout, none of it in the preset.
+
+**A stand-still the filter does not believe (`gnss fuse --output-rest-overrides-speed`).** Why the position still runs away on the
+`HKHarshUrban1` tunnel 185535, with all six options:
+
+- **The speed goes wrong before:** in the last 5 s before the car pulls away the gyro reports a pitch of 0.7 deg that
+  neither the accelerometers nor the reference show. The filter follows it, because its pitch sigma is 0.08 deg. The speed
+  is then 4 to 5 m/s too low, and the braking ends in 5 m/s backwards.
+- **The stand-still is refused:** without GNSS a rest needs a steady IMU and an own speed of at most 0.5 m/s plus
+  three sigma. The IMU is steady 8 s after the outage, but the speed is 4.8 m/s and its sigma 0.5 m/s. The rest counts
+  50 s after the outage, once the sigma has grown to 2 m/s.
+
+When is the IMU that steady while the car moves? 83 inputs, 61 h moving and 19 h at rest, inputs of one drive counted
+apart, epochs without a reference left out:
+
+| steady for at least | stretches | above 1 m/s | highest speed |
+| --- | ---: | ---: | ---: |
+| 2 s | 1980 | 13 | 3.4 m/s |
+| 3 s | 1769 | 7 | 2.6 m/s |
+| 10 s | 1118 | 1 | 1.8 m/s |
+| 15 s | 865 | 0 | - |
+
+All 13 are from `Data03_20150722`, a car that creeps. So a steady IMU overrules the own speed after 3 s if that is
+above 4 m/s, and after 12 s in any case. The six options > with this one as well:
+
+- **399 tunnels:** it acts on 10 and changes nothing on the others. Position P95 better on 7, none worse (limits 2 % and 0.05 m):
+  `HKHarshUrban1` 386 > 131 m (289 m with the preset) and 38 > 23 m, `Data15_20200922` 26 > 14 m, `HKDeepUrban1` 25 > 20 m and
+  6.2 > 3.1 m, GICI 3.3 3.8 > 1.6 m, GICI 5.2 0.8 > 0.7 m. Heading P95 up to 5 deg better; `nagoya_run2` 1.8 > 2.5 deg.
+- **86 whole runs:** 4 change. `HKHarshUrban1` position P95 124 > 43 m (399 m with the preset) and heading P95 5.3 > 2.7 deg; the other three by less than
+  0.1 m and 0.1 deg.
+- **Limits:** the thresholds were chosen on these data, no holdout. A train or a boat can be steady at speed: not for those.
+  Off by default and in no preset; `vehicle-attitude-outage` is [frozen for its holdout](outage_preset_holdout.md).
+- **Not mended:** the pitch that follows the gyro at rest.

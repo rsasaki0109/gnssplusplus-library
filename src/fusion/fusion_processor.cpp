@@ -321,8 +321,12 @@ bool LooseCouplingProcessor::ownSpeedAllowsRest() const {
     constexpr double kMaxOwnSpeedMps = 0.5;
     const double variance =
         state_.covariance.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY).trace();
-    return state_.nominal.velocity_enu.norm() <=
-           kMaxOwnSpeedMps + 3.0 * std::sqrt(std::max(variance, 0.0));
+    const double speed = state_.nominal.velocity_enu.norm();
+    if (speed <= kMaxOwnSpeedMps + 3.0 * std::sqrt(std::max(variance, 0.0))) return true;
+    if (!config_.zupt_rest_overrides_speed) return false;
+    constexpr double kFastMps = 4.0, kSteadyWhenFastS = 3.0, kSteadyS = 12.0;
+    const double steady_s = rest_vibration_.steadyFor(state_.nominal.time);
+    return steady_s >= kSteadyS || (speed > kFastMps && steady_s >= kSteadyWhenFastS);
 }
 
 void LooseCouplingProcessor::resetYawSigmaScale() {
