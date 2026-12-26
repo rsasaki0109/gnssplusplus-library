@@ -964,3 +964,49 @@ position stays about the same (39 and 40). The largest losses are
 `HKMediumUrban1` (228 to 437 m, 180 s) and `MELC_20241114_3` Leica (heading 58 to
 179 and 46 to 94 deg, its attitude was broken before). Development data, no holdout,
 not in the preset.
+
+**Why the yaw gyro bias goes wrong, and a sixth option.** On that `HKHarshUrban1`
+tunnel the car stands for 60 s before it first moves:
+
+- The stand-still gives the bias well, -0.20 deg/s against -0.15 deg/s in truth. Its
+  sigma stays at the first value, 0.57 deg/s. It is the
+  [known flaw](attitude_ppc_validation.md#why-the-attitude-tips-over-at-a-start-gnss-fuse---output-rest-level-covariance)
+  that also tips the car over at a start.
+- In the first turn the sideways constraint then moves the bias, and at the next
+  stops the sideways constraint and the zero velocity move it on, to -0.46 deg/s.
+- `--output-rest-level-covariance` sets the sigma after a rest (0.1 deg/s) and stops the first
+  part, `--output-heading-hold-steady-rate` the second. With both the bias is
+  -0.16 deg/s when the outage begins. With the first alone it is -0.31 deg/s.
+
+Bias error when the outage begins, 155 tunnels of 60 s with a heading, without GICI:
+above 0.1 deg/s on 15 with the four options and on 5 with all six; 90 % are below
+0.094 and 0.043 deg/s.
+
+All 399 tunnels, the four options > with both added:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| heading P95, median | 0.45 > 0.42 deg | 0.60 > 0.59 deg |
+| heading P95, better / worse | 18 / 3 | 14 / 7 |
+| heading P95 above 20 deg | 18 > 14 | 21 > 16 |
+| position P95, median | 2.01 > 2.03 m | 3.04 > 2.95 m |
+| position P95, better / worse | 10 / 2 | 8 / 7 |
+| position P95 above 50 m | 9 > 5 | 10 > 6 |
+| roll and pitch P95, better / worse (and 0.1 deg) | 8 / 1 | 5 / 4 |
+| position P95 25 % worse than the preset | 18 > 16 | 21 > 22 |
+
+- **`--output-rest-level-covariance` alone is not safe here:** `HKHarshUrban1` 186322,
+  180 s, goes from 55 to 1000 m. With both options it is 27 m.
+- **Losses with both:** `Data15_20200922`, 180 s, 4 to 26 m and heading 1.7 to 17 deg;
+  `HKMediumUrban1`, 180 s, 228 to 312 m (437 m with the steady rate alone);
+  `20240720_data00_100c`, 180 s, heading 87 to 178 deg (position 166 to 18 m).
+- **Not mended:** the position on the `HKHarshUrban1` tunnel above, 417 to 386 m, although its
+  heading P95 falls from 85 to 4 deg.
+- **Whole runs,** 86 inputs, the four options > all six, changes above 10 % and 0.3 m or
+  0.5 deg. Position P95 better on 5 (`HKHarshUrban1` 150 > 124, `HKMediumUrban1` 41 > 26,
+  `Tunnel1` F9P 41 > 21, `Tunnel1` NovAtel 483 > 382, `Data04_20220315` 0.85 > 0.11 m), worse on
+  1 (`20240709_data00_100c` 6.9 > 8.4 m). Heading P95 better on 5 (`HKHarshUrban1` 10.0 > 5.3,
+  `HKMediumUrban1` 6.0 > 2.8, `hkstp_l_01` 7.9 > 2.9, `Tunnel1` F9P 9.1 > 6.8,
+  `HKDeepUrban1` 2.9 > 2.3 deg), worse on 1 (`Tunnel1` NovAtel 4.0 > 8.1 deg).
+
+Development data, no holdout, none of it in the preset.
