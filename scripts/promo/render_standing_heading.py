@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Render a video of a car that waits without GNSS: its heading with `--preset vehicle-attitude` and with `-outage`.
+"""Render a video of a car that waits without GNSS, with `--preset vehicle-attitude` and with the options for outages.
 
     python3 scripts/promo/render_standing_heading.py --reference-csv <cut>/reference.csv --road-csv <drive>/reference.csv --before <prefix> --after <prefix> \\
         --outage 185535:185715 --output standing_heading.mp4
 
 The scenes and figures are those of UrbanNav HKHarshUrban1 (NovAtel), tow 185430 to 185775, the rover observations between
 --outage left out.  <prefix>.coast.csv holds the state of the output filter every 0.1 s from a debug print, as for
-render_outage_return.py.  Both cars are drawn at the true position, only their attitude is the estimated one; the
+render_outage_return.py; --after is NEW.  Both cars are drawn at the true position, only their attitude is the estimated one; the
 estimated position is on the small maps.  Needs Pillow, NumPy and ffmpeg with libx264.
 """
 
@@ -32,12 +32,16 @@ from render_montage import BG, FG, MUTED, ease, font  # noqa: E402
 CW, SS, PH = rte.CW, rte.SS, 620
 rte.PH = PH  # the camera of render_tunnel_exit.py centres on it
 TOP, EDGE = 110, rte.EDGE
-LABELS = {"before": "vehicle-attitude", "after": "vehicle-attitude-outage"}
+LABELS = {"before": "vehicle-attitude", "after": "WITH THE NEW OPTIONS"}
+NEW = ("--preset vehicle-attitude-outage", "--output-gyro-noise-from-rest")
 COLOURS = rte.COLOURS
 STRIPS = (("yaw", (110, 778, 940, 990)), ("miss", (1070, 778, 1890, 990)))
 MAP = 250                 # small map, pixels square
 DIST, RING_M = 21.0, 5.2  # camera distance, compass ring on the ground
 STILL_MPS = 0.2
+# Position and heading P95 after the 399 pseudo tunnels of docs/navi776_techniques.md: label, before, new
+STUDY = (("399 test outages: position above 50 m", "85", "10"), ("399 test outages: heading above 30°", "46", "28"))
+WORSE = 37
 CREDIT = ("Data: UrbanNav (PolyU), HK-Data20200314 Harsh-Urban-1. GNSS taken out for 180 s on purpose. Road drawn along the true track. "
           "Solved and drawn with libgnss++.")
 
@@ -148,7 +152,7 @@ def strip(d, data: Drive, key: str, box: tuple, now: float) -> None:
     x0, y0, x1, y1 = box
     t0, t1 = data.out[0] - 40.0, 59.0
     X = lambda t: x0 + (np.asarray(t) - t0) / (t1 - t0) * (x1 - x0)  # noqa: E731
-    top, ticks, unit, title = ((120, (0, 30, 60, 90), "°", "heading error") if key == "yaw" else (450, (0, 100, 200, 300, 400), " m", "3D position error"))
+    top, ticks, unit, title = ((120, (0, 30, 60, 90), "°", "heading error") if key == "yaw" else (330, (0, 100, 200, 300), " m", "3D position error"))
     Y = lambda v: y1 - np.clip(v, 0, top) / top * (y1 - y0)  # noqa: E731
     d.rectangle(box, fill=rte.base.PANEL + (255,), outline=EDGE + (255,))
     still = np.flatnonzero(np.diff(np.concatenate([[0], (data.speed < STILL_MPS) & (data.t >= t0), [0]])))
@@ -219,27 +223,26 @@ def intro_frame(data: Drive, scene: dict, k: float) -> Image.Image:
 def end_frame(data: Drive, scene: dict, k: float) -> Image.Image:
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img, "RGBA")
-    centre(d, 44, "Heading kept. Position not.", font("bold", 60), FG + (255,))
-    centre(d, 122, "errors that 95 % of the 60 s after the outage stay below", font("regular", 28), MUTED + (255,))
-    xs, shown = (1180, 1580), k * scene["length"]
-    for x, name in zip(xs, LABELS):
-        centre(d, 186, LABELS[name], font("bold", 27), COLOURS[name] + (255,), x)
+    centre(d, 40, "Same data, less trust in the gyros", font("bold", 56), FG + (255,))
+    centre(d, 112, "errors that 95 % of the 60 s after the outage stay below", font("regular", 28), MUTED + (255,))
+    xs, shown = (1230, 1600), k * scene["length"]
+    for x, name, text in zip(xs, LABELS, ("BEFORE", "NEW")):
+        centre(d, 172, text, font("bold", 30), COLOURS[name] + (255,), x)
     p = [data.arms[n]["p95"] for n in LABELS]
-    rows = (("This outage: heading", f"{p[0][0]:.0f}°", f"{p[1][0]:.0f}°"), ("This outage: position", f"{p[0][1]:.0f} m", f"{p[1][1]:.0f} m"),
-            ("231 test outages: heading above 30°", "11", "6"), ("231 test outages: position above 50 m", "90", "6"))
+    rows = (("This outage: heading", f"{p[0][0]:.0f}°", f"{p[1][0]:.0f}°"), ("This outage: position", f"{p[0][1]:.0f} m", f"{p[1][1]:.0f} m"), *STUDY)
     for i, (label, *values) in enumerate(rows):
-        a, y = ease(min(1.0, max(0.0, shown / 0.8 - 0.45 * i))), 234 + 100 * i
-        d.line((190, y - 4, 1770, y - 4), fill=faded(EDGE, a), width=2)
-        d.text((190, y + 24), label, font=font("bold", 34), fill=faded(FG, a))
+        a, y = ease(min(1.0, max(0.0, shown / 0.8 - 0.45 * i))), 218 + 92 * i
+        d.line((190, y - 4, 1730, y - 4), fill=faded(EDGE, a), width=2)
+        d.text((190, y + 22), label, font=font("bold", 33), fill=faded(FG, a))
         for x, name, value in zip(xs, LABELS, values):
-            centre(d, y + 12, value, font("bold", 56), faded(COLOURS[name], a), x)
-    centre(d, 662, "gnss fuse ... --preset vehicle-attitude-outage", font("bold", 36), COLOURS["after"] + (255,))
+            centre(d, y + 12, value, font("bold", 50), faded(COLOURS[name], a), x)
+    centre(d, 700, "gnss fuse ... " + "  ".join(NEW), font("bold", 29), COLOURS["after"] + (255,))
     for i, text in enumerate((
-            "Here the position got worse: between tall buildings RTK found no position in that minute, and the position kept drifting.",
-            "This drive was picked because it shows the heading well. All outages are simulated: observations left out of real drives.",
-            "Experimental: tuned on these data, not yet tested on new ones. The first preset stays as it is.")):
-        centre(d, 752 + 42 * i, text, font("regular", 26), (190, 199, 214, 255))
-    centre(d, 920, "github.com/rsasaki0109/gnssplusplus-library", font("bold", 26), FG + (255,))
+            "This drive was picked because it shows the effect well. Most of the gain of the last option is on Hong Kong drives with noisy gyros.",
+            f"All outages are simulated: observations left out of real drives. In {WORSE} of the 399 the position got worse by a quarter or more.",
+            "Tuned on these data, not yet tested on new ones. Off by default.")):
+        centre(d, 776 + 38 * i, text, font("regular", 25), (190, 199, 214, 255))
+    centre(d, 930, "github.com/rsasaki0109/gnssplusplus-library", font("bold", 26), FG + (255,))
     centre(d, H - 56, CREDIT, font("regular", 19), MUTED + (255,))
     return img
 
@@ -281,17 +284,17 @@ def main() -> int:
                    captions=[(-1e9, "The car stops. Position fixes cannot tell which way a standing car points"),
                              (a - 20, "Left the filter has learned a wrong gyro bias, so the standing car seems to turn"),
                              (a, "GNSS is gone. Only the IMU is left"),
-                             (a + 12, "Right the gyro bias is learned while the car stands, so the heading stays")]),
+                             (a + 12, "Right the filter learned bias and noise of the gyros while the car stood: the heading stays")]),
               dict(kind="drive", t0=a + 28, t1=a + 60, length=9.0, title="A short pull forward",
                    captions=[(-1e9, "The car creeps on. A wrong heading sends the position sideways")]),
-              dict(kind="drive", t0=a + 60, t1=a + 143, length=11.0, title="Waiting again",
+              dict(kind="drive", t0=a + 60, t1=a + 143, length=10.0, title="Waiting again",
                    captions=[(-1e9, "Nothing moves for more than a minute. Left the car keeps turning")]),
-              dict(kind="drive", t0=a + 143, t1=8.0, length=13.0, title="Driving off, and GNSS is back",
-                   captions=[(-1e9, "The car drives off. Left it goes sideways in the filter"),
+              dict(kind="drive", t0=a + 143, t1=8.0, length=13.0, title="Driving off",
+                   captions=[(-1e9, "The car drives off. Left it goes sideways in the filter, right it follows the road"),
                              (0.0, "Signals are back, but between tall buildings RTK finds no position in the whole minute")]),
-              dict(kind="drive", t0=8.0, t1=58.0, length=13.0, title="Not everything is solved",
-                   captions=[(-1e9, "The car stands again. Right the heading holds, but the position runs away"),
-                             (34.0, "Now the new preset is further off than the old one")]),
+              dict(kind="drive", t0=8.0, t1=58.0, length=10.0, title="Still no position",
+                   captions=[(-1e9, "The car stands again. Right the steady IMU tells the filter so, and the estimate stays near the car"),
+                             (32.0, "Left the car has turned by more than 90° without moving")]),
               dict(kind="end", length=11.0)]
     _STATE.update(data=data, scenes=scenes)
     if args.still:
