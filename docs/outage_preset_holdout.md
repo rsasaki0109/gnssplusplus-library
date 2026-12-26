@@ -4,9 +4,18 @@ Decides whether [the preset for drives with tunnels](imu_fusion.md#with-tunnels-
 choice of data and the rule are fixed here, on 2026-12-26. **The data are not here yet:** nothing was downloaded, and no estimator ran on any of them.
 One decision, once; it is recorded whatever it is.
 
+## Revision of 2026-12-26
+
+Later on the same day, still without any of the data, the preset got a seventh option, `--output-rest-overrides-speed`, and with it the outage arm of this rule.
+
+- **Why:** on a development tunnel the filter refused a stand-still for 50 s because of its own wrong speed, and the position ran away
+  ([techniques](navi776_techniques.md#all-four-outage-options-together), "A stand-still the filter does not believe").
+- **What changed here:** the commit and SHA256 of the binary, and the development figures. Data, windows, scores, limits and script are the same. The first version is in commit `29ac973`.
+- **From now on** the arms stay as they are. A further change of the preset before the decision needs another dated revision, and none is possible once a file of the holdout has been opened.
+
 ## Arms
 
-`gnss_fuse` built from `02f9fd5`; the build used for the figures below has SHA256 `df10138c0c3844551b9ae5fc00dc22466a6997ffbe101a928f420bdc04be56e0`.
+`gnss_fuse` built from `c0528a2`; the build used for the figures below has SHA256 `78deca9ce2c0694a8d5ad1bb7818bc6b0b89d8221a0e4bfcedde41f9b0e586dd`.
 A build of the same commit elsewhere may have another one, which is then written down before the run. Both arms read the same files.
 
 - **base:** `--preset vehicle-attitude`
@@ -64,13 +73,15 @@ chosen on these data, and the limits with these figures at hand.
 
 | ratio (better / worse) | 231 usable tunnels of 248 | 73 whole inputs |
 | --- | ---: | ---: |
-| error at the exit; whole: position p50 | 0.19 (132 / 12) | 0.93 (3 / 1) |
-| position p95 | 0.08 (195 / 12) | 0.87 (10 / 2) |
-| roll and pitch p95 | 0.40 (77 / 5) | 0.97 (2 / 0) |
-| heading p95 | 0.52 (72 / 7) | 0.97 (5 / 1) |
+| error at the exit; whole: position p50 | 0.19 (131 / 13) | 0.93 (3 / 1) |
+| position p95 | 0.08 (195 / 12) | 0.86 (10 / 2) |
+| roll and pitch p95 | 0.40 (78 / 5) | 0.97 (3 / 0) |
+| heading p95 | 0.52 (73 / 7) | 0.96 (5 / 1) |
 
-- Position p95 above 50 m on 6 tunnels instead of 90, heading p95 above 30 deg on 6 instead of 11. Nothing failed at once.
-- **The gain is smaller in Hong Kong,** where the first choice was recorded: 0.55, 0.31, 0.98 and 0.65 on 11 usable tunnels of 5 drives, none worse in position or heading. There 7 of 18 tunnels are not usable, so
+- Position p95 above 50 m on 5 tunnels instead of 90, heading p95 above 30 deg on 6 instead of 11. Nothing failed at once.
+- The seventh option changed 7 of the 248 tunnels and 2 of the 73 whole inputs. Position p95 fell on all of them (`HKHarshUrban1` 373 to 55 m,
+  `HKMediumUrban1` 130 to 8 m); one more tunnel counts as worse at the exit. The base arm, and the whole inputs that a separate test had shown not to change, were not run again.
+- **The gain is smaller in Hong Kong,** where the first choice was recorded: 0.47, 0.26, 0.95 and 0.63 on 11 usable tunnels of 5 drives, none worse in position or heading. There 7 of 18 tunnels are not usable, so
   12 of the three drives are not certain.
 - **How sharp the rule is with three drives:** three inputs drawn at random from the 73, 1500 times, leaving the smallest number of tunnels aside, meet every condition in 80 % of the draws. With a limit of 1.02
   on whole drives, as in the last holdout, it was 53 %: small changes of one drive decided. The limit was set to 1.10 for that reason.

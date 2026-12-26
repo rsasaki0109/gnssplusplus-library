@@ -862,7 +862,7 @@ development inputs and rose on none
 `--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return`, `--output-rest-by-vibration`, `--output-rest-overrides-speed` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
 [passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
 ([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
-`gnss fuse --preset vehicle-attitude-outage` is that preset with six of them for GNSS outages, tested on development data only
+`gnss fuse --preset vehicle-attitude-outage` is that preset with seven of them for GNSS outages, tested on development data only
 ([use and limits](imu_fusion.md#with-tunnels---preset-vehicle-attitude-outage)).
 
 `gnss fuse --heading-latch-direction-check` (default off) tells after the

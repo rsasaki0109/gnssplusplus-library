@@ -49,16 +49,17 @@ preset with changes, `--navi776-tc` and the output settings for position and att
 #### With tunnels: `--preset vehicle-attitude-outage`
 
 **Experimental, tested on development data only.** It is `--preset vehicle-attitude`, which stays as it is, plus
-`--output-outage-return 10 --output-rest-by-vibration --rtk-reseed-after-spp-gate --output-reseed-settle 10
+`--output-outage-return 10 --output-rest-by-vibration --output-rest-overrides-speed --rtk-reseed-after-spp-gate --output-reseed-settle 10
 --output-rest-level-covariance --output-heading-hold-steady-rate`. Everything said above holds for it too, except that no holdout has
 been passed: the options were chosen on the data of the figures below. The [rule for a holdout](outage_preset_holdout.md) is fixed,
 its data are not released yet.
 
 - **What was seen:** GNSS taken out of real drives, for 60 s 203 times and for 180 s 196 times. Over the 60 s after the outage the median of the
   position P95 fell from 7.0 to 2.0 m and from 10.7 to 3.0 m; above 50 m were 5 instead of 32 and 6 instead of 53.
+  `--output-rest-overrides-speed` came later and is not in these figures; it changed 10 of the 399, none for the worse in position.
 - **Where it can be worse:** the position P95 was at least 25 % higher on 16 and 22 of them, mostly by a few metres where the first preset was good already.
 - **RTK stream:** unlike the output options, `--rtk-reseed-after-spp-gate` also changes `--rtk-pos-out`.
-- **When not to use it:** as above, and on a turntable or a ferry, whose steady turn is taken for a gyro bias.
+- **When not to use it:** as above, on trains and boats, which can be as steady at speed as at rest, and on a turntable or a ferry, whose steady turn is taken for a gyro bias.
 
 Causes, tables and what was tried are in
 [techniques](navi776_techniques.md#all-four-outage-options-together).

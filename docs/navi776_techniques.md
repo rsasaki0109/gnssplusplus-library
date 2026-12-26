@@ -1045,5 +1045,5 @@ above 4 m/s, and after 12 s in any case. The six options > with this one as well
 - **86 whole runs:** 4 change. `HKHarshUrban1` position P95 124 > 43 m (399 m with the preset) and heading P95 5.3 > 2.7 deg; the other three by less than
   0.1 m and 0.1 deg.
 - **Limits:** the thresholds were chosen on these data, no holdout. A train or a boat can be steady at speed: not for those.
-  Off by default and in no preset; `vehicle-attitude-outage` is [frozen for its holdout](outage_preset_holdout.md).
+  Off by default; part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#revision-of-2026-12-26) says.
 - **Not mended:** the pitch that follows the gyro at rest.
