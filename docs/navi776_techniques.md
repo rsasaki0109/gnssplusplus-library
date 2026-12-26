@@ -1004,8 +1004,7 @@ All 399 tunnels, the four options > with both added:
   heading P95 falls from 85 to 4 deg.
   Against the preset it is worse, 288 to 386 m (heading 84 to 4 deg). RTK gives no position in the
   60 s after the outage, and the estimate moves on at about 20 km/h while the car stands.
-  `scripts/promo/render_standing_heading.py` shows this tunnel as a video, over all epochs of the 60 s:
-  heading P95 105 to 7 deg, position 289 to 392 m.
+  Over all epochs of the 60 s: heading P95 105 to 7 deg, position 289 to 392 m.
   The heading figures above count the moving epochs only, here about 3 of 61.
 - **Whole runs,** 86 inputs, the four options > all six, changes above 10 % and 0.3 m or
   0.5 deg. Position P95 better on 5 (`HKHarshUrban1` 150 > 124, `HKMediumUrban1` 41 > 26,
@@ -1070,7 +1069,9 @@ The seven options of `--preset vehicle-attitude-outage` > with this one as well,
 | roll and pitch P95, better / worse | 4 / 1 | 3 / 1 |
 
 - **Mostly Hong Kong:** `HKHarshUrban1` 185 > 62 m (heading 35 > 3.7 deg), 131 > 48 m, 23 > 11 m. Its tunnel 185535 is now at 48 m, 289 m with
-  `--preset vehicle-attitude`.
+  `--preset vehicle-attitude`. `scripts/promo/render_standing_heading.py` shows it as a video.
+- **All eight options against `--preset vehicle-attitude`:** position P95 above 50 m on 10 instead of 85 of the 399, heading P95 above 30 deg on
+  28 instead of 46; position P95 at least 25 % worse on 37.
 - **Worse:** `tokyo_run2` 8.4 > 10.3 m, `HKDeepUrban1` 2.7 > 3.4 m, and roll and pitch of `tokyo_run2` 0.98 > 1.42 deg.
 - **86 whole runs:** position P95 better on 3 (`HKDeepUrban1` 37 > 8 m, `HKHarshUrban1` 43 > 31 m, `HKMediumUrban1` 26 > 21 m) and worse on none,
   heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
