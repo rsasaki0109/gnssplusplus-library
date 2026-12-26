@@ -1002,6 +1002,11 @@ All 399 tunnels, the four options > with both added:
   `20240720_data00_100c`, 180 s, heading 87 to 178 deg (position 166 to 18 m).
 - **Not mended:** the position on the `HKHarshUrban1` tunnel above, 417 to 386 m, although its
   heading P95 falls from 85 to 4 deg.
+  Against the preset it is worse, 288 to 386 m (heading 84 to 4 deg). RTK gives no position in the
+  60 s after the outage, and the estimate moves on at about 20 km/h while the car stands.
+  `scripts/promo/render_standing_heading.py` shows this tunnel as a video, over all epochs of the 60 s:
+  heading P95 105 to 7 deg, position 289 to 392 m.
+  The heading figures above count the moving epochs only, here about 3 of 61.
 - **Whole runs,** 86 inputs, the four options > all six, changes above 10 % and 0.3 m or
   0.5 deg. Position P95 better on 5 (`HKHarshUrban1` 150 > 124, `HKMediumUrban1` 41 > 26,
   `Tunnel1` F9P 41 > 21, `Tunnel1` NovAtel 483 > 382, `Data04_20220315` 0.85 > 0.11 m), worse on
