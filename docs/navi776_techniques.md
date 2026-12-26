@@ -911,7 +911,7 @@ metres where the preset was already good.
   are fixed. Its FLOAT claims far too little error in that time: 5 to 10 s after
   the restart 0.35 m against 2.1 m real (medians, 97 replayed tunnels).
 - **3 come from `--output-rest-by-vibration`,** among them the largest loss:
-  `HKHarshUrban1`, 180 s, 288 to 417 m.
+  `HKHarshUrban1`, 180 s, 288 to 417 m. The rest test itself is right there, see below.
 - **Not seen beforehand:** at the restart the code position error, its sigma, the
   number of satellites and the sigma of the filter look alike in both groups.
 
@@ -928,3 +928,39 @@ other 362; better / worse than the four options as they are:
 
 At least 30 of the 37 stay worse than the preset, and the 60 stand for six times as
 many tunnels: in most of them the FLOAT is soon good, and the filter needs it.
+
+**The rest test of `--output-rest-by-vibration`.** Checked against the reference on
+all 399 tunnels, with that option alone:
+
+- **It is rarely wrong.** It took the car to stand 549 times. 7 times the car moved
+  faster than 0.3 m/s, all in one tunnel of `Data03_20150722` where it creeps at
+  about 2 m/s (P95 4.9 to 292 m; with all four options 0.2 m). It finds 62 % of the
+  time at rest.
+- **Tried and dropped: only below 1 m/s of the filter's own speed.** It mends that
+  tunnel, but the filter's speed is often wrong at a real stop. On the 38 tunnels
+  it could change, P95 is better on 4 and worse on 18; with all four options, 1 and 9.
+- **`HKHarshUrban1`, 288 to 417 m:** 94 of 121 s at rest found, no false one. The
+  heading is lost instead: 5 deg off before the outage, 90 deg or more after it,
+  with and without the option. The filter's yaw gyro bias is wrong, so the heading
+  turns at about 0.3 deg/s while the car stands, and the heading hold needs a good
+  bias to notice the stop.
+
+**A fifth option: `--output-heading-hold-steady-rate`.** It notices a stop
+[without the bias](attitude_ppc_validation.md#a-stop-test-that-does-not-need-the-gyro-bias---output-heading-hold-steady-rate).
+All 399 tunnels, the four options without > with it:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| heading P95, median | 0.45 > 0.42 deg | 0.60 > 0.55 deg |
+| heading P95, better / worse (20 or 25 %, and 0.3 deg) | 10 / 1 | 12 / 4 |
+| heading P95 above 20 deg | 18 > 17 | 21 > 17 |
+| position P95, median | 2.01 > 2.01 m | 3.04 > 2.92 m |
+| position P95, 20 % better / 25 % worse | 5 / 0 | 3 / 5 |
+| position P95 above 50 m | 9 > 8 | 10 > 8 |
+
+On the `HKHarshUrban1` tunnel the heading P95 falls from 85 to 14 deg, but the position
+P95 rises from 417 to 500 m. The number of tunnels 25 % worse than the preset in
+position stays about the same (39 and 40). The largest losses are
+`HKMediumUrban1` (228 to 437 m, 180 s) and `MELC_20241114_3` Leica (heading 58 to
+179 and 46 to 94 deg, its attitude was broken before). Development data, no holdout,
+not in the preset.
