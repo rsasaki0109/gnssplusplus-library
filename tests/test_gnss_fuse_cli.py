@@ -306,6 +306,27 @@ class GnssFuseCliTest(unittest.TestCase):
             result = self.run_fuse("--config", str(config_path), *inputs)
             self.assertIn("--preset vehicle-attitude requires --base", result.stderr)
 
+    def test_vehicle_attitude_outage_preset_adds_its_options(self) -> None:
+        listed = self.run_fuse("--help-advanced").stdout.split("tunnels these as well:\n")[1]
+        added = listed.split("\n  --preset vehicle-attitude ")[0].split()
+        # The six options of docs/navi776_techniques.md, "a sixth option".
+        self.assertEqual(added, ["--output-outage-return", "10", "--output-rest-by-vibration",
+                                 "--rtk-reseed-after-spp-gate", "--output-reseed-settle", "10",
+                                 "--output-rest-level-covariance", "--output-heading-hold-steady-rate"])
+        inputs = ("--imu", "missing-imu.csv", "--rover", "missing-rover.obs", "--nav", "missing.nav")
+        base = ("--base", "missing-base.obs")
+        preset = ("--preset", "vehicle-attitude-outage")
+        for arguments, message in (
+            ((*inputs, *base, *preset), "failed to load"),
+            ((*inputs, *preset), "--preset vehicle-attitude-outage requires --base"),
+            ((*inputs, *preset, "--preset", "low-cost"), "failed to load"),
+            ((*inputs, *preset, "--preset", "vehicle-attitude"), "--preset vehicle-attitude requires --base"),
+            ((*inputs, *base, "--output-outage-return", "4", *preset), "--output-outage-return must be from 5"),
+        ):
+            result = self.run_fuse(*arguments)
+            self.assertEqual(result.returncode, 1, msg=arguments)
+            self.assertIn(message, result.stderr, msg=arguments)
+
     def test_independent_output_filter_comes_with_navi776_tc_and_has_an_opt_out(self) -> None:
         result = self.run_fuse("--help")
         self.assertNotIn("--independent-output-filter", result.stdout)
