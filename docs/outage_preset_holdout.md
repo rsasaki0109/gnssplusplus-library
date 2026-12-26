@@ -4,7 +4,7 @@ Decides whether [the preset for drives with tunnels](imu_fusion.md#with-tunnels-
 choice of data and the rule are fixed here, on 2026-12-26. **The data are not here yet:** nothing was downloaded, and no estimator ran on any of them.
 One decision, once; it is recorded whatever it is.
 
-## Revision of 2026-12-26
+## First revision, 2026-12-26
 
 Later on the same day, still without any of the data, the preset got a seventh option, `--output-rest-overrides-speed`, and with it the outage arm of this rule.
 
@@ -12,6 +12,18 @@ Later on the same day, still without any of the data, the preset got a seventh o
   ([techniques](navi776_techniques.md#all-four-outage-options-together), "A stand-still the filter does not believe").
 - **What changed here:** the commit and SHA256 of the binary, and the development figures. Data, windows, scores, limits and script are the same. The first version is in commit `29ac973`.
 - **From now on** the arms stay as they are. A further change of the preset before the decision needs another dated revision, and none is possible once a file of the holdout has been opened.
+
+## Second revision, 2026-12-26
+
+Also on the same day, still without any of the data: the heading after a tunnel is now scored when the car does not move there.
+
+- **Why:** the heading was scored above 1 m/s only. In a window without such an epoch nothing was left, and the script then took 180 deg for both arms. Both counted
+  as reversed and as equal, so neither a gain nor a harm at rest could show.
+- **What changed:** where the truth stays below 1 m/s for the whole 60 s, the heading is scored over all its epochs. A heading that was never latched still counts as 180 deg. Nothing else
+  changed: arms, binary, data, windows, usable windows, limits and all other scores are the same. The version before is in commit `aaa87ea`.
+- **Effect on the development data:** 6 of the 248 tunnels have such windows; they were run again. Heading p95 above 30 deg is now on 0 tunnels instead of 5 in the base arm; it was given as 6 instead of 11.
+  The decision there is the same.
+- **Earlier holdouts** used the old score. Their results stand as recorded and were not computed again.
 
 ## Arms
 
@@ -39,6 +51,7 @@ Checks up to then use the truth, the IMU, the ephemerides and the observation fi
 - **Whole drives,** unchanged.
 - **Pseudo tunnels:** 60 and 180 s without rover epochs, placed by the truth alone exactly as in the
   [last outage holdout](outage_options_holdout.md#arms-and-windows), at a stop and while moving.
+- **Heading after a tunnel:** above 1 m/s, or at every epoch if the car never gets there (second revision).
 - **Usable tunnel:** in the *whole* drive of the base arm, without the tunnel, the RTK positions of the 60 s after its end are within 10 m in the median. The signals are good enough there. The last holdout
   asked this of the run *with* the tunnel, and lost 70 of 78 tunnels because the RTK did not come back, which is what the new preset is for.
 - **Usable whole drive:** position p50 of either arm at most 10 m.
@@ -76,9 +89,9 @@ chosen on these data, and the limits with these figures at hand.
 | error at the exit; whole: position p50 | 0.19 (131 / 13) | 0.93 (3 / 1) |
 | position p95 | 0.08 (195 / 12) | 0.86 (10 / 2) |
 | roll and pitch p95 | 0.40 (78 / 5) | 0.97 (3 / 0) |
-| heading p95 | 0.52 (73 / 7) | 0.96 (5 / 1) |
+| heading p95 | 0.51 (75 / 7) | 0.96 (5 / 1) |
 
-- Position p95 above 50 m on 5 tunnels instead of 90, heading p95 above 30 deg on 6 instead of 11. Nothing failed at once.
+- Position p95 above 50 m on 5 tunnels instead of 90, heading p95 above 30 deg on 0 instead of 5. Nothing failed at once.
 - The seventh option changed 7 of the 248 tunnels and 2 of the 73 whole inputs. Position p95 fell on all of them (`HKHarshUrban1` 373 to 55 m,
   `HKMediumUrban1` 130 to 8 m); one more tunnel counts as worse at the exit. The base arm, and the whole inputs that a separate test had shown not to change, were not run again.
 - **The gain is smaller in Hong Kong,** where the first choice was recorded: 0.47, 0.26, 0.95 and 0.63 on 11 usable tunnels of 5 drives, none worse in position or heading. There 7 of 18 tunnels are not usable, so

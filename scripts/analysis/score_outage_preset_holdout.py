@@ -56,7 +56,7 @@ def replay_whole(job: tuple) -> dict:
 
 def replay(job: tuple) -> dict:
     whole = isinstance(job[-1], list)
-    return replay_whole(job) if whole else outages.replay(job, ARMS)
+    return replay_whole(job) if whole else outages.replay(job, ARMS, standing_heading=True)
 
 
 def split(rows: list[dict]) -> dict[str, list[dict]]:

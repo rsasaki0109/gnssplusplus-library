@@ -112,18 +112,21 @@ def read_positions(path: Path) -> dict[float, tuple]:
     return {round(float(r[1]), 1): tuple(float(x) for x in r[2:5]) for r in rows}
 
 
-def score_exit(stem: Path, truth: dict[float, tuple], end: float, reference: list[dict]) -> dict:
+def score_exit(stem: Path, truth: dict[float, tuple], end: float, reference: list[dict],
+               standing_heading: bool = False) -> dict:
+    """With `standing_heading` a car that never moves is scored at rest; without, its heading scores are 180 deg."""
     fused = read_positions(Path(f"{stem}.pos"))
     errors = [(t - end, math.dist(fused[t], truth[t])) for t in sorted(fused) if t in truth and t >= end]
     rtk = read_positions(Path(f"{stem}.rtk"))
     solved = [math.dist(rtk[t], truth[t]) for t in rtk if t in truth and t >= end]
-    attitude = options_rule.attitude_scores(stem, reference)
+    moves = any(r["speed"] >= trust.MOVING_MPS for r in reference)
+    attitude = options_rule.attitude_scores(stem, reference, -1.0 if standing_heading and not moves else trust.MOVING_MPS)
     return {"exit_m": errors[0][1], "position_p95_m": trust.percentile([e for t, e in errors if t >= SETTLED_S], 0.95),
             "epochs": len(errors), "rtk_p50_m": median(solved) if solved else None,
             **{k: attitude[k] for k in ("tilt_p95_deg", "heading_p50_deg", "heading_p95_deg")}}
 
 
-def replay(job: tuple, arms: dict[str, list[str]] = ARMS) -> dict:
+def replay(job: tuple, arms: dict[str, list[str]] = ARMS, standing_heading: bool = False) -> dict:
     drive, binary, lever, own, work, window = job
     trust.reference_mounting_deg = lambda _: own  # of the whole drive, a cut one can be too slow for it
     with tempfile.TemporaryDirectory(dir=work) as folder:
@@ -150,7 +153,7 @@ def replay(job: tuple, arms: dict[str, list[str]] = ARMS) -> dict:
             stem = data / f"out.{arm}"
             fuse(binary, options, source, lever, stem)
             if window:
-                row["arms"][arm] = score_exit(stem, truth, end, reference)
+                row["arms"][arm] = score_exit(stem, truth, end, reference, standing_heading)
             else:
                 size = [math.hypot(*e) for e in options_rule.position_errors(stem, source / "reference.csv")]
                 row["arms"][arm] = {"epochs": len(size), "position_p50_m": trust.percentile(size, 0.5),
