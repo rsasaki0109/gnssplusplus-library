@@ -1080,6 +1080,7 @@ The seven options of `--preset vehicle-attitude-outage` > with this one as well,
     wrong gyro bias of about 0.8 deg/s, which the outage integrates to 153 deg while the sigma says 1 deg. The only one of the three that a filter could avoid.
   - `20240715_data01`: no position before the outage and no usable Doppler after it, so the heading was never latched. The sigma says 180 deg.
   - `HKHarshUrban1`: hardly any driving with GNSS before the outage, none after it, never latched. The sigma says 180 deg, but the position runs off by 4 km.
+  - `--output-doppler-robust` settles two of the three, see [below](#a-wrong-doppler-velocity-at-the-heading-latch).
 - **Worse:** `tokyo_run2` 8.4 > 10.3 m, `HKDeepUrban1` 2.7 > 3.4 m, and roll and pitch of `tokyo_run2` 0.98 > 1.42 deg.
 - **86 whole runs:** position P95 better on 3 (`HKDeepUrban1` 37 > 8 m, `HKHarshUrban1` 43 > 31 m, `HKMediumUrban1` 26 > 21 m) and worse on none,
   heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
@@ -1087,3 +1088,36 @@ The seven options of `--preset vehicle-attitude-outage` > with this one as well,
   heading P95 was 0.78 and 1.00, with the measured noise 0.51.
 - **Limits:** development data, no holdout, in no preset. It needs 11 steady seconds at rest with GNSS before; until then the table counts.
   Vibration of the engine at rest is part of what it measures.
+
+### A wrong Doppler velocity at the heading latch
+
+The first case above: `20240720_data00` latched its heading 65 deg wrong, with a sigma of 5 deg. The car drove at 4 m/s, but the filter was at 11 to 14 m/s for four seconds
+because of wrong Doppler velocities, and took the direction of one of them for the heading. The later corrections put the rest of the error into the gyro bias.
+
+No new option was needed. The existing `--output-doppler-robust` weights the signals by C/N0 and against each other; with it the speed is within 0.2 m/s of the truth at the
+latch, the heading is 1 deg off, and 0.4 instead of 152 deg at the end of the 180 s (other IMU: 0.1 instead of 97). `--output-prelatch-guard` changed nothing there;
+`--output-latch-course-sigma 10` latched 6 s later and still reached 20 deg.
+
+On the 399 pseudo tunnels, windows above a limit (P95 of the 60 s after the tunnel, heading at rest scored as well):
+
+| | `vehicle-attitude` | eight options | and `--output-doppler-robust` |
+| --- | ---: | ---: | ---: |
+| position above 50 m | 85 | 10 | 8 |
+| heading above 30 deg | 24 | 5 | 2 |
+| heading above 10 deg | 38 | 8 | 2 |
+| position, median | 8.4 m | 2.5 m | 2.3 m |
+| position at least 25 % worse than `vehicle-attitude` | - | 37 | 39 |
+
+*Eight options* is `--preset vehicle-attitude-outage --output-gyro-noise-from-rest`. The changes from there, better / worse:
+
+| | tunnels of 60 s | of 180 s | 86 whole runs |
+| --- | ---: | ---: | ---: |
+| position P95 | 45 / 11 | 32 / 17 | 26 / 2 |
+| heading P95 | 26 / 4 | 39 / 7 | 9 / 2 |
+| roll and pitch P95 | 17 / 6 | 22 / 4 | 7 / 1 |
+
+- **`HKHarshUrban1` latches too:** heading 6.6 deg, position 107 m instead of 4.1 km. Which part of the option does it was not looked into.
+- **The two that remain** are `20240715_data01` with both IMUs, without a position before the tunnel.
+- **Worse:** `Tunnel1` F9P as a whole run 21 > 59 m, known from [its evaluation](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust); `GICI_3.1` heading 1.3 > 4.2 deg;
+  among the tunnels `HKHarshUrban1` 62 > 76 m and `20240719_data01` 5 > 13 m.
+- **Limits:** development data. The [holdout of the option](doppler_robust_holdout.md) is not decided, and it is in no preset.
