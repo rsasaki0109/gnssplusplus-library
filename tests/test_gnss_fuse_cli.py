@@ -309,9 +309,10 @@ class GnssFuseCliTest(unittest.TestCase):
     def test_vehicle_attitude_outage_preset_adds_its_options(self) -> None:
         listed = self.run_fuse("--help-advanced").stdout.split("tunnels these as well:\n")[1]
         added = listed.split("\n  --preset vehicle-attitude ")[0].split()
-        # The six options of docs/navi776_techniques.md, "a sixth option".
+        # The six options of docs/navi776_techniques.md, "a sixth option", and the one of
+        # "A stand-still the filter does not believe".
         self.assertEqual(added, ["--output-outage-return", "10", "--output-rest-by-vibration",
-                                 "--rtk-reseed-after-spp-gate", "--output-reseed-settle", "10",
+                                 "--output-rest-overrides-speed", "--rtk-reseed-after-spp-gate", "--output-reseed-settle", "10",
                                  "--output-rest-level-covariance", "--output-heading-hold-steady-rate"])
         inputs = ("--imu", "missing-imu.csv", "--rover", "missing-rover.obs", "--nav", "missing.nav")
         base = ("--base", "missing-base.obs")

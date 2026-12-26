@@ -455,6 +455,7 @@ const std::vector<std::string>& vehicleAttitudeOutagePresetArguments() {
     static const std::vector<std::string> arguments{
         "--output-outage-return", "10",
         "--output-rest-by-vibration",
+        "--output-rest-overrides-speed",
         "--rtk-reseed-after-spp-gate",
         "--output-reseed-settle", "10",
         "--output-rest-level-covariance",
