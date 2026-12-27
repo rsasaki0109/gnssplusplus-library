@@ -1,10 +1,10 @@
-"""The sky beside a wall, from the log alone: which satellites were received, second by second.
+"""The sky beside a wall: which satellites the robot received, and which the building hides.
 
-The height of the building is not on the map. It is the one that best explains which
-satellites were received and which were not. A phase is flagged when its change over a second
-(robot minus base) is more than 0.20 m from the Doppler prediction: from the Doppler at the
-end of the second ("before") or from the mean of both ends ("after"). First signal of GPS,
-QZSS and BeiDou, as the robot's receiver writes it.
+What is received comes from the log, what is hidden from a ray cast through the real building
+models (city_models.py); neither is fitted to the other. A phase is flagged when its change
+over a second (robot minus base) is more than 0.20 m from the Doppler prediction: from the
+Doppler at the end of the second ("before") or from the mean of both ends ("after"). First
+signal of GPS, QZSS and BeiDou, as the robot's receiver writes it.
 """
 
 import csv
@@ -12,7 +12,7 @@ import math
 from collections import defaultdict
 
 import numpy as np
-from shapely.geometry import LineString, Point
+from city_models import hit
 
 WAVELENGTH = {"G": 0.190293673, "J": 0.190293673, "C": 0.192039486}
 ANTENNA_M, LOWEST_DEG, LIMIT_M = 0.6, 10.0, 0.20
@@ -50,38 +50,43 @@ def flagged(rover, base, t, sat):
     return tuple(int(abs((p1 - p0) * w + d * w) > LIMIT_M) for d in (d1, (d0 + d1) / 2))
 
 
-def reach(shape, p, azimuth):
-    """Metres from p to the shape in that direction, or None."""
-    hit = shape.intersection(LineString([p, (p[0] + 300 * math.sin(azimuth), p[1] + 300 * math.cos(azimuth))]))
-    return None if hit.is_empty else max(0.3, Point(p).distance(hit))
+def skyline(triangles, start):
+    """Elevation of the top of the models every five degrees of azimuth, seen from start."""
+    rng = np.random.default_rng(0)
+    side = triangles[:, 1:] - triangles[:, :1]
+    area = np.linalg.norm(np.cross(side[:, 0], side[:, 1]), axis=1)
+    u = rng.random((60000, 2))
+    u = np.where(u.sum(1, keepdims=True) > 1, 1 - u, u)
+    i = rng.choice(len(triangles), 60000, p=area / area.sum())
+    d = triangles[i, 0] + (side[i] * u[:, :, None]).sum(1) - start
+    azimuth = np.round(np.degrees(np.arctan2(d[:, 0], d[:, 1])) / 5).astype(int) % 72
+    top = np.zeros(72)
+    np.maximum.at(top, azimuth, np.degrees(np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1]))))
+    return [round(float(v), 1) for v in top]
 
 
-def sky(visibility, rover, base, truth, shape, first, last):
+def sky(visibility, rover, base, truth, triangles, first, last):
+    """truth: {second: (east, north, height of the ground)} in the frame of the triangles."""
     seen = defaultdict(dict)
     with open(visibility, newline="") as f:
         for r in csv.DictReader(f):
             seen[r["satellite"]][round(float(r["tow"]))] = math.radians(float(r["azimuth_deg"])), float(r["elevation_deg"])
     rover, base = phases(rover, first - 1, last), phases(base, first - 1, last)
-    rows, crossings = {t: [] for t in range(first, last + 1)}, []
+    rows = {t: [] for t in range(first, last + 1)}
+    start = {t: np.add(truth[t], (0, 0, ANTENNA_M)) for t in rows}
     for sat, at in sorted(seen.items()):
         k = sorted(at)
         azimuth, elevation = np.unwrap([at[t][0] for t in k]), [at[t][1] for t in k]
         for t in rows:
             if not k[0] <= t <= k[-1] or (el := float(np.interp(t, k, elevation))) < LOWEST_DEG:
                 continue
-            az = float(np.interp(t, k, azimuth))
-            far = reach(shape, truth[t], az)
+            az, e = float(np.interp(t, k, azimuth)), math.radians(el)
+            far = hit(triangles, start[t], np.array([math.sin(az) * math.cos(e), math.cos(az) * math.cos(e), math.sin(e)]))
             got = t in at
-            if far is not None:
-                crossings.append((far * math.tan(math.radians(el)) + ANTENNA_M, got))
             rows[t].append([sat, round(math.degrees(az) % 360, 1), round(el, 1), int(got), far and round(far, 1),
                             *(flagged(rover, base, t, sat) or (0, 0) if got else (0, 0))])
-    fit = [(float(np.mean([(z >= h) == got for z, got in crossings])), h) for h in range(3, 61)]
-    agree, height = max(fit)
-    # The skyline as the robot sees it, every five degrees.
-    line = {t: [round(math.degrees(math.atan2(height - ANTENNA_M, d)), 1) if (d := reach(shape, truth[t], math.radians(a))) else 0
-                for a in range(0, 360, 5)] for t in rows}
-    side = [got for _, got in crossings]
-    other = [r[3] for v in rows.values() for r in v if r[4] is None]
-    return {"height_m": height, "agree": agree, "toward": float(np.mean(side)), "away": float(np.mean(other)),
-            "rows": rows, "skyline": line}
+    every = [r for v in rows.values() for r in v]
+    share = {side: float(np.mean([r[3] for r in every if (r[4] is not None) == hidden]))
+             for side, hidden in (("hidden", True), ("open", False))}
+    return {"agree": float(np.mean([(r[4] is None) == bool(r[3]) for r in every])), **share,
+            "rows": rows, "skyline": {t: skyline(triangles, start[t]) for t in rows}}

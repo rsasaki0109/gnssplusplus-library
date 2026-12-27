@@ -21,8 +21,8 @@ if (!outArg) { console.error('usage: render.mjs <work> <out.mp4 | stills dir> [s
 const scene = process.env.SCENE || 'scene.html'; // or blame.html
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..'), work = resolve(workArg), out = resolve(outArg);
-const FPS = 30, WORKERS = 4;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
+const FPS = 30, WORKERS = +(process.env.WORKERS || 4); // why.html needs about 4.5 GB each
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
 const server = http.createServer((req, res) => {
   const p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
   const f = p === '/' ? join(here, scene) : p.startsWith('/repo/docs/') ? join(repo, p.slice(5)) : join(work, p);
