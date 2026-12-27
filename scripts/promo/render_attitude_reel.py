@@ -4,8 +4,8 @@
     python3 scripts/promo/render_attitude_reel.py --clips <folder> --output attitude_reel.mp4
 
 Nothing is solved or drawn anew but the cards.  <folder> holds the outputs, 1920x1080 at 30 fps, of render_attitude.py
-(attitude.mp4), render_wrong_start.py, render_standing_heading.py, render_tunnel_exit.py, render_antenna_pointing.py and
-render_drone_attitude.py, each named like its script.  --without leaves a chapter out: no licence was found for
+(attitude.mp4), render_wrong_start.py, render_standing_heading.py, render_tunnel_exit.py, render_antenna_pointing.py,
+render_drone_attitude.py and render_real_antennas.py, each named like its script.  --without leaves a chapter out: no licence was found for
 SmartPNT-MSF, the data of wrong_start, so a version to publish is made with `--without wrong_start`.  Needs Pillow and ffmpeg with libx264.
 """
 
@@ -35,10 +35,12 @@ CHAPTERS = (
     ("In a tunnel the slope decides the position", "A wrong tilt turns gravity into speed", "tunnel_exit", ((9.5, 17.2),)),
     ("What it is good for", "Keep a dish on a satellite from a moving car. Real drive, simulated antenna", "antenna_pointing", ((23.0, 30.0),)),
     ("More antennas, no need to move", "A drone reads its tilt from the radio waves. Simulated flight and signals", "drone_attitude", ((16.5, 23.5),)),
+    ("The same with real antennas", "A board on a turntable, a real recording without IMU. It also found a fault", "real_antennas", ((5.0, 9.2), (34.8, 40.3))),
 )
 DATA = {"attitude": "PPC-Dataset (MIT, Taro Suzuki)", "tunnel_exit": "PPC-Dataset (MIT, Taro Suzuki)",
         "antenna_pointing": "PPC-Dataset (MIT, Taro Suzuki)", "wrong_start": "SmartPNT-MSF",
-        "standing_heading": "UrbanNav (MIT, PolyU IPNL)"}
+        "standing_heading": "UrbanNav (MIT, PolyU IPNL)",
+        "real_antennas": "F. Kapralov and A. Kozlov, Sensors 2025, 25(21):6761 (CC BY 4.0, thinned out)"}
 
 
 def card(path: Path, lines: list[tuple]) -> None:
@@ -57,7 +59,8 @@ def end_lines(chapters: list[tuple]) -> list[tuple]:
             (430, "gnss fuse ... --preset vehicle-attitude-outage", "bold", 38, GOOD),
             (486, "for tunnels too; experimental, not yet tested on new data", "regular", 27, MUTED),
             (560, "gnss multi-antenna", "bold", 38, GOOD),
-            (616, "attitude from the carrier phases of several antennas; shown on simulated flights", "regular", 27, MUTED),
+            (616, "attitude from the carrier phases of several antennas; " + ("simulated flights and one real recording on the ground, not in flight"
+             if any(c[2] == "real_antennas" for c in chapters) else "shown on simulated flights"), "regular", 27, MUTED),
             (720, "The drives were picked because they show the effect well, and the outages marked in red are simulated.", "regular", 26, (190, 199, 214)),
             (756, "Each clip compares the settings of its time. There are drives on which the newer options are worse.", "regular", 26, (190, 199, 214)),
             (860, "github.com/rsasaki0109/gnssplusplus-library", "bold", 34, FG),
