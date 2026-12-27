@@ -800,7 +800,7 @@ a stand-still ([details](attitude_ppc_validation.md#starts-without-gnss-gnss-fus
 With it, `--output-rest-overrides-speed` lets a steady IMU overrule a wrong own speed
 ([details](navi776_techniques.md#all-four-outage-options-together)); road vehicles only, tested on development data only.
 `--output-gyro-noise-from-rest` measures the noise of the gyros while the car stands and uses it where it is above
-that of `--imu-grade` ([details](navi776_techniques.md#all-four-outage-options-together)); development data only, in no preset.
+that of `--imu-grade` ([details](navi776_techniques.md#all-four-outage-options-together)); development data only.
 Their holdout ended [undecided](outage_options_holdout.md#result-undecided), so neither is part of the preset.
 
 `gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
@@ -864,7 +864,7 @@ development inputs and rose on none
 `--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return`, `--output-rest-by-vibration`, `--output-rest-overrides-speed`, `--output-gyro-noise-from-rest` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
 [passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
 ([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
-`gnss fuse --preset vehicle-attitude-outage` is that preset with seven of them for GNSS outages, tested on development data only
+`gnss fuse --preset vehicle-attitude-outage` is that preset with nine of them for GNSS outages, tested on development data only
 ([use and limits](imu_fusion.md#with-tunnels---preset-vehicle-attitude-outage)).
 
 `gnss fuse --heading-latch-direction-check` (default off) tells after the

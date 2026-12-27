@@ -25,9 +25,20 @@ Also on the same day, still without any of the data: the heading after a tunnel 
   The decision there is the same.
 - **Earlier holdouts** used the old score. Their results stand as recorded and were not computed again.
 
+## Third and last revision, 2026-12-26
+
+Still on the same day and without any of the data, the preset got its eighth and ninth option, `--output-gyro-noise-from-rest` and `--output-doppler-robust`.
+
+- **Why:** some IMUs, the one in Hong Kong among them, have gyros up to 30 times noisier than the filter assumed, and one heading was latched along a wrong Doppler velocity
+  ([noise](navi776_techniques.md#all-four-outage-options-together), [Doppler](navi776_techniques.md#a-wrong-doppler-velocity-at-the-heading-latch)).
+- **What changed here:** the commit and SHA256 of the binary, and the development figures. Data, windows, scores, limits and script are the same. The version before is in commit `801bbd8`.
+- **The last one:** three changes in one day, each chosen on the development data, make those figures worth less, not more. Neither the preset nor this rule changes again before the decision. If one has to, this
+  holdout is given up and a new one written.
+- **The [rule for `--output-doppler-robust`](doppler_robust_holdout.md) alone** stays as it is. It may be applied to the same drives only if its arms run before the result of either is looked at.
+
 ## Arms
 
-`gnss_fuse` built from `c0528a2`; the build used for the figures below has SHA256 `78deca9ce2c0694a8d5ad1bb7818bc6b0b89d8221a0e4bfcedde41f9b0e586dd`.
+`gnss_fuse` built from `57e9fbd`; the build used for the figures below has SHA256 `c9ef1db6da0577a0e8f56d7286a5603802a0fe98b533405995764987511b6cf8`.
 A build of the same commit elsewhere may have another one, which is then written down before the run. Both arms read the same files.
 
 - **base:** `--preset vehicle-attitude`
@@ -86,15 +97,17 @@ chosen on these data, and the limits with these figures at hand.
 
 | ratio (better / worse) | 231 usable tunnels of 248 | 73 whole inputs |
 | --- | ---: | ---: |
-| error at the exit; whole: position p50 | 0.19 (131 / 13) | 0.93 (3 / 1) |
-| position p95 | 0.08 (195 / 12) | 0.86 (10 / 2) |
-| roll and pitch p95 | 0.40 (78 / 5) | 0.97 (3 / 0) |
-| heading p95 | 0.51 (75 / 7) | 0.96 (5 / 1) |
+| error at the exit; whole: position p50 | 0.16 (162 / 22) | 0.86 (11 / 0) |
+| position p95 | 0.07 (199 / 11) | 0.74 (27 / 1) |
+| roll and pitch p95 | 0.35 (83 / 2) | 0.86 (8 / 1) |
+| heading p95 | 0.44 (84 / 5) | 0.86 (9 / 3) |
 
-- Position p95 above 50 m on 5 tunnels instead of 90, heading p95 above 30 deg on 0 instead of 5. Nothing failed at once.
-- The seventh option changed 7 of the 248 tunnels and 2 of the 73 whole inputs. Position p95 fell on all of them (`HKHarshUrban1` 373 to 55 m,
-  `HKMediumUrban1` 130 to 8 m); one more tunnel counts as worse at the exit. The base arm, and the whole inputs that a separate test had shown not to change, were not run again.
-- **The gain is smaller in Hong Kong,** where the first choice was recorded: 0.47, 0.26, 0.95 and 0.63 on 11 usable tunnels of 5 drives, none worse in position or heading. There 7 of 18 tunnels are not usable, so
-  12 of the three drives are not certain.
-- **How sharp the rule is with three drives:** three inputs drawn at random from the 73, 1500 times, leaving the smallest number of tunnels aside, meet every condition in 80 % of the draws. With a limit of 1.02
-  on whole drives, as in the last holdout, it was 53 %: small changes of one drive decided. The limit was set to 1.10 for that reason.
+- Position p95 above 50 m on 3 tunnels instead of 90, heading p95 above 30 deg on 0 instead of 5. Nothing failed at once.
+- With seven options the tunnels had 0.19 (131 / 13), 0.08 (195 / 12), 0.40 (78 / 5) and 0.51 (75 / 7), the whole inputs 0.93, 0.86, 0.97 and 0.96. The base arm did not change and was not run again.
+- **Worse than the base on whole inputs:** `Tunnel1` F9P position p95 41 > 59 m, `Tunnel1` NovAtel heading 4.0 > 6.9 deg, `hkstp_s_02` heading 5.6 > 6.6 deg, `GICI_3.1` heading 1.3 > 4.2 and roll and pitch 0.2 > 0.7 deg.
+- **Hong Kong,** where the first choice was recorded, without `Tunnel1`: 0.18, 0.12, 0.72 and 0.30 on 11 usable tunnels of 5 drives, heading worse on one, and every condition met but the number of tunnels. There 7 of
+  18 tunnels are not usable, so 12 of the three drives are not certain. **With both receivers of `Tunnel1` it would fail:** heading p95 is worse on 2 of the 8 whole inputs.
+- **How sharp the rule is with three drives:** three inputs drawn at random from the 73, 1500 times, leaving the smallest number of tunnels aside, meet every condition in 71 % of the draws; with seven options it was 79 %.
+  The scores got better, but the error at the exit is worse on more tunnels (22 instead of 13), and *few* of a small number is quickly exceeded. So a preset that helps on the whole can
+  still fail here. The limits stay as they are.
+- **The limit of 1.10 on whole drives** was set with the first six options: with 1.02, as in the last holdout, small changes of one drive decided.

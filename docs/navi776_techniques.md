@@ -1060,7 +1060,7 @@ Means over 2 and 5 s give about the same, so it is white noise. Over 5 s it turn
 the accelerometers move by 0.02 deg.
 
 The option measures it while the IMU is steady (`GyroRestNoise`, from the 11th second on) and uses it where it is higher than the table.
-The seven options of `--preset vehicle-attitude-outage` > with this one as well, 399 tunnels, changes above 10 % and 0.3 m, 0.3 deg or, for roll and pitch, 0.1 deg:
+The seven options that `--preset vehicle-attitude-outage` had then > with this one as well, 399 tunnels, changes above 10 % and 0.3 m, 0.3 deg or, for roll and pitch, 0.1 deg:
 
 | | 60 s, 203 tunnels | 180 s, 196 tunnels |
 | --- | ---: | ---: |
@@ -1086,7 +1086,7 @@ The seven options of `--preset vehicle-attitude-outage` > with this one as well,
   heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
 - **What helped less:** holding roll and pitch at rest, or levelling them with the accelerometers. On 14 Hong Kong tunnels the mean ratio of the
   heading P95 was 0.78 and 1.00, with the measured noise 0.51.
-- **Limits:** development data, no holdout, in no preset. It needs 11 steady seconds at rest with GNSS before; until then the table counts.
+- **Limits:** development data, no holdout; part of `--preset vehicle-attitude-outage` since 2026-12-26. It needs 11 steady seconds at rest with GNSS before; until then the table counts.
   Vibration of the engine at rest is part of what it measures.
 
 ### A wrong Doppler velocity at the heading latch
@@ -1108,7 +1108,7 @@ On the 399 pseudo tunnels, windows above a limit (P95 of the 60 s after the tunn
 | position, median | 8.4 m | 2.5 m | 2.3 m |
 | position at least 25 % worse than `vehicle-attitude` | - | 37 | 39 |
 
-*Eight options* is `--preset vehicle-attitude-outage --output-gyro-noise-from-rest`. The changes from there, better / worse:
+*Eight options* is the preset for outages with seven options, as it was then, and `--output-gyro-noise-from-rest`. The changes from there, better / worse:
 
 | | tunnels of 60 s | of 180 s | 86 whole runs |
 | --- | ---: | ---: | ---: |
@@ -1120,4 +1120,5 @@ On the 399 pseudo tunnels, windows above a limit (P95 of the 60 s after the tunn
 - **The two that remain** are `20240715_data01` with both IMUs, without a position before the tunnel.
 - **Worse:** `Tunnel1` F9P as a whole run 21 > 59 m, known from [its evaluation](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust); `GICI_3.1` heading 1.3 > 4.2 deg;
   among the tunnels `HKHarshUrban1` 62 > 76 m and `20240719_data01` 5 > 13 m.
-- **Limits:** development data. The [holdout of the option](doppler_robust_holdout.md) is not decided, and it is in no preset.
+- **Limits:** development data. The [holdout of the option](doppler_robust_holdout.md) is not decided. Both options are
+  part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#third-and-last-revision-2026-12-26) says.
