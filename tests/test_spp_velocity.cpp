@@ -2,6 +2,7 @@
 
 #include <libgnss++/algorithms/spp_velocity.hpp>
 #include <libgnss++/core/constants.hpp>
+#include <libgnss++/core/signals.hpp>
 
 #include <cmath>
 #include <limits>
@@ -130,6 +131,95 @@ TEST(SppVelocityTest, IgnoresObservationsWithoutUsableDopplerOrFrequency) {
     const auto result = spp_velocity::solveVelocity(observations, receiver_position_ecef);
 
     EXPECT_FALSE(result.ok);
+}
+
+TEST(SppVelocityTest, PhaseContradictsCodeOnlyUnderAnotherBand) {
+    Observation observation(SatelliteId(GNSSSystem::BeiDou, 30), SignalType::BDS_B1I);
+    observation.has_pseudorange = true;
+    observation.pseudorange = 2.2e7;
+    observation.has_carrier_phase = true;
+    const double cycles_per_m = constants::BDS_B1I_FREQ / constants::SPEED_OF_LIGHT;
+    observation.carrier_phase = (2.2e7 + 100.0) * cycles_per_m;
+    EXPECT_FALSE(carrierPhaseContradictsCode(observation));
+    observation.signal = SignalType::BDS_B2I;
+    EXPECT_TRUE(carrierPhaseContradictsCode(observation));
+    observation.signal = SignalType::BDS_B1C;  // the closest band, 0.9 % away
+    EXPECT_TRUE(carrierPhaseContradictsCode(observation));
+    observation.has_carrier_phase = false;
+    EXPECT_FALSE(carrierPhaseContradictsCode(observation));
+}
+
+TEST(SppVelocityTest, RobustVelocityIgnoresWeakAndWrongSignals) {
+    const Eigen::Vector3d position(-3961905.0, 3348994.0, 3702789.0);
+    const Eigen::Vector3d velocity(3.0, -1.0, 0.5);
+    const auto constellation = syntheticConstellation();
+    const auto epoch = [&]() {
+        // Two signals of each satellite.
+        std::vector<spp_velocity::DopplerObservation> observations;
+        for (std::size_t i = 0; i < 2 * constellation.size(); ++i) {
+            observations.push_back(makeExactObservation(constellation[i / 2], position, velocity, 3.0e-8, 0.8));
+            observations.back().snr_dbhz = 42.0;
+            observations.back().satellite_key = static_cast<int>(i / 2);
+        }
+        return observations;
+    };
+    const double hz_per_mps = kGpsL1FreqHz / constants::SPEED_OF_LIGHT;
+    const auto error = [&](const spp_velocity::DopplerVelocityResult& result) {
+        return (result.velocity_ecef - velocity).norm();
+    };
+
+    const auto clean = spp_velocity::solveRobustVelocity(epoch(), position);
+    ASSERT_TRUE(clean.ok);
+    EXPECT_NEAR(error(clean), 0.0, 1e-6);
+    EXPECT_NEAR(clean.receiver_clock_drift, 3.0e-8, 1e-15);
+    EXPECT_GE(clean.velocity_covariance.diagonal().minCoeff(), 0.01);  // the floor, 0.1 m/s
+
+    // The second signal of one satellite is weak and 2 m/s off.
+    auto weak = epoch();
+    weak[1].doppler_hz += 2.0 * hz_per_mps;
+    weak[1].snr_dbhz = 18.0;
+    const auto robust = spp_velocity::solveRobustVelocity(weak, position);
+    ASSERT_TRUE(robust.ok);
+    EXPECT_LT(error(robust), 0.1);
+    EXPECT_GT(error(spp_velocity::solveVelocity(weak, position)), 0.3);
+
+    // A strong one that is 5 m/s off, as by a reflection.
+    auto reflected = epoch();
+    reflected[5].doppler_hz -= 5.0 * hz_per_mps;
+    const auto without = spp_velocity::solveRobustVelocity(reflected, position);
+    ASSERT_TRUE(without.ok);
+    EXPECT_LT(error(without), 0.05);
+}
+
+TEST(SppVelocityTest, RobustVelocityRefusesSignalsThatDisagree) {
+    const Eigen::Vector3d position(-3961905.0, 3348994.0, 3702789.0);
+    const auto constellation = syntheticConstellation();
+    std::vector<spp_velocity::DopplerObservation> observations;
+    for (std::size_t i = 0; i < constellation.size(); ++i) {
+        observations.push_back(makeExactObservation(constellation[i], position, Eigen::Vector3d::Zero(), 0.0, 0.8));
+        observations.back().snr_dbhz = 42.0;
+        observations.back().satellite_key = static_cast<int>(i);
+    }
+    // Two signals of four satellites are not five satellites.
+    std::vector<spp_velocity::DopplerObservation> four(observations.begin(), observations.begin() + 4);
+    four.insert(four.end(), observations.begin(), observations.begin() + 4);
+    EXPECT_FALSE(spp_velocity::solveRobustVelocity(four, position).ok);
+    const auto six = spp_velocity::solveRobustVelocity(observations, position);
+    EXPECT_TRUE(six.ok);
+    // One satellite fewer says much less about the error of the others.
+    const std::vector<spp_velocity::DopplerObservation> five(observations.begin(), observations.begin() + 5);
+    const auto fewer = spp_velocity::solveRobustVelocity(five, position);
+    ASSERT_TRUE(fewer.ok);
+    // (1 + 2.5 / 1)^2 against (1 + 2.5 / 2)^2, times the loss of geometry; without the 0.1 m/s floor.
+    EXPECT_GT(fewer.velocity_covariance.trace() - 0.03, 2.4 * (six.velocity_covariance.trace() - 0.03));
+    // Every signal off by another few m/s: no velocity fits them.
+    const double offsets_mps[] = {4.0, -7.0, 9.0, -3.0, 6.0, -8.0};
+    for (std::size_t i = 0; i < observations.size(); ++i) {
+        observations[i].doppler_hz += offsets_mps[i] * kGpsL1FreqHz / constants::SPEED_OF_LIGHT;
+    }
+    EXPECT_FALSE(spp_velocity::solveRobustVelocity(observations, position).ok);
+    EXPECT_FALSE(spp_velocity::solveRobustVelocity(
+        observations, Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN())).ok);
 }
 
 TEST(SppVelocityTest, RejectsNonFiniteReceiverPosition) {

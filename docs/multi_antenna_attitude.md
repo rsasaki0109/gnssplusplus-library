@@ -1,0 +1,189 @@
+# Attitude from several antennas on a small vehicle
+
+`gnss multi-antenna` finds roll, pitch and heading of a drone (or any rigid
+vehicle) from the L1 carrier phase of several GNSS antennas on it, alone or
+with an IMU. No base station and no magnetometer are needed.
+
+```bash
+gnss multi-antenna --nav nav.rnx --imu imu.csv --out attitude.csv \
+    --obs 0.obs --antenna  0.2,0.2,0  --obs 1.obs --antenna  0.2,-0.2,0 \
+    --obs 2.obs --antenna -0.2,-0.2,0 --obs 3.obs --antenna -0.2,0.2,0
+```
+
+`--antenna` is the place on the vehicle in metres, x forward, y left, z up. The
+output has roll, pitch, heading (forward-right-down in north-east-down), their
+standard deviations, and whether the carrier phase was used at that epoch.
+
+**The flights on this page are simulated.** No public recording of a drone with
+several raw GNSS antennas and an independent attitude was found. The method
+without IMU was tried on [one real recording](#one-real-recording), a turntable
+on the ground, which has no independent attitude either.
+
+## How it works
+
+- **The shape fixes the integers.** Antennas 0.4 m apart are two wavelengths
+  apart, and the pseudorange (about a metre) says nothing about the integer
+  ambiguities. But an attitude predicts every carrier phase difference, so the
+  integers follow by rounding. The search therefore runs over attitudes, three
+  numbers, with every antenna and satellite at once, instead of over integers.
+- **Every epoch on its own.** Integers are found again at every epoch, so a
+  cycle slip or a satellite lost behind a tilt does no harm afterwards.
+- **It refuses.** An attitude is given only if the next best integers fit much
+  worse (`--min-margin`) and the best fit is good. A satellite that does not fit
+  is left out. Without an IMU it is also refused when the antennas with
+  measurements lie on a line, for example because only two are left.
+- **The IMU narrows the search**, often to one set of integers, so that three
+  satellites still help. The filter has attitude, velocity and the two IMU
+  biases; Doppler gives the velocity. Reflections last longer than an epoch, so
+  epochs within `--multipath-time` (5 s) count for less.
+- Every second the attitude is also found without the IMU; if that disagrees
+  three times by more than 10°, the filter starts again.
+
+## Simulating the radio signals
+
+`scripts/analysis/simulate_drone_flight.py` makes a flight: a random smooth
+path, the tilt a multirotor needs for it, an IMU with bias and rotor vibration,
+and the path of each antenna. [`gnss signal-sim`](signal_simulation.md) turns
+each antenna's path into GPS L1 C/A signals:
+
+```bash
+python3 scripts/analysis/simulate_drone_flight.py --out flight --seconds 40
+gnss signal-sim --nav nav.rnx --motion flight/ant0.csv --gps-week 2324 --tow 187199.5 \
+    --duration 40 --antenna-edge-loss 6 --body-reflector 0.05,16 --out 0.iq
+gnss signal-rx --iq 0.iq --gps-week 2324 --start-tow 187199.5 --min-phase-lock 0.6 --obs-out 0.obs
+```
+
+- `--motion` moves the antenna. With the direction it points to, satellites
+  below its own horizon disappear when the vehicle tilts.
+- `--body-reflector <m>,<dB>` adds the reflection off the vehicle itself. Each
+  antenna gets its own, or the error would cancel between them.
+- `--min-phase-lock` makes the software receiver drop satellites that are not in
+  lock, and settle the half cycle again from the data bits after every loss.
+- `--obs-out` of `signal-sim` writes what the receiver would measure, without
+  the samples. It is thousands of times faster and is used for the many flights
+  below.
+
+Two 40 s flights with four antennas went through the full chain, samples and
+software receiver included. All ten satellites were tracked, through tilts of
+29° and 54°. Double differences of the tracked carrier phase agreed with
+`--obs-out` to 3.5–5.2 mm RMS for each satellite, 24 mm at most, and no integer
+was off (17,000 epochs of satellites and antenna pairs).
+
+| Flight through samples and receiver | Method | Tilt p50 / p95 | Heading p50 / p95 | Angle p95 |
+|---|---|---|---|---|
+| tilts to 29° | antennas + IMU | 0.28° / 0.52° | 0.18° / 0.39° | 0.59° |
+| | antennas | 1.10° / 1.79° | 0.18° / 0.53° | 1.82° |
+| | pairs | 1.12° / 1.80° | 0.20° / 0.55° | 1.85° |
+| | 2 antennas + IMU | 0.28° / 0.57° | 0.21° / 0.50° | 0.67° |
+| | 1 antenna + IMU | 0.25° / 0.57° | 0.46° / 1.48° | 1.58° |
+| tilts to 54° | antennas + IMU | 0.29° / 0.57° | 0.34° / 0.99° | 1.11° |
+| | antennas | 1.16° / 2.07° | 0.31° / 1.05° | 2.18° |
+| | pairs | 1.21° / 2.19° | 0.34° / 1.21° | 2.54° |
+| | 2 antennas + IMU | 0.32° / 0.77° | 0.32° / 1.04° | 1.24° |
+| | 1 antenna + IMU | 0.30° / 0.77° | 0.23° / 1.35° | 1.53° |
+
+## Comparison
+
+`scripts/analysis/compare_drone_attitude.py` flies the same flights with:
+
+- **antennas + IMU**, **antennas**: this method, with and without IMU.
+- **pairs** (`--method baselines`): the integers of every pair of antennas on
+  its own, with the known length as constraint; then the largest set of pairs
+  that agrees with the shape, and Wahba's problem. This follows the outline of
+  [Suzuki et al.](https://arxiv.org/abs/2312.02485); it is not their code.
+- **2 antennas + IMU**: the two farthest apart, same filter.
+- **1 antenna + IMU**: Doppler and IMU, same filter. It is started at the true
+  heading, which a real one does not know.
+
+Ten flights for each condition, seeds 101–110. Settings were chosen on seeds
+1–5 only.
+
+Angle error, 95th percentile over all epochs of the ten flights:
+
+| Condition | antennas + IMU | 2 antennas + IMU | 1 antenna + IMU | antennas | pairs |
+|---|---|---|---|---|---|
+| open sky | **0.47°** | 0.56° | 0.95° | 1.76° | 1.74° |
+| open sky, aggressive | **0.42°** | 0.46° | 0.70° | 1.82° | 1.82° |
+| open sky, hovering | 0.93° | **0.88°** | 2.09° | 1.78° | 1.78° |
+| strong reflections | **0.45°** | 0.48° | 0.69° | 3.19° | 3.17° |
+| 5 satellites | **0.47°** | 0.51° | 0.71° | 2.14° (72 % of epochs), 1 wrong | 2.38° (96 % of epochs), 5 wrong |
+| 4 satellites | **0.52°** | 0.79° (94 % of epochs) | 0.83° | 2.37° (15 % of epochs) | 3.26° (81 % of epochs), 39 wrong |
+| small frame (0.2 m) | **0.63°** | 0.72° | 0.96° | 3.51° | 3.48° |
+| 6 antennas | **0.43°** | 0.49° | 0.96° | 1.31° | 1.30° |
+
+*wrong*: epochs more than 10° off. Full table with tilt and heading: run the script.
+
+What this says:
+
+- **Antennas + IMU had the lowest p95 in seven of the eight conditions.** It was
+  better than one antenna + IMU in 73 of 80 flights, and than both methods
+  without IMU in all 80.
+- **The lead over two antennas + IMU is small** with many satellites: 0.42–0.63°
+  against 0.46–0.72°, better in 63 of 80 flights. It grows with four satellites
+  (0.52° against 0.79°, which had an attitude at only 94 % of the epochs).
+- **Hovering is a tie** with two antennas + IMU (0.93° and 0.88°). Reflections stay
+  the same for minutes there and tilt the attitude; one antenna + IMU has the
+  better tilt (p95 0.55° against 0.93°) but loses the heading (2.06° against 0.14°).
+- **Without IMU this method is not more accurate than pairs.** Both are limited by
+  the reflections. It is safer with few satellites: 1 wrong epoch against 44 with
+  five and four satellites, by refusing more (72 % against 96 %, and 15 % against
+  81 % of the epochs).
+
+`scripts/promo/render_drone_attitude.py` draws the flight with tilts to 54° and
+one with four satellites as a video: the satellites the tilted antennas lose, the
+phases at each antenna and the error of all five methods.
+
+## One real recording
+
+Kapralov and Kozlov published the observations of
+[their paper](https://doi.org/10.3390/s25216761) (Sensors 2025, 25(21):6761, CC BY 4.0):
+five antennas on a wooden platform 0.9 m by 0.3 m, Moscow, 2 August 2023. It stands still
+seven times, for up to 28 min, with three turns of 90° one way and three back. A1 and A2 share a NovAtel
+receiver, A5 has another, A3 and A4 a Javad each, whose clocks were 0.3 ms off at
+the start. Ephemerides: IGS broadcast file of that day. Used here: GPS and Galileo L1/E1,
+one epoch per second, all options at their defaults, no IMU.
+
+There is **no true attitude** with it, so this shows whether the integers are
+right and how much the result scatters, not its error. Over 7732 s of standstill:
+
+| Antennas | Method | Attitude given | More than 10° off the median of its standstill | Deviation p95, roll / pitch / heading |
+|---|---|---|---|---|
+| all five | antennas | 98.0 % | 0 | 1.9° / 0.7° / 0.3° |
+| | pairs | 98.9 % | 0 | 1.9° / 0.7° / 0.4° |
+| A1 A2 A3 A4 | antennas | 97.4 % | 0 | 2.3° / 0.7° / 0.3° |
+| A1 A2 A5 | antennas | 93.1 % | 11 | 2.4° / 0.9° / 0.4° |
+| | pairs | 86.2 % | 5 | 2.4° / 0.8° / 0.4° |
+| A3 A4 A5 | antennas | 93.5 % | 3 | 2.6° / 1.0° / 0.6° |
+
+A5 was switched on 5 min after the start, which costs the groups of three about 4 %.
+
+- **The turns come out as 90°**: 89.7° to 90.2° with all five antennas. How exact the
+  turns of the platform were is not known. The first heading, 333.0°, agrees with the -27.1° of the paper.
+- **Two groups of antennas that share only one** (A1 A2 A5 and A3 A4 A5) were never
+  more than 10° apart at 7003 common epochs. The median difference was 0.7° in pitch and 0.2° in heading, but
+  2.2° in roll, and up to 4° for a whole standstill: reflections and the phase centres of
+  three antenna types stay the same while the platform stands. Across 0.3 m, 1 cm is 2°.
+- **The stated uncertainty is for the scatter, not for that.** Within a standstill 82 to
+  90 % of the epochs were inside one sigma, 98 % or more inside two. The constant part comes on top.
+- **Pairs did as well with five antennas**: no wrong epoch and an attitude slightly more often. With
+  three antennas they gave one less often.
+- **A fault was found.** Whenever only two of the antennas had data, the search still
+  gave an attitude, with any roll: 272 wrong epochs with A1 A2 A5, most of them before A5 was
+  switched on. The simulated flights never had that. Such epochs are refused now, also in the check
+  that restarts the filter with IMU. The table is with the correction.
+
+## Limits
+
+- The real recording stands still or turns slowly on the ground, without IMU.
+- The flights, reflections and IMU are made up. The IMU biases are constant and
+  the frame is rigid, which favours every method with an IMU.
+- The filter and the simulator use the same model of the signals. Real antennas
+  have phase centres that move by millimetres; on a 0.4 m frame 3 mm is 0.4°.
+- GPS L1 C/A only in the simulation. Galileo E1 was used in the real recording; QZSS L1 is
+  read but not tried.
+- The receivers must sample at the same time. Offsets between receiver clocks of
+  a millisecond are not corrected for the vehicle's own motion.
+- With four satellites, one antenna + IMU gets no velocity (the filter wants
+  five), so there it is the IMU alone.
+- The filter needs the vehicle to stand still for `--rest` seconds at the start.
+- No comparison with an IMU and magnetometer, the usual sensor of a drone.

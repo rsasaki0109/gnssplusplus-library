@@ -78,5 +78,12 @@ FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 15, 1>& error_state,
                                     double max_normalized_innovation_squared_per_observation = 0.0,
                                     unsigned consider_state_mask = kNoConsiderMask);
 
+/** @brief The same update with one more state behind the 15 (the mounting yaw). */
+FusionUpdateResult applyDenseUpdate(Eigen::Matrix<double, 16, 1>& error_state,
+                                    Eigen::Matrix<double, 16, 16>& covariance,
+                                    const fusion_measurement::FusionMeasurementSystem& system,
+                                    double max_normalized_innovation_squared_per_observation = 0.0,
+                                    unsigned consider_state_mask = kNoConsiderMask);
+
 }  // namespace fusion_update
 }  // namespace libgnss

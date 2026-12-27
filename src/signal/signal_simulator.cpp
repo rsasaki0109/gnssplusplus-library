@@ -66,6 +66,9 @@ SignalSimulator::SignalSimulator(const SignalSimulatorConfig& config, const Navi
         }
     }
     if (!config_.track.empty()) {
+        if (config_.receiver_motion) {
+            throw std::invalid_argument("signal simulator: a track and a receiver motion exclude each other");
+        }
         if (config_.canyon.enabled) {
             throw std::invalid_argument(
                 "signal simulator: the urban canyon is for a static receiver; use a city model");
@@ -178,6 +181,9 @@ void SignalSimulator::addChannels(bool spoofed) {
 }
 
 Vector3d SignalSimulator::receiverPosition(double t_s) const {
+    if (config_.receiver_motion) {
+        return config_.receiver_motion(t_s);
+    }
     return config_.track.empty() ? config_.receiver_ecef : config_.track.position(t_s);
 }
 
@@ -289,6 +295,75 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, dou
     }
     if (los) {
         out.insert(out.begin(), Path{});
+    }
+    if (config_.antenna_boresight) {
+        const Vector3d enu(std::sin(azimuth) * std::cos(elevation),
+                           std::cos(azimuth) * std::cos(elevation), std::sin(elevation));
+        double lat = 0.0;
+        double lon = 0.0;
+        double h = 0.0;
+        ecef2geodetic(receiverPosition(t_s), lat, lon, h);
+        const double cos_angle = enu2ecef(enu, lat, lon)
+                                     .dot(config_.antenna_boresight(t_s).normalized());
+        if (cos_angle <= 0.0) {
+            out.clear();
+            return out;
+        }
+        if (los && config_.body_reflector_m > 0.0) {
+            Path echo;
+            echo.excess_m = 2.0 * config_.body_reflector_m * cos_angle;
+            echo.gain = std::pow(10.0, -config_.body_reflection_loss_db / 20.0);
+            echo.phase_cycles = 0.5;
+            out.push_back(echo);
+        }
+        for (auto& path : out) {
+            path.gain *= std::pow(10.0, -config_.antenna_edge_loss_db * (1.0 - cos_angle) / 20.0);
+        }
+    }
+    return out;
+}
+
+std::vector<SignalMeasurement> SignalSimulator::measure(double t) const {
+    std::vector<SignalMeasurement> out;
+    const GNSSTime t_rx = config_.start + t;
+    for (const auto& ch : channels_) {
+        if (ch.spoofed) {
+            continue;
+        }
+        std::complex<double> lagged(0.0, 0.0);
+        const auto added = [&](const GNSSTime& at, const Delays& delay, std::complex<double>* lag) {
+            std::complex<double> total(0.0, 0.0);
+            for (const auto& path : paths(ch, delay.azimuth, delay.elevation, at - config_.start)) {
+                const double cycles = path.phase_cycles -
+                                      constants::GPS_L1_FREQ * path.excess_m / constants::SPEED_OF_LIGHT;
+                const auto w = std::polar(path.gain, 2.0 * kPi * (cycles - std::floor(cycles)));
+                total += w;
+                if (lag != nullptr) {
+                    *lag += w * path.excess_m;
+                }
+            }
+            return total;
+        };
+        const Delays d = delays(ch, t_rx);
+        const std::complex<double> sum = added(t_rx, d, &lagged);
+        if (std::abs(sum) < 1e-6) {
+            continue;
+        }
+        const GNSSTime later = t_rx + 1e-3;
+        const GNSSTime earlier = t_rx + -1e-3;
+        const Delays after = delays(ch, later);
+        const Delays before = delays(ch, earlier);
+        // The echoes turn against the direct signal while the vehicle does.
+        const double turned = std::arg(added(later, after, nullptr) * std::conj(added(earlier, before, nullptr))) /
+                              (2.0 * kPi);
+        SignalMeasurement m;
+        m.prn = ch.prn;
+        m.pseudorange_m = d.code_s * constants::SPEED_OF_LIGHT + (lagged / sum).real();
+        m.carrier_cycles = constants::GPS_L1_FREQ * d.phase_s - std::arg(sum) / (2.0 * kPi);
+        m.doppler_hz = (turned - constants::GPS_L1_FREQ * (after.phase_s - before.phase_s)) / 2e-3;
+        const double amplitude = ch.amplitude * std::abs(sum);
+        m.cn0_dbhz = 10.0 * std::log10(amplitude * amplitude * config_.sample_rate_hz / 2.0);
+        out.push_back(m);
     }
     return out;
 }
@@ -421,7 +496,8 @@ void SignalSimulator::generate(
 
             // Past walls a moving receiver's echoes change by up to a sixth of a
             // wavelength per millisecond at car speeds.
-            if (!config_.track.empty() || first % (20 * block) == 0) {
+            if (!config_.track.empty() || config_.receiver_motion || config_.antenna_boresight ||
+                first % (20 * block) == 0) {
                 st.paths = paths(ch, d0.azimuth, d0.elevation, t0);
             }
             path_states.clear();

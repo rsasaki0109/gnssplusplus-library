@@ -26,7 +26,7 @@ namespace signal {
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
 /// it), Klobuchar ionosphere (code delay, carrier advance) and Saastamoinen
 /// troposphere, all against a static receiver, or one moving along a
-/// ReceiverTrack, with an ideal clock. Complex
+/// ReceiverTrack or `receiver_motion`, with an ideal clock. Complex
 /// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
 ///
@@ -103,6 +103,24 @@ struct SignalSimulatorConfig {
     /// A moving receiver: replaces `receiver_ecef` and must last at least
     /// `duration_s`. Not with `canyon`, whose street has no place on the map.
     ReceiverTrack track;
+    /// ECEF position of the antenna, seconds after `start`. Empty: it stays
+    /// at `receiver_ecef`, which otherwise only serves to pick the satellites
+    /// above the mask and the atmosphere. Several antennas of one vehicle are
+    /// several simulators with the same start and their own motion and seed.
+    /// Not with `track`, which joins timed or untimed points of a route.
+    std::function<Vector3d(double)> receiver_motion;
+    /// ECEF unit vector the antenna points along (its zenith), seconds after
+    /// `start`. Empty: up. When set, a satellite below the antenna's own
+    /// horizon is not received, and one at `a` from the boresight loses
+    /// `antenna_edge_loss_db` * (1 - cos a).
+    std::function<Vector3d(double)> antenna_boresight;
+    double antenna_edge_loss_db = 0.0;
+    /// A reflecting plane of the vehicle, perpendicular to the boresight and
+    /// this far below the antenna (<= 0: none). It adds one echo per
+    /// satellite in view, `body_reflection_loss_db` weaker, half a cycle
+    /// shifted: the near-field multipath of a small vehicle.
+    double body_reflector_m = 0.0;
+    double body_reflection_loss_db = 14.0;
     double cn0_dbhz = 45.0;
     /// C/N0 lost from the zenith to the horizon, scaled by 1 - sin(elevation)
     /// (antenna gain pattern and path): 0 gives every satellite `cn0_dbhz`.
@@ -154,6 +172,15 @@ struct SimulatedSatellite {
     double cn0_dbhz = 0.0;
 };
 
+/// What a receiver channel in lock would measure, without making samples.
+struct SignalMeasurement {
+    int prn = 0;
+    double pseudorange_m = 0.0;
+    double carrier_cycles = 0.0;  ///< same sign as RINEX L1C, no integer ambiguity
+    double doppler_hz = 0.0;
+    double cn0_dbhz = 0.0;        ///< of the sum of the paths
+};
+
 class SignalSimulator {
 public:
     SignalSimulator(const SignalSimulatorConfig& config, const NavigationData& nav);
@@ -167,6 +194,12 @@ public:
     /// Jammer power over the thermal noise power in the sampled band, dB
     /// (0 without a jammer).
     double jammerToNoiseDb() const;
+
+    /// Code, carrier and Doppler `t` seconds after `start`, from the delays
+    /// and paths generate() uses: noise free, with the pull of the echoes on
+    /// the carrier (exact) and on the code (for echoes much shorter than a
+    /// chip). Satellites without a path are left out. Spoofed ones too.
+    std::vector<SignalMeasurement> measure(double t) const;
 
     /// Generate the whole capture, delivering consecutive 1 ms blocks of
     /// samples to `sink` (one call per block; the final block can be short).

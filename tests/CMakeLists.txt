@@ -70,6 +70,7 @@ if(GTest_FOUND)
         test_smartphone_upstream_preprocessing.cpp
         test_smartphone_upstream_state_contract.cpp
         test_attitude.cpp
+        test_multi_antenna_attitude.cpp
         test_mechanization.cpp
         test_preintegration.cpp
         test_tight_coupling_processor.cpp
@@ -302,7 +303,7 @@ if(GTest_FOUND)
     add_test(NAME python_urbannav_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_conversion.py)
     add_test(NAME python_urbannav_hk_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_hk_conversion.py)
     add_test(NAME python_smartpnt_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_smartpnt_conversion.py)
-    add_test(NAME python_gici_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_conversion.py)
+    add_test(NAME python_smartpnt_msf_conversion_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_smartpnt_msf_conversion.py)
     set_tests_properties(online_rtk_imu_tests PROPERTIES LABELS core)
 
     add_executable(gnss_rtcm_context_tests test_rtcm_time_context.cpp)
@@ -525,6 +526,82 @@ if(GTest_FOUND)
     add_test(
         NAME python_mode_compare_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_mode_compare.py
+    )
+    add_test(
+        NAME python_attitude_eval_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_attitude_eval.py
+    )
+    add_test(
+        NAME python_lateral_constraint_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_lateral_constraint_holdout.py
+    )
+    add_test(
+        NAME python_great_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_great_conversion.py
+    )
+    add_test(
+        NAME python_gici_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_conversion.py
+    )
+    add_test(
+        NAME python_gici_imu_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_imu_conversion.py
+    )
+    add_test(
+        NAME python_heading_hold_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_heading_hold_holdout.py
+    )
+    add_test(
+        NAME python_heading_trust_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_heading_trust_holdout.py
+    )
+    add_test(
+        NAME python_heading_from_positions_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_heading_from_positions_holdout.py
+    )
+    add_test(
+        NAME python_heading_hold_steady_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_heading_hold_steady_holdout.py
+    )
+    add_test(
+        NAME python_doppler_robust_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_doppler_robust_holdout.py
+    )
+    add_test(
+        NAME python_move_reference_to_antenna_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_move_reference_to_antenna.py
+    )
+    add_test(
+        NAME python_replay_long_stands_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_long_stands.py
+    )
+    add_test(
+        NAME python_drone_attitude_scripts_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_drone_attitude_scripts.py
+    )
+    add_test(
+        NAME python_replay_outages_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_outages_holdout.py
+    )
+    add_test(
+        NAME python_score_outage_preset_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_score_outage_preset_holdout.py
+    )
+    add_test(
+        NAME python_output_options_holdout_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_options_holdout.py
+    )
+    add_test(
+        NAME python_output_options_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_options_conversion.py
+    )
+    add_test(
+        NAME python_replay_starts_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_replay_starts.py
+    )
+    add_test(
+        NAME python_antenna_pointing_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_antenna_pointing.py
     )
     add_test(
         NAME python_uncertainty_eval_tests
@@ -955,6 +1032,26 @@ if(GTest_FOUND)
         python_madoca_satellite_set_diff_tests
         python_mode_compare_tests
         python_pos_uncertainty_columns_tests
+        python_attitude_eval_tests
+        python_antenna_pointing_tests
+        python_replay_starts_tests
+        python_lateral_constraint_holdout_tests
+        python_heading_hold_holdout_tests
+        python_heading_trust_holdout_tests
+        python_heading_from_positions_holdout_tests
+        python_heading_hold_steady_holdout_tests
+        python_doppler_robust_holdout_tests
+        python_move_reference_to_antenna_tests
+        python_replay_long_stands_tests
+        python_replay_outages_holdout_tests
+        python_score_outage_preset_holdout_tests
+        python_drone_attitude_scripts_tests
+        python_output_options_holdout_tests
+        python_output_options_conversion_tests
+        python_smartpnt_msf_conversion_tests
+        python_great_conversion_tests
+        python_gici_conversion_tests
+        python_gici_imu_conversion_tests
         python_uncertainty_eval_tests
         python_performance_report_tests
         python_smartphone_quality_report_tests

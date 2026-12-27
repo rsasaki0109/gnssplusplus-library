@@ -2603,10 +2603,16 @@ bool RINEXReader::parseNavigationMessage(const std::vector<std::string>& lines, 
 
         switch (eph.satellite.system) {
             case GNSSSystem::BeiDou:
-                eph.toe = bdtWeekTowToGpst(week, toe_seconds);
                 if (transmission_time_known) {
                     eph.tof = rinexWeekSeconds(week + 1356, transmission_time) + 14.0;
                 }
+                // A toe past the end of the week belongs to the next one; the
+                // orbit model takes the seconds of the toe's own week.
+                while (eph.toes >= 604800.0 && eph.toes < 2.0 * 604800.0) {
+                    eph.toes -= 604800.0;
+                    ++week;
+                }
+                eph.toe = bdtWeekTowToGpst(week, eph.toes);
                 eph.week = static_cast<uint16_t>(week);
                 eph.tgd_secondary = delay_2_or_iodc;
                 eph.iodc = static_cast<int>(fit_interval_or_aodc);

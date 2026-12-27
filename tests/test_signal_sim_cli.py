@@ -57,10 +57,13 @@ class SignalSimTrackTest(unittest.TestCase):
         self.assertEqual(len(self.truth()), 3)
 
     def test_errors(self):
+        (self.dir / "motion.csv").write_text("0,-3957163,3310186,3737911\n")
         timed = "0,35.68,139.76,40\n1,35.6801,139.76,40\n"
         for track, args, message in (
             (timed, ["--duration", 2], "longer than the track"),
             (timed, ["--receiver-llh", 35, 139, 0], "--track replaces"),
+            (timed, ["--motion", self.dir / "motion.csv"], "--track replaces"),
+            (timed, ["--obs-out", self.dir / "x.obs", "--jam", "cw"], "no jammer"),
             (timed, ["--track-height", 5], "--track-speed"),
             (timed, ["--urban-canyon", 0, 10, 20], "--city-model"),
             (timed, ["--track-speed", 0], "must be positive"),

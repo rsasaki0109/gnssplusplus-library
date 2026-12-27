@@ -620,6 +620,16 @@ TEST(SignalSimulatorTest, GalileoE1IsTrackedAndReadsItsTime) {
             std::minmax_element(code_minus_carrier[prn].begin(), code_minus_carrier[prn].end());
         EXPECT_LT(*high - *low, 0.05) << prn;  // the carrier follows the range, no slips
     }
+    // The phase lock check takes the half cycle from the Galileo page.
+    rx.min_phase_lock = 0.6;
+    const auto checked = SoftwareReceiver(rx).observations(channels, config.duration_s);
+    ASSERT_EQ(checked.size(), epochs.size());
+    for (std::size_t k = 0; k < epochs.size(); ++k) {
+        ASSERT_EQ(checked[k].observations.size(), epochs[k].observations.size());
+        for (std::size_t i = 0; i < epochs[k].observations.size(); ++i) {
+            EXPECT_EQ(checked[k].observations[i].carrier_phase, epochs[k].observations[i].carrier_phase);
+        }
+    }
 }
 
 TEST(SignalSimulatorTest, GalileoTakesTheTimeFromGps) {
@@ -2429,6 +2439,16 @@ TEST(ReceiverTrackTest, RejectsBadInput) {
     EXPECT_NO_THROW(SignalSimulator(cfg, nav));
     cfg.canyon.enabled = true;
     EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);
+    cfg.canyon.enabled = false;
+    cfg.receiver_motion = [track = cfg.track](double t) { return track.position(t); };
+    EXPECT_THROW(SignalSimulator(cfg, nav), std::invalid_argument);  // a track and a motion
+    const SignalSimulator tracked([&] { auto c = cfg; c.receiver_motion = {}; return c; }(), nav);
+    cfg.receiver_ecef = cfg.track.position(0.0);
+    cfg.track = ReceiverTrack();
+    const SignalSimulator moved(cfg, nav);
+    EXPECT_EQ((moved.receiverPosition(1.3) - tracked.receiverPosition(1.3)).norm(), 0.0);
+    const int prn = moved.satellites().front().prn;
+    EXPECT_EQ(moved.truePseudorange(prn, cfg.start + 1.3), tracked.truePseudorange(prn, cfg.start + 1.3));
 }
 
 TEST(SignalSimulatorTest, MovingReceiverIsTrackedAndPositioned) {

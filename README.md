@@ -96,6 +96,34 @@ usage data. After a standard SPP, RTK, or PPP output is created, the same
 command validates that it contains solution epochs and advances to a KML
 inspection step. Installed builds expose the command as `gnss next`.
 
+## Roll, pitch and heading of a vehicle
+
+`gnss fuse` combines RTK and an IMU into position and attitude, each with its
+uncertainty (newer than release v0.7.0; build from source):
+
+```bash
+python3 apps/gnss.py fuse --data-dir <run-dir> --lever-arm x,y,z \
+  --preset vehicle-attitude --out fused.pos --attitude-csv attitude.csv
+python3 apps/gnss.py attitude-eval --attitude attitude.csv --reference-csv reference.csv
+```
+
+`<run-dir>` holds `rover.obs`, `base.obs`, `base.nav` and `imu.csv`; `--lever-arm`
+is the way from the IMU to the antenna (forward, left, up, in metres).
+
+![A car drives through 60 s without GNSS. Left, --preset vehicle-attitude takes the acceleration for a slope and ends 465 m off; right, --preset vehicle-attitude-outage ends 8.6 m off](docs/attitude_tunnel.gif)
+
+PPC-Dataset (MIT, Taro Suzuki) `tokyo/run1` with GNSS taken out for 60 s: `--preset vehicle-attitude`
+on the left, `--preset vehicle-attitude-outage` on the right, 465 m and 8.6 m off at the end. Picked because the effect is large.
+
+| Preset | For | Evidence |
+|---|---|---|
+| `vehicle-attitude` | road vehicles | [Passed a holdout](docs/output_options_holdout_v2.md#result-pass) on 11 unused car drives at 1 Hz: heading P95 1.1 to 7.9° per drive, position median 1.4 to 6.4 m, P95 5.6 to 24 m (140 m through a tunnel) |
+| `vehicle-attitude-outage` | the same, with tunnels | **Experimental**, development data only: after 399 simulated outages of 60 and 180 s, position P95 above 50 m on 8 instead of 85, but at least 25 % worse on 39 |
+
+Not for boats, aircraft or robots that slide or turn in place. A drive that starts in reverse can keep a heading 180° off.
+[Use and limits](docs/imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude). For a drone with several antennas there is
+`gnss multi-antenna`, checked on [simulated flights and one real recording](docs/multi_antenna_attitude.md) of a turntable, not in real flight.
+
 ## Use the C++20 library
 
 The install exports a standard CMake package and the `libgnsspp::gnss_lib`
@@ -567,6 +595,7 @@ docker run --rm -it -p 8085:8085 -v "$PWD:/workspace" \
 - [Interfaces](docs/interfaces.md)
 - [Architecture](docs/architecture.md)
 - [GPS L1 C/A signal simulator and software receiver](docs/signal_simulation.md)
+- [Attitude from several antennas on a drone](docs/multi_antenna_attitude.md)
 - [Reference analyses](docs/references/index.md)
 - [Community onboarding](docs/community.md)
 - [Contributing](CONTRIBUTING.md)

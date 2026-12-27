@@ -24,6 +24,46 @@ gnss fuse \
 Omitting `--base` falls back to SPP as the GNSS half. `--attitude-csv`
 exports per-epoch roll/pitch/yaw for analysis.
 
+### One preset for road vehicles: `--preset vehicle-attitude`
+
+```bash
+gnss fuse --data-dir <run-dir> --lever-arm x,y,z --preset vehicle-attitude \
+  --out fused.pos --attitude-csv attitude.csv
+```
+
+It stands for the 17 options that [passed a holdout](output_options_holdout_v2.md#result-pass) together: the `low-cost` RTK
+preset with changes, `--navi776-tc` and the output settings for position and attitude. `gnss fuse --help-advanced` lists them. It needs
+`--base` (or `base.obs` in `--data-dir`); without the preset nothing changes.
+
+- **Overriding:** a value given as well, such as `--ratio 3`, wins whatever its position. An option without a value cannot be switched
+  off, except `--no-arfilter` by `--arfilter`; to leave one out, copy the list. The last `--preset` counts. In a `--config` file: `preset = "vehicle-attitude"`.
+- **What was shown:** on 11 unused car drives, all at 1 Hz, the errors were lower than with the first 12 options alone: position P95 by 81 %,
+  heading P95 by 63 %, roll and pitch P95 by 45 % (geometric means). One drive got worse in the median position, 4.6 to 5.3 m.
+- **What to expect:** not centimetres. The median position error was 1.4 to 6.4 m per drive and P95 5.6 to 24 m, but 140 m through a tunnel; the heading P95 was 1.1 to 7.9 deg.
+- **When not to use it:** boats, aircraft, robots that slide or turn in place, or a vehicle that is turned while it stands. Sideways motion is taken
+  as zero, and the heading is held at rest.
+- **Reversing:** a drive that starts in reverse can keep a heading that is 180 deg off; the check for it
+  [failed its own holdout](reverse_start_replay_holdout_v2_results.md).
+- **Attitude CSV:** it has two more columns, the yaw angle between IMU and vehicle and its sigma. Subtract the angle from the heading of the IMU for that of the vehicle.
+
+#### With tunnels: `--preset vehicle-attitude-outage`
+
+**Experimental, tested on development data only.** It is `--preset vehicle-attitude`, which stays as it is, plus
+`--output-outage-return 10 --output-rest-by-vibration --output-rest-overrides-speed --rtk-reseed-after-spp-gate --output-reseed-settle 10
+--output-rest-level-covariance --output-heading-hold-steady-rate --output-gyro-noise-from-rest --output-doppler-robust`. Everything said above holds for it too, except that no holdout has
+been passed: the options were chosen on the data of the figures below. The [rule for a holdout](outage_preset_holdout.md) is fixed,
+its data are not released yet.
+
+- **What was seen:** GNSS taken out of real drives, for 60 s 203 times and for 180 s 196 times. Over the 60 s after the outage the median of the
+  position P95 fell from 7.0 to 1.7 m and from 10.7 to 2.7 m; above 50 m were 3 instead of 32 and 5 instead of 53. The heading P95 was above 30 deg on 2
+  of the 399 instead of 24.
+- **Where it can be worse:** the position P95 was at least 25 % higher on 15 and 24 of them, mostly by a few metres where the first preset was good already.
+- **RTK stream:** unlike the output options, `--rtk-reseed-after-spp-gate` also changes `--rtk-pos-out`.
+- **When not to use it:** as above, on trains and boats, which can be as steady at speed as at rest, and on a turntable or a ferry, whose steady turn is taken for a gyro bias.
+
+Causes, tables and what was tried are in
+[techniques](navi776_techniques.md#all-four-outage-options-together).
+
 Add `--tight-dd-imu` (requires `--base`) to augment the propagated INS state
 with real rover/base double-difference rows and innovation-gated soft recovery.
 Code DD is committed; carrier/ambiguity candidates are evaluated in shadow and
@@ -193,7 +233,7 @@ stay, with a small and wrong covariance.
   `velocity_consistency_v5` flips nagoya/run1 correctly but also flips the
   correct forward latches on Odaiba and HK Deep-Urban-1, so it is not
   exposed in `gnss fuse`. A regression check fixed it on the development data
-  but failed its frozen holdout and was removed
+  but failed its frozen holdout; a different check replaced it as an opt-in
   ([reverse starts](#reverse-starts)).
 
 Fused `--out` 3D error, p50 / p90 (m), one run each, the same RTK flags
@@ -263,7 +303,9 @@ velocity, and the main filter, which takes it, drifts kilometres away.
 `--navi776-tc` turns the filter on when `--base` is given.
 `--no-independent-output-filter`, given
 anywhere, keeps `--out` from the main filter. Under `--navi776-tc` the run
-summary says whether the filter is on and, if not, why.
+summary says whether the filter is on and, if not, why. Without a Doppler
+velocity the heading of this filter never latches, so `gnss fuse` warns on
+stderr, also with `--quiet`, if no epoch had one (rover file without Doppler).
 
 Fused `--out` 3D error, p50 / p90 (m), one run each, `--preset low-cost
 --ratio 2.4 --max-subset-ar-drop-steps 18 --rtk-snr-weighting --no-arfilter
@@ -374,11 +416,47 @@ The heading latch takes the GNSS course, the direction of travel. When the
 vehicle starts by reversing, body +X points the other way and the latch is
 180° off. nagoya/run1 starts like that: it backs out of a parking space.
 
-**Status: not fixed.** The opt-in `--heading-latch-direction-regression`
-(#697) failed its frozen holdout and was removed from `gnss fuse` and
-`LooseCouplingProcessor` (its code is at `894ccc1`). A next version would be
-rebuilt, so the option was not kept. The rest of this section records what it
-did.
+**Status: partly solved.** The opt-in
+[failed its holdout](reverse_start_replay_holdout_v2_results.md) on UrbanNav Hong
+Kong: none of 46 forward starts was turned wrongly, but only 37 of 46 mirrored
+(reverse) ones were turned; the other nine stayed undecided.
+`--heading-latch-direction-check` (off by default) compares "forward" and
+"reverse" by how well each explains the data since the last stand-still:
+
+- **Speed:** the integrated raw body-x acceleration is plus or minus the GNSS
+  speed. Its zero level is the mean over the stand-still.
+- **Turns:** the body-y acceleration is plus or minus speed times yaw rate.
+
+Both use the raw IMU, not the filter's attitude, which a wrong latch disturbs.
+The log-likelihood ratio (LLR) allows for the GNSS speed noise, a drift of the
+zero level and bank. Above 8 the heading turns by 180°, below −3 it stays;
+in between the check waits, up to 30 s after the latch, and adds the following
+starts (`src/fusion/direction_evidence.cpp`).
+
+[The 450 starts](reverse_start_replay_holdout.md) that failed the check before
+this one, now development data:
+
+| Windows | Latched | Regression check | This check |
+| --- | --- | --- | --- |
+| Plain, wrongly turned | 450 | 4 (0.9 %) | 1 (0.2 %) |
+| Mirrored (reverse), rightly turned | 450 | 302 (67 %) | 447 (99.3 %) |
+
+- **Not independent evidence.** The thresholds were chosen on half of the
+  runs, but the other half was looked at before the last changes of the method.
+- **Real reverse starts:** all 3 at hand are turned (nagoya/run1, Data14, Data12).
+- **A weak, steady reverse start is not turned:** below about 0.7 m/s² without a
+  turn or a stop, it could also be a wrong zero level.
+- **It still relies on the GNSS velocity.** One mirrored start (nagoya/run1, TOW
+  551316) is missed because the GNSS speed is near 1 m/s while the car drives at
+  3.4 m/s. In the one wrong turn (tokyo/run1, TOW 188239) the car stands still at
+  the latch.
+- **Whole runs:** nagoya/run1 turns 4 s and Data14 5 s after the latch. `--out` of
+  tokyo/run2 and Data19, forward starts, is byte-identical to the check before.
+
+The two checks before it are gone. The second one, a rebuilt regression
+(`5d9f49b`), [failed the replay](reverse_start_replay_holdout_results.md). The
+rest of this section records the first (#697, `894ccc1`), which failed its
+frozen holdout on a wrong flip.
 
 The check tested the direction with a regression. Over each interval of at
 least 0.5 s since the last stop, it paired two numbers:
@@ -454,9 +532,8 @@ Data11 and Data12 use the lever arm of their
       (a slow reverse just before).
     - **Data13:** its IMU file had duplicate records at the start. On the
       fixed conversion (#699) the slope is 0.74, and the run does not flip.
-- **Removed.** A next version needs different rules and its own holdout on new
-  data: accept a flip only for a slope near −1, and end a segment at a speed
-  minimum. So the option was removed rather than kept as an unused opt-in.
+- **Removed, then rebuilt** with the rules at the top of this section. The
+  rebuilt check failed too, see there.
 
 ## Validation snapshot (PPC Tokyo/Nagoya, `--preset low-cost`)
 

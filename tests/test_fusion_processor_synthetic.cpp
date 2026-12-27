@@ -3,7 +3,9 @@
 #include <libgnss++/fusion/fusion_processor.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <random>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -180,6 +182,635 @@ TEST(FusionProcessorSyntheticTest, AntennaFrameOutputAppliesLeverArmToPositionVe
         << "actual=\n" << antenna_solution.velocity_covariance
         << " expected=\n"
         << enu_to_ecef * expected_velocity_covariance_enu * ecef_to_enu;
+}
+
+TEST(FusionProcessorSyntheticTest, NhcWaitsForTheTiltAndKeepsItsInterval) {
+    // Lateral velocity variance after a second of IMU samples without GNSS:
+    // the NHC pins it unless the tilt gate holds the constraint back.
+    const auto velocityVariance = [](bool nhc, double max_tilt_sigma_rad, double min_interval_s = 0.0) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.1;
+        config.zupt_enable = false;
+        config.nhc_enable = nhc;
+        config.nhc_max_tilt_sigma_rad = max_tilt_sigma_rad;
+        config.nhc_min_interval_s = min_interval_s;
+        LooseCouplingProcessor processor(config);
+        GNSSTime time(2200, 100000.0);
+        for (int i = 0; i < 120; ++i) {
+            ImuSample sample;
+            sample.time = time;
+            sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            time = time + kDt;
+        }
+        EXPECT_TRUE(processor.isInitialized());
+        return processor.state().covariance.diagonal()
+            .segment<3>(fusion_index::VELOCITY).eval();
+    };
+    const Eigen::Vector3d off = velocityVariance(false, 0.0);
+    const Eigen::Vector3d ungated = velocityVariance(true, 0.0);
+    EXPECT_LT(ungated.minCoeff(), 0.5 * off.minCoeff());
+    EXPECT_EQ(velocityVariance(true, 1e-9), off);   // never converged: no update
+    EXPECT_EQ(velocityVariance(true, 1e3), ungated);  // always converged
+
+    EXPECT_EQ(velocityVariance(true, 0.0, kDt), ungated);  // one sample: every sample
+    const Eigen::Vector3d spaced = velocityVariance(true, 0.0, 10 * kDt);
+    EXPECT_GT(spaced.minCoeff(), ungated.minCoeff());
+    EXPECT_LT(spaced.minCoeff(), off.minCoeff());
+}
+
+// Parked for two minutes with FLOAT positions that are all 10 m off: one error,
+// not 120 independent ones.
+TEST(FusionProcessorSyntheticTest, CorrelatedPositionErrorsDoNotMoveAParkedCar) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().correlated_position_errors);
+    const auto parked = [](bool correlated, SolutionStatus status) {
+        LooseCouplingProcessor::Config config;
+        config.correlated_position_errors = correlated;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        for (int i = 0; i <= 14000; ++i) {
+            const double t = i * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 100 != 0 || t < 3.0) continue;
+            const bool off = t > 20.0;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            solution.status = off ? status : SolutionStatus::FIXED;
+            solution.position_covariance = (off ? 9.0 : 1e-4) * Eigen::Matrix3d::Identity();
+            solution.position_ecef = origin;
+            if (off) {
+                solution.position_ecef +=
+                    processor.ecefToLocalEnuRotation().transpose() * Eigen::Vector3d(10.0, 0.0, 0.0);
+            }
+            solution.has_velocity = true;
+            solution.velocity_ecef.setZero();
+            solution.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(solution);
+        }
+        return (processor.toAntennaPositionSolution().position_ecef - origin).norm();
+    };
+    const double independent = parked(false, SolutionStatus::FLOAT);
+    const double correlated = parked(true, SolutionStatus::FLOAT);
+    std::cout << "parked: " << independent << " m, correlated " << correlated << " m\n";
+    EXPECT_LT(correlated, 0.3 * independent);
+    EXPECT_EQ(parked(false, SolutionStatus::FIXED), parked(true, SolutionStatus::FIXED));
+}
+
+// After 20 s without a position, FLOAT heights that climb by 1 m/s for ten
+// seconds on a level road, then none again. The Doppler is right but reports a
+// sigma of 3 m/s.
+TEST(FusionProcessorSyntheticTest, VelocitySigmaFromImuKeepsAGoodDopplerInCharge) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().velocity_sigma_from_imu);
+    const auto drive = [](bool from_imu, double doppler_error_mps, double doppler_sigma_mps) {
+        LooseCouplingProcessor::Config config;
+        config.velocity_sigma_from_imu = from_imu;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        double position = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i <= 6000; ++i) {
+            const double t = i * kDt;
+            const double accel = t > 5.0 && t <= 15.0 ? 1.0 : 0.0;
+            position += speed * kDt;
+            speed += accel * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 20 != 0 || t < 3.0) continue;
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            const bool blind = (t > 20.0 && t <= 40.0) || t > 50.0;
+            solution.status = blind ? SolutionStatus::SPP : t > 40.0 ? SolutionStatus::FLOAT : SolutionStatus::FIXED;
+            solution.position_covariance = (blind ? 1e6 : t > 40.0 ? 1.0 : 0.01) * Eigen::Matrix3d::Identity();
+            const double height = std::max(0.0, std::min(t, 50.0) - 40.0);
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position, height);
+            solution.has_velocity = true;
+            const double error = (i / 20) % 2 == 0 ? doppler_error_mps : -doppler_error_mps;
+            solution.velocity_ecef = to_ecef * Eigen::Vector3d(error, speed + error, error);
+            solution.velocity_covariance = doppler_sigma_mps * doppler_sigma_mps * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(solution);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        return std::make_pair(std::abs(processor.state().nominal.velocity_enu.z()),
+                              processor.loweredVelocitySigmaCount());
+    };
+    const auto plain = drive(false, 0.02, 3.0);
+    const auto lowered = drive(true, 0.02, 3.0);
+    std::cout << "vertical velocity left: " << plain.first << " m/s, lowered sigma " << lowered.first << " m/s\n";
+    EXPECT_EQ(plain.second, 0u);
+    EXPECT_GT(lowered.second, 100u);
+    EXPECT_GT(plain.first, 0.5);
+    EXPECT_LT(lowered.first, 0.1);
+    // A Doppler that scatters by more than it reports is left alone.
+    EXPECT_EQ(drive(true, 1.0, 0.5), drive(false, 1.0, 0.5));
+}
+
+// A smooth drive without any GNSS velocity: the heading never latches, and the
+// IMU stationarity test sees a car at constant speed as parked.
+TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsTheFilterAtTheGnssPositions) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().prelatch_position_guard);
+    struct Drive {
+        std::vector<double> miss_m;
+        double gap_error_m;
+        std::size_t reanchors;
+        int zupts;
+    };
+    const auto drive = [](bool guard) {
+        LooseCouplingProcessor::Config config;
+        config.consider_attitude_and_biases_before_heading_latch = true;
+        config.max_position_update_nis_per_observation = 500.0;
+        config.prelatch_position_guard = guard;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        double position = 0.0;
+        double speed = 0.0;
+        Drive result{};
+        for (int i = 0; i <= 10800; ++i) {
+            const double t = i * kDt;
+            // From 80 s a gap of 20 s with an accelerometer error, as from a wrong tilt.
+            const bool blind = t > 80.0 && t < 100.0;
+            const double accel = t > 5.0 && t <= 15.0 ? 1.0 : 0.0;
+            position += speed * kDt;
+            speed += accel * kDt;
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, blind ? 0.5 : 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            if (i % 100 != 0 || t < 3.0) continue;
+            if (blind) {
+                const Eigen::Vector3d truth =
+                    origin + processor.ecefToLocalEnuRotation().transpose() * Eigen::Vector3d(0.0, position, 0.0);
+                result.gap_error_m = (processor.toAntennaPositionSolution().position_ecef - truth).norm();
+                continue;
+            }
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            // Three coarse positions 300 m off at 60 s; at 70 s two that jump on, then a gap.
+            if (t >= 72.0 && t < 76.0) continue;
+            const bool coarse = (t >= 60.0 && t < 63.0) || (t >= 70.0 && t < 72.0);
+            const double jump = !coarse ? 0.0 : t < 70.0 ? 300.0 : t < 71.0 ? 300.0 : 700.0;
+            solution.status = coarse ? SolutionStatus::SPP : SolutionStatus::FIXED;
+            solution.position_covariance = (coarse ? 25.0 : 1e-4) * Eigen::Matrix3d::Identity();
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            // North, while the unobserved yaw of the filter starts at another heading.
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(0.0, position + jump, 0.0);
+            processor.processGnssSolution(solution);
+            result.miss_m.push_back(
+                (processor.toAntennaPositionSolution().position_ecef - solution.position_ecef).norm());
+        }
+        EXPECT_FALSE(processor.isHeadingAligned());
+        result.reanchors = processor.prelatchReanchorCount();
+        result.zupts = static_cast<int>(processor.zuptUpdateCount());
+        return result;
+    };
+    const Drive plain = drive(false);
+    const Drive guarded = drive(true);
+    EXPECT_EQ(plain.reanchors, 0u);
+    EXPECT_LT(guarded.zupts, plain.zupts / 2);
+    // Cruise at 10 m/s from 15 s on; the first solution is at 3 s.
+    EXPECT_GT(plain.miss_m[50], 3.0);
+    for (std::size_t i = 25; i < 57; ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+    // Back on track three solutions after the coarse ones.
+    EXPECT_GT(guarded.reanchors, 0u);
+    for (std::size_t i = 63; i < 67; ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+    // The first solution after the gap (76 s) is taken at once, and the jumps left no velocity.
+    EXPECT_GT(plain.gap_error_m, 50.0);
+    EXPECT_LT(guarded.gap_error_m, 5.0);
+    for (std::size_t i = 69; i < guarded.miss_m.size(); ++i) EXPECT_LT(guarded.miss_m[i], 1.0) << i;
+}
+
+TEST(FusionProcessorSyntheticTest, PrelatchGuardKeepsRollAndPitch) {
+    // Ten minutes without a stop or a Doppler velocity: accelerating, braking and
+    // turning left and right, with 0.02 deg/s gyro bias that appears after the start.
+    const auto worst_tilt_deg = [](bool guard) {
+        LooseCouplingProcessor::Config config;
+        config.consider_attitude_and_biases_before_heading_latch = true;
+        config.max_position_update_nis_per_observation = 500.0;
+        config.prelatch_position_guard = guard;
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        const Eigen::Vector3d gyro_bias = Eigen::Vector3d(0.02, -0.02, 0.0) * M_PI / 180.0;
+        double east = 0.0, north = 0.0, heading = 0.7, speed = 0.0, worst = 0.0;
+        for (int i = 0; i <= 60000; ++i) {
+            const double t = i * kDt;
+            const bool moving = t > 5.0;
+            const double accel = !moving ? 0.0 : t <= 15.0 ? 1.0 : 0.5 * std::sin(t / 7.0);
+            const double yaw_rate = t > 20.0 ? 0.1 * std::sin(t / 25.0) : 0.0;  // left positive
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, speed * yaw_rate, kGravity);
+            // Road vibration, so that the car does not look stationary.
+            if (moving) sample.accel_raw.z() += i % 2 == 0 ? 0.5 : -0.5;
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, yaw_rate);
+            if (moving) sample.gyro_raw_radps += gyro_bias;
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            heading -= yaw_rate * kDt;
+            east += speed * std::sin(heading) * kDt;
+            north += speed * std::cos(heading) * kDt;
+            if (i % 100 != 0 || t < 3.0) continue;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            solution.status = SolutionStatus::FIXED;
+            solution.position_covariance = 1e-4 * Eigen::Matrix3d::Identity();
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            solution.position_ecef = origin + to_ecef * Eigen::Vector3d(east, north, 0.0);
+            processor.processGnssSolution(solution);
+            const Eigen::Vector3d up =
+                processor.state().nominal.attitude_body_to_enu.conjugate() * Eigen::Vector3d::UnitZ();
+            worst = std::max(worst, std::acos(std::min(1.0, up.z())) * 180.0 / M_PI);
+        }
+        EXPECT_FALSE(processor.isHeadingAligned());
+        return worst;
+    };
+    EXPECT_GT(worst_tilt_deg(false), 4.0);
+    EXPECT_LT(worst_tilt_deg(true), 1.5);
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingFromPositionsWithoutDoppler) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().heading_from_positions);
+    struct Result {
+        std::size_t latches;
+        double latch_time;
+        double worst_heading_deg;
+        double worst_tilt_deg;
+    };
+    // Pulls away at 5 s into turns, with position jumps of `jump_m` every other second.
+    // `wrong_fix`: the positions drift at 25 m/s from 60 to 65 s, then stay coarse.
+    // `gap_after_miss`: soon after the latch, at 21 s, a coarse position is 20 m to the side; the next comes at 31 s.
+    // `wander`: from 40 to 80 s FLOAT positions come at 10 Hz, every 8 s they jump by 4 m to the east and up and come back over 4 s.
+    const auto drive = [](bool enable, double jump_m, bool wrong_fix = false, bool gap_after_miss = false,
+                          bool wander = false) {
+        LooseCouplingProcessor::Config config;
+        config.consider_attitude_and_biases_before_heading_latch = true;
+        config.max_position_update_nis_per_observation = 500.0;
+        config.heading_latch_direction_check = true;
+        config.prelatch_position_guard = true;
+        config.heading_from_positions = enable;
+        config.position_consider_attitude_above_nis_per_observation = 9.0;
+        config.nhc_enable = gap_after_miss;
+        config.nhc_require_heading_alignment = true;
+        config.nhc_sigma_vertical_mps = 100.0;
+        config.nhc_min_interval_s = 0.1;
+        config.lever_arm_body = Eigen::Vector3d(-1.0, 0.5, 1.0);
+        LooseCouplingProcessor processor(config);
+        const Eigen::Vector3d origin = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        const GNSSTime start(2200, 100000.0);
+        double east = 0.0, north = 0.0, heading = 2.5, speed = 0.0;
+        Result result{0, 0.0, 0.0, 0.0};
+        for (int i = 0; i <= 12000; ++i) {
+            const double t = i * kDt;
+            const bool moving = t > 5.0;
+            const double accel = !moving ? 0.0 : t <= 15.0 ? 1.0 : 0.5 * std::sin(t / 7.0);
+            const double yaw_rate = t > 8.0 ? 0.15 * std::sin(t / 5.0) : 0.0;  // left positive
+            ImuSample sample;
+            sample.time = start + t;
+            sample.accel_raw = Eigen::Vector3d(accel, speed * yaw_rate, kGravity);
+            if (moving) sample.accel_raw.z() += i % 2 == 0 ? 0.5 : -0.5;
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, yaw_rate);
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            heading -= yaw_rate * kDt;
+            east += speed * std::sin(heading) * kDt;
+            north += speed * std::cos(heading) * kDt;
+            const bool wandering = wander && t > 40.0 && t < 80.0;
+            if (i % (wandering ? 10 : 100) != 0 || t < 3.0) continue;
+            PositionSolution solution;
+            solution.time = sample.time;
+            solution.num_satellites = 10;
+            solution.status = SolutionStatus::FLOAT;
+            solution.position_covariance = 1e-2 * Eigen::Matrix3d::Identity();
+            const Eigen::Matrix3d to_ecef =
+                processor.isOriginSet() ? Eigen::Matrix3d(processor.ecefToLocalEnuRotation().transpose())
+                                        : Eigen::Matrix3d(Eigen::Matrix3d::Identity());
+            const double jump = moving && i % 200 == 0 ? jump_m : 0.0;
+            const double drift = wrong_fix && t > 60.0 && t <= 65.0 ? 25.0 * (t - 60.0) : 0.0;
+            if (wrong_fix && t > 65.0) {
+                solution.status = SolutionStatus::SPP;
+                solution.position_covariance = 25.0 * Eigen::Matrix3d::Identity();
+            }
+            if (gap_after_miss && t > 21.5 && t < 30.5) continue;
+            const double miss = gap_after_miss && t > 20.5 && t < 21.5 ? 20.0 : 0.0;
+            if (miss > 0.0) {
+                solution.status = SolutionStatus::SPP;
+                solution.position_covariance = Eigen::Matrix3d::Identity();
+            }
+            const Eigen::Vector3d lever_enu(-std::sin(heading) - 0.5 * std::cos(heading),
+                                            -std::cos(heading) + 0.5 * std::sin(heading), 1.0);
+            const double off = wandering ? std::max(0.0, 4.0 - std::fmod(t - 36.0, 8.0)) : 0.0;
+            solution.position_ecef =
+                origin + to_ecef * (Eigen::Vector3d(east + jump - drift + miss * std::cos(heading) + off,
+                                                    north - miss * std::sin(heading), off) + lever_enu);
+            processor.processGnssSolution(solution);
+            if (!processor.isHeadingAligned()) continue;
+            if (result.latch_time == 0.0) result.latch_time = t;
+            const Eigen::Vector3d forward =
+                processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+            const Eigen::Vector3d up =
+                processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitZ();
+            result.worst_tilt_deg = std::max(result.worst_tilt_deg, std::acos(std::min(1.0, up.z())) * 180.0 / M_PI);
+            const double error = std::remainder(std::atan2(forward.x(), forward.y()) - heading, 2.0 * M_PI);
+            result.worst_heading_deg = std::max(result.worst_heading_deg, std::abs(error) * 180.0 / M_PI);
+        }
+        result.latches = processor.positionHeadingLatchCount();
+        return result;
+    };
+    EXPECT_EQ(drive(false, 0.0).latches, 0u);
+    const Result clean = drive(true, 0.0);
+    EXPECT_EQ(clean.latches, 1u);
+    // 3 m/s at 8 s, then ten intervals.
+    EXPECT_GE(clean.latch_time, 16.0);
+    EXPECT_LE(clean.latch_time, 20.0);
+    EXPECT_LT(clean.worst_heading_deg, 2.0);
+    // The turn at the latch moves the antenna; that is no velocity error.
+    EXPECT_LT(clean.worst_tilt_deg, 1.0);
+    // Positions that disagree give no heading.
+    EXPECT_EQ(drive(true, 4.0).latches, 0u);
+    // Wrong positions that drift smoothly do not tilt the attitude.
+    const Result drifted = drive(true, 0.0, true);
+    EXPECT_LT(drifted.worst_tilt_deg, 1.0);
+    EXPECT_LT(drifted.worst_heading_deg, 2.0);
+    // Nor does the lateral constraint turn the heading to the velocity that a wrong position left behind.
+    const Result missed = drive(true, 0.0, false, true);
+    EXPECT_EQ(missed.latches, 1u);
+    EXPECT_LT(missed.worst_heading_deg, 3.0);
+    EXPECT_LT(missed.worst_tilt_deg, 2.0);
+    // Positions metres off at a reported 0.1 m, ten a second, are not taken for a tilt.
+    const Result wandered = drive(true, 0.0, false, false, true);
+    EXPECT_LT(wandered.worst_tilt_deg, 0.5);
+    EXPECT_LT(wandered.worst_heading_deg, 2.0);
+}
+
+TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
+    // Vehicle driving east, speeding up and braking, with the IMU turned 3 deg
+    // clockwise: its heading is 93 deg.
+    constexpr double kMount = 3.0 * M_PI / 180.0;
+    const auto drive = [](bool estimate) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.nhc_enable = true;
+        config.nhc_require_heading_alignment = true;
+        config.nhc_min_interval_s = 0.1;
+        config.nhc_estimate_mounting_yaw = estimate;
+        LooseCouplingProcessor processor(config);
+        double speed = 0.0, east = 0.0;
+        for (int i = 1; i <= 30000; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel * std::cos(kMount), accel * std::sin(kMount), kGravity);
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            east += speed * kDt;
+            if (i % 20 != 0 || !processor.isInitialized()) continue;
+            PositionSolution fix;
+            fix.time = sample.time;
+            fix.status = SolutionStatus::SPP;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0, east, 0.0);
+            fix.position_covariance = Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(0.0, speed, 0.0);
+            fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        const Eigen::Vector3d x = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+        return std::array<double, 3>{std::atan2(x.x(), x.y()) * 180.0 / M_PI,
+                                     processor.mountingYawRad() * 180.0 / M_PI,
+                                     processor.mountingYawSigmaRad() * 180.0 / M_PI};
+    };
+    const auto off = drive(false);
+    const auto on = drive(true);
+    EXPECT_LT(off[0], 92.0);  // pulled towards the course
+    EXPECT_EQ(off[1], 0.0);
+    EXPECT_NEAR(on[1], 3.0, 0.3);
+    EXPECT_NEAR(on[0], 93.0, 0.3);
+    EXPECT_LT(on[2], 1.0);
+}
+
+TEST(FusionProcessorSyntheticTest, YawSigmaScaleGrowsWithLastingGnssErrorsOnly) {
+    // Straight drive with an accelerating and braking speed; the GNSS velocity
+    // error across the track is white, or is kept for 5 s at a time.
+    struct Result { double scale; Eigen::Matrix<double, 15, 15> covariance; double yaw_x; };
+    const auto drive = [](bool enable, int epochs_per_error) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.yaw_sigma_scale_enable = enable;
+        LooseCouplingProcessor processor(config);
+        EXPECT_EQ(processor.yawSigmaScale(), 1.0);
+        std::mt19937 generator(7);
+        std::normal_distribution<double> noise(0.0, 0.1);
+        double speed = 0.0, east = 0.0, error = 0.0;
+        int epoch = 0;
+        for (int i = 1; i <= 60000; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            east += speed * kDt;
+            if (i % 20 != 0 || !processor.isInitialized()) continue;
+            if (epoch++ % epochs_per_error == 0) error = noise(generator);
+            PositionSolution fix;
+            fix.time = sample.time;
+            fix.status = SolutionStatus::SPP;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0, east, 0.0);
+            fix.position_covariance = Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(0.0, speed, error);
+            fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        return Result{processor.yawSigmaScale(), processor.state().covariance,
+                      processor.state().nominal.attitude_body_to_enu.z()};
+    };
+    const Result off = drive(false, 25);
+    const Result white = drive(true, 1);
+    const Result lasting = drive(true, 25);
+    EXPECT_EQ(off.scale, 1.0);
+    EXPECT_LT(white.scale, 1.5);
+    EXPECT_GT(lasting.scale, 2.0);
+    EXPECT_EQ(off.covariance, lasting.covariance);  // observes only
+    EXPECT_EQ(off.yaw_x, lasting.yaw_x);
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {
+    // Drives along body +X for 10 s, turns with 0.1 rad/s in its last 2 s,
+    // stops, then stands for 30 s with a gyro reading of `parked_rate_dps`.
+    struct Course {
+        double latched, stopped, parked, yaw_variance_growth, bias_dps;
+    };
+    // `swing_dps` is added to it as a sine of 8 s, `parked_doppler` to the GNSS velocity.
+    const auto drive = [](bool hold, double parked_rate_dps, bool steady = false, double parked_doppler = 0.0,
+                          double swing_dps = 0.0) {
+        LooseCouplingProcessor::Config config;
+        config.heading_hold_steady_rate = steady;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.heading_hold_at_rest = hold;
+        LooseCouplingProcessor processor(config);
+        const auto course = [&processor] {
+            const Eigen::Vector3d x = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+            return std::atan2(x.x(), x.y()) * 180.0 / M_PI;
+        };
+        const auto yawVariance = [&processor] {
+            constexpr int kYaw = fusion_index::ATTITUDE + 2;
+            return processor.state().covariance(kYaw, kYaw);
+        };
+        Course result{};
+        double speed = 0.0, heading = 0.0, stopped_variance = 0.0;  // heading: from east, counter-clockwise
+        Eigen::Vector3d position = Eigen::Vector3d::Zero();
+        for (int i = 1; i <= 4300; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 8.0 ? 1.0 : t <= 13.0 ? -1.0 : 0.0;
+            const double rate = t > 11.0 && t <= 13.0 ? 0.1 : 0.0;
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel, speed * rate, kGravity);
+            sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, rate + (t > 13.0 ? (parked_rate_dps + swing_dps * std::sin(t * M_PI / 4.0)) *
+                                                              M_PI / 180.0 : 0.0));
+            processor.processImuSample(sample);
+            speed = std::max(0.0, speed + accel * kDt);
+            heading += rate * kDt;
+            const Eigen::Vector3d velocity = speed * Eigen::Vector3d(std::cos(heading), std::sin(heading), 0.0);
+            position += velocity * kDt;
+            if (i % 10 == 0 && processor.isInitialized()) {
+                PositionSolution fix;
+                fix.time = sample.time;
+                fix.status = SolutionStatus::SPP;
+                fix.num_satellites = 8;
+                // ENU -> ECEF at lat 0, lon 0: east = y, north = z, up = x.
+                fix.position_ecef = Eigen::Vector3d(6378137.0, position.x(), position.y());
+                fix.position_covariance = Eigen::Matrix3d::Identity();
+                fix.has_velocity = true;
+                fix.velocity_ecef = Eigen::Vector3d(0.0, velocity.x() + (t > 13.0 ? parked_doppler : 0.0), velocity.y());
+                fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+                processor.processGnssSolution(fix);
+            }
+            if (i == 1100) result.latched = course();
+            if (i == 1350) {
+                result.stopped = course();
+                stopped_variance = yawVariance();
+            }
+        }
+        EXPECT_TRUE(processor.isHeadingAligned());
+        result.parked = course();
+        result.yaw_variance_growth = yawVariance() - stopped_variance;
+        result.bias_dps = processor.state().nominal.gyro_bias.z() * 180.0 / M_PI;
+        return result;
+    };
+    const Course off = drive(false, 0.04);
+    const Course on = drive(true, 0.04);  // a bias that appeared at the stop
+    EXPECT_NEAR(on.stopped - on.latched, -0.2 * 180.0 / M_PI, 1.0);  // the turn is followed
+    EXPECT_GT(std::abs(off.parked - off.stopped), 0.1);              // drifts with the gyro
+    EXPECT_NEAR(on.parked, on.stopped, 1e-3);                        // held
+    EXPECT_GT(on.yaw_variance_growth, 0.0);                          // and nothing claimed for it
+    EXPECT_NEAR(on.bias_dps, 0.04, 0.01);                            // but the bias is learned
+
+    // 0.5 deg/s passes the ZUPT test but is a creeping turn: neither held nor
+    // taken for a bias.
+    const Course creeping_off = drive(false, 0.5);
+    const Course creeping_on = drive(true, 0.5);
+    EXPECT_GT(std::abs(creeping_off.parked - creeping_off.stopped), 5.0);
+    EXPECT_NEAR(creeping_on.parked, creeping_off.parked, 0.5);
+    EXPECT_NEAR(creeping_on.bias_dps, creeping_off.bias_dps, 0.02);
+
+    // heading_hold_steady_rate: a constant rate is a bias however large, even if the
+    // Doppler velocity at the stop fails the ZUPT speed gate. It takes 5 s to know.
+    const Course biased_on = drive(true, 0.3, false, 1.0);
+    const Course biased_steady = drive(true, 0.3, true, 1.0);
+    EXPECT_GT(std::abs(biased_on.parked - biased_on.stopped), 3.0);
+    EXPECT_LT(std::abs(biased_steady.parked - biased_steady.stopped), 2.0);
+    EXPECT_NEAR(biased_steady.bias_dps, 0.3, 0.02);
+    // A rate that changes is a turn.
+    const Course turning_on = drive(true, 0.5, false, 0.0, 0.2);
+    const Course turning_steady = drive(true, 0.5, true, 0.0, 0.2);
+    EXPECT_NEAR(turning_steady.parked, turning_on.parked, 0.5);
+    // Above 3 m/s the vehicle is not at rest.
+    const Course moving = drive(true, 0.3, true, 4.0);
+    EXPECT_GT(std::abs(moving.bias_dps - 0.3), 0.05);
+}
+
+TEST(FusionProcessorSyntheticTest, GrossPositionInnovationLeavesAttitudeAndBiases) {
+    // Drives east, then takes one position that claims 0.1 m and is off sideways.
+    const auto stateAfter = [](double offset_m, double consider_above_nis) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.1;
+        config.zupt_enable = false;
+        config.position_consider_attitude_above_nis_per_observation = consider_above_nis;
+        LooseCouplingProcessor processor(config);
+        GNSSTime time(2200, 100000.0);
+        PositionSolution solution;
+        solution.status = SolutionStatus::FLOAT;
+        solution.num_satellites = 10;
+        solution.position_ecef = geodetic2ecef(35.6 * M_PI / 180.0, 139.7 * M_PI / 180.0, 50.0);
+        solution.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        const Eigen::Vector3d start = solution.position_ecef;
+        double distance = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i < 1000; ++i) {
+            const double accel = i >= 100 ? 1.0 : 0.0;
+            ImuSample sample;
+            sample.time = time;
+            sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+            sample.gyro_raw_radps.setZero();
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            distance += speed * kDt;
+            time = time + kDt;
+            if (i % 100 == 99) {
+                Eigen::Vector3d offset(distance, i == 999 ? offset_m : 0.0, 0.0);
+                solution.time = time;
+                solution.position_ecef = start;
+                if (processor.isOriginSet()) {
+                    solution.position_ecef +=
+                        processor.ecefToLocalEnuRotation().transpose() * offset;
+                }
+                processor.processGnssSolution(solution);
+            }
+        }
+        return processor.state().nominal;
+    };
+    const auto good = stateAfter(0.0, 9.0);
+    const auto plain = stateAfter(40.0, 0.0);
+    const auto held = stateAfter(40.0, 9.0);
+    // The plain update turns the vehicle; the held one moves the position only.
+    EXPECT_GT(plain.attitude_body_to_enu.angularDistance(good.attitude_body_to_enu), 0.05);
+    EXPECT_LT(held.attitude_body_to_enu.angularDistance(good.attitude_body_to_enu), 0.01);
+    EXPECT_GT(held.position_enu.y() - good.position_enu.y(), 1.0);
+    // A consistent position is untouched by the setting.
+    EXPECT_TRUE(stateAfter(0.0, 0.0).position_enu == good.position_enu);
 }
 
 TEST(FusionProcessorSyntheticTest, FixedPositionGateReanchorsPositionOnly) {
@@ -970,13 +1601,15 @@ TEST(FusionProcessorSyntheticTest, DetectsAndFlagsAConsistentButWrongInitialHead
 class FloatGateRecoveryHarness {
 public:
     explicit FloatGateRecoveryHarness(int reanchor_after, double gap_reanchor_s = 0.0,
-                                      bool require_prefit_gate_pass = false) {
+                                      bool require_prefit_gate_pass = false,
+                                      int fixed_patience = 0, double fixed_outage_s = 0.0) {
         config_.align_static_window_s = 0.1;
         config_.zupt_enable = false;
         config_.nhc_enable = false;
         config_.lever_arm_body.setZero();
         config_.max_position_update_nis_per_observation = 9.0;
-        config_.max_consecutive_gate_rejections = 0;  // existing FIXED path off
+        config_.max_consecutive_gate_rejections = fixed_patience;  // 0: existing FIXED path off
+        config_.fixed_reanchor_after_outage_s = fixed_outage_s;
         config_.float_position_reanchor_after_rejections = reanchor_after;
         config_.position_reanchor_after_gnss_gap_s = gap_reanchor_s;
         config_.reanchor_requires_prefit_gate_pass = require_prefit_gate_pass;
@@ -1171,6 +1804,362 @@ TEST(FusionProcessorSyntheticTest, PostGapReanchorIgnoresCoarseClassAndAcceptedU
     h.skip(10.0);
     h.send(SolutionStatus::SPP, Eigen::Vector3d(500.0, 0.0, 0.0), 1.0);
     EXPECT_FALSE(h.processor().lastGnssPositionReanchored());
+}
+
+TEST(FusionProcessorSyntheticTest, FixedReanchorAfterAnOutageNeedsThreeRejections) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().fixed_reanchor_after_outage_s, 0.0);
+    const Eigen::Vector3d far(25.0, 0.0, 0.0);
+    for (const double outage_s : {0.0, 10.0}) {
+        FloatGateRecoveryHarness h(0, 0.0, false, 30, outage_s);
+        const auto rejected = [&](int fixes) {
+            for (int i = 0; i < fixes; ++i) {
+                h.send(SolutionStatus::FIXED, far, 0.1);
+                EXPECT_FALSE(h.processor().lastGnssPositionReanchored()) << outage_s << " " << i;
+            }
+        };
+        h.send(SolutionStatus::FLOAT, Eigen::Vector3d::Zero(), 0.1);
+        rejected(5);  // no outage: the ordinary patience
+        h.send(SolutionStatus::SPP, Eigen::Vector3d::Zero(), 5.0);  // accepted: the count is 0
+        h.skip(10.0);
+        rejected(1);
+        h.send(SolutionStatus::FLOAT, far, 0.1);  // not adopted; the count restarts with it
+        EXPECT_FALSE(h.processor().lastGnssPositionReanchored());
+        rejected(1);
+        h.send(SolutionStatus::FIXED, far, 0.1);
+        EXPECT_EQ(h.processor().lastGnssPositionReanchored(), outage_s > 0.0);
+    }
+}
+
+// Rest, drive, stop; then GNSS is lost and the car creeps off at 2 m/s, too
+// smoothly for the thresholds of the ZUPT test. Returns the speed at the end.
+// `quiet_drive`: the vibration does not rise, only the acceleration shows the start.
+double speedAfterCreepingWithoutGnss(double max_age_s, bool velocity_only_epochs, bool lose_rest_level = false,
+                                     bool strict = false, bool quiet_drive = false) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_gnss_speed_max_age_s = max_age_s;
+    config.zupt_strict_rest_without_gnss = strict;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    for (int i = 0; i <= 3000; ++i) {
+        const double t = i * kDt;
+        const double accel = t > 5.0 && t <= 11.0 ? 1.0 : t > 11.0 && t <= 17.0 ? -1.0 : t > 20.0 && t <= 22.0 ? 1.0 : 0.0;
+        const bool moving = t > 5.0 && (t <= 17.0 || t > 20.0);
+        if (i == 500) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        const double vibration = (moving && !quiet_drive ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity + 0.02 * vibration);
+        sample.gyro_raw_radps = Eigen::Vector3d(0.001 * vibration, 0.0, 0.0);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || !processor.isInitialized()) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed + (lose_rest_level && !moving ? 0.3 : 0.0), 0.0, 0.0);
+        const Eigen::Vector3d position = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        if (t <= 18.0) {
+            fix.status = SolutionStatus::FIXED;
+            fix.num_satellites = 10;
+            fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+            fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        } else if (velocity_only_epochs) {
+            processor.processGnssVelocity(fix);
+        }
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return processor.state().nominal.velocity_enu.norm();
+}
+
+TEST(FusionProcessorSyntheticTest, AnOldGnssSpeedDoesNotStopACreepingCar) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().zupt_gnss_speed_max_age_s, 0.0);
+    EXPECT_LT(speedAfterCreepingWithoutGnss(0.0, false), 1.0);  // taken for a stand-still
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false), 2.0, 0.2);
+    // Without a level learned at rest the last speed still decides.
+    EXPECT_LT(speedAfterCreepingWithoutGnss(2.0, false, true), 1.0);
+}
+
+TEST(FusionProcessorSyntheticTest, AQuietStartWithoutGnssIsNoStandStill) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().zupt_strict_rest_without_gnss);
+    EXPECT_LT(speedAfterCreepingWithoutGnss(2.0, false, false, false, true), 1.0);  // vibration alone misses it
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false, false, true, true), 2.0, 0.2);
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(2.0, false, false, true), 2.0, 0.2);
+}
+
+// GNSS is lost at a stop, then the car drives and stops again while the IMU
+// reads `missed` m/s^2 too little. Returns the speed after 20 s at rest.
+double speedAtRestAfterAWrongDrive(bool overrides, double missed) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_gnss_speed_max_age_s = 2.0;
+    config.zupt_strict_rest_without_gnss = true;
+    config.zupt_rest_overrides_speed = overrides;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    for (int i = 0; i <= 6000; ++i) {
+        const double t = i * kDt;
+        const bool first = t > 5.0 && t <= 17.0, second = t > 20.0 && t <= 40.0;
+        const double accel = first ? (t <= 11.0 ? 1.0 : -1.0) : second ? (t <= 30.0 ? 1.0 : -1.0) : 0.0;
+        if (i == 500) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        const double vibration = (first || second ? 3.0 : 1.0) * (i % 2 == 0 ? 1.0 : -1.0);
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel - (second ? missed : 0.0), 0.0, kGravity + 0.02 * vibration);
+        sample.gyro_raw_radps = Eigen::Vector3d(0.001 * vibration, 0.0, 0.0);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || !processor.isInitialized() || t > 18.0) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d position = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        fix.status = SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return processor.state().nominal.velocity_enu.norm();
+}
+
+TEST(FusionProcessorSyntheticTest, ASteadyImuOverridesAWrongOwnSpeed) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().zupt_rest_overrides_speed);
+    for (const double missed : {0.3, 0.6}) {  // 6 and 12 m/s off
+        EXPECT_GT(speedAtRestAfterAWrongDrive(false, missed), 4.0) << missed;
+        // The tilt learned from the wrong drive leaves some speed.
+        EXPECT_LT(speedAtRestAfterAWrongDrive(true, missed), 1.5) << missed;
+    }
+}
+
+TEST(GyroRestNoiseTest, MeasuresTheDensityWhateverTheBiasAndASingleKnock) {
+    std::mt19937 random(1);
+    std::normal_distribution<double> normal;
+    const double density = 1e-3, sigma = density / std::sqrt(kDt);
+    GyroRestNoise noise;
+    const GNSSTime start(2200, 1000.0);
+    for (int i = 0; i <= 20000; ++i) {
+        const double t = i * kDt;
+        Eigen::Vector3d gyro(0.01, -0.02, 0.03);
+        for (int k = 0; k < 3; ++k) gyro(k) += sigma * normal(random);
+        if (t > 50.0 && t < 50.5) gyro.y() += 0.2;
+        const bool at_rest = t < 80.0 || t > 100.0;
+        noise.add(start + t, at_rest ? gyro : Eigen::Vector3d(1.0, 1.0, 1.0), at_rest);
+        if (t < 10.0) EXPECT_EQ(noise.density(), 0.0);
+    }
+    EXPECT_NEAR(noise.density(), density, 0.15 * density);
+}
+
+// Rest with GNSS until 40 s, then without. Returns the pitch sigma at 60 s.
+double pitchSigmaAfterRest(bool from_rest, double gyro_density) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.gyro_noise_from_rest = from_rest;
+    LooseCouplingProcessor processor(config);
+    std::mt19937 random(2);
+    std::normal_distribution<double> normal;
+    for (int i = 0; i <= 6000; ++i) {
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + i * kDt);
+        sample.accel_raw = Eigen::Vector3d(0.0, 0.0, kGravity + 0.01 * normal(random));
+        for (int k = 0; k < 3; ++k) sample.gyro_raw_radps(k) = gyro_density / std::sqrt(kDt) * normal(random);
+        processor.processImuSample(sample);
+        if (i % 10 != 0 || i > 4000 || !processor.isInitialized()) continue;
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.has_velocity = true;
+        fix.velocity_ecef.setZero();
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        fix.status = SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0, 0.0, 0.0);
+        fix.position_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+    }
+    if (from_rest) EXPECT_NEAR(processor.gyroNoiseDensityAtRest(), gyro_density, 0.3 * gyro_density);
+    constexpr int kPitch = fusion_index::ATTITUDE + 1;
+    return std::sqrt(processor.state().covariance(kPitch, kPitch));
+}
+
+TEST(FusionProcessorSyntheticTest, NoisyGyrosAtRestRaiseTheGyroNoise) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().gyro_noise_from_rest);
+    EXPECT_GT(pitchSigmaAfterRest(true, 1e-3), 1.5 * pitchSigmaAfterRest(false, 1e-3));
+    EXPECT_EQ(pitchSigmaAfterRest(true, 1e-5), pitchSigmaAfterRest(false, 1e-5));  // never lower
+}
+
+TEST(RestVibrationTest, SteadyNeedsTwoQuietSecondsWithoutAChangeOfTheMeanAcceleration) {
+    RestVibration rest;
+    const GNSSTime start(2200, 1000.0);
+    // The times at which steady() holds: at rest until 20 s, 0.3 m/s^2 for 5 s, then a constant 1.5 m/s.
+    std::vector<double> steady;
+    for (int i = 0; i <= 3500; ++i) {
+        const double t = i * kDt, sign = i % 2 == 0 ? 1.0 : -1.0;
+        rest.addImu(start + t, Eigen::Vector3d(t > 20.0 && t <= 25.0 ? 0.3 : 0.0, 0.0, kGravity + 0.02 * sign),
+                    Eigen::Vector3d(0.001 * sign, 0.0, 0.0));
+        if (i % 20 == 0 && t < 18.0) rest.addGnssSpeed(0.0);
+        EXPECT_FALSE(t > 20.1 && t < 22.0 && !rest.quiet()) << t;
+        if (rest.steady(start + t)) steady.push_back(t);
+    }
+    ASSERT_FALSE(steady.empty());
+    const auto count = [&](double from, double to) {
+        return std::count_if(steady.begin(), steady.end(), [&](double t) { return t > from && t < to; });
+    };
+    EXPECT_GT(count(10.0, 20.0), 950);
+    EXPECT_EQ(count(20.4, 23.5), 0);  // the start
+    EXPECT_EQ(count(25.4, 28.5), 0);  // the end of the acceleration
+}
+
+TEST(FusionProcessorSyntheticTest, VelocityWithoutAPositionCorrectsTheSpeed) {
+    EXPECT_NEAR(speedAfterCreepingWithoutGnss(0.0, true), 2.0, 0.1);
+    LooseCouplingProcessor processor{LooseCouplingProcessor::Config()};  // before the latch, or the first position, it is ignored
+    PositionSolution velocity;
+    velocity.has_velocity = true;
+    velocity.velocity_ecef = Eigen::Vector3d(1.0, 2.0, 3.0);
+    processor.processGnssVelocity(velocity);
+    EXPECT_TRUE(processor.state().nominal.velocity_enu.isZero());
+}
+
+// Largest tilt after a FIX that ends 5 m of FLOAT error, with a good Doppler
+// velocity throughout; *final_position_error_m is the error 5 s later.
+double tiltAfterAFixEndsAFloatError(bool keep_velocity, bool with_doppler, double* final_position_error_m) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body.setZero();
+    config.zupt_enable = false;
+    config.position_consider_attitude_above_nis_per_observation = 9.0;
+    config.gross_position_keeps_velocity = keep_velocity;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0, max_tilt = 0.0;
+    for (int i = 0; i <= 3500; ++i) {
+        const double t = i * kDt;
+        const double accel = t > 3.0 && t <= 8.0 ? 1.0 : 0.0;
+        if (i == 300) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel, 0.0, kGravity);
+        processor.processImuSample(sample);
+        if (!processor.isInitialized()) continue;
+        const bool wrong_float = t > 20.0 && t <= 30.0;
+        if (t > 30.0) {
+            const Eigen::Vector3d up = processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitZ();
+            max_tilt = std::max(max_tilt, std::acos(std::min(1.0, up.z())));
+        }
+        if (i % 20 != 0) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d truth = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        const double error = wrong_float ? 5.0 : 0.0;
+        const Eigen::Vector3d position = truth + r0 * Eigen::Vector3d(0.0, error, 0.0);
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.status = wrong_float ? SolutionStatus::FLOAT : SolutionStatus::FIXED;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = (wrong_float ? 0.25 : 0.01) * Eigen::Matrix3d::Identity();
+        fix.has_velocity = with_doppler || t <= 18.0;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+        *final_position_error_m = (processor.state().nominal.position_enu - truth).norm();
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return max_tilt * 180.0 / M_PI;
+}
+
+TEST(FusionProcessorSyntheticTest, AFixThatEndsAFloatErrorDoesNotTiltTheVehicle) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().gross_position_keeps_velocity);
+    double off_error = 0.0, on_error = 0.0;
+    const double off = tiltAfterAFixEndsAFloatError(false, true, &off_error);
+    const double on = tiltAfterAFixEndsAFloatError(true, true, &on_error);
+    EXPECT_LT(on, 0.5 * off);
+    EXPECT_LT(on_error, 0.1);
+    // Without a recent velocity the position still corrects it: no difference.
+    double off_alone = 0.0, on_alone = 0.0;
+    const double tilt_alone = tiltAfterAFixEndsAFloatError(false, false, &off_alone);
+    EXPECT_EQ(tiltAfterAFixEndsAFloatError(true, false, &on_alone), tilt_alone);
+    EXPECT_EQ(on_alone, off_alone);
+}
+
+// Position error (m) at the given seconds after 60 s without GNSS in which the
+// accelerometer is off by 0.3 m/s^2. `drift`: m/s of the new positions that their
+// Doppler velocity does not have.
+std::vector<double> errorsAfterAnOutage(double return_after_s, double drift, const std::vector<double>& at) {
+    LooseCouplingProcessor::Config config;
+    config.align_static_window_s = 0.5;
+    config.lever_arm_body = Eigen::Vector3d(0.5, 0.0, 1.0);
+    config.zupt_enable = false;
+    config.max_position_update_nis_per_observation = 9.0;
+    config.max_velocity_update_nis_per_observation = 500.0;
+    config.position_consider_attitude_above_nis_per_observation = 9.0;
+    config.outage_return_after_s = return_after_s;
+    LooseCouplingProcessor processor(config);
+    Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+    double speed = 0.0, distance = 0.0;
+    std::vector<double> errors;
+    for (int i = 0; i <= 10000 && errors.size() < at.size(); ++i) {
+        const double t = i * kDt;
+        const double accel = t > 3.0 && t <= 8.0 ? 1.0 : 0.0;
+        const bool outage = t > 20.0 && t < 80.0;
+        if (i == 300) r0 = processor.state().nominal.attitude_body_to_enu.toRotationMatrix();
+        speed += accel * kDt;
+        distance += speed * kDt;
+        ImuSample sample;
+        sample.time = GNSSTime(2200, 100000.0 + t);
+        sample.accel_raw = Eigen::Vector3d(accel + (outage ? 0.3 : 0.0), 0.0, kGravity);
+        processor.processImuSample(sample);
+        if (!processor.isInitialized() || i % 20 != 0 || outage) continue;
+        const Eigen::Vector3d velocity = r0 * Eigen::Vector3d(speed, 0.0, 0.0);
+        const Eigen::Vector3d truth = r0 * Eigen::Vector3d(distance, 0.0, 0.0);
+        const Eigen::Vector3d position =
+            truth + r0 * (config.lever_arm_body + Eigen::Vector3d(0.0, t >= 80.0 ? drift * (t - 80.0) : 0.0, 0.0));
+        PositionSolution fix;
+        fix.time = sample.time;
+        fix.status = SolutionStatus::SPP;
+        fix.num_satellites = 10;
+        fix.position_ecef = Eigen::Vector3d(6378137.0 + position.z(), position.x(), position.y());
+        fix.position_covariance = 0.25 * Eigen::Matrix3d::Identity();
+        fix.has_velocity = true;
+        fix.velocity_ecef = Eigen::Vector3d(velocity.z(), velocity.x(), velocity.y());
+        fix.velocity_covariance = 0.01 * Eigen::Matrix3d::Identity();
+        processor.processGnssSolution(fix);
+        if (t - 80.0 >= at[errors.size()] - 1e-6) {
+            // The origin is the first antenna position.
+            const Eigen::Vector3d imu = processor.state().nominal.position_enu + r0 * config.lever_arm_body;
+            errors.push_back((imu - truth).norm());
+        }
+    }
+    EXPECT_TRUE(processor.isHeadingAligned());
+    return errors;
+}
+
+TEST(FusionProcessorSyntheticTest, ReturnsToThePositionsAfterAnOutage) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().outage_return_after_s, 0.0);
+    const auto off = errorsAfterAnOutage(0.0, 0.0, {1.0, 3.0, 10.0});
+    const auto on = errorsAfterAnOutage(10.0, 0.0, {1.0, 3.0, 10.0});
+    ASSERT_EQ(on.size(), 3u);
+    EXPECT_GT(off[0], 100.0);
+    EXPECT_GT(off[1], 100.0);
+    EXPECT_EQ(on[0], off[0]);  // not before 2 s
+    EXPECT_LT(on[1], 2.0);
+    EXPECT_LT(on[2], 2.0);
+    // Shorter than asked for, or positions that do not move as their velocity says.
+    EXPECT_EQ(errorsAfterAnOutage(100.0, 0.0, {10.0}), errorsAfterAnOutage(0.0, 0.0, {10.0}));
+    EXPECT_EQ(errorsAfterAnOutage(10.0, 20.0, {10.0}), errorsAfterAnOutage(0.0, 20.0, {10.0}));
 }
 
 // velocity_consistency_v8 (l): reanchor_requires_prefit_gate_pass. Both
@@ -1396,6 +2385,216 @@ TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionTestNeedsAStationarySamp
     EXPECT_EQ(h.offLatchTime(), h.onLatchTime());
 }
 
+// Reverse-start check (Config::heading_latch_direction_check). After a
+// 3 s static window the body moves along +X (direction > 0) or -X (< 0) of
+// the filter's own pre-motion attitude R0, with a speed-change rate that
+// varies over time (0.9 +- 0.4 m/s^2, period 2 s), or not at all with
+// constant_rate. GNSS fixes
+// at 10 Hz give the velocity along R0 * (direction * speed, 0, 0).
+class LatchDirectionCheckHarness {
+public:
+    LatchDirectionCheckHarness(double direction, bool constant_rate,
+                               void (*tune)(LooseCouplingProcessor::Config&) = nullptr,
+                               double mean_rate = 0.9)
+        : direction_(direction), constant_rate_(constant_rate), mean_rate_(mean_rate) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        off_ = std::make_unique<LooseCouplingProcessor>(config);
+        config.heading_latch_direction_check = true;
+        if (tune != nullptr) tune(config);
+        on_ = std::make_unique<LooseCouplingProcessor>(config);
+    }
+
+    double rate(double moving_s) const {
+        return constant_rate_ ? mean_rate_ : mean_rate_ + 0.4 * std::sin(2.0 * M_PI * moving_s / 2.0);
+    }
+    double speed(double moving_s) const {
+        if (constant_rate_) return mean_rate_ * moving_s;
+        return mean_rate_ * moving_s + 0.4 * (1.0 - std::cos(2.0 * M_PI * moving_s / 2.0)) * 2.0 / (2.0 * M_PI);
+    }
+
+    // Runs for duration_s of motion and records each processor's body +X
+    // course at its latch and at the end.
+    void run(double duration_s) {
+        const double t0 = 100000.0;
+        Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
+        const int samples = static_cast<int>((3.0 + duration_s) / kDt);
+        for (int i = 0; i <= samples; ++i) {
+            const double t = i * kDt;
+            const bool moving = t > 3.0 + 1e-9;
+            const double moving_s = moving ? t - 3.0 : 0.0;
+            if (!moving && i == 300) r0 = on_->state().nominal.attitude_body_to_enu.toRotationMatrix();
+            ImuSample sample;
+            sample.time = GNSSTime(2200, t0 + t);
+            sample.accel_raw = Eigen::Vector3d(moving ? direction_ * rate(moving_s) : 0.0, 0.0, kGravity);
+            off_->processImuSample(sample);
+            on_->processImuSample(sample);
+            if (i % 10 != 0 || !on_->isInitialized()) continue;
+            const double v = moving ? speed(moving_s) : 0.0;
+            const Eigen::Vector3d velocity_enu = r0 * Eigen::Vector3d(direction_ * v, 0.0, 0.0);
+            position_enu_ += velocity_enu * 0.1;
+            PositionSolution fix;
+            fix.time = sample.time;
+            fix.status = SolutionStatus::SPP;
+            fix.num_satellites = 8;
+            // ENU -> ECEF at lat 0, lon 0: east = y, north = z, up = x.
+            fix.position_ecef =
+                Eigen::Vector3d(6378137.0 + position_enu_.z(), position_enu_.x(), position_enu_.y());
+            fix.position_covariance = Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(velocity_enu.z(), velocity_enu.x(), velocity_enu.y());
+            fix.velocity_covariance = 0.04 * Eigen::Matrix3d::Identity();
+            const bool off_before = off_->isHeadingAligned();
+            const bool on_before = on_->isHeadingAligned();
+            off_->processGnssSolution(fix);
+            on_->processGnssSolution(fix);
+            if (!off_before && off_->isHeadingAligned()) off_latch_course_deg_ = bodyXCourseDeg(*off_);
+            if (!on_before && on_->isHeadingAligned()) on_latch_course_deg_ = bodyXCourseDeg(*on_);
+        }
+        true_body_x_course_deg_ = courseDeg(r0.col(0));
+    }
+
+    static double courseDeg(const Eigen::Vector3d& enu) { return std::atan2(enu.x(), enu.y()) * 180.0 / M_PI; }
+    static double bodyXCourseDeg(const LooseCouplingProcessor& processor) {
+        return courseDeg(processor.state().nominal.attitude_body_to_enu.toRotationMatrix().col(0));
+    }
+    static double angleDiffDeg(double a, double b) { return std::remainder(a - b, 360.0); }
+
+    LooseCouplingProcessor& off() { return *off_; }
+    LooseCouplingProcessor& on() { return *on_; }
+    double offLatchCourseDeg() const { return off_latch_course_deg_; }
+    double onLatchCourseDeg() const { return on_latch_course_deg_; }
+    double errorDeg(const LooseCouplingProcessor& processor) const {
+        return angleDiffDeg(bodyXCourseDeg(processor), true_body_x_course_deg_);
+    }
+
+private:
+    double direction_;
+    bool constant_rate_;
+    double mean_rate_;
+    std::unique_ptr<LooseCouplingProcessor> off_, on_;
+    Eigen::Vector3d position_enu_ = Eigen::Vector3d::Zero();
+    double off_latch_course_deg_ = std::numeric_limits<double>::quiet_NaN();
+    double on_latch_course_deg_ = std::numeric_limits<double>::quiet_NaN();
+    double true_body_x_course_deg_ = 0.0;
+};
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckDefaultsOff) {
+    const LooseCouplingProcessor::Config config;
+    EXPECT_FALSE(config.heading_latch_direction_check);
+    const LooseCouplingProcessor processor{config};
+    EXPECT_EQ(processor.latchDirectionCheckFlipCount(), 0U);
+    EXPECT_TRUE(std::isnan(processor.lastLatchDirectionLlr()));
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckFlipsAReverseStart) {
+    for (const bool constant_rate : {false, true}) {
+        LatchDirectionCheckHarness h(-1.0, constant_rate);
+        h.run(15.0);
+        ASSERT_TRUE(h.off().isHeadingAligned());
+        ASSERT_TRUE(h.on().isHeadingAligned());
+        // Off: the course of travel, 180 deg from the body heading.
+        EXPECT_NEAR(std::abs(h.errorDeg(h.off())), 180.0, 2.0);
+        // On: the body heading, after one 180 deg turn.
+        EXPECT_NEAR(h.errorDeg(h.on()), 0.0, 2.0);
+        EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 1U);
+        EXPECT_GT(h.on().lastLatchDirectionLlr(), 8.0);
+        EXPECT_EQ(h.off().latchDirectionCheckFlipCount(), 0U);
+    }
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckKeepsAForwardStart) {
+    LatchDirectionCheckHarness h(1.0, /*constant_rate=*/false);
+    h.run(15.0);
+    ASSERT_TRUE(h.on().isHeadingAligned());
+    EXPECT_LT(h.on().lastLatchDirectionLlr(), -3.0);
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 0U);
+    // With nothing flipped, the whole state is identical to the option off.
+    EXPECT_EQ(h.off().state().nominal.attitude_body_to_enu.coeffs(),
+              h.on().state().nominal.attitude_body_to_enu.coeffs());
+    EXPECT_EQ((h.off().state().covariance - h.on().state().covariance).norm(), 0.0);
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckWaitsForEvidence) {
+    // A higher bar than the latch epoch can clear: latched on the course of
+    // travel first, then turned to the body heading.
+    LatchDirectionCheckHarness h(-1.0, /*constant_rate=*/false, [](LooseCouplingProcessor::Config& c) {
+        c.heading_latch_direction_check_config.reverse_llr = 14.0;
+    });
+    h.run(15.0);
+    EXPECT_NEAR(LatchDirectionCheckHarness::angleDiffDeg(h.onLatchCourseDeg(), h.offLatchCourseDeg()), 0.0, 1e-6);
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 1U);
+    EXPECT_NEAR(h.errorDeg(h.on()), 0.0, 2.0);
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionCheckLeavesAWeakSteadyStartUndecided) {
+    // A steady 0.5 m/s^2 could also be a wrong zero level (sigma 0.3 m/s^2),
+    // which is too likely to turn the heading.
+    LatchDirectionCheckHarness h(-1.0, /*constant_rate=*/true, nullptr, /*mean_rate=*/0.5);
+    h.run(35.0);
+    ASSERT_TRUE(h.on().isHeadingAligned());
+    EXPECT_EQ(h.on().latchDirectionCheckFlipCount(), 0U);
+    EXPECT_GT(h.on().lastLatchDirectionLlr(), 0.0);
+    EXPECT_LT(h.on().lastLatchDirectionLlr(), 8.0);
+}
+
+// Feeds DirectionEvidence one vehicle at 100 Hz IMU / 5 Hz GNSS: still for 3 s,
+// then body-x acceleration `accel` (sign: direction) and a yaw rate.
+DirectionEvidence::Decision directionOf(double accel, double yaw_rate, double level, double* llr = nullptr) {
+    DirectionEvidence evidence;
+    double speed = 0.0;  // along body +X
+    double heading = 0.0;  // counter-clockwise from east
+    auto decision = DirectionEvidence::Decision::PENDING;
+    for (int i = 1; i <= 1500 && decision == DirectionEvidence::Decision::PENDING; ++i) {
+        const GNSSTime time(2200, 100000.0 + i * 0.01);
+        const bool moving = i > 300;
+        const double a = moving ? accel : 0.0;
+        const double w = moving ? yaw_rate : 0.0;
+        evidence.addImu(time, Eigen::Vector3d(a + level, speed * w + level, 9.8), Eigen::Vector3d(0.0, 0.0, w), 0.01);
+        speed += a * 0.01;
+        heading += w * 0.01;
+        if (i % 20 != 0) continue;
+        evidence.addVelocity(time, speed * Eigen::Vector2d(std::cos(heading), std::sin(heading)), 0.05);
+        if (i == 500) {
+            const double travel = heading + (speed < 0.0 ? M_PI : 0.0);
+            evidence.latch(M_PI / 2.0 - travel);
+        }
+        if (i >= 500) {
+            if (llr != nullptr) *llr = evidence.llr();
+            decision = evidence.decide();
+        }
+    }
+    return decision;
+}
+
+TEST(DirectionEvidenceTest, TellsReverseFromForwardDespiteAnUnknownLevel) {
+    for (const double level : {-0.4, 0.0, 0.4}) {
+        for (const double yaw_rate : {-0.2, 0.0, 0.2}) {
+            EXPECT_EQ(directionOf(0.8, yaw_rate, level), DirectionEvidence::Decision::FORWARD);
+            EXPECT_EQ(directionOf(-0.8, yaw_rate, level), DirectionEvidence::Decision::REVERSE);
+        }
+    }
+}
+
+TEST(DirectionEvidenceTest, IsUndecidedWithoutAStandStill) {
+    DirectionEvidence evidence;
+    for (int i = 1; i <= 400; ++i) {
+        const GNSSTime time(2200, 100000.0 + i * 0.1);
+        evidence.addImu(time, Eigen::Vector3d(-1.0, 0.0, 9.8), Eigen::Vector3d::Zero(), 0.1);
+        evidence.addVelocity(time, Eigen::Vector2d(5.0, 0.0), 0.05);
+        if (i == 10) evidence.latch(M_PI / 2.0);
+        if (i < 10) continue;
+        EXPECT_EQ(evidence.llr(), 0.0);
+        if (evidence.decide() == DirectionEvidence::Decision::UNDECIDED) {
+            EXPECT_EQ(i, 310);  // the 30 s horizon
+            EXPECT_FALSE(evidence.pending());
+            return;
+        }
+    }
+    FAIL() << "no decision at the horizon";
+}
+
 // velocity_consistency_v10: consider_attitude_and_biases_before_heading_latch.
 // The body accelerates along its +X axis (from rest, after a 3 s static
 // window) with a constant 0.3 m/s^2 accelerometer bias along +Y that the
@@ -1404,24 +2603,31 @@ TEST(FusionProcessorSyntheticTest, HeadingLatchDirectionTestNeedsAStationarySamp
 // biases. GNSS is exact; one fix per 0.1 s.
 class ConsiderBeforeLatchHarness {
 public:
-    explicit ConsiderBeforeLatchHarness(bool consider) {
+    explicit ConsiderBeforeLatchHarness(bool consider, double max_tilt_sigma_rad = 0.0,
+                                        bool keep_correlations = false, bool turn_covariance = false) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
         config.consider_attitude_and_biases_before_heading_latch = consider;
+        config.latch_max_tilt_sigma_rad = max_tilt_sigma_rad;
+        config.latch_tilt_limit_keeps_correlations = keep_correlations;
+        config.heading_latch_turns_covariance = turn_covariance;
         processor_ = std::make_unique<LooseCouplingProcessor>(config);
     }
 
     // Runs 10 s. For each GNSS call, the change of attitude / accel bias /
     // gyro bias across the call is recorded, split by whether the heading was
     // already latched before the call.
-    void run() {
+    void run(double course_offset_rad = 0.0) {  // of the drive, from the yaw of the static alignment
         const double t0 = 100000.0;
         Eigen::Matrix3d r0 = Eigen::Matrix3d::Identity();
         for (int i = 0; i <= 1000; ++i) {
             const double t = i * kDt;
             const bool moving = t > 3.0 + 1e-9;
-            if (!moving && i == 300) r0 = processor_->state().nominal.attitude_body_to_enu.toRotationMatrix();
+            if (!moving && i == 300) {
+                r0 = Eigen::AngleAxisd(course_offset_rad, Eigen::Vector3d::UnitZ()) *
+                     processor_->state().nominal.attitude_body_to_enu.toRotationMatrix();
+            }
             ImuSample sample;
             sample.time = GNSSTime(2200, t0 + t);
             sample.accel_raw = Eigen::Vector3d(moving ? 1.0 : 0.0, 0.3, kGravity);
@@ -1449,6 +2655,11 @@ public:
                                   (after.gyro_bias - before.gyro_bias).norm() +
                                   (after.attitude_body_to_enu.coeffs() - before.attitude_body_to_enu.coeffs()).norm();
             const bool latched_in_call = !aligned_before && processor_->isHeadingAligned();
+            if (latched_in_call) {
+                latch_covariance_ = processor_->state().covariance;
+                latch_turn_ = after.attitude_body_to_enu.toRotationMatrix() *
+                              before.attitude_body_to_enu.toRotationMatrix().transpose();
+            }
             if (!aligned_before && !latched_in_call) {
                 ++updates_before_latch_;
                 max_change_before_latch_ = std::max(max_change_before_latch_, change);
@@ -1474,12 +2685,16 @@ public:
     int updatesAfterLatch() const { return updates_after_latch_; }
     double maxChangeBeforeLatch() const { return max_change_before_latch_; }
     double maxChangeAfterLatch() const { return max_change_after_latch_; }
+    const Eigen::Matrix<double, 15, 15>& latchCovariance() const { return latch_covariance_; }
+    const Eigen::Matrix3d& latchTurn() const { return latch_turn_; }
 
 private:
     std::unique_ptr<LooseCouplingProcessor> processor_;
     int updates_before_latch_ = 0, updates_after_latch_ = 0;
     double max_change_before_latch_ = 0.0, max_change_after_latch_ = 0.0;
     double max_consider_variance_gain_ = 0.0;
+    Eigen::Matrix<double, 15, 15> latch_covariance_ = Eigen::Matrix<double, 15, 15>::Zero();
+    Eigen::Matrix3d latch_turn_ = Eigen::Matrix3d::Identity();
 };
 
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchDefaultsOff) {
@@ -1508,6 +2723,55 @@ TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchLeavesAttitudeAndBi
     EXPECT_GT(on.maxChangeAfterLatch(), 1e-6);
 }
 
+TEST(FusionProcessorSyntheticTest, LatchTiltLimitBoundsRollAndPitchOnly) {
+    EXPECT_EQ(LooseCouplingProcessor::Config().latch_max_tilt_sigma_rad, 0.0);
+    constexpr double kLimitRad = 1e-3;
+    ConsiderBeforeLatchHarness off(true), on(true, kLimitRad), loose(true, 100.0);
+    off.run();
+    on.run();
+    loose.run();
+    ASSERT_TRUE(on.processor().isHeadingAligned());
+    constexpr int kRoll = fusion_index::ATTITUDE, kYaw = kRoll + 2;
+    for (int axis = kRoll; axis < kYaw; ++axis) {
+        EXPECT_GT(off.latchCovariance()(axis, axis), 2.0 * kLimitRad * kLimitRad);
+        EXPECT_NEAR(on.latchCovariance()(axis, axis), kLimitRad * kLimitRad, 1e-12);
+    }
+    EXPECT_EQ(on.latchCovariance()(kYaw, kYaw), off.latchCovariance()(kYaw, kYaw));
+    EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());  // a limit above the sigma does nothing
+}
+
+TEST(FusionProcessorSyntheticTest, LatchTiltLimitCanKeepTheCorrelations) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().latch_tilt_limit_keeps_correlations);
+    constexpr double kLimitRad = 1e-3;
+    ConsiderBeforeLatchHarness off(true), drop(true, kLimitRad), keep(true, kLimitRad, true), loose(true, 100.0, true);
+    for (ConsiderBeforeLatchHarness* h : {&off, &drop, &keep, &loose}) h->run();
+    const auto correlation = [](const Eigen::Matrix<double, 15, 15>& p) {
+        const Eigen::Matrix<double, 15, 1> inverse_sigma = p.diagonal().cwiseSqrt().cwiseInverse();
+        return Eigen::Matrix<double, 15, 15>(inverse_sigma.asDiagonal() * p * inverse_sigma.asDiagonal());
+    };
+    constexpr int kRoll = fusion_index::ATTITUDE;
+    for (int axis = kRoll; axis < kRoll + 2; ++axis) {
+        EXPECT_NEAR(keep.latchCovariance()(axis, axis), kLimitRad * kLimitRad, 1e-12);
+    }
+    EXPECT_LT((correlation(keep.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-9);
+    EXPECT_GT((correlation(drop.latchCovariance()) - correlation(off.latchCovariance())).norm(), 1e-2);
+    EXPECT_EQ(loose.latchCovariance(), off.latchCovariance());
+}
+
+TEST(FusionProcessorSyntheticTest, HeadingLatchCanTurnTheCovariance) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().heading_latch_turns_covariance);
+    ConsiderBeforeLatchHarness off(true), on(true, 0.0, false, /*turn_covariance=*/true);
+    off.run(2.0);
+    on.run(2.0);
+    ASSERT_GT((on.latchTurn() - Eigen::Matrix3d::Identity()).norm(), 0.5);  // the latch does turn the vehicle
+    Eigen::Matrix<double, 15, 15> turn = Eigen::Matrix<double, 15, 15>::Identity();
+    turn.block<3, 3>(fusion_index::POSITION, fusion_index::POSITION) = on.latchTurn();
+    turn.block<3, 3>(fusion_index::VELOCITY, fusion_index::VELOCITY) = on.latchTurn();
+    const auto expected = (turn * off.latchCovariance() * turn.transpose()).eval();
+    EXPECT_LT((on.latchCovariance() - expected).norm(), 1e-9);
+    EXPECT_GT((on.latchCovariance() - off.latchCovariance()).norm(), 1e-6);
+}
+
 TEST(FusionProcessorSyntheticTest, ConsiderBeforeHeadingLatchStillCorrectsPositionAndVelocity) {
     ConsiderBeforeLatchHarness off(false), on(true);
     off.run();
@@ -1534,14 +2798,16 @@ struct StandStillRun {
     double yaw_change_deg = 0.0;   // across the run, after the initialization
     std::size_t realigns = 0;
     double yaw_sigma_deg = 0.0;    // at the end of the run
+    double tilt_sigma_deg = 0.0;   // the larger of roll and pitch
     std::size_t yaw_variance_caps = 0;
     double min_covariance_eigenvalue = 0.0;
 };
 // `burst` makes the IMU vibrate (not stationary) between 60 s and 61 s.
-StandStillRun runStandStill(bool consider, double seconds, bool burst = false) {
+StandStillRun runStandStill(bool consider, double seconds, bool burst = false, bool reset_covariance = false) {
     LooseCouplingProcessor::Config config;
     config.lever_arm_body.setZero();
     config.consider_attitude_and_biases_before_heading_latch = consider;
+    config.prelatch_realign_resets_covariance = reset_covariance;
     LooseCouplingProcessor processor(config);
     StandStillRun run;
     double yaw_after_init = 0.0;
@@ -1571,6 +2837,8 @@ StandStillRun runStandStill(bool consider, double seconds, bool burst = false) {
     const Eigen::MatrixXd& covariance = processor.state().covariance;
     constexpr int kYaw = fusion_index::ATTITUDE + 2;
     run.yaw_sigma_deg = std::sqrt(covariance(kYaw, kYaw)) * 180.0 / M_PI;
+    run.tilt_sigma_deg =
+        std::sqrt(std::max(covariance(kYaw - 2, kYaw - 2), covariance(kYaw - 1, kYaw - 1))) * 180.0 / M_PI;
     run.yaw_variance_caps = processor.prelatchYawVarianceCapCount();
     run.min_covariance_eigenvalue =
         Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd>(covariance).eigenvalues().minCoeff();
@@ -1586,6 +2854,18 @@ TEST(FusionProcessorSyntheticTest, PrelatchRealignmentRemovesAStartUpTransient) 
     EXPECT_LT(run.gyro_bias_norm, 2e-5);
     EXPECT_LT(run.tilt_error_deg, 0.1);
     EXPECT_LT(run.yaw_change_deg, 1e-6);   // the yaw is kept
+}
+
+TEST(FusionProcessorSyntheticTest, PrelatchRealignmentCanResetTheCovarianceItMeasures) {
+    EXPECT_FALSE(LooseCouplingProcessor::Config().prelatch_realign_resets_covariance);
+    const StandStillRun off = runStandStill(true, 120.0);
+    const StandStillRun on = runStandStill(true, 120.0, false, /*reset_covariance=*/true);
+    EXPECT_GT(off.tilt_sigma_deg, 30.0);  // grows with the stop although the tilt is right
+    EXPECT_LT(on.tilt_sigma_deg, 1.5);
+    EXPECT_GT(on.tilt_sigma_deg, on.tilt_error_deg);
+    EXPECT_GT(on.yaw_sigma_deg, 170.0);  // a rest says nothing about the yaw
+    EXPECT_GT(on.min_covariance_eigenvalue, 0.0);
+    EXPECT_EQ(on.tilt_error_deg, off.tilt_error_deg);
 }
 
 TEST(FusionProcessorSyntheticTest, PrelatchRealignmentNeedsTheConsiderUpdate) {

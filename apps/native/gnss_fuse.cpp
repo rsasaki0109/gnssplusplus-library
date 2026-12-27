@@ -6,16 +6,20 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <libgnss++/algorithms/rtk.hpp>
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/core/signals.hpp>
 #include <libgnss++/core/solution.hpp>
+#include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/fusion_processor.hpp>
 #include <libgnss++/fusion/rtk_imu_fusion.hpp>
 #include <libgnss++/io/imu.hpp>
@@ -39,6 +43,12 @@ struct FuseOptions {
     bool rtklibexplorer_imu_format = false;
     bool imu_mount_rotation_enabled = false;
     Eigen::Matrix3d imu_raw_to_body_flu = Eigen::Matrix3d::Identity();
+    /// --imu-boresight-rpy-deg: IMU body FLU -> vehicle body FLU, applied
+    /// after the axis convention (identity when unset).
+    /// --attitude-sigma-floor-deg: added in quadrature to the attitude CSV sigma.
+    Eigen::Vector3d attitude_sigma_floor_deg = Eigen::Vector3d::Zero();
+    bool imu_boresight_enabled = false;
+    Eigen::Matrix3d imu_boresight_flu = Eigen::Matrix3d::Identity();
     std::string out_path = "output/fused_solution.pos";
     std::string kml_path;
     bool write_kml = false;
@@ -47,6 +57,7 @@ struct FuseOptions {
     // RTK tuning (only consulted when --base is provided; see
     // docs/design.md 5 -- "same defaults/presets" as the `solve` command).
     std::string rtk_preset;
+    std::string vehicle_preset;  ///< the --preset that expandVehiclePreset() replaced, or empty
     bool base_position_override = false;
     Eigen::Vector3d base_position_ecef = Eigen::Vector3d::Zero();
     double max_baseline_length_m = 20000.0;
@@ -149,6 +160,9 @@ struct FuseOptions {
     bool tc_sequential_doppler_update = false;
     double tc_doppler_sigma_mps = 0.2;
     double tc_doppler_max_baseline_m = 0.0;
+    double tc_velocity_check_mps = 0.0;
+    bool rtk_doppler_slip_mean = false;
+    bool rtk_reseed_after_spp_gate = false;
     // navi.776 C: constant GNSS-IMU time offset (s), applied to all IMU
     // timestamps right after load. Positive = IMU later.
     double imu_time_offset_s = 0.0;
@@ -195,8 +209,33 @@ struct FuseOptions {
     // Off otherwise.
     bool independent_output_filter = false;
     std::optional<bool> independent_output_filter_choice;
+    bool output_lateral_constraint = false;
+    bool output_heading_hold = false;
+    bool output_heading_hold_steady_rate = false;
+    bool output_mounting_yaw = false;
+    bool output_doppler_label_check = false;
+    bool output_doppler_robust = false;
+    bool output_latch_tilt_limit = false;
+    double output_latch_tilt_sigma_deg = 0.0;  ///< 0: 3 deg with output_latch_tilt_limit, else no limit
+    bool output_latch_tilt_keep_correlations = false;
+    bool output_rest_level_covariance = false;
+    bool output_latch_turn_covariance = false;
+    double output_latch_course_sigma_deg = 0.0;
+    double output_outage_return_s = 0.0;
+    double output_reseed_settle_s = 0.0;
+    bool output_rest_by_vibration = false;
+    bool output_rest_overrides_speed = false;
+    bool output_gyro_noise_from_rest = false;
+    bool output_prelatch_guard = false;
+    bool output_heading_from_positions = false;
+    bool output_float_covariance = false;
+    bool output_doppler_sigma_from_imu = false;
     bool navi776_tc = false;
     std::string independent_output_filter_reason;
+    // --heading-latch-direction-check: the reverse-start check of the
+    // loose ESKF that writes --out (the independent output filter when it is
+    // on, the main filter otherwise). Off by default.
+    bool heading_latch_direction_check = false;
 
     // navi.776 A2: innovation-based adaptive measurement variance, mirroring
     // gnss_solve's --rtk-adaptive-noise family. Off by default.
@@ -278,16 +317,36 @@ Eigen::Matrix3d rtklibExplorerRawToBodyFlu(const Eigen::Vector3d& rpy_deg) {
     return Eigen::Vector3d(1.0, -1.0, -1.0).asDiagonal() * raw_to_body_frd;
 }
 
+// IMU body -> vehicle body rotation for a boresight (mounting) angle given
+// as the attitude offset it causes: roll/pitch/yaw (deg) of the IMU frame
+// relative to the vehicle frame, aerospace 3-2-1 in FRD, i.e. the `mean`
+// error `gnss attitude-eval` reports for a run without the correction.
+// Returned in FLU, the filter's body frame.
+Eigen::Matrix3d boresightImuToVehicleFlu(const Eigen::Vector3d& rpy_deg) {
+    const Eigen::Vector3d rpy = rpy_deg * (M_PI / 180.0);
+    const Eigen::Matrix3d imu_to_vehicle_frd =
+        (Eigen::AngleAxisd(rpy.z(), Eigen::Vector3d::UnitZ()) *
+         Eigen::AngleAxisd(rpy.y(), Eigen::Vector3d::UnitY()) *
+         Eigen::AngleAxisd(rpy.x(), Eigen::Vector3d::UnitX()))
+            .toRotationMatrix();
+    const Eigen::Matrix3d flu_frd = Eigen::Vector3d(1.0, -1.0, -1.0).asDiagonal();
+    return flu_frd * imu_to_vehicle_frd * flu_frd;
+}
+
 void transformImuSample(libgnss::ImuSample& sample, const FuseOptions& options,
                         const libgnss::ImuAxisConvention& axis_convention) {
     if (options.imu_mount_rotation_enabled) {
         sample.accel_raw = options.imu_raw_to_body_flu * sample.accel_raw;
         sample.gyro_raw_radps =
             options.imu_raw_to_body_flu * sample.gyro_raw_radps;
-        return;
+    } else {
+        sample.accel_raw = axis_convention.apply(sample.accel_raw);
+        sample.gyro_raw_radps = axis_convention.apply(sample.gyro_raw_radps);
     }
-    sample.accel_raw = axis_convention.apply(sample.accel_raw);
-    sample.gyro_raw_radps = axis_convention.apply(sample.gyro_raw_radps);
+    if (options.imu_boresight_enabled) {
+        sample.accel_raw = options.imu_boresight_flu * sample.accel_raw;
+        sample.gyro_raw_radps = options.imu_boresight_flu * sample.gyro_raw_radps;
+    }
 }
 
 void applyImuGradePreset(const std::string& grade, libgnss::ProcessNoiseConfig& cfg) {
@@ -341,7 +400,10 @@ void printUsage(const char* program_name) {
         << "  --config <path>         Load flat TOML defaults; CLI options override them\n"
         << "  --navi776-tc            Validated short-baseline tight-coupling preset\n"
         << "  --lever-arm x,y,z       IMU-to-antenna lever arm, body FLU, meters\n"
-        << "  --preset <name>         RTK preset: survey|low-cost|moving-base|odaiba\n"
+        << "  --preset <name>         RTK preset: survey|low-cost|moving-base|odaiba, or\n"
+        << "                          vehicle-attitude: RTK, --navi776-tc and output settings\n"
+        << "                          for position and attitude of a road vehicle, or\n"
+        << "                          vehicle-attitude-outage: the same, for tunnels too\n"
         << "  --ratio <value>         RTK ambiguity ratio threshold (default: 3.0)\n"
         << "  --max-epochs <n>        Stop after n GNSS epochs (0 = no limit)\n"
         << "  --out <path>            Fused solution output"
@@ -357,6 +419,89 @@ void printUsage(const char* program_name) {
         << "  " << program_name
         << " --data-dir <run-dir> --lever-arm x,y,z --preset low-cost"
            " --navi776-tc --rtk-pos-out output/rtk.pos\n";
+}
+
+constexpr const char* kVehicleAttitudePreset = "vehicle-attitude";
+constexpr const char* kVehicleAttitudeOutagePreset = "vehicle-attitude-outage";
+
+/// What --preset vehicle-attitude stands for: the options arm of
+/// docs/output_options_holdout_v2.md, which passed as a whole. Do not change it
+/// without a new holdout.
+const std::vector<std::string>& vehicleAttitudePresetArguments() {
+    static const std::vector<std::string> arguments{
+        "--preset", "low-cost",
+        "--ratio", "2.4",
+        "--max-subset-ar-drop-steps", "18",
+        "--rtk-snr-weighting",
+        "--no-arfilter",
+        "--navi776-tc",
+        "--output-lateral-constraint",
+        "--heading-latch-direction-check",
+        "--output-heading-hold",
+        "--attitude-yaw-sigma-scaling",
+        "--output-mounting-yaw",
+        "--output-heading-from-positions",
+        "--tc-velocity-check", "2",
+        "--rtk-doppler-slip-mean",
+        "--min-fix-satellites", "4",
+        "--output-float-covariance",
+        "--output-doppler-sigma-from-imu",
+    };
+    return arguments;
+}
+
+/// What --preset vehicle-attitude-outage adds to it. Chosen on development data
+/// (docs/navi776_techniques.md), no holdout yet: not part of vehicle-attitude.
+const std::vector<std::string>& vehicleAttitudeOutagePresetArguments() {
+    static const std::vector<std::string> arguments{
+        "--output-outage-return", "10",
+        "--output-rest-by-vibration",
+        "--output-rest-overrides-speed",
+        "--rtk-reseed-after-spp-gate",
+        "--output-reseed-settle", "10",
+        "--output-rest-level-covariance",
+        "--output-heading-hold-steady-rate",
+        "--output-gyro-noise-from-rest",
+        "--output-doppler-robust",
+    };
+    return arguments;
+}
+
+std::string presetHelp(const std::vector<std::string>& arguments) {
+    std::string help;
+    for (const auto& argument : arguments) {
+        const bool option = argument.rfind("--", 0) == 0;
+        help += option ? (help.empty() ? "" : "\n") + std::string(32, ' ') + argument : " " + argument;
+    }
+    return help + "\n";
+}
+
+/// Replaces --preset vehicle-attitude or vehicle-attitude-outage by its options,
+/// put before all others so that the config file and the command line override
+/// them. As for the other presets the last --preset counts. Returns the name of
+/// the preset replaced, or an empty string.
+std::string expandVehiclePreset(std::vector<std::string>& arguments) {
+    std::size_t last = 0;
+    for (std::size_t i = 1; i + 1 < arguments.size(); ++i) {
+        if (arguments[i] == "--preset") last = i++;
+    }
+    const std::string name = last == 0 ? "" : arguments[last + 1];
+    if (name != kVehicleAttitudePreset && name != kVehicleAttitudeOutagePreset) return "";
+    for (std::size_t i = 1; i + 1 < arguments.size();) {
+        if (arguments[i] == "--preset") {
+            arguments.erase(arguments.begin() + static_cast<std::ptrdiff_t>(i),
+                            arguments.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+        } else {
+            ++i;
+        }
+    }
+    auto preset = vehicleAttitudePresetArguments();
+    if (name == kVehicleAttitudeOutagePreset) {
+        const auto& more = vehicleAttitudeOutagePresetArguments();
+        preset.insert(preset.end(), more.begin(), more.end());
+    }
+    arguments.insert(arguments.begin() + 1, preset.begin(), preset.end());
+    return name;
 }
 
 void printAdvancedUsage(const char* program_name) {
@@ -387,10 +532,29 @@ void printAdvancedUsage(const char* program_name) {
         << "  --imu-misalignment-rpy-deg r,p,y\n"
         << "                                Upstream Euler_to_CTM raw -> body-FRD rotation,\n"
         << "                                followed by FRD -> FLU conversion\n"
+        << "  --imu-boresight-rpy-deg r,p,y\n"
+        << "                                Small IMU-to-vehicle mounting angle (deg): the roll/\n"
+        << "                                pitch/heading offset of the IMU frame from the vehicle\n"
+        << "                                frame, as `gnss attitude-eval` reports it (`mean`, or\n"
+        << "                                its suggested_boresight_rpy_deg). Rotates the IMU samples\n"
+        << "                                into the vehicle frame after the axis convention, so\n"
+        << "                                attitude output refers to the vehicle. Default: none\n"
         << "  --out <fused.pos>            Output position file (default: output/fused_solution.pos)\n"
         << "  --kml <fused.kml>            Optional KML trajectory output\n"
-        << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) debug CSV, one row per\n"
-        << "                                fused epoch (validation against reference.csv attitude)\n"
+        << "  --attitude-csv <path>        Optional roll/pitch/yaw (deg) CSV with the filter's\n"
+        << "                                1-sigma per angle, one row per fused epoch (score it\n"
+        << "                                with `gnss attitude-eval`)\n"
+        << "  --attitude-sigma-floor-deg r,p,y\n"
+        << "                                Add these 1-sigma floors (deg) in quadrature to the\n"
+        << "                                --attitude-csv sigma columns only; the filter is\n"
+        << "                                unchanged. The filter's attitude sigma leaves out\n"
+        << "                                slowly varying errors (mounting, vehicle flex); take the\n"
+        << "                                floor from `gnss attitude-eval` on other drives of the\n"
+        << "                                same vehicle (suggested_sigma_floor_deg). Default: 0,0,0\n"
+        << "  --attitude-yaw-sigma-scaling Multiply the yaw sigma in --attitude-csv by the factor\n"
+        << "                                (>= 1) by which the filter's own yaw corrections exceed\n"
+        << "                                what it expects of them; the filter is unchanged. Leaves\n"
+        << "                                out the mounting angle. Default: off\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -447,6 +611,12 @@ void printAdvancedUsage(const char* program_name) {
         << "  --heading-recovery-cooldown-epochs <n>\n"
         << "                                Velocity-update epochs to wait after a recovery fires\n"
         << "                                before it can fire again. Default: 20\n"
+        << "  --heading-latch-direction-check\n"
+        << "                                After the heading latch, compare the raw IMU with the GNSS\n"
+        << "                                velocity since the last stop to tell forward from reverse;\n"
+        << "                                when clearly reversing, turn the heading by 180 deg.\n"
+        << "                                Applies to the loose ESKF that writes --out.\n"
+        << "                                Default: off\n"
         << "  --consider-before-heading-latch\n"
         << "                                Until the heading is latched, GNSS, ZUPT and NHC updates\n"
         << "                                leave the attitude and IMU biases unchanged (Schmidt\n"
@@ -463,6 +633,116 @@ void printAdvancedUsage(const char* program_name) {
         << "                                Keep --out from the main loose ESKF under --navi776-tc,\n"
         << "                                wherever it is given. Of the two explicit flags, the\n"
         << "                                last one wins\n"
+        << "  --output-lateral-constraint  Road vehicles: the independent output filter takes zero\n"
+        << "                                sideways velocity after its heading latch, which holds\n"
+        << "                                the heading, and grossly wrong GNSS positions no longer\n"
+        << "                                turn it. The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-hold        The independent output filter keeps its heading while the\n"
+        << "                                vehicle stands still, instead of integrating the gyro,\n"
+        << "                                and takes the yaw gyro bias from it.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-hold-steady-rate\n"
+        << "                                Implies --output-heading-hold and also holds, whatever\n"
+        << "                                the gyro bias, after 5 s of constant yaw rate at a GNSS\n"
+        << "                                speed below 3 m/s: for a noisy gyro or a poor Doppler\n"
+        << "                                velocity at stops. Default: off\n"
+        << "  --output-mounting-yaw        With --output-lateral-constraint: estimate the yaw angle\n"
+        << "                                between IMU and vehicle, which the constraint otherwise\n"
+        << "                                takes for 0. The heading is then that of the IMU; the\n"
+        << "                                run summary gives the angle. Default: off\n"
+        << "  --output-prelatch-guard      Until the heading latch, and while Doppler velocities do\n"
+        << "                                not keep coming, the independent output filter takes its\n"
+        << "                                velocity from the RTK positions, keeps it through gaps,\n"
+        << "                                and returns to the RTK position when more than 10 m\n"
+        << "                                away. Roll and pitch follow gravity; no heading.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-heading-from-positions\n"
+        << "                                Implies --output-prelatch-guard. Without Doppler, take the\n"
+        << "                                heading of the independent output filter from the course\n"
+        << "                                between FIXED or FLOAT positions once ten agree with the\n"
+        << "                                gyro at 3 m/s or more; the speed between them then stands\n"
+        << "                                in for the Doppler velocity. The RTK stream is unchanged.\n"
+        << "                                Default: off\n"
+        << "  --output-float-covariance    Give the independent output filter an estimated error of\n"
+        << "                                each FLOAT position, from the RTK filter, its residuals\n"
+        << "                                and the distance to the SPP position, instead of 0.1 m\n"
+        << "                                for all. Positions that are not FIXED and close in time,\n"
+        << "                                above all at rest, count as one.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-doppler-sigma-from-imu\n"
+        << "                                Trust the Doppler velocity in the independent output\n"
+        << "                                filter more while it agrees with the IMU: lower its\n"
+        << "                                sigma to twice the scatter of their difference over\n"
+        << "                                5 s, 0.1 m/s at least. The RTK stream is unchanged.\n"
+        << "                                Default: off\n"
+        << "  --output-doppler-label-check\n"
+        << "                                For a rover file whose header labels signals wrongly:\n"
+        << "                                solve the Doppler velocity of the independent output\n"
+        << "                                filter without the signals whose phase contradicts\n"
+        << "                                their code range.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-tilt-limit    Take roll and pitch of the independent output filter for\n"
+        << "                                good to 3 deg (1-sigma) when the heading latches; the\n"
+        << "                                filter's own figure grows without limit before that.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-tilt-sigma <deg>\n"
+        << "                                The same with another limit than 3 deg, up to 90\n"
+        << "  --output-latch-tilt-keep-correlations\n"
+        << "                                The same, but keep the correlations of roll and pitch\n"
+        << "                                with the other states instead of dropping them\n"
+        << "  --output-rest-level-covariance\n"
+        << "                                When the independent output filter levels itself with\n"
+        << "                                the accelerometers at a stand-still before the first\n"
+        << "                                heading, also set the sigma of roll, pitch and the\n"
+        << "                                sensor biases to what that measures. Without it they\n"
+        << "                                grow with the length of the stop.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-turn-covariance\n"
+        << "                                When the first heading turns the attitude of the\n"
+        << "                                independent output filter, turn the covariance of\n"
+        << "                                position and velocity with it.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-latch-course-sigma <deg>\n"
+        << "                                Take the first heading of the independent output\n"
+        << "                                filter only once the Doppler velocities of the last\n"
+        << "                                10 s give the course to this 1-sigma (above 0 to 30),\n"
+        << "                                and leave out those that climb or sink too steeply.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-outage-return <s>  After this long without a position (5 to 600), set\n"
+        << "                                position and velocity of the independent output filter\n"
+        << "                                to the new ones once three positions over 2 s agree\n"
+        << "                                with the Doppler velocity, even if --max-position-nis\n"
+        << "                                refuses them.\n"
+        << "                                Needs --output-lateral-constraint.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-reseed-settle <s>   For this long after --rtk-reseed-after-spp-gate has\n"
+        << "                                restarted the RTK (above 0 to 60), the independent\n"
+        << "                                output filter takes the code position instead of an RTK\n"
+        << "                                position more than 6 m from it horizontally.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-rest-by-vibration   Without a GNSS speed for 2 s, the independent output\n"
+        << "                                filter takes the car to stand still only if the IMU is\n"
+        << "                                as quiet as it was at rest so far, its acceleration\n"
+        << "                                steady, and the filter's own speed near zero; not\n"
+        << "                                because the last GNSS speed was zero.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-rest-overrides-speed With --output-rest-by-vibration: an IMU that is steady\n"
+        << "                                for 3 s overrules an own speed above 4 m/s, and any own\n"
+        << "                                speed after 12 s. For road vehicles only.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-gyro-noise-from-rest Measure the noise of the gyros while the car stands\n"
+        << "                                (from the 11th steady second on) and let the independent\n"
+        << "                                output filter use it instead of the density of\n"
+        << "                                --imu-grade where it is higher.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --output-doppler-robust      Solve the Doppler velocity of the independent output\n"
+        << "                                filter with signals weighted by C/N0 and outliers\n"
+        << "                                down-weighted; epochs whose signals disagree give none.\n"
+        << "                                Also uses epochs without an RTK position, and tells a\n"
+        << "                                stand-still by the vibration once GNSS is lost for 2 s.\n"
+        << "                                Implies --output-latch-tilt-limit; combine with\n"
+        << "                                --output-latch-tilt-sigma for another limit.\n"
+        << "                                The RTK stream is unchanged. Default: off\n"
         << "  --max-position-nis <v>       Reject a GNSS position update if its normalized\n"
         << "                                innovation squared per observation exceeds this (guards\n"
         << "                                against RTK float-reconvergence jumps corrupting attitude\n"
@@ -482,6 +762,15 @@ void printAdvancedUsage(const char* program_name) {
         << "                                through (<=0 disables). Default: 30\n"
         << "  --preset <survey|low-cost|moving-base|odaiba>\n"
         << "                                RTK tuning preset, only used with --base (default: none)\n"
+        << "  --preset vehicle-attitude-outage\n"
+        << "                                Experimental: tested on development data only. The\n"
+        << "                                options of vehicle-attitude, next, and for GNSS\n"
+        << "                                outages such as tunnels these as well:\n"
+        << presetHelp(vehicleAttitudeOutagePresetArguments())
+        << "  --preset vehicle-attitude    Road vehicles, needs --base. Stands for these options;\n"
+        << "                                a value given for one of them wins, before or after\n"
+        << "                                it, and a later --preset replaces them all:\n"
+        << presetHelp(vehicleAttitudePresetArguments())
         << "  --ratio <value>              RTK ambiguity ratio threshold (default: 3.0)\n"
         << "  --max-baseline-m <v>         Max RTK baseline length in meters (default: 20000)\n"
         << "  --elevation-mask-deg <v>     RTK elevation mask in degrees (default: 15)\n"
@@ -553,6 +842,18 @@ void printAdvancedUsage(const char* program_name) {
         << "  --tc-doppler-max-baseline <m>\n"
         << "                                Build Doppler rows only while the float baseline is\n"
         << "                                at or below this many meters (default: 0 = no gate)\n"
+        << "  --tc-velocity-check <mps>    Restart the closed-loop INS from the epoch Doppler\n"
+        << "                                velocity when the RTK velocity state is further than\n"
+        << "                                this from it. Requires --tc-closed-loop. 0 = off\n"
+        << "                                (default)\n"
+        << "  --rtk-doppler-slip-mean      Test for cycle slips with the mean Doppler of both\n"
+        << "                                epochs at every interval. Default: only for epochs\n"
+        << "                                more than 0.22 s apart\n"
+        << "  --rtk-reseed-after-spp-gate  When an INS-seeded FLOAT is rejected for being over\n"
+        << "                                150 m from the code position, start the next epoch\n"
+        << "                                from the code position, not from the rejected one.\n"
+        << "                                Without it RTK may never return after a long outage.\n"
+        << "                                Default: off\n"
         << "  --navi776-tc                 Enable the validated navi.776 short-baseline combo:\n"
         << "                                closed loop + velocity states + Doppler rows\n"
         << "                                (sigma 0.5, 1000 m gate) + gated adaptive noise\n"
@@ -660,6 +961,11 @@ EulerAnglesDeg fluEnuQuaternionToNedEulerDeg(const Eigen::Quaterniond& attitude_
 
 class AttitudeCsvWriter {
 public:
+    /// Per-axis floor (deg) added in quadrature to the reported sigma only.
+    Eigen::Vector3d sigma_floor_deg = Eigen::Vector3d::Zero();
+    /// --output-mounting-yaw: two more columns.
+    bool write_mounting_yaw = false;
+
     bool open(const std::string& path) {
         if (path.empty()) {
             return true;
@@ -668,18 +974,34 @@ public:
         if (!file_.is_open()) {
             return false;
         }
-        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg\n";
+        file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg"
+              << (write_mounting_yaw ? ",mounting_yaw_deg,mounting_yaw_sigma_deg\n" : "\n");
         return true;
     }
 
-    void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu) {
+    /// attitude_error_cov_rad2: the filter's body-frame attitude error
+    /// covariance (rad^2); written as 1-sigma roll/pitch/yaw in degrees.
+    void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
+               const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale,
+               double mounting_yaw_rad = 0.0, double mounting_yaw_sigma_rad = 0.0) {
         if (!file_.is_open()) {
             return;
         }
         const auto angles = fluEnuQuaternionToNedEulerDeg(attitude_body_to_enu);
+        Eigen::Matrix3d rpy_cov = libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(
+            attitude_body_to_enu, attitude_error_cov_rad2);
+        rpy_cov(2, 2) *= yaw_sigma_scale * yaw_sigma_scale;
         file_ << time.week << "," << std::fixed << std::setprecision(3) << time.tow << ","
               << std::setprecision(4) << angles.roll_deg << "," << angles.pitch_deg << ","
-              << angles.yaw_deg << "\n";
+              << angles.yaw_deg;
+        for (int k = 0; k < 3; ++k) {
+            file_ << "," << std::sqrt(std::max(rpy_cov(k, k), 0.0) +
+                                       sigma_floor_deg(k) * sigma_floor_deg(k));
+        }
+        if (write_mounting_yaw) {
+            file_ << "," << mounting_yaw_rad * 180.0 / M_PI << "," << mounting_yaw_sigma_rad * 180.0 / M_PI;
+        }
+        file_ << "\n";
     }
 
 private:
@@ -721,12 +1043,15 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         },
         {
             {"--base-ecef", libgnss_apps::TomlArrayStyle::SEPARATE_ARGUMENTS},
+            {"--imu-boresight-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
+            {"--attitude-sigma-floor-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--imu-misalignment-rpy-deg", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
             {"--lever-arm", libgnss_apps::TomlArrayStyle::COMMA_JOINED},
         },
     };
     std::vector<std::string> expanded_arguments =
         libgnss_apps::expandTomlConfigArguments(argc, argv, schema);
+    const std::string vehicle_preset = expandVehiclePreset(expanded_arguments);
     std::vector<char*> expanded_argv;
     expanded_argv.reserve(expanded_arguments.size());
     for (auto& argument : expanded_arguments) {
@@ -736,6 +1061,7 @@ FuseOptions parseArguments(int argc, char* argv[]) {
     argv = expanded_argv.data();
 
     FuseOptions options;
+    options.vehicle_preset = vehicle_preset;
     // LooseCouplingProcessor::Config's own library-wide default for both of
     // these is 0.0 (no innovation gating at all -- see
     // fusion_update::applyDenseUpdate, threshold<=0 disables the check).
@@ -799,6 +1125,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
                 argumentError("--imu-format must be ppc or rtklibexplorer-sf",
                               argv[0]);
             }
+        } else if (arg == "--imu-boresight-rpy-deg") {
+            options.imu_boresight_flu = boresightImuToVehicleFlu(
+                parseVector3(requireValue(arg, i, argc, argv), arg));
+            options.imu_boresight_enabled = true;
         } else if (arg == "--imu-misalignment-rpy-deg") {
             options.imu_raw_to_body_flu = rtklibExplorerRawToBodyFlu(
                 parseVector3(requireValue(arg, i, argc, argv), arg));
@@ -810,6 +1140,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.write_kml = true;
         } else if (arg == "--attitude-csv") {
             options.attitude_csv_path = requireValue(arg, i, argc, argv);
+        } else if (arg == "--attitude-sigma-floor-deg") {
+            options.attitude_sigma_floor_deg = parseVector3(requireValue(arg, i, argc, argv), arg);
+            if (!options.attitude_sigma_floor_deg.allFinite() ||
+                (options.attitude_sigma_floor_deg.array() < 0.0).any()) {
+                argumentError("--attitude-sigma-floor-deg needs three finite values >= 0", argv[0]);
+            }
         } else if (arg == "--integrity-student-t-front-end") {
             options.integrity_student_t_front_end = true;
         } else if (arg ==
@@ -888,12 +1224,75 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         } else if (arg == "--heading-recovery-cooldown-epochs") {
             options.fusion_config.heading_recovery_cooldown_epochs =
                 libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--heading-latch-direction-check") {
+            options.heading_latch_direction_check = true;
         } else if (arg == "--consider-before-heading-latch") {
             options.fusion_config.consider_attitude_and_biases_before_heading_latch = true;
         } else if (arg == "--independent-output-filter") {
             options.independent_output_filter_choice = true;
         } else if (arg == "--no-independent-output-filter") {
             options.independent_output_filter_choice = false;
+        } else if (arg == "--output-lateral-constraint") {
+            options.output_lateral_constraint = true;
+        } else if (arg == "--attitude-yaw-sigma-scaling") {
+            options.fusion_config.yaw_sigma_scale_enable = true;
+        } else if (arg == "--output-heading-hold") {
+            options.output_heading_hold = true;
+        } else if (arg == "--output-heading-hold-steady-rate") {
+            options.output_heading_hold = true;
+            options.output_heading_hold_steady_rate = true;
+        } else if (arg == "--output-mounting-yaw") {
+            options.output_mounting_yaw = true;
+        } else if (arg == "--output-prelatch-guard") {
+            options.output_prelatch_guard = true;
+        } else if (arg == "--output-heading-from-positions") {
+            options.output_heading_from_positions = true;
+            options.output_prelatch_guard = true;
+        } else if (arg == "--output-float-covariance") {
+            options.output_float_covariance = true;
+        } else if (arg == "--output-doppler-sigma-from-imu") {
+            options.output_doppler_sigma_from_imu = true;
+        } else if (arg == "--output-doppler-label-check") {
+            options.output_doppler_label_check = true;
+        } else if (arg == "--output-doppler-robust") {
+            options.output_doppler_robust = true;
+            options.output_latch_tilt_limit = true;
+        } else if (arg == "--output-latch-tilt-limit") {
+            options.output_latch_tilt_limit = true;
+        } else if (arg == "--output-latch-tilt-keep-correlations") {
+            options.output_latch_tilt_limit = true;
+            options.output_latch_tilt_keep_correlations = true;
+        } else if (arg == "--output-rest-level-covariance") {
+            options.output_rest_level_covariance = true;
+        } else if (arg == "--output-latch-turn-covariance") {
+            options.output_latch_turn_covariance = true;
+        } else if (arg == "--output-latch-course-sigma") {
+            options.output_latch_course_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_latch_course_sigma_deg > 0.0 && options.output_latch_course_sigma_deg <= 30.0)) {
+                argumentError("--output-latch-course-sigma must be above 0 and at most 30 deg", argv[0]);
+            }
+        } else if (arg == "--output-rest-by-vibration") {
+            options.output_rest_by_vibration = true;
+        } else if (arg == "--output-rest-overrides-speed") {
+            options.output_rest_overrides_speed = true;
+        } else if (arg == "--output-gyro-noise-from-rest") {
+            options.output_gyro_noise_from_rest = true;
+        } else if (arg == "--output-outage-return") {
+            options.output_outage_return_s = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_outage_return_s >= 5.0 && options.output_outage_return_s <= 600.0)) {
+                argumentError("--output-outage-return must be from 5 to 600 s", argv[0]);
+            }
+        } else if (arg == "--output-reseed-settle") {
+            options.output_reseed_settle_s = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_reseed_settle_s > 0.0 && options.output_reseed_settle_s <= 60.0)) {
+                argumentError("--output-reseed-settle must be above 0 and at most 60 s", argv[0]);
+            }
+        } else if (arg == "--output-latch-tilt-sigma") {
+            options.output_latch_tilt_limit = true;
+            options.output_latch_tilt_sigma_deg = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.output_latch_tilt_sigma_deg > 0.0 && options.output_latch_tilt_sigma_deg <= 90.0)) {
+                argumentError("--output-latch-tilt-sigma must be above 0 and at most 90 deg", argv[0]);
+            }
         } else {
             matched = false;
         }
@@ -1037,6 +1436,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.tc_doppler_sigma_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--tc-doppler-max-baseline") {
             options.tc_doppler_max_baseline_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--tc-velocity-check") {
+            options.tc_velocity_check_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--rtk-doppler-slip-mean") {
+            options.rtk_doppler_slip_mean = true;
+        } else if (arg == "--rtk-reseed-after-spp-gate") {
+            options.rtk_reseed_after_spp_gate = true;
         } else if (arg == "--imu-time-offset") {
             options.imu_time_offset_s = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--imu-time-offset-score-start-epoch") {
@@ -1131,6 +1536,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         if (options.imu_path.empty()) options.imu_path = options.data_dir + "/imu.csv";
     }
 
+    if (!options.vehicle_preset.empty() && options.base_path.empty()) {
+        argumentError("--preset " + options.vehicle_preset + " requires --base", argv[0]);
+    }
+
     if (options.independent_output_filter_choice.has_value()) {
         options.independent_output_filter = *options.independent_output_filter_choice;
         if (!options.independent_output_filter && options.navi776_tc) {
@@ -1143,6 +1552,103 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.independent_output_filter = true;
             options.independent_output_filter_reason = "--navi776-tc";
         }
+    }
+
+    if (options.output_lateral_constraint && !options.independent_output_filter) {
+        argumentError(
+            "--output-lateral-constraint needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_mounting_yaw && !options.output_lateral_constraint) {
+        argumentError("--output-mounting-yaw needs --output-lateral-constraint", argv[0]);
+    }
+
+    if (options.output_float_covariance && !options.independent_output_filter) {
+        argumentError(
+            "--output-float-covariance needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+    if (options.output_doppler_sigma_from_imu && !options.independent_output_filter) {
+        argumentError(
+            "--output-doppler-sigma-from-imu needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+    if (options.output_heading_hold && !options.independent_output_filter) {
+        argumentError(
+            "--output-heading-hold needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_prelatch_guard && !options.independent_output_filter) {
+        argumentError(
+            "--output-prelatch-guard needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_doppler_label_check && !options.independent_output_filter) {
+        argumentError(
+            "--output-doppler-label-check needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if ((options.output_rest_level_covariance || options.output_latch_turn_covariance ||
+         options.output_latch_course_sigma_deg > 0.0) &&
+        !options.independent_output_filter) {
+        argumentError(
+            "--output-rest-level-covariance, --output-latch-turn-covariance and --output-latch-course-sigma "
+            "need the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_rest_by_vibration && !options.independent_output_filter) {
+        argumentError(
+            "--output-rest-by-vibration needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_rest_overrides_speed && !options.output_rest_by_vibration) {
+        argumentError("--output-rest-overrides-speed needs --output-rest-by-vibration", argv[0]);
+    }
+
+    if (options.output_gyro_noise_from_rest && !options.independent_output_filter) {
+        argumentError(
+            "--output-gyro-noise-from-rest needs the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_reseed_settle_s > 0.0 &&
+        !(options.independent_output_filter && options.rtk_reseed_after_spp_gate)) {
+        argumentError(
+            "--output-reseed-settle needs --rtk-reseed-after-spp-gate and the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_outage_return_s > 0.0 &&
+        !(options.independent_output_filter && options.output_lateral_constraint)) {
+        argumentError(
+            "--output-outage-return needs --output-lateral-constraint and the independent output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
+    }
+
+    if (options.output_latch_tilt_limit && !options.independent_output_filter) {
+        argumentError(
+            "--output-doppler-robust, --output-latch-tilt-limit, --output-latch-tilt-keep-correlations and "
+            "--output-latch-tilt-sigma need the independent "
+            "output filter "
+            "(--independent-output-filter, or --navi776-tc with --base)",
+            argv[0]);
     }
 
     if (options.gnss_pos_path.empty() && options.rover_path.empty()) {
@@ -1228,6 +1734,12 @@ FuseOptions parseArguments(int argc, char* argv[]) {
         options.tc_ddpr_fde_threshold_m < 0.0 || options.tc_ddpr_max_fde_removals < 0) {
         argumentError("DDPR FDE settings must be finite and non-negative", argv[0]);
     }
+    if (!std::isfinite(options.tc_velocity_check_mps) || options.tc_velocity_check_mps < 0.0) {
+        argumentError("--tc-velocity-check must be finite and non-negative", argv[0]);
+    }
+    if (options.tc_velocity_check_mps > 0.0 && !options.tc_closed_loop) {
+        argumentError("--tc-velocity-check requires --tc-closed-loop (or --navi776-tc)", argv[0]);
+    }
     if (options.cmc_ref_switch_epochs < 1) {
         argumentError("--cmc-ref-switch-epochs must be >= 1", argv[0]);
     }
@@ -1256,6 +1768,49 @@ void printIndependentOutputFilterOffReason(const FuseOptions& options) {
     }
 }
 
+// Counts the signals that the RINEX header labels as another band
+// (libgnss::carrierPhaseContradictsCode); their Doppler is unusable too.
+class SignalLabelCheck {
+public:
+    void add(const libgnss::ObservationData& epoch, const libgnss::NavigationData& nav) {
+        for (const auto& obs : epoch.observations) {
+            if (!obs.valid || !obs.has_pseudorange || !obs.has_carrier_phase) continue;
+            auto& [total, wrong] = counts_[{obs.satellite.system, obs.signal}];
+            ++total;
+            wrong += libgnss::carrierPhaseContradictsCode(
+                obs, nav.getEphemeris(obs.satellite, epoch.time));
+        }
+    }
+
+    void warn(const std::string& path) const {
+        for (const auto& [key, count] : counts_) {
+            if (count.first < 100 || count.second < 0.5 * count.first) continue;
+            std::cerr << "Warning: in " << path << " the carrier phase of "
+                      << libgnss::SatelliteId(key.first, 1).toString().substr(0, 1) << " signal at "
+                      << std::fixed << std::setprecision(2)
+                      << libgnss::signalFrequencyHz(key.second, nullptr) / 1.0e6
+                      << " MHz does not match its code range in " << count.second << " of "
+                      << count.first << " observations. "
+                         "The header probably labels the columns wrongly: correct it, or use "
+                         "--output-doppler-label-check.\n"
+                      << std::defaultfloat;
+        }
+    }
+
+private:
+    std::map<std::pair<libgnss::GNSSSystem, libgnss::SignalType>, std::pair<int, int>> counts_;
+};
+
+// Run-summary line for --heading-latch-direction-check, from the filter
+// that writes --out.
+void printHeadingLatchDirectionCheck(const FuseOptions& options,
+                                          const libgnss::LooseCouplingProcessor& writer) {
+    if (!options.heading_latch_direction_check) return;
+    std::cout << "Heading latch direction check: on (flips: "
+              << writer.latchDirectionCheckFlipCount()
+              << ", last LLR: " << writer.lastLatchDirectionLlr() << ")\n";
+}
+
 int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                  const libgnss::ImuAxisConvention& axis_convention,
                  const libgnss::NavigationData& nav_data) {
@@ -1278,9 +1833,13 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         return 1;
     }
 
-    libgnss::LooseCouplingProcessor fusion_processor(options.fusion_config);
+    libgnss::LooseCouplingProcessor::Config main_filter_config = options.fusion_config;
+    main_filter_config.heading_latch_direction_check =
+        options.heading_latch_direction_check;
+    libgnss::LooseCouplingProcessor fusion_processor(main_filter_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;
@@ -1315,7 +1874,11 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         if (fusion_processor.isOriginSet()) {
             fused_solution.addSolution(fusion_processor.toAntennaPositionSolution());
             attitude_writer.write(fusion_processor.state().nominal.time,
-                                  fusion_processor.state().nominal.attitude_body_to_enu);
+                                  fusion_processor.state().nominal.attitude_body_to_enu,
+                                  fusion_processor.state().covariance.block<3, 3>(
+                                      libgnss::fusion_index::ATTITUDE,
+                                      libgnss::fusion_index::ATTITUDE),
+                                  fusion_processor.yawSigmaScale());
         }
         ++processed_epochs;
     }
@@ -1344,6 +1907,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         std::cout << "Heading aligned: " << (fusion_processor.isHeadingAligned() ? "yes" : "no") << "\n";
         std::cout << "Heading converged: " << (fusion_processor.isHeadingConverged() ? "yes" : "no") << "\n";
         printIndependentOutputFilterOffReason(options);
+        printHeadingLatchDirectionCheck(options, fusion_processor);
         std::cout << "Output: " << options.out_path << "\n";
         if (options.write_kml) {
             std::cout << "KML: " << options.kml_path << "\n";
@@ -1367,9 +1931,13 @@ int runPositionSolutionFusion(
     }
     gnss_solution.sortByTime();
 
-    libgnss::LooseCouplingProcessor fusion_processor(options.fusion_config);
+    libgnss::LooseCouplingProcessor::Config main_filter_config = options.fusion_config;
+    main_filter_config.heading_latch_direction_check =
+        options.heading_latch_direction_check;
+    libgnss::LooseCouplingProcessor fusion_processor(main_filter_config);
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: "
                   << options.attitude_csv_path << "\n";
@@ -1416,7 +1984,10 @@ int runPositionSolutionFusion(
             fused_solution.addSolution(fusion_processor.toAntennaPositionSolution());
             attitude_writer.write(
                 fusion_processor.state().nominal.time,
-                fusion_processor.state().nominal.attitude_body_to_enu);
+                fusion_processor.state().nominal.attitude_body_to_enu,
+                fusion_processor.state().covariance.block<3, 3>(
+                    libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE),
+                fusion_processor.yawSigmaScale());
         }
         ++processed_epochs;
     }
@@ -1451,6 +2022,7 @@ int runPositionSolutionFusion(
                   << "Fusion initialized: "
                   << (fusion_processor.isInitialized() ? "yes" : "no") << "\n";
         printIndependentOutputFilterOffReason(options);
+        printHeadingLatchDirectionCheck(options, fusion_processor);
         std::cout << "Output: " << options.out_path << "\n";
     }
     return 0;
@@ -1531,6 +2103,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         options.tc_sequential_doppler_update;
     rtk_config.doppler_row_sigma_mps = options.tc_doppler_sigma_mps;
     rtk_config.doppler_row_max_baseline_m = options.tc_doppler_max_baseline_m;
+    rtk_config.doppler_slip_mean_doppler = options.rtk_doppler_slip_mean;
+    rtk_config.ins_prior_reseed_after_spp_gate = options.rtk_reseed_after_spp_gate;
     rtk_config.ins_time_update_position_q_floor_m2 = options.tc_ins_position_q_floor_m2;
     rtk_config.cp_pr_fixed_gate_threshold_m = options.tc_cp_pr_threshold_m;
     rtk_config.cp_pr_fixed_gate_min_pairs = options.tc_cp_pr_min_pairs;
@@ -1604,6 +2178,37 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::RtkImuFusionProcessor::Config rtk_imu_config;
     rtk_imu_config.fusion_config = options.fusion_config;
     rtk_imu_config.independent_output_filter = options.independent_output_filter;
+    rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
+    rtk_imu_config.output_filter_heading_hold_steady_rate = options.output_heading_hold_steady_rate;
+    rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
+    rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
+    rtk_imu_config.tc_velocity_check_mps = options.tc_velocity_check_mps;
+    rtk_imu_config.output_filter_heading_from_positions = options.output_heading_from_positions;
+    rtk_imu_config.output_filter_float_covariance = options.output_float_covariance;
+    rtk_imu_config.output_filter_velocity_sigma_from_imu = options.output_doppler_sigma_from_imu;
+    rtk_imu_config.output_filter_doppler_label_check =
+        options.output_doppler_label_check;
+    rtk_imu_config.output_filter_robust_doppler = options.output_doppler_robust;
+    rtk_imu_config.output_filter_rest_level_covariance = options.output_rest_level_covariance;
+    rtk_imu_config.output_filter_latch_turn_covariance = options.output_latch_turn_covariance;
+    rtk_imu_config.output_filter_latch_course_sigma_deg = options.output_latch_course_sigma_deg;
+    rtk_imu_config.output_filter_outage_return_s = options.output_outage_return_s;
+    rtk_imu_config.output_filter_reseed_settle_s = options.output_reseed_settle_s;
+    rtk_imu_config.output_filter_rest_by_vibration = options.output_rest_by_vibration;
+    rtk_imu_config.output_filter_rest_overrides_speed = options.output_rest_overrides_speed;
+    rtk_imu_config.output_filter_gyro_noise_from_rest = options.output_gyro_noise_from_rest;
+    constexpr double kLatchTiltSigmaDeg = 3.0;
+    if (options.output_latch_tilt_limit) {
+        const double sigma_deg =
+            options.output_latch_tilt_sigma_deg > 0.0 ? options.output_latch_tilt_sigma_deg : kLatchTiltSigmaDeg;
+        rtk_imu_config.output_filter_latch_max_tilt_sigma_rad = sigma_deg * M_PI / 180.0;
+        rtk_imu_config.output_filter_latch_tilt_limit_keeps_correlations = options.output_latch_tilt_keep_correlations;
+    }
+    rtk_imu_config.output_filter_lateral_constraint = options.output_lateral_constraint;
+    // The reverse-start check goes to the filter that writes --out.
+    rtk_imu_config.output_filter_direction_check = options.heading_latch_direction_check;
+    rtk_imu_config.fusion_config.heading_latch_direction_check =
+        options.heading_latch_direction_check && !options.independent_output_filter;
     rtk_imu_config.rtk_ins_prior = options.rtk_ins_prior;
     rtk_imu_config.rtk_ins_prior_inflation = options.rtk_ins_prior_inflation;
     rtk_imu_config.rtk_ins_prior_spp_gate = options.rtk_ins_prior_spp_gate;
@@ -1624,6 +2229,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     // comment. Left empty/unused unless options.rtk_pos_out is set.
     libgnss::Solution rtk_solution_log;
     AttitudeCsvWriter attitude_writer;
+    attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
+    attitude_writer.write_mounting_yaw = options.output_mounting_yaw;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;
@@ -1657,6 +2264,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     int exact_base_epochs = 0;
     int interpolated_base_epochs = 0;
     int skipped_rover_epochs = 0;
+    SignalLabelCheck signal_labels;
 
     while (rover_ok) {
         if (options.max_epochs > 0 && processed_epochs >= options.max_epochs) {
@@ -1719,6 +2327,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             ++imu_cursor;
         }
 
+        signal_labels.add(rover_obs, nav_data);
         auto epoch = rtk_imu.processEpoch(rover_obs, aligned_base_obs, nav_data);
         const auto& pos_solution = epoch.rtk;
         if (epoch.rtk_valid) {
@@ -1738,7 +2347,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
 
         if (epoch.has_output) {
             fused_solution.addSolution(epoch.output);
-            attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu);
+            attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu,
+                                  epoch.attitude_error_cov_rad2, epoch.yaw_sigma_scale,
+                                  epoch.mounting_yaw_rad, epoch.mounting_yaw_sigma_rad);
         }
 
         if (options.verbose && (valid_solutions <= 5 || valid_solutions % 200 == 0)) {
@@ -1775,11 +2386,28 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         return 1;
     }
 
+    const char* unusable = options.output_prelatch_guard
+                               ? "heading is not usable"
+                               : "attitude is not usable and the position can drift far from RTK "
+                                 "(--output-prelatch-guard limits both, --output-heading-from-positions "
+                                 "can also give a heading)";
+    if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned() &&
+        rtk_imu.counters().output_filter_velocity_epochs == 0) {
+        std::cerr << "Warning: no epoch has a Doppler velocity, so the heading was never aligned and the "
+                  << unusable << ". Does " << options.rover_path << " contain Doppler (D1C, ...)?\n";
+    } else if (rtk_imu.counters().output_filter_epochs > 0 && !rtk_imu.outputFilter().isHeadingAligned()) {
+        std::cerr << "Warning: the heading was never aligned, so the " << unusable << ". "
+                  << rtk_imu.counters().output_filter_velocity_epochs << " of "
+                  << rtk_imu.counters().output_filter_epochs << " epochs have a Doppler velocity.\n";
+    }
+    signal_labels.warn(options.rover_path);
+
     if (!options.quiet) {
         const auto& counters = rtk_imu.counters();
         std::cout << "GNSS half: RTK (--base " << options.base_path << ")\n";
         if (!options.rtk_preset.empty()) {
-            std::cout << "RTK preset: " << options.rtk_preset << "\n";
+            std::cout << "RTK preset: " << options.rtk_preset
+                      << (options.vehicle_preset.empty() ? "" : " (from " + options.vehicle_preset + ")") << "\n";
         }
         std::cout << "RTK INS position prior: " << (options.rtk_ins_prior ? "on" : "off");
         if (options.rtk_ins_prior) {
@@ -1869,6 +2497,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << " max_abs_m=" << counters.tc_tdcp_residual_max_abs_m;
         }
         std::cout << "\n";
+        if (options.tc_velocity_check_mps > 0.0) {
+            std::cout << "Closed-loop INS restarted from the Doppler velocity: "
+                      << counters.tc_velocity_check_count << " epochs\n";
+        }
         const bool cp_pr_gate_active = options.tc_closed_loop;
         std::cout << "RTK CP-vs-PR fixed gate: " << (cp_pr_gate_active ? "on" : "off");
         if (cp_pr_gate_active) {
@@ -1957,9 +2589,53 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                       << (rtk_imu.outputFilter().isHeadingAligned() ? "yes" : "no")
                       << ", converged: " << (rtk_imu.outputFilter().isHeadingConverged() ? "yes" : "no")
                       << ")\n";
+            if (options.output_gyro_noise_from_rest) {
+                std::cout << "Gyro noise density at rest (1e-5 rad/s/sqrt(Hz), 0: unknown): "
+                          << 1e5 * rtk_imu.outputFilter().gyroNoiseDensityAtRest() << "\n";
+            }
+            if (options.output_prelatch_guard) {
+                std::cout << "Returns to the RTK position before the heading latch: "
+                          << rtk_imu.outputFilter().prelatchReanchorCount() << "\n";
+            }
+            if (options.output_heading_from_positions) {
+                std::cout << "Heading latched from: "
+                          << (!rtk_imu.outputFilter().isHeadingAligned()               ? "nothing"
+                              : rtk_imu.outputFilter().positionHeadingLatchCount() > 0 ? "RTK positions"
+                                                                                       : "Doppler velocity")
+                          << "\n";
+            }
+            if (options.output_float_covariance) {
+                std::cout << "FLOAT positions with an estimated error: "
+                          << counters.output_filter_float_covariance_epochs << " epochs\n";
+            }
+            if (options.output_reseed_settle_s > 0.0) {
+                std::cout << "RTK positions replaced by the code position after a restart: "
+                          << counters.output_filter_settling_epochs << " epochs\n";
+            }
+            if (options.output_doppler_sigma_from_imu) {
+                std::cout << "Doppler velocities with a lowered sigma: "
+                          << rtk_imu.outputFilter().loweredVelocitySigmaCount() << " epochs\n";
+            }
+            if (options.output_doppler_robust) {
+                std::cout << "Robust Doppler velocity in " << counters.output_filter_robust_doppler_epochs << " of "
+                          << counters.output_filter_epochs << " epochs, and in "
+                          << counters.output_filter_velocity_only_epochs << " without an RTK position\n";
+            } else if (options.output_doppler_label_check) {
+                std::cout << "Doppler velocity solved without mislabelled signals: "
+                          << counters.output_filter_label_checked_epochs << " of "
+                          << counters.output_filter_epochs << " epochs\n";
+            }
+            if (options.output_mounting_yaw) {
+                constexpr double kDeg = 180.0 / M_PI;
+                std::cout << "IMU mounting yaw (IMU minus vehicle heading): "
+                          << rtk_imu.outputFilter().mountingYawRad() * kDeg << " deg, 1-sigma "
+                          << rtk_imu.outputFilter().mountingYawSigmaRad() * kDeg << " deg\n";
+            }
         } else {
             printIndependentOutputFilterOffReason(options);
         }
+        printHeadingLatchDirectionCheck(
+            options, options.independent_output_filter ? rtk_imu.outputFilter() : rtk_imu.fusion());
         std::cout << "Output: " << options.out_path << "\n";
         if (options.write_kml) {
             std::cout << "KML: " << options.kml_path << "\n";
