@@ -177,7 +177,7 @@ def draw_drone(d, view: View, rot, places, spin: float, width: float, colour=Non
         d.line(pts(view(np.stack([-0.02 * up, h - 0.02 * up]))[0]), fill=(92, 104, 126, 255), width=round(11 * width))
         d.line(pts(view(np.stack([-0.02 * up, h - 0.02 * up]))[0]), fill=(150, 164, 188, 255), width=round(4 * width))
     seen_from_above = view(up)[1] > 0
-    for z in np.linspace(-0.05, 0.03, 17)[:: 1 if seen_from_above else -1]:
+    for z in np.linspace(-0.05, 0.03, 49)[:: 1 if seen_from_above else -1]:
         col = (104, 120, 148, 255) if z > 0.029 else (56 + int(200 * (z + 0.05)), 66 + int(220 * (z + 0.05)), 86 + int(260 * (z + 0.05)), 255)
         box = np.array([[0.13, 0.05], [0.13, -0.05], [0.05, -0.075], [-0.12, -0.06], [-0.12, 0.06], [0.05, 0.075]])
         d.polygon(pts(view(box[:, :1] * fwd + box[:, 1:] * left + z * up)[0]), fill=col)
@@ -189,7 +189,7 @@ def draw_drone(d, view: View, rot, places, spin: float, width: float, colour=Non
         d.line(pts(view(np.stack([h - 0.112 * blade, h + 0.112 * blade]))[0]), fill=(205, 220, 240, 150), width=round(4 * width))
         top = h + 0.045 * up
         d.line(pts(view(np.stack([h, top]))[0]), fill=(205, 215, 230, 255), width=round(5 * width))
-        for z in np.linspace(0, 0.016, 5)[:: 1 if seen_from_above else -1]:
+        for z in np.linspace(0, 0.016, 16)[:: 1 if seen_from_above else -1]:
             shade = 1.0 if z > 0.015 else 0.62
             d.polygon(pts(view(ring(top + z * up, fwd, left, 0.036))[0]), fill=tuple(int(shade * v) for v in ANTENNA[i % 4]) + (255,))
 
