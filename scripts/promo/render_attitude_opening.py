@@ -76,7 +76,8 @@ def note(img: Image.Image, text: str) -> None:
     ImageDraw.Draw(img).text((W / 2, H - 30), text, font=font("regular", 19), fill=(176, 185, 202), anchor="mm", stroke_width=2, stroke_fill=(8, 10, 16))
 
 
-def tunnel_frame(data, k: float) -> Image.Image:
+def draw_tunnel(data, k: float) -> Image.Image:
+    """The three cars in the drawn tunnel, seen from ahead."""
     drive, ss = data["drive"], rte.SS
     t = drive.out[0] + data["span"][0] + (0.45 * k + 0.55 * k * k) * (data["span"][1] - data["span"][0])
     down = np.array([0, 0, rte.ANTENNA_M])
@@ -113,6 +114,11 @@ def tunnel_frame(data, k: float) -> Image.Image:
         off = drive.error(name, t)
         if z > 3 and (name == "after" or off > 6):
             d.text((q[0] / ss, q[1] / ss - 26), metres(off) + " off", font=font("bold", 46 if name == "after" else 54), fill=c, anchor="ms", stroke_width=4, stroke_fill=(8, 8, 14))
+    return img
+
+
+def tunnel_frame(data, k: float) -> Image.Image:
+    img = draw_tunnel(data, k)
     img = headline(img, "GNSS is gone.", 880, 104, 1.0)
     img = headline(img, "Only one of them still knows where it is.", 978, 50, (k * TUNNEL_S - 0.9) / 0.4, GOOD)
     note(img, "White: the true car. Red and green: two settings on the same data. Real drive, GNSS taken out on purpose, the tunnel is only drawn.")
@@ -160,6 +166,29 @@ def render(i: int) -> bytes:
     return img.tobytes()
 
 
+def directions_of(path: Path) -> dict[str, np.ndarray]:
+    """East, north, up of each satellite from `gnss visibility --csv`."""
+    directions: dict[str, np.ndarray] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            a, e = np.radians([float(row["azimuth_deg"]), float(row["elevation_deg"])])
+            directions.setdefault(row["satellite"], np.array([np.cos(e) * np.sin(a), np.cos(e) * np.cos(a), np.sin(e)]))
+    return directions
+
+
+def write_video(output: Path, frame, count: int, jobs: int) -> int:
+    """Encode `count` frames; `frame` gives the bytes of one."""
+    encoder = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
+         "-i", "-", "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(output)], stdin=subprocess.PIPE)
+    with get_context("fork").Pool(jobs) as pool:
+        for raw in pool.imap(frame, range(count), chunksize=2):
+            encoder.stdin.write(raw)
+    encoder.stdin.close()
+    return encoder.wait()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for option in ("--reference-csv", "--road-csv", "--before", "--after", "--beam", "--radio", "--nav-obs", "--output"):
@@ -175,33 +204,21 @@ def main() -> int:
     # The sky of the drone video, full screen: its view is laid out for a panel 1150 wide.
     rda.SKY, view, f = (0, 0, W, H), rda.View, W / 1150
     rda.View = lambda az, el, cx, cy, scale: view(az, el, f * cx, f * cy + 60, f * scale * (1.6 if scale > 400 * rda.SS else 1.0))
-    directions = {}
-    with args.nav_obs.open(newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            a, e = np.radians([float(row["azimuth_deg"]), float(row["elevation_deg"])])
-            directions.setdefault(row["satellite"], np.array([np.cos(e) * np.sin(a), np.cos(e) * np.cos(a), np.sin(e)]))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     frames = args.output.with_suffix(".beam")
     frames.mkdir(exist_ok=True)
     x0, y0, x1, y1 = BEAM_CROP
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(BEAM_FROM), "-i", str(args.beam), "-frames:v", str(round(BEAM_S * FPS)), "-vf",
                     f"crop={x1 - x0}:{y1 - y0}:{x0}:{y0},scale={W}:{H}:flags=lanczos", "-q:v", "2", str(frames / "%04d.jpg")], check=True)
-    _STATE.update(drive=rte.Drive(args), span=args.span, flight=rda.Flight(args.radio, directions, True), beam=sorted(frames.glob("*.jpg")))
+    _STATE.update(drive=rte.Drive(args), span=args.span, flight=rda.Flight(args.radio, directions_of(args.nav_obs), True), beam=sorted(frames.glob("*.jpg")))
     if args.still:
         for v in args.still:
             Image.frombytes("RGB", (W, H), render(int(v * FPS))).save(args.output.with_name(f"{args.output.stem}_{v:g}.png"))
         shutil.rmtree(frames)
         return 0
-    encoder = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-         "-i", "-", "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
-         "-movflags", "+faststart", str(args.output)], stdin=subprocess.PIPE)
-    with get_context("fork").Pool(args.jobs) as pool:
-        for frame in pool.imap(render, range(round(sum(s for _, s in SHOTS) * FPS)), chunksize=2):
-            encoder.stdin.write(frame)
-    encoder.stdin.close()
+    code = write_video(args.output, render, round(sum(s for _, s in SHOTS) * FPS), args.jobs)
     shutil.rmtree(frames)
-    return encoder.wait()
+    return code
 
 
 if __name__ == "__main__":
