@@ -110,10 +110,12 @@ python3 apps/gnss.py attitude-eval --attitude attitude.csv --reference-csv refer
 `<run-dir>` holds `rover.obs`, `base.obs`, `base.nav` and `imu.csv`; `--lever-arm`
 is the way from the IMU to the antenna (forward, left, up, in metres).
 
-![A car drives through 60 s without GNSS. Left, --preset vehicle-attitude takes the acceleration for a slope and ends 465 m off; right, --preset vehicle-attitude-outage ends 8.6 m off](docs/attitude_tunnel.gif)
+![Model of a car in a tunnel without GNSS. With --preset vehicle-attitude the estimated position falls behind, 159 m after 41 s; with --preset vehicle-attitude-outage it is 4 m ahead after 47 s](docs/attitude_tunnel.gif)
 
-PPC-Dataset (MIT, Taro Suzuki) `tokyo/run1` with GNSS taken out for 60 s: `--preset vehicle-attitude`
-on the left, `--preset vehicle-attitude-outage` on the right, 465 m and 8.6 m off at the end. Picked because the effect is large.
+PPC-Dataset (MIT, Taro Suzuki) `tokyo/run1` with GNSS taken out for 60 s; the tunnel is only drawn.
+Orange is `--preset vehicle-attitude`, green `--preset vehicle-attitude-outage`. Distances in the picture are
+horizontal, and it stops after 47 s; by then orange, out of view, is 264 m off and green 4.2 m. At the end of the
+60 s, height included, they are 465 m and 8.6 m off. Picked because the effect is large.
 
 | Preset | For | Evidence |
 |---|---|---|
