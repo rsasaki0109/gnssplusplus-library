@@ -398,7 +398,8 @@ def draw_strip(img: Image.Image, data: Data, scene: dict, t: float) -> None:
     img.paste(layer, (0, 0), layer)
 
 
-def main_frame(data: Data, args, scene: dict, t: float, clock: float) -> Image.Image:
+def sky_view(data: Data, args, t: float, clock: float) -> tuple[Image.Image, np.ndarray | None]:
+    """The car, both beams and the sky, without panels, and where the attitude law aims."""
     sat = data.interp(t, data.sat)
     sat_az = math.degrees(math.atan2(sat[0], sat[1]))
     cam = Camera(sat_az + 24.0 * math.sin(2 * math.pi * clock / 34.0 + 0.5))
@@ -437,8 +438,11 @@ def main_frame(data: Data, args, scene: dict, t: float, clock: float) -> Image.I
             if z[i] > 0.4 and z[i + 1] > 0.4:
                 d.line(pts(px[i:i + 2]), fill=BEAM + (int(255 * (1 - k)),), width=6)
     halo = glow.filter(ImageFilter.GaussianBlur(9)).resize((W, H), Image.Resampling.BILINEAR)
-    img = ImageChops.add(img, halo)
+    return ImageChops.add(img, halo), aim
 
+
+def main_frame(data: Data, args, scene: dict, t: float, clock: float) -> Image.Image:
+    img, aim = sky_view(data, args, t, clock)
     draw_strip(img, data, scene, t)
     draw_scope(img, data, t)
     draw_readout(img, data, t)
