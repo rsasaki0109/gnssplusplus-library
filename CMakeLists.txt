@@ -157,6 +157,8 @@ set(GNSS_SOURCES
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp
     src/signal/spoofing_monitor.cpp
+    src/fusion/multi_antenna_attitude.cpp
+    src/fusion/multi_antenna_inertial.cpp
     src/signal/interference_filter.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
@@ -166,6 +168,7 @@ set(GNSS_SOURCES
     src/fusion/fusion_measurement.cpp
     src/fusion/fusion_update.cpp
     src/fusion/fusion_initialization.cpp
+    src/fusion/direction_evidence.cpp
     src/fusion/fusion_processor.cpp
     src/fusion/online_rtk_imu.cpp
     src/fusion/rtk_imu_fusion.cpp

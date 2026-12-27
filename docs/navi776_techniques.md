@@ -450,6 +450,143 @@ error is against the reference trajectory; the fused error is 3D.
   covariance, and then a new sign-off. The
   [rework below](#closed-loop-ins-rework-2026-10-31-not-adopted) tried that.
 
+### Two opt-ins for low-rate data: `--tc-velocity-check` and `--rtk-doppler-slip-mean`
+
+With `--navi776-tc` the RTK was often better on a rover file without Doppler. On seven inputs, turning off the INS time
+update and the Doppler slip test gave the RTK of the file without Doppler. Both parts go wrong mostly at 1 Hz:
+
+- **The INS velocity runs away.** The closed-loop INS restarts from the RTK velocity state, and the Doppler rows that correct
+  that state stop at a baseline of 1 km. Beyond it nothing does. On SmartPNT Data19 the velocity was up to 25 m/s off while the
+  car drove at 8 m/s and the epoch Doppler velocity was good to about 0.1 m/s; FIX and SPP then alternated from epoch to epoch.
+  `--tc-velocity-check 2` restarts the INS from the Doppler velocity whenever the two differ by more than 2 m/s.
+- **Accelerating looks like a slip.** The slip test predicts the phase from the Doppler of the present epoch, so an acceleration
+  a leaves a\*dt^2/2: at 1 Hz, 0.4 m/s^2 is over the 0.2 m limit. `--rtk-doppler-slip-mean` takes the mean of both epochs.
+  Base files without Doppler never run this test. Since `develop` was merged on 2026-12-27 the RTK does this without
+  the option for a moving rover when the epochs are more than 0.22 s apart, so the option now only matters below that.
+  The table was made before.
+
+56 development inputs with Doppler (PPC, UrbanNav, GREAT-MSF, SmartPNT-MSF), one run each. Better and worse: by more than 10 %
+and 0.3 m (P95), 0.05 m (P50), 0.1 deg (roll / pitch) or 0.3 deg (heading).
+
+| | `--navi776-tc` | + velocity check | + both |
+| --- | ---: | ---: | ---: |
+| RTK FIX, mean (%) | 45.7 | 52.1 | 54.8 |
+| RTK FIX over 1 m off, mean (% of epochs) | 1.68 | 1.59 | 2.13 |
+| RTK position P95, geometric mean ratio | 1 | 0.56 | 0.53 |
+| RTK position P95, inputs better / worse | | 32 / 1 | 34 / 1 |
+| Fused position P50, better / worse | | 21 / 2 | 23 / 1 |
+| Fused position P95, better / worse | | 26 / 12 | 27 / 12 |
+| Roll / pitch P95, better / worse | | 10 / 4 | 13 / 4 |
+| Heading P95, better / worse | | 12 / 7 | 12 / 5 |
+
+- **More wrong FIX on some drives:** nagoya/run1 0.6 → 9.9 %, HK Deep-Urban-1 6 → 26 %, nagoya/run2 1.3 → 4.0 %. On nagoya/run1
+  eight lever arms 2-4 cm away give the same figures, so it is not chance. Use the options with `--min-fix-satellites 4`, see below.
+- **The fused P95 can get worse with the same RTK.** On `20240714_data00` (43 → 109 m) the RTK is 30-50 m off after a gap in
+  both cases; the output filter happened to refuse it before.
+- **Off by default**, because the sign-off of the preset holds for the preset as it is. Not tested on a holdout.
+
+**Where the wrong FIX come from, and the guard.** On nagoya/run1 the filter without the check happened to be on an integer set 0.6 m
+off, corrected 13 s later. With the check it is FLOAT there, takes a wrong subset FIX of five ambiguities at ratio 3.9,
+and the hold keeps it for 100 s; the RTK of the file without Doppler does the same. HK Deep-Urban-1 starts from four ambiguities.
+Such fixes have one or two rows more than unknowns, and a high ratio does not vouch for them: with the validated-only KF hold,
+9-46 % of the FIX with four ambiguities were over 1 m off on six inputs, against 0-3 % with eight or more (15 % on Deep-Urban-1).
+
+The existing `--min-fix-satellites 4` refuses them. Same 56 inputs, means in % of epochs:
+
+| | `--navi776-tc` | + both options | + both and `--min-fix-satellites 4` |
+| --- | ---: | ---: | ---: |
+| RTK FIX | 45.7 | 54.8 | 50.7 |
+| RTK FIX over 1 m off | 1.68 | 2.13 | 0.72 |
+| RTK FIX within 1 m | 44.0 | 52.7 | 50.0 |
+| nagoya/run1, FIX / over 1 m off | 78.0 / 0.6 | 71.5 / 9.9 | 69.1 / 0.1 |
+| HK Deep-Urban-1, FIX / over 1 m off | 26.7 / 6.4 | 67.3 / 26.4 | 33.6 / 6.3 |
+| nagoya/run2, FIX / over 1 m off | 52.4 / 1.3 | 56.0 / 4.0 | 53.2 / 3.5 |
+| RTK position P95, geometric mean ratio | 1 | 0.53 | 0.54 |
+| Fused position P95, better / worse | | 27 / 12 | 25 / 14 |
+| Roll / pitch P95, better / worse | | 13 / 4 | 11 / 1 |
+| Heading P95, better / worse | | 12 / 5 | 12 / 4 |
+
+- **Wrong FIX fall on 43 inputs** against both options alone and rise on 1, by 0.1 points. Against `--navi776-tc` they fall on 47
+  and rise on 6, by up to 2.2 points (nagoya/run2).
+- **It costs FIX**, most on nagoya/run3 (69.4 → 47.7 %, wrong 11.9 → 2.4 %) and Tokyo (7-9 points). nagoya/run2 keeps most of its
+  wrong FIX: a 55 s hold about 1.3 m off.
+- **Not better:** the validated-only KF hold (nagoya/run1 0.8 % and Shinjuku 12.8 → 5.1 %, but Odaiba 2.2 → 7.8 %), and, tried
+  on three inputs and not kept, using thin FIX for the output but not for the hold (Deep-Urban-1 still 18 %).
+
+### The error of a FLOAT for the output filter: `--output-float-covariance`
+
+After those options the fused position could still be far off. On `20240714_data00_100c` it was 1.1 m off after a gap of 38 s, took a
+FLOAT 15 m off at once, and then refused good ones: its P95 was 110 m. The RTK reports every FLOAT with a sigma of 0.1 m per axis
+([why](rtk_float_covariance.md)); on that drive half of them were more than 2.9 m off and 5 % more than 32 m.
+
+The option changes the input of the independent output filter in two ways. The RTK stream stays the same, byte for byte.
+
+- **An estimated covariance for each FLOAT:** the existing `SPP_CONSISTENCY_SCALED` mode, plus the former 0.1 m as a floor. FLOAT
+  positions more than 5 m off on that drive then report 6.4 m (median).
+- **Epochs close in time share their error:** the covariance of a position that is not FIXED grows by 2 s over the epoch interval,
+  and by 60 s over it at rest. Without this a car parked under cover followed a multipath error that stayed for minutes
+  (nagoya/run3 P95 15 → 76 m; with it 8 m). 30 s and 120 s at rest gave much the same on ten inputs.
+
+The same 56 development inputs, `--output-lateral-constraint --heading-latch-direction-check --output-heading-hold
+--output-mounting-yaw --output-heading-from-positions` in every column, better / worse as above against the first column:
+
+| | `--navi776-tc` | + the two options and `--min-fix-satellites 4` | + `--output-float-covariance` |
+| --- | ---: | ---: | ---: |
+| Fused position P50, ratio | 1 | 0.73 (22 / 4) | 0.61 (27 / 2) |
+| Fused position P95, ratio | 1 | 0.69 (25 / 14) | 0.37 (48 / 2) |
+| Fused position P99, ratio | 1 | 0.68 (31 / 14) | 0.35 (44 / 9) |
+| Roll / pitch P95, ratio | 1 | 0.78 (11 / 1) | 0.51 (37 / 0) |
+| Heading P95, ratio | 1 | 0.87 (12 / 4) | 0.57 (26 / 1) |
+| `20240714_data00_100c`, position P95 (m) | 43.4 | 110.4 | 10.6 |
+| UrbanNav Odaiba (m) | 22.8 | 22.0 | 2.7 |
+| UrbanNav Shinjuku (m) | 24.0 | 23.7 | 7.7 |
+| nagoya/run1 (m) | 20.8 | 23.6 | 3.8 |
+| HK Medium-Urban-1 (m) | 129 | 127 | 125 |
+
+(These are replays of the output filter with the recorded RTK, scored at the epochs that `gnss fuse` writes. They match it to 0.1 mm
+on six inputs. The first figures here counted the epochs without RTK at half weight; corrected on 2026-12-24.)
+
+`scripts/promo/render_float_trust.py` renders the Odaiba and Shinjuku drives before and after as a video.
+
+- **Use it with the RTK options.** Alone, on six inputs, it helped Shinjuku (24 → 12 m) and nagoya/run2 (19 → 6 m), but nagoya/run3
+  went from 9 to 17 m and `20240714_data00_100c` from 43 to 54 m.
+- **Worse:** `20240718_data01` (two receivers of one drive), P95 1.0 → 1.9 m.
+- **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off. A wrong FIX is still taken at 0.1 m.
+- Default off; development data only, and the two times were chosen on it.
+
+### The sigma of the Doppler velocity: `--output-doppler-sigma-from-imu`
+
+With the options above UrbanNav Shinjuku was still up to 55 m off at 29 min. The filter took a FIX with a height 22 m off, and the
+FLOAT positions that brought it back left a vertical velocity of -1.2 m/s. The Doppler velocity was right to about 0.2 m/s but
+reported 2.5 to 4 m/s, so it corrected nothing, and the height sank for 60 s with few positions.
+
+That sigma cannot be lowered for all. The SPP assumes 0.5 m/s per Doppler, and the errors are typically 5 to 10 % of the reported sigma
+(median); but on the PPC runs 5 % of them exceed it. A constant factor of 0.2 raised the position P95 on three of eight inputs
+(nagoya/run1 3.8 → 10.6 m).
+
+The option measures it instead. The Doppler velocity less the free integral of the IMU is constant while both are good, whatever the
+error of the filter's own velocity. The sigma becomes twice the scatter of that difference over the last 5 s, at least 0.1 m/s and
+never more than reported; an outlier in the current epoch counts in full. It acts from the heading latch on. The RTK stream stays the
+same, byte for byte.
+
+The 56 development inputs, better / worse as above:
+
+| | against `--output-float-covariance` | against `--navi776-tc` |
+| --- | ---: | ---: |
+| Fused position P50, ratio | 0.99 (1 / 0) | 0.60 (27 / 2) |
+| Fused position P95, ratio | 0.92 (10 / 0) | 0.34 (49 / 2) |
+| Roll / pitch P95, ratio | 0.96 (0 / 0) | 0.49 (36 / 0) |
+| Heading P95, ratio | 0.98 (1 / 0) | 0.56 (28 / 1) |
+| UrbanNav Shinjuku, position P95 / largest (m) | 7.7 / 55 → 2.7 / 19 | |
+| UrbanNav Odaiba, position P95 (m) | 2.7 → 1.7 | |
+
+- **Use it with the options above.** On eight inputs with none of them it helped three, but HK Deep-Urban-1 went from 37 to 50 m.
+- **Limit:** after a long run of FIX the filter is so sure of its velocity that a lower sigma changes little. A wrong FIX that drifts
+  for seconds still takes the velocity with it (seen on synthetic data).
+- **Not solved:** HK Medium-Urban-1 and Harsh-Urban-1 stay over 100 m off.
+- Default off; development data only. The factor, window and floor were compared on eight of these inputs. A factor of 1 gave a lower
+  P95 (18 / 0) but raised the P99 on three.
+
 ### Closed-loop INS rework (2026-10-31, not adopted)
 
 An experiment build (not merged) reworked the closed-loop INS as the previous
@@ -625,3 +762,365 @@ The bridge resolves the Tokyo2 ON tail and preserves fix statuses, but it
 is not a universal preset: bridged OFF is better on tokyo3 and the bridge
 hurts the tokyo2 OFF p95. Keep it as an explicit offline recovery option,
 not an automatic part of `--navi776-tc`.
+
+## RTK after a long outage (`--rtk-reseed-after-spp-gate`)
+
+After a gap of a minute, RTK often did not come back: `gnss fuse --preset
+vehicle-attitude` wrote only code positions (status 1), in one case for at
+least 5 minutes with good signals.
+
+**Cause.** The IMU carries the RTK position through the gap and it drifts. The
+first FLOAT is then more than 150 m from the code position and is rejected, but
+the filter keeps it and moves it on with the IMU at the next epoch, so the next
+FLOAT is rejected too (see "A float far from SPP can lock in" above).
+
+**Option.** With `--rtk-reseed-after-spp-gate` (default off, not in the preset)
+the epoch after such a rejection starts from the code position.
+
+**Check on development data (2026-12-25).** All of these data had been used
+before, so this is no holdout. Preset with and without the option:
+
+- 399 simulated tunnels of 60 or 180 s without rover epochs: 321 on 74
+  development inputs, 78 on the GICI drives; scored over the 60 s after the
+  exit.
+- the same 86 inputs as whole runs, nothing removed.
+
+The option changed the RTK output in 335 of the 399 tunnels. For those, the median
+over tunnels of each tunnel's median RTK error, and the number of tunnels at
+least 20% better / 25% worse:
+
+| Data | Gap | Tunnels | Without | With | Better / worse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development | 60 s | 123 | 3.88 m | 0.83 m | 90 / 14 |
+| Development | 180 s | 136 | 4.23 m | 0.86 m | 97 / 9 |
+| GICI | 60 s | 44 | 14.93 m | 0.12 m | 41 / 1 |
+| GICI | 180 s | 32 | 14.79 m | 0.07 m | 29 / 0 |
+
+RTK status over the 60 s, share of the seconds with a reference. A FIX is
+wrong above 0.5 m. Left out are 29 inputs where over 90% of the FIX epochs of the
+whole run are above 0.5 m (on most, the offset from the reference looks
+constant, so they cannot tell right from wrong), and tunnels whose status and
+reference epochs could not be paired:
+
+| Data | Option | Correct FIX | Wrong FIX | FLOAT | Code only |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Development (162 tunnels) | without | 10.3% | 0.2% | 10.2% | 79.3% |
+| | with | 44.0% | 2.2% | 47.7% | 6.1% |
+| GICI (70 tunnels) | without | 3.4% | 0.7% | 0.9% | 95.1% |
+| | with | 67.5% | 8.1% | 23.0% | 1.4% |
+
+Fused position, P95 over the 60 s, median over the changed tunnels:
+
+| Data | Gap | Without | With | Better / worse |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 60 s | 6.76 m | 3.55 m | 75 / 18 |
+| Development | 180 s | 8.15 m | 7.00 m | 74 / 26 |
+| GICI | 60 s | 8.89 m | 1.03 m | 37 / 2 |
+| GICI | 180 s | 20.86 m | 3.94 m | 19 / 2 |
+
+**What gets worse.**
+
+- More wrong FIX in absolute terms, as the tables show. Of all FIX, the wrong
+  share rises from 1.7% to 4.7% on the development data and falls from 18% to
+  11% on GICI.
+- The first positions after a re-seed can be far off and still pull the fused
+  position. On a GICI `5.1` tunnel (60 s) it was about 47 m off for five
+  seconds, against 5 to 16 m without the option. On nagoya/run3 (180 s) its P95
+  went from 31 to 121 m.
+- With `--output-outage-return 10 --output-rest-by-vibration` as well, the
+  changed tunnels gain more (180 s: 5.66 to 3.84 m, GICI 13.21 to 0.81 m), but
+  one drive whose fused position was already kilometres off took 6 s
+  instead of 2 s to return.
+- Tilt P95 got 25% worse on 76 tunnels and 20% better on 48; its median rose from
+  0.15° to 0.16°. Heading P95 gained overall: 20% better on 96 and 25% worse on
+  53, median 0.80° to 0.66°, most of it after gaps of 60 s.
+
+**Whole runs.** 61 of the 86 score the same. On the 24 development inputs that
+change, the fused position P95 is over 5% lower on 6 and higher on 1
+(`Data02_20220309`, 5.39 to 6.28 m), and heading P95 lower on 3 and higher on 2 (by
+0.03° at most). On the 45 development inputs left for the FIX check, correct FIX
+goes from 57.6% to 58.0% and wrong FIX stays at 2.0%. On GICI `4.3` the median
+error of the fused position falls from 6.88 to 0.45 m, but wrong FIX rises
+from 1 to 44 epochs and heading P95 from 1.16° to 1.52°. On `HKHarshUrban1`,
+heading P95 falls from 21.3° to 12.8°, but with the two output options
+it rises from 10.1° to 17.1°.
+
+### Uncertain first positions after the restart (`--output-reseed-settle`)
+
+The first RTK positions after a re-seed can be 14 to 45 m off and pull the fused
+position with them (28 of the 335 tunnels above). With `--output-reseed-settle
+<s>` (default off, not in the preset; needs `--rtk-reseed-after-spp-gate`) the
+independent output filter compares each RTK position in the first seconds after a
+re-seed with the code position of the epoch. If they differ by more than 6 m
+horizontally, it takes the code position with its covariance. The height is left
+out, as code heights can be 15 m off. The RTK stream is unchanged.
+
+**Check with 10 s,** on the same 335 tunnels. The 6 m and the 10 s were chosen on
+these data, so this is no holdout. Fused position P95 over the 60 s after the
+exit, median; better / worse (20% / 25%) against the run without either option:
+
+| Data | Gap | Without | Re-seed | Re-seed and settle | Better / worse, re-seed | With settle |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Development | 60 s | 6.76 m | 3.55 m | 3.55 m | 75 / 18 | 75 / 17 |
+| Development | 180 s | 8.15 m | 7.00 m | 6.23 m | 74 / 26 | 75 / 20 |
+| GICI | 60 s | 8.89 m | 1.03 m | 1.03 m | 37 / 2 | 36 / 1 |
+| GICI | 180 s | 20.86 m | 3.94 m | 3.94 m | 19 / 2 | 18 / 1 |
+
+- **It limits the harm; it adds little gain.** It changes 70 of the 335 tunnels.
+  The tunnels more than 10 m worse than without re-seed fall from 25 to 18. With
+  `--output-outage-return 10 --output-rest-by-vibration` in all runs they fall
+  from 14 to 8.
+- **Against re-seed alone** 12 tunnels are 20% better and 4 are 25% worse. Best:
+  GICI `5.1` 46.9 to 12.7 m. Worst: GICI `4.3` 159 to 230 m (253 m without
+  re-seed) and `nagoya/run1` 0.1 to 11.3 m (17.8 m without).
+- **Attitude** stays as with re-seed alone: heading P95 is better on 6 tunnels and
+  worse on 2, tilt P95 on 3 and 2.
+- **Whole runs,** the 25 of 86 inputs that re-seed changes: 24 score practically
+  the same as with re-seed. `HKHarshUrban1` loses the gain: position P95 399 m
+  without, 257 m with re-seed, 405 m with settle; heading P95 21.3°, 12.8° and
+  23.1°. With the two output options it is the other way round for the heading:
+  10.1°, 17.1° and 10.0°.
+- **Tried and dropped:** distrusting every RTK position for the first 10 s. It lost
+  most of the gain, because most first positions are good.
+
+### All four outage options together
+
+Preset `vehicle-attitude` without and with `--output-outage-return 10
+--output-rest-by-vibration --rtk-reseed-after-spp-gate --output-reseed-settle 10`,
+on all 399 simulated tunnels, changed or not. Fused position P95 over the 60 s
+after the exit:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| median, without > with | 6.99 > 2.01 m | 10.73 > 3.04 m |
+| above 50 m | 32 > 9 | 53 > 10 |
+| 20% better / 25% worse | 137 / 18 | 139 / 21 |
+| more than 10 m worse | 0 | 2 |
+
+Development data again, no holdout.
+`scripts/promo/render_tunnel_exit.py` shows one of them as a video (PPC-Dataset
+`tokyo/run1`, 60 s, 1151 > 3.1 m), picked because the effect is large. There
+the first gain comes from `--output-rest-by-vibration`: without it the filter
+takes the start of the car for a slope and is 468 m off at the exit, with it 5 m.
+
+**The 39 that got 25% worse.** They are 27 different outages (some drives were
+recorded with two IMUs). Their median P95 goes from 3.7 to 7.2 m; most lose a few
+metres where the preset was already good.
+
+- **36 come from the RTK re-seed.** 28 of the 39 are from one data set, SmartPNT-MSF
+  (28 of its 144 tunnels, 11 of the other 255). The re-seeded RTK starts from the
+  code position of the first epoch and keeps part of its error until the integers
+  are fixed. Its FLOAT claims far too little error in that time: 5 to 10 s after
+  the restart 0.35 m against 2.1 m real (medians, 97 replayed tunnels).
+- **3 come from `--output-rest-by-vibration`,** among them the largest loss:
+  `HKHarshUrban1`, 180 s, 288 to 417 m. The rest test itself is right there, see below.
+- **Not seen beforehand:** at the restart the code position error, its sigma, the
+  number of satellites and the sigma of the filter look alike in both groups.
+
+**Tried and dropped: a larger error for the FLOAT until the first FIXED.** Replayed
+on the 37 worse tunnels that the re-seed changes and on 60 drawn at random from the
+other 362; better / worse than the four options as they are:
+
+| | the 37 | the 60 |
+| --- | ---: | ---: |
+| 1 m more per axis | 2 / 0 | 1 / 9 |
+| 2 m more per axis | 7 / 0 | 3 / 15 |
+| 2 m more, first 10 s only | 5 / 0 | 2 / 13 |
+| three times the sigma | 6 / 0 | 3 / 12 |
+
+At least 30 of the 37 stay worse than the preset, and the 60 stand for six times as
+many tunnels: in most of them the FLOAT is soon good, and the filter needs it.
+
+**The rest test of `--output-rest-by-vibration`.** Checked against the reference on
+all 399 tunnels, with that option alone:
+
+- **It is rarely wrong.** It took the car to stand 549 times. 7 times the car moved
+  faster than 0.3 m/s, all in one tunnel of `Data03_20150722` where it creeps at
+  about 2 m/s (P95 4.9 to 292 m; with all four options 0.2 m). It finds 62 % of the
+  time at rest.
+- **Tried and dropped: only below 1 m/s of the filter's own speed.** It mends that
+  tunnel, but the filter's speed is often wrong at a real stop. On the 38 tunnels
+  it could change, P95 is better on 4 and worse on 18; with all four options, 1 and 9.
+- **`HKHarshUrban1`, 288 to 417 m:** 94 of 121 s at rest found, no false one. The
+  heading is lost instead: 5 deg off before the outage, 90 deg or more after it,
+  with and without the option. The filter's yaw gyro bias is wrong, so the heading
+  turns at about 0.3 deg/s while the car stands, and the heading hold needs a good
+  bias to notice the stop.
+
+**A fifth option: `--output-heading-hold-steady-rate`.** It notices a stop
+[without the bias](attitude_ppc_validation.md#a-stop-test-that-does-not-need-the-gyro-bias---output-heading-hold-steady-rate).
+All 399 tunnels, the four options without > with it:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| heading P95, median | 0.45 > 0.42 deg | 0.60 > 0.55 deg |
+| heading P95, better / worse (20 or 25 %, and 0.3 deg) | 10 / 1 | 12 / 4 |
+| heading P95 above 20 deg | 18 > 17 | 21 > 17 |
+| position P95, median | 2.01 > 2.01 m | 3.04 > 2.92 m |
+| position P95, 20 % better / 25 % worse | 5 / 0 | 3 / 5 |
+| position P95 above 50 m | 9 > 8 | 10 > 8 |
+
+On the `HKHarshUrban1` tunnel the heading P95 falls from 85 to 14 deg, but the position
+P95 rises from 417 to 500 m. The number of tunnels 25 % worse than the preset in
+position stays about the same (39 and 40). The largest losses are
+`HKMediumUrban1` (228 to 437 m, 180 s) and `MELC_20241114_3` Leica (heading 58 to
+179 and 46 to 94 deg, its attitude was broken before). Development data, no holdout,
+not in the preset.
+
+**Why the yaw gyro bias goes wrong, and a sixth option.** On that `HKHarshUrban1`
+tunnel the car stands for 60 s before it first moves:
+
+- The stand-still gives the bias well, -0.20 deg/s against -0.15 deg/s in truth. Its
+  sigma stays at the first value, 0.57 deg/s. It is the
+  [known flaw](attitude_ppc_validation.md#why-the-attitude-tips-over-at-a-start-gnss-fuse---output-rest-level-covariance)
+  that also tips the car over at a start.
+- In the first turn the sideways constraint then moves the bias, and at the next
+  stops the sideways constraint and the zero velocity move it on, to -0.46 deg/s.
+- `--output-rest-level-covariance` sets the sigma after a rest (0.1 deg/s) and stops the first
+  part, `--output-heading-hold-steady-rate` the second. With both the bias is
+  -0.16 deg/s when the outage begins. With the first alone it is -0.31 deg/s.
+
+Bias error when the outage begins, 155 tunnels of 60 s with a heading, without GICI:
+above 0.1 deg/s on 15 with the four options and on 5 with all six; 90 % are below
+0.094 and 0.043 deg/s.
+
+All 399 tunnels, the four options > with both added:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| heading P95, median | 0.45 > 0.42 deg | 0.60 > 0.59 deg |
+| heading P95, better / worse | 18 / 3 | 14 / 7 |
+| heading P95 above 20 deg | 18 > 14 | 21 > 16 |
+| position P95, median | 2.01 > 2.03 m | 3.04 > 2.95 m |
+| position P95, better / worse | 10 / 2 | 8 / 7 |
+| position P95 above 50 m | 9 > 5 | 10 > 6 |
+| roll and pitch P95, better / worse (and 0.1 deg) | 8 / 1 | 5 / 4 |
+| position P95 25 % worse than the preset | 18 > 16 | 21 > 22 |
+
+- **`--output-rest-level-covariance` alone is not safe here:** `HKHarshUrban1` 186322,
+  180 s, goes from 55 to 1000 m. With both options it is 27 m.
+- **Losses with both:** `Data15_20200922`, 180 s, 4 to 26 m and heading 1.7 to 17 deg;
+  `HKMediumUrban1`, 180 s, 228 to 312 m (437 m with the steady rate alone);
+  `20240720_data00_100c`, 180 s, heading 87 to 178 deg (position 166 to 18 m).
+- **Not mended:** the position on the `HKHarshUrban1` tunnel above, 417 to 386 m, although its
+  heading P95 falls from 85 to 4 deg.
+  Against the preset it is worse, 288 to 386 m (heading 84 to 4 deg). RTK gives no position in the
+  60 s after the outage, and the estimate moves on at about 20 km/h while the car stands.
+  Over all epochs of the 60 s: heading P95 105 to 7 deg, position 289 to 392 m.
+  The heading figures above count the moving epochs only, here about 3 of 61.
+- **Whole runs,** 86 inputs, the four options > all six, changes above 10 % and 0.3 m or
+  0.5 deg. Position P95 better on 5 (`HKHarshUrban1` 150 > 124, `HKMediumUrban1` 41 > 26,
+  `Tunnel1` F9P 41 > 21, `Tunnel1` NovAtel 483 > 382, `Data04_20220315` 0.85 > 0.11 m), worse on
+  1 (`20240709_data00_100c` 6.9 > 8.4 m). Heading P95 better on 5 (`HKHarshUrban1` 10.0 > 5.3,
+  `HKMediumUrban1` 6.0 > 2.8, `hkstp_l_01` 7.9 > 2.9, `Tunnel1` F9P 9.1 > 6.8,
+  `HKDeepUrban1` 2.9 > 2.3 deg), worse on 1 (`Tunnel1` NovAtel 4.0 > 8.1 deg).
+
+Development data, no holdout, none of it in the preset.
+
+**A stand-still the filter does not believe (`gnss fuse --output-rest-overrides-speed`).** Why the position still runs away on the
+`HKHarshUrban1` tunnel 185535, with all six options:
+
+- **The speed goes wrong before:** in the last 5 s before the car pulls away the gyro reports a pitch of 0.7 deg that
+  neither the accelerometers nor the reference show. The filter follows it, because its pitch sigma is 0.08 deg. The speed
+  is then 4 to 5 m/s too low, and the braking ends in 5 m/s backwards.
+- **The stand-still is refused:** without GNSS a rest needs a steady IMU and an own speed of at most 0.5 m/s plus
+  three sigma. The IMU is steady 8 s after the outage, but the speed is 4.8 m/s and its sigma 0.5 m/s. The rest counts
+  50 s after the outage, once the sigma has grown to 2 m/s.
+
+When is the IMU that steady while the car moves? 83 inputs, 61 h moving and 19 h at rest, inputs of one drive counted
+apart, epochs without a reference left out:
+
+| steady for at least | stretches | above 1 m/s | highest speed |
+| --- | ---: | ---: | ---: |
+| 2 s | 1980 | 13 | 3.4 m/s |
+| 3 s | 1769 | 7 | 2.6 m/s |
+| 10 s | 1118 | 1 | 1.8 m/s |
+| 15 s | 865 | 0 | - |
+
+All 13 are from `Data03_20150722`, a car that creeps. So a steady IMU overrules the own speed after 3 s if that is
+above 4 m/s, and after 12 s in any case. The six options > with this one as well:
+
+- **399 tunnels:** it acts on 10 and changes nothing on the others. Position P95 better on 7, none worse (limits 2 % and 0.05 m):
+  `HKHarshUrban1` 386 > 131 m (289 m with the preset) and 38 > 23 m, `Data15_20200922` 26 > 14 m, `HKDeepUrban1` 25 > 20 m and
+  6.2 > 3.1 m, GICI 3.3 3.8 > 1.6 m, GICI 5.2 0.8 > 0.7 m. Heading P95 up to 5 deg better; `nagoya_run2` 1.8 > 2.5 deg.
+- **86 whole runs:** 4 change. `HKHarshUrban1` position P95 124 > 43 m (399 m with the preset) and heading P95 5.3 > 2.7 deg; the other three by less than
+  0.1 m and 0.1 deg.
+- **Limits:** the thresholds were chosen on these data, no holdout. A train or a boat can be steady at speed: not for those.
+  Off by default; part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#first-revision-2026-12-26) says.
+- **Not mended:** the pitch that follows the gyro at rest, see next.
+
+**Gyros noisier than the table says (`gnss fuse --output-gyro-noise-from-rest`).** Why the pitch follows the gyro there: the filter
+takes 4.0e-5 rad/s/sqrt(Hz), the `tactical` default of `--imu-grade`. Measured from the differences of 1 s means at rest:
+
+| IMU | density, noisiest axis (1e-5 rad/s/sqrt(Hz)) |
+| --- | ---: |
+| UrbanNav and UrbanV2X, Hong Kong | 127 to 152 |
+| GICI | 14 to 31 |
+| the others | 0.3 to 15, one Melbourne input 31 |
+
+Means over 2 and 5 s give about the same, so it is white noise. Over 5 s it turns the pitch by 0.13 deg in the median at Hong Kong, while
+the accelerometers move by 0.02 deg.
+
+The option measures it while the IMU is steady (`GyroRestNoise`, from the 11th second on) and uses it where it is higher than the table.
+The seven options that `--preset vehicle-attitude-outage` had then > with this one as well, 399 tunnels, changes above 10 % and 0.3 m, 0.3 deg or, for roll and pitch, 0.1 deg:
+
+| | 60 s, 203 tunnels | 180 s, 196 tunnels |
+| --- | ---: | ---: |
+| position P95, better / worse | 7 / 1 | 4 / 1 |
+| heading P95, better / worse | 2 / 0 | 8 / 0 |
+| roll and pitch P95, better / worse | 4 / 1 | 3 / 1 |
+
+- **Mostly Hong Kong:** `HKHarshUrban1` 185 > 62 m (heading 35 > 3.7 deg), 131 > 48 m, 23 > 11 m. Its tunnel 185535 is now at 48 m, 289 m with
+  `--preset vehicle-attitude`. `scripts/promo/render_standing_heading.py` shows it as a video.
+- **All eight options against `--preset vehicle-attitude`:** position P95 above 50 m on 10 instead of 85 of the 399, heading P95 above 30 deg on
+  5 instead of 24; position P95 at least 25 % worse on 37.
+- **Corrected 2026-12-26:** this said 28 instead of 46. The score takes the heading only while the car moves, and gives 180 deg where it never
+  does. On 28 of the 399 the car stood for all of the 60 s, and 24 (preset) or 23 (all eight) of those counted as reversed, though only 2 and
+  none were above 30 deg. They are now scored over all epochs. The better / worse counts above leave them out as equal, or nearly so.
+- **The 5 that remain are 3 cases, two of them with two IMUs each:**
+  - `20240720_data00`: the heading was latched while RTK was 30 to 50 m off, 48 deg wrong with a sigma of 3 deg. Turning it back while driving left a
+    wrong gyro bias of about 0.8 deg/s, which the outage integrates to 153 deg while the sigma says 1 deg. The only one of the three that a filter could avoid.
+  - `20240715_data01`: no position before the outage and no usable Doppler after it, so the heading was never latched. The sigma says 180 deg.
+  - `HKHarshUrban1`: hardly any driving with GNSS before the outage, none after it, never latched. The sigma says 180 deg, but the position runs off by 4 km.
+  - `--output-doppler-robust` settles two of the three, see [below](#a-wrong-doppler-velocity-at-the-heading-latch).
+- **Worse:** `tokyo_run2` 8.4 > 10.3 m, `HKDeepUrban1` 2.7 > 3.4 m, and roll and pitch of `tokyo_run2` 0.98 > 1.42 deg.
+- **86 whole runs:** position P95 better on 3 (`HKDeepUrban1` 37 > 8 m, `HKHarshUrban1` 43 > 31 m, `HKMediumUrban1` 26 > 21 m) and worse on none,
+  heading P95 better on 2 and worse on none; the median position error of `HKMediumUrban1` 3.5 > 4.5 m.
+- **What helped less:** holding roll and pitch at rest, or levelling them with the accelerometers. On 14 Hong Kong tunnels the mean ratio of the
+  heading P95 was 0.78 and 1.00, with the measured noise 0.51.
+- **Limits:** development data, no holdout; part of `--preset vehicle-attitude-outage` since 2026-12-26. It needs 11 steady seconds at rest with GNSS before; until then the table counts.
+  Vibration of the engine at rest is part of what it measures.
+
+### A wrong Doppler velocity at the heading latch
+
+The first case above: `20240720_data00` latched its heading 65 deg wrong, with a sigma of 5 deg. The car drove at 4 m/s towards 198 deg, but
+three Doppler velocities in a row said 12 to 15 m/s towards 133 to 135 deg, and the filter took that for the heading. `scripts/promo/render_wrong_start.py` shows it as a video. The later corrections put the rest of the error into the gyro bias.
+
+No new option was needed. The existing `--output-doppler-robust` weights the signals by C/N0 and against each other; with it the speed is within 0.2 m/s of the truth at the
+latch, the heading is 1 deg off, and 0.4 instead of 152 deg at the end of the 180 s (other IMU: 0.1 instead of 97). `--output-prelatch-guard` changed nothing there;
+`--output-latch-course-sigma 10` latched 6 s later and still reached 20 deg.
+
+On the 399 pseudo tunnels, windows above a limit (P95 of the 60 s after the tunnel, heading at rest scored as well):
+
+| | `vehicle-attitude` | eight options | and `--output-doppler-robust` |
+| --- | ---: | ---: | ---: |
+| position above 50 m | 85 | 10 | 8 |
+| heading above 30 deg | 24 | 5 | 2 |
+| heading above 10 deg | 38 | 8 | 2 |
+| position, median | 8.4 m | 2.5 m | 2.3 m |
+| position at least 25 % worse than `vehicle-attitude` | - | 37 | 39 |
+
+*Eight options* is the preset for outages with seven options, as it was then, and `--output-gyro-noise-from-rest`. The changes from there, better / worse:
+
+| | tunnels of 60 s | of 180 s | 86 whole runs |
+| --- | ---: | ---: | ---: |
+| position P95 | 45 / 11 | 32 / 17 | 26 / 2 |
+| heading P95 | 26 / 4 | 39 / 7 | 9 / 2 |
+| roll and pitch P95 | 17 / 6 | 22 / 4 | 7 / 1 |
+
+- **`HKHarshUrban1` latches too:** heading 6.6 deg, position 107 m instead of 4.1 km. Which part of the option does it was not looked into.
+- **The two that remain** are `20240715_data01` with both IMUs, without a position before the tunnel.
+- **Worse:** `Tunnel1` F9P as a whole run 21 > 59 m, known from [its evaluation](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust); `GICI_3.1` heading 1.3 > 4.2 deg;
+  among the tunnels `HKHarshUrban1` 62 > 76 m and `20240719_data01` 5 > 13 m.
+- **Limits:** development data. The [holdout of the option](doppler_robust_holdout.md) is not decided. Both options are
+  part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#third-and-last-revision-2026-12-26) says.

@@ -4,12 +4,17 @@
 #include <cmath>
 #include <utility>
 
+#include <libgnss++/algorithms/spp_velocity.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/fusion/attitude.hpp>
 
 namespace libgnss {
 
 namespace {
+
+// Large enough to carry no information, small enough to keep the innovation
+// covariance well conditioned.
+constexpr double kUnconstrainedVelocitySigmaMps = 100.0;
 
 Eigen::Matrix3d ecefToEnuRotation(double lat, double lon) {
     Eigen::Matrix3d rotation;
@@ -25,6 +30,40 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
     const RtkImuFusionProcessor::Config& config) {
     libgnss::LooseCouplingProcessor::Config output_filter_config = config.fusion_config;
     output_filter_config.consider_attitude_and_biases_before_heading_latch = true;
+    output_filter_config.heading_latch_direction_check =
+        config.output_filter_direction_check;
+    output_filter_config.heading_hold_at_rest = config.output_filter_heading_hold;
+    output_filter_config.heading_hold_steady_rate = config.output_filter_heading_hold_steady_rate;
+    output_filter_config.prelatch_position_guard = config.output_filter_prelatch_guard;
+    output_filter_config.heading_from_positions = config.output_filter_heading_from_positions;
+    output_filter_config.correlated_position_errors = config.output_filter_float_covariance;
+    output_filter_config.velocity_sigma_from_imu = config.output_filter_velocity_sigma_from_imu;
+    output_filter_config.latch_max_tilt_sigma_rad = config.output_filter_latch_max_tilt_sigma_rad;
+    output_filter_config.latch_tilt_limit_keeps_correlations =
+        config.output_filter_latch_tilt_limit_keeps_correlations;
+    output_filter_config.prelatch_realign_resets_covariance = config.output_filter_rest_level_covariance;
+    output_filter_config.heading_latch_turns_covariance = config.output_filter_latch_turn_covariance;
+    output_filter_config.heading_latch_max_course_sigma_deg = config.output_filter_latch_course_sigma_deg;
+    output_filter_config.outage_return_after_s = config.output_filter_outage_return_s;
+    if (config.output_filter_robust_doppler || config.output_filter_rest_by_vibration) {
+        output_filter_config.zupt_gnss_speed_max_age_s = 2.0;
+    }
+    output_filter_config.zupt_strict_rest_without_gnss = config.output_filter_rest_by_vibration;
+    output_filter_config.zupt_rest_overrides_speed = config.output_filter_rest_overrides_speed;
+    output_filter_config.gyro_noise_from_rest = config.output_filter_gyro_noise_from_rest;
+    if (config.output_filter_robust_doppler) {
+        output_filter_config.fixed_reanchor_after_outage_s = 10.0;
+        output_filter_config.gross_position_keeps_velocity = true;
+    }
+    if (config.output_filter_lateral_constraint) {
+        output_filter_config.nhc_enable = true;
+        output_filter_config.nhc_estimate_mounting_yaw = config.output_filter_mounting_yaw;
+        output_filter_config.nhc_require_heading_alignment = true;
+        output_filter_config.nhc_sigma_vertical_mps = kUnconstrainedVelocitySigmaMps;
+        output_filter_config.nhc_max_tilt_sigma_rad = M_PI / 180.0;
+        output_filter_config.nhc_min_interval_s = 0.1;
+        output_filter_config.position_consider_attitude_above_nis_per_observation = 9.0;
+    }
     return output_filter_config;
 }
 
@@ -54,6 +93,28 @@ TightCouplingProcessor::Config makeClosedLoopConfig(const RtkImuFusionProcessor:
 
 }  // namespace
 
+bool RtkReseedSettling::apply(bool reseeded, double settle_s, const PositionSolution& spp,
+                              PositionSolution& solution) {
+    if (!(settle_s > 0.0)) return false;
+    if (reseeded) {
+        have_reseed_ = true;
+        reseed_time_ = solution.time;
+    }
+    if (!have_reseed_ || solution.time - reseed_time_ > settle_s ||
+        (!solution.isFixed() && solution.status != SolutionStatus::FLOAT) ||
+        !spp.position_ecef.allFinite() || !spp.position_covariance.allFinite()) {
+        return false;
+    }
+    // Horizontal only: the code position can be off by 15 m in height alone.
+    const Eigen::Vector3d up = spp.position_ecef.normalized();
+    const Eigen::Vector3d difference = solution.position_ecef - spp.position_ecef;
+    if ((difference - up * up.dot(difference)).norm() <= kMaxHorizontalDifferenceM) return false;
+    solution.status = SolutionStatus::SPP;
+    solution.position_ecef = spp.position_ecef;
+    solution.position_covariance = spp.position_covariance;
+    return true;
+}
+
 RtkImuFusionProcessor::RtkImuFusionProcessor(const Config& config,
                                              RTKProcessor::RTKConfig rtk_config,
                                              const Eigen::Vector3d& base_position_ecef)
@@ -71,6 +132,10 @@ RtkImuFusionProcessor::RtkImuFusionProcessor(const Config& config,
     rtk_config.enable_velocity_states = config_.tc_velocity_states;
     rtk_config.enable_tdcp_diagnostics = config_.tc_tdcp_diagnostics;
     rtk_config.enable_cp_pr_fixed_gate = config_.tc_closed_loop;
+    if (config_.independent_output_filter && config_.output_filter_float_covariance) {
+        rtk_config.reported_covariance_mode =
+            RTKProcessor::RTKConfig::ReportedCovarianceMode::SPP_CONSISTENCY_SCALED;
+    }
     rtk_processor_.setRTKConfig(rtk_config);
     rtk_processor_.setBasePosition(base_position_ecef);
 }
@@ -226,6 +291,22 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
         }
     }
     const bool rtk_valid = pos_solution.isValid();
+    if (!rtk_valid && config_.independent_output_filter && config_.output_filter_robust_doppler &&
+        output_filter_.isHeadingAligned()) {
+        // The line of sight does not need a better position than the filter's.
+        const auto velocity = libgnss::spp_velocity::solveRobustVelocityFromObservations(
+            rover_obs, nav_data, output_filter_.toPositionSolution().position_ecef,
+            config_.output_filter_doppler_label_check);
+        if (velocity.ok) {
+            libgnss::PositionSolution velocity_only;
+            velocity_only.time = rover_obs.time;
+            velocity_only.has_velocity = true;
+            velocity_only.velocity_ecef = velocity.velocity_ecef;
+            velocity_only.velocity_covariance = velocity.velocity_covariance;
+            output_filter_.processGnssVelocity(velocity_only);
+            ++counters_.output_filter_velocity_only_epochs;
+        }
+    }
     if (rtk_valid) {
         auto fusion_solution = pos_solution;
         if (config_.independent_output_filter) {
@@ -235,11 +316,51 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             const auto& spp = rtk_processor_.currentSpp();
             output_input.has_velocity = spp.has_velocity && spp.velocity_ecef.allFinite() &&
                                         spp.velocity_covariance.allFinite();
+            ++counters_.output_filter_epochs;
             if (output_input.has_velocity) {
+                ++counters_.output_filter_velocity_epochs;
                 output_input.velocity_ecef = spp.velocity_ecef;
                 output_input.velocity_covariance = spp.velocity_covariance;
             }
+            if (config_.output_filter_robust_doppler) {
+                const auto velocity = libgnss::spp_velocity::solveRobustVelocityFromObservations(
+                    rover_obs, nav_data, output_input.position_ecef, config_.output_filter_doppler_label_check);
+                counters_.output_filter_velocity_epochs +=
+                    static_cast<int>(velocity.ok) - static_cast<int>(output_input.has_velocity);
+                counters_.output_filter_robust_doppler_epochs += velocity.ok ? 1 : 0;
+                output_input.has_velocity = velocity.ok;
+                if (velocity.ok) {
+                    output_input.velocity_ecef = velocity.velocity_ecef;
+                    output_input.velocity_covariance = velocity.velocity_covariance;
+                }
+            } else if (config_.output_filter_doppler_label_check) {
+                const auto velocity = libgnss::spp_velocity::solveVelocityWithoutContradictingSignals(
+                    rover_obs, nav_data, output_input.position_ecef);
+                if (velocity.ok) {
+                    counters_.output_filter_velocity_epochs += output_input.has_velocity ? 0 : 1;
+                    ++counters_.output_filter_label_checked_epochs;
+                    output_input.has_velocity = true;
+                    output_input.velocity_ecef = velocity.velocity_ecef;
+                    output_input.velocity_covariance = velocity.velocity_covariance;
+                }
+            }
+            // The estimate leaves out multipath, which is all that is left in
+            // a converged FLOAT: the former constant is added as a floor.
+            if (config_.output_filter_float_covariance && output_input.rtk_reported_covariance_replaced) {
+                output_input.position_covariance +=
+                    Eigen::Matrix3d::Identity() * RTKProcessor::RTKConfig::kLegacyReportedVarianceM2;
+                ++counters_.output_filter_float_covariance_epochs;
+            }
+            if (reseed_settling_.apply(rtk_processor_.getLastDebugTelemetry().ins_prior_spp_gate_reseed,
+                                       config_.output_filter_reseed_settle_s, spp, output_input)) {
+                ++counters_.output_filter_settling_epochs;
+            }
             output_filter_.processGnssSolution(output_input);
+            if (config_.output_filter_float_covariance && pos_solution.rtk_reported_covariance_replaced) {
+                pos_solution.position_covariance =
+                    Eigen::Matrix3d::Identity() * RTKProcessor::RTKConfig::kLegacyReportedVarianceM2;
+                fusion_solution.position_covariance = pos_solution.position_covariance;
+            }
         }
         fusion_processor_.processGnssSolution(fusion_solution);
         pos_solution.velocity_ecef = fusion_solution.velocity_ecef;
@@ -358,11 +479,18 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             if (bootstrap_ready && have_anchor && pos_solution.has_velocity &&
                 pos_solution.velocity_ecef.allFinite() &&
                 pos_solution.velocity_covariance.allFinite()) {
+                Eigen::Vector3d anchor_velocity_ecef = pos_solution.velocity_ecef;
+                const auto& spp = rtk_processor_.currentSpp();
+                if (config_.tc_velocity_check_mps > 0.0 && spp.has_velocity && spp.velocity_ecef.allFinite() &&
+                    (spp.velocity_ecef - anchor_velocity_ecef).norm() > config_.tc_velocity_check_mps) {
+                    anchor_velocity_ecef = spp.velocity_ecef;
+                    ++counters_.tc_velocity_check_count;
+                }
                 const libgnss::FusionState* bootstrap =
                     needs_bootstrap ? &fusion_processor_.state() : nullptr;
                 anchored = tc_closed_loop_processor_.reanchor(
                     anchor_position_ecef, anchor_position_covariance_ecef,
-                    pos_solution.velocity_ecef, pos_solution.velocity_covariance,
+                    anchor_velocity_ecef, pos_solution.velocity_covariance,
                     rover_obs.time, bootstrap);
             }
             if (!anchored) tc_closed_loop_processor_.invalidateInterval();
@@ -382,6 +510,11 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
             result.output = output_source.toAntennaPositionSolution();
             result.attitude_time = output_source.state().nominal.time;
             result.attitude_body_to_enu = output_source.state().nominal.attitude_body_to_enu;
+            result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
+                fusion_index::ATTITUDE, fusion_index::ATTITUDE);
+            result.yaw_sigma_scale = output_source.yawSigmaScale();
+            result.mounting_yaw_rad = output_source.mountingYawRad();
+            result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
         }
     }
     result.rtk = std::move(pos_solution);

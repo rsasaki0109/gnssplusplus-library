@@ -1,0 +1,96 @@
+#pragma once
+
+#include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/io/imu.hpp>
+
+#include <optional>
+
+namespace libgnss {
+namespace attitude {
+
+struct MultiAntennaInertialConfig {
+    double gyro_noise = 0.003;           ///< rad/s/sqrt(Hz)
+    double accel_noise = 0.03;           ///< m/s^2/sqrt(Hz)
+    double gyro_bias_walk = 1e-4;        ///< rad/s^2/sqrt(Hz)
+    double accel_bias_walk = 1e-3;       ///< m/s^3/sqrt(Hz)
+    double initial_gyro_bias = 0.01;     ///< rad/s
+    double initial_accel_bias = 0.1;     ///< m/s^2
+    double range_rate_sigma_mps = 0.1;
+    /// The vehicle is taken to stand still for this long at the start: the
+    /// mean of the accelerometer gives the tilt, that of the gyro its bias.
+    double rest_s = 2.0;
+    double rest_tilt_sigma_rad = 0.03;
+    /// Heading at the start (rad, counter-clockwise from east) and its sigma,
+    /// needed with one antenna only.
+    std::optional<double> initial_yaw_rad;
+    double initial_yaw_sigma_rad = 0.09;
+    /// Multipath and antenna phase centres change with the attitude, not from
+    /// epoch to epoch: errors last about this long, so that the epochs within
+    /// it are not independent and count for less. 0: independent epochs.
+    double multipath_time_s = 5.0;
+    /// Start again from the antennas alone after this long without a carrier
+    /// phase that fits the prediction although satellites are there.
+    double restart_after_s = 2.0;
+    /// Every so often the attitude is also found from the antennas alone (three
+    /// or more). Three times in a row off by more than 10 degrees: start again.
+    double check_interval_s = 1.0;
+};
+
+/// Inertial attitude and velocity corrected by the carrier phase and Doppler
+/// of the antennas. The prediction narrows the search for the integers, often
+/// to a single set, and epochs with too few satellites for an attitude of
+/// their own still correct the axes they see. With one antenna it is the
+/// usual GNSS/INS filter: Doppler velocity only.
+class MultiAntennaInertial {
+public:
+    MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body, const MultiAntennaConfig& antennas,
+                         const MultiAntennaInertialConfig& config);
+
+    void processImu(const ImuSample& sample);
+    /// The epoch must not be older than the last IMU sample.
+    MultiAntennaFix processEpoch(const MultiAntennaEpoch& epoch);
+
+    bool initialized() const { return initialized_; }
+    const Eigen::Quaterniond& attitude() const { return q_; }
+    const Eigen::Vector3d& velocity() const { return v_; }
+    const Eigen::Vector3d& gyroBias() const { return bg_; }
+    Eigen::Matrix3d attitudeCovariance() const { return p_.topLeftCorner<3, 3>(); }
+    int restarts() const { return restarts_; }
+
+private:
+    using Vector12 = Eigen::Matrix<double, 12, 1>;
+    using Matrix12 = Eigen::Matrix<double, 12, 12>;
+
+    void propagate(const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, double dt);
+    void initialize(const Eigen::Quaterniond& q, const Eigen::Matrix3d& covariance);
+    void update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual, const Eigen::MatrixXd& r);
+    bool updateAttitude(const MultiAntennaFix& fix, double inflation);
+    void restart(const MultiAntennaFix& alone, const GNSSTime& time);
+
+    Eigen::Matrix3Xd antennas_body_;
+    MultiAntennaConfig antennas_;
+    MultiAntennaInertialConfig config_;
+    // Errors: attitude (body), velocity (world), gyro bias, accelerometer bias.
+    Eigen::Quaterniond q_ = Eigen::Quaterniond::Identity();
+    Eigen::Vector3d v_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d bg_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d ba_ = Eigen::Vector3d::Zero();
+    Matrix12 p_ = Matrix12::Zero();
+    bool leveled_ = false;      // tilt known, heading arbitrary
+    bool initialized_ = false;
+    std::optional<ImuSample> last_;
+    std::optional<GNSSTime> first_time_;
+    GNSSTime state_time_;
+    GNSSTime good_time_;
+    GNSSTime level_time_;
+    GNSSTime check_time_;
+    std::optional<GNSSTime> epoch_time_;
+    int disagreements_ = 0;
+    Eigen::Vector3d rest_gyro_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d rest_accel_ = Eigen::Vector3d::Zero();
+    int rest_count_ = 0;
+    int restarts_ = 0;
+};
+
+}  // namespace attitude
+}  // namespace libgnss

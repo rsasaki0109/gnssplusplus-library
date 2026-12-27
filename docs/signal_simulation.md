@@ -49,8 +49,9 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
     in between.
 - **Receiver side.**
   - The receiver is static, or follows a track (`--track`, see
-    [Moving receiver](#moving-receiver)). Its clock is ideal, so the first
-    sample is at `--tow`.
+    [Moving receiver](#moving-receiver)) or the exact motion of one antenna
+    (`--motion`, see [several antennas on a drone](multi_antenna_attitude.md)).
+    Its clock is ideal, so the first sample is at `--tow`.
   - Complex white noise has unit variance per component. Every satellite's
     amplitude is set from `--cn0`, less `--cn0-elevation-loss` dB × (1 − sin el)
     when given.

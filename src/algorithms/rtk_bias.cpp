@@ -201,6 +201,7 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
         lock_count_l5_.erase(sat);  // Phase 18 Step 2: erase L5 lock count when sat dropped
         gf_l1l2_history_.erase(sat);
         gf_l1l5_history_.erase(sat);  // Phase 18 Step 5
+        doppler_history_l1_hz_.erase(sat);
         doppler_phase_history_l1_m_.erase(sat);
         doppler_history_l1_hz_.erase(sat);
         doppler_phase_history_l2_m_.erase(sat);
@@ -308,8 +309,9 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
                 : std::max(rtk_config_.doppler_slip_threshold, 0.10);
         // A rover that changes speed between samples far apart: predict from both Dopplers.
         const bool mean_doppler =
-            isDynamicPositionMode(rtk_config_) &&
-            rtk_slip_detection::dopplerNeedsBothEnds(doppler_dt_s);
+            rtk_config_.doppler_slip_mean_doppler ||
+            (isDynamicPositionMode(rtk_config_) &&
+             rtk_slip_detection::dopplerNeedsBothEnds(doppler_dt_s));
         // The base epoch need not advance with the rover epoch (see
         // rtk_slip_detection::detectDopplerSlipWithBaseSpan). With equal or
         // unknown spans this is exactly the rover-span test.

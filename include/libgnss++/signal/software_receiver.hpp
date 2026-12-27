@@ -43,6 +43,12 @@ struct SoftwareReceiverConfig {
     /// Galileo E1: inside the narrower BOC(1,1) peak.
     double e1_early_late_spacing_chips = 0.2;
     double observation_interval_s = 0.1;
+    /// Drop observations where the carrier loop is not in lock: below this
+    /// mean of (I^2 - Q^2) / (I^2 + Q^2) over 20 ms (1: no noise). A Costas
+    /// loop can come back half a cycle off, so each stretch in lock takes its
+    /// polarity from the TLM and HOW words in it, and is dropped without
+    /// one. 0: off, one polarity for the whole capture.
+    double min_phase_lock = 0.0;
     /// GPS week of the capture (the LNAV HOW carries only the time of week).
     int gps_week = 0;
     /// GPS time of the first sample, when known. Without it the receiver
@@ -155,6 +161,7 @@ private:
     std::vector<ChannelResult> processReacquiring(const std::vector<std::complex<float>>& samples,
                                                   const std::vector<int>& prns) const;
     void synchronise(ChannelResult& channel) const;
+    std::vector<int8_t> polarity(const ChannelResult& channel) const;
     void synchroniseGalileo(ChannelResult& channel) const;
     /// Galileo channels whose pages did not carry the time take it from any
     /// other satellite: their pages tell it modulo 6 s.

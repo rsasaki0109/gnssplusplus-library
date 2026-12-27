@@ -35,5 +35,16 @@ Eigen::Vector3d quaternionToRotationVector(const Eigen::Quaterniond& q);
 /// not a fitted mounting or heading offset.
 Eigen::Vector3d fluEnuToFrdNedRpyDegrees(const Eigen::Quaterniond& q);
 
+/// Covariance (deg^2) of fluEnuToFrdNedRpyDegrees(q) given the covariance
+/// (rad^2) of a body-frame rotation-vector error dtheta, q_true =
+/// q * exp(dtheta) -- the error-state EKFs' injection convention
+/// (LooseCouplingProcessor::injectAndReset()). First-order propagation
+/// J * P * J^T with J the central-difference Jacobian of the Euler angles,
+/// heading differences wrapped, so it holds across the 0/360 heading seam.
+/// Near +-90 deg pitch roll and heading are not separable and their
+/// variances grow without bound (gimbal lock), as they should.
+Eigen::Matrix3d fluEnuToFrdNedRpyCovarianceDeg2(const Eigen::Quaterniond& q,
+                                                const Eigen::Matrix3d& body_error_cov_rad2);
+
 }  // namespace attitude
 }  // namespace libgnss

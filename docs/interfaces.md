@@ -23,6 +23,8 @@ Examples:
 - `gnss spp`
 - `gnss solve` (`--pos-uncertainty` appends per-epoch sigma columns, see below)
 - `gnss uncertainty-eval` (truth-based honesty check of those sigma columns)
+- `gnss antenna-pointing` (steers a simulated vehicle antenna at a satellite with that attitude and scores the pointing error, see below)
+- `gnss attitude-eval` (roll/pitch/heading from `gnss fuse --attitude-csv` against a reference, see below)
 - `gnss ppp` (`--nav`, `--sp3`, `--clk`, `--ionex`, `--dcb`, `--ssr`, `--ssr-rtcm`)
 - `gnss clas-ppp`
 - `gnss qzss-l6-info` (`--compact-flush-policy <lag-tolerant-union|orbit-or-clock-only|orbit-and-clock-only>`, `--compact-atmos-merge-policy <stec-coeff-carry|no-carry|network-locked-stec-coeff-carry>`, `--compact-atmos-subtype-merge-policy <union|gridded-priority|combined-priority>`, `--compact-phase-bias-merge-policy <latest-union|message-reset|selected-mask-prune>`, `--compact-phase-bias-source-policy <arrival-order|subtype5-priority|subtype6-priority>`, `--compact-code-bias-composition-policy <direct-values|base-plus-network|base-only-if-present>`, `--compact-code-bias-bank-policy <pending-epoch|same-30s-bank|close-30s-bank|latest-preceding-bank|delayed-15s-bank>`, `--compact-phase-bias-composition-policy <direct-values|base-plus-network|base-only-if-present>`, `--compact-phase-bias-bank-policy <pending-epoch|same-30s-bank|close-30s-bank|latest-preceding-bank>`, `--compact-bias-row-materialization <overlap-only|selected-satellite-base-extend|all-base-satellite-extend>`, `--compact-row-construction-policy <independent|coupled-code-phase|row-first-value-second|network-row-driven>`)
@@ -788,6 +790,201 @@ Gaussian expectation, and Stanford-diagram bin counts of error against a
 the alert limit). `K*sigma` is a diagnostic proxy and is **not** a certified
 protection level. A PNG is written with `--out-png` only when matplotlib is
 installed.
+
+### Attitude CSV (`gnss fuse --attitude-csv`) and `gnss attitude-eval`
+
+`gnss fuse --attitude-csv attitude.csv` writes one row per fused epoch:
+
+| Column | Meaning |
+| --- | --- |
+| `gps_week,tow` | epoch of the output filter state |
+| `roll_deg,pitch_deg,yaw_deg` | aerospace 3-2-1 Euler angles of body FRD in local NED (the Applanix POS LV convention of the PPC / UrbanNav `reference.csv`); heading clockwise from north in [0, 360) |
+| `roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg` | the filter's 1-sigma for each angle: its body-frame attitude-error covariance propagated through the Euler conversion (`attitude::fluEnuToFrdNedRpyCovarianceDeg2`) |
+
+The sigma columns are appended after the existing ones. Before the heading is
+latched from the GNSS course the yaw sigma is about 180 deg (unknown, no
+magnetometer); because the filter's attitude error lives in the body frame,
+that uncertainty also leaks into the roll/pitch sigma in proportion to the
+tilt, so pre-latch roll/pitch sigma is conservative.
+
+`gnss attitude-eval --attitude attitude.csv --reference-csv reference.csv
+[--out-json s.json --out-csv epochs.csv]` pairs each row with the nearest
+reference row (`--match-tolerance-s`, default 0.02 s) and reports per axis the
+error `estimate - reference` (heading and roll wrapped): mean, RMS, standard
+deviation (the RMS once a constant offset such as the IMU-to-reference mounting
+is removed), P50/P95/max of the absolute error and, with the sigma columns,
+the fraction of epochs within 1/2/3 sigma beside the Gaussian 68.3/95.4/99.7 %.
+Heading statistics use only epochs at reference speed `>= --min-speed`
+(default 1 m/s). The heading lock time is the first epoch from which the
+heading error stays below `--heading-lock-deg` (default 5 deg). The summary also
+gives the fraction of moving epochs under that threshold and
+`suggested_boresight_rpy_deg`, the median roll/pitch/heading offset.
+
+`gnss fuse --imu-boresight-rpy-deg r,p,y` (default off) rotates the IMU
+samples by that mounting angle into the vehicle frame, after the axis
+convention, so the attitude refers to the vehicle. Calibrate it on other
+drives of the same installation; the cross-validated PPC results and their
+limits are in [Attitude on the PPC runs](attitude_ppc_validation.md).
+
+`gnss fuse --attitude-sigma-floor-deg r,p,y` (default `0,0,0`) adds a 1-sigma
+floor in quadrature to the attitude CSV sigma columns only (angles and
+positions unchanged); `gnss attitude-eval` suggests it as
+`suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
+than the observed error on the PPC runs (same page).
+
+`gnss fuse --attitude-yaw-sigma-scaling` (default off) multiplies the yaw sigma
+column by the factor (>= 1) by which the filter's yaw corrections exceed what its
+covariance expects of them. On 27 development runs outside Hong Kong the moving
+epochs within 3 sigma rose from 83 to 98 %, once the constant mounting offset is
+removed; it does not cover that offset, and has
+[passed its holdout](heading_trust_holdout_v2_results.md).
+
+`gnss fuse --output-lateral-constraint` (default off, road vehicles, needs the
+independent output filter that `--navi776-tc` turns on) feeds that filter zero
+sideways velocity, once per 0.1 s, after its heading latch and once roll and
+pitch are known to 1 deg. A GNSS position beyond 3 sigma then corrects position
+and velocity only. Recommended for road vehicles: it
+[passed its second holdout](lateral_constraint_holdout_v2_results.md) with a
+heading P95 24-79 % lower on all five runs. One of the 15 usable development
+runs, with 13 minutes of badly wrong FLOAT positions, gets worse, so it is not
+the default. The RTK stream is unchanged.
+
+`gnss fuse --output-mounting-yaw` (default off, needs `--output-lateral-constraint`)
+estimates the yaw angle between IMU and vehicle. The heading is then that of the IMU, and
+the attitude CSV gets `mounting_yaw_deg` (IMU minus vehicle heading) and its sigma. On 14
+development runs with a comparable reference the angle was right to 0.14 deg RMS; it takes
+minutes to settle and has
+[passed its holdout](heading_trust_holdout_v2_results.md).
+
+`gnss fuse --output-heading-hold` (default off) keeps the heading of the
+independent output filter while the vehicle stands still, instead of
+integrating the gyro, and measures the yaw gyro bias there. On 20 development
+runs the heading P95 over all epochs fell by 28 % on average and by 4 % while
+moving, but one Hong Kong run, unusable without it too, got clearly worse
+([details](attitude_ppc_validation.md#heading-at-rest-gnss-fuse---output-heading-hold)).
+It [passed its holdout](heading_hold_holdout_results.md) on five unused runs, so it is
+recommended for road vehicles, together with `--output-lateral-constraint`; the
+holdout also had `--heading-latch-direction-check` on.
+Do not use it on a vehicle that is turned while it stands.
+
+`gnss fuse --output-heading-hold-steady-rate` (default off) implies the option above and recognises a stop by 5 s of
+constant yaw rate at a GNSS speed below 3 m/s, also when the gyro is noisy, its bias estimate is wrong or the Doppler velocity
+is poor. On 74 development inputs the heading P95 over all epochs fell on 6 (one from 13.9 to 2.1 deg) and rose on 1
+([details](attitude_ppc_validation.md#a-stop-test-that-does-not-need-the-gyro-bias---output-heading-hold-steady-rate)).
+It has not been tested on a holdout ([rule](heading_hold_steady_holdout.md), data still missing) and is not part of `--preset vehicle-attitude`.
+
+`gnss fuse --output-rest-level-covariance` (default off, needs `--independent-output-filter`) keeps the sigma of roll and pitch from growing with the length of a stop before the first
+heading. Without it the attitude can tip over at the start
+([details](attitude_ppc_validation.md#why-the-attitude-tips-over-at-a-start-gnss-fuse---output-rest-level-covariance)).
+`--output-latch-turn-covariance` goes with it and turns the covariance of position and velocity with the first heading
+([details](attitude_ppc_validation.md#the-first-heading-turns-the-vehicle-not-its-covariance-gnss-fuse---output-latch-turn-covariance)). `--output-latch-course-sigma 8` waits with that heading until the Doppler velocities
+give a good course ([details](attitude_ppc_validation.md#waiting-for-a-good-first-heading-gnss-fuse---output-latch-course-sigma)). None of the three has been tested on a holdout.
+`--output-outage-return 10` sets position and velocity of the output filter to the new
+positions after an outage of 10 s or more, once they agree with their Doppler velocity
+([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).
+`--output-rest-by-vibration` keeps the output filter from taking a start without GNSS for
+a stand-still ([details](attitude_ppc_validation.md#starts-without-gnss-gnss-fuse---output-rest-by-vibration)).
+With it, `--output-rest-overrides-speed` lets a steady IMU overrule a wrong own speed
+([details](navi776_techniques.md#all-four-outage-options-together)); road vehicles only, tested on development data only.
+`--output-gyro-noise-from-rest` measures the noise of the gyros while the car stands and uses it where it is above
+that of `--imu-grade` ([details](navi776_techniques.md#all-four-outage-options-together)); development data only.
+Their holdout ended [undecided](outage_options_holdout.md#result-undecided), so neither is part of the preset.
+
+`gnss fuse --output-doppler-robust` (default off, needs `--independent-output-filter`) gives the output filter a Doppler velocity weighted by C/N0
+that leaves out signals in disagreement, also in epochs without an RTK position. It implies `--output-latch-tilt-limit`, which takes roll and pitch for good to 3 deg when
+the heading latches ([rule and first result](latch_tilt_limit_holdout.md); `--output-latch-tilt-sigma <deg>` sets another limit, `--output-latch-tilt-keep-correlations` keeps the correlations with the other states), returns to FIXED positions sooner after an outage, and tells a stand-still by the vibration when GNSS is lost for more than 2 s.
+On 74 development inputs the position P95 fell on 30 and rose on 2, the heading P95 over all epochs fell on 9 and rose on 2; there is no holdout yet
+([rule](doppler_robust_holdout.md), [details](attitude_ppc_validation.md#doppler-velocity-in-the-city-gnss-fuse---output-doppler-robust)).
+
+`gnss fuse --output-doppler-label-check` (default off) is for a rover file whose
+RINEX header labels signals as another band. It solves the Doppler velocity of the
+independent output filter without the signals whose carrier phase contradicts their
+code range; the RTK stream is unchanged. `gnss fuse` warns when a signal looks
+mislabelled in at least half of its observations, and when the heading was never
+aligned. Correcting the header is better if you can
+([example](heading_trust_holdout_v2_results.md#two-drives-never-got-a-heading)).
+
+`gnss fuse --output-prelatch-guard` (default off) keeps the position of the
+independent output filter near the RTK position while there is neither a heading
+nor a Doppler velocity. On 32 development inputs that never got a heading the median P95
+position error fell from 559 to 15 m; on 52 that did, almost nothing changed
+([details](attitude_ppc_validation.md#without-a-heading-gnss-fuse---output-prelatch-guard)).
+Roll and pitch are usable then (median P95 1.1 deg), the heading is not. It has not been tested on a holdout.
+
+`gnss fuse --output-heading-from-positions` (default off) implies the option above and
+also takes the heading from the course between FIXED or FLOAT positions when there
+is no Doppler. All 32 of those inputs then got a heading (median error 0.2 deg, P95
+1.0 deg), and the median P95 position error fell to 8 m. With the Doppler removed from
+56 others, the position P95 rose on 6
+([details](attitude_ppc_validation.md#a-heading-from-positions-gnss-fuse---output-heading-from-positions)).
+It has not been tested on a holdout.
+
+`gnss fuse --navi776-tc --tc-velocity-check 2 --rtk-doppler-slip-mean` (both default off)
+keeps the closed-loop INS velocity near the Doppler velocity and does not take an
+acceleration for a cycle slip. Mostly for 1 Hz data and baselines over 1 km: on 56
+development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX rose on some:
+add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for 4 points of FIX
+(measured before the RTK took the mean Doppler on its own for epochs more than 0.22 s apart;
+[details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
+
+`gnss fuse --rtk-reseed-after-spp-gate` (default off) lets RTK return after a long outage with
+`--navi776-tc`. A FLOAT over 150 m from the code position is rejected, but the filter keeps it and
+moves it on with the IMU at every epoch, so it may be rejected for good. With the option the next epoch
+starts from the code position. On 335 simulated tunnels that it changed, RTK came back on most, with more
+wrong FIX and some worse exits ([details](navi776_techniques.md#rtk-after-a-long-outage---rtk-reseed-after-spp-gate)).
+`--output-reseed-settle <s>` (default off, needs that option) gives the independent output filter, for the first seconds
+after such a restart, the code position instead of an RTK position more than 6 m from it horizontally. The RTK
+stream is unchanged ([details](navi776_techniques.md#uncertain-first-positions-after-the-restart---output-reseed-settle)).
+
+`gnss fuse --output-float-covariance` (default off) gives the independent output filter
+an estimated error of each FLOAT position instead of 0.1 m for all, and counts
+positions close in time, above all at rest, as one. The RTK stream is unchanged. With
+the three options above, the fused position P95 fell on 48 of 56 development inputs
+and rose on 2 ([details](navi776_techniques.md#the-error-of-a-float-for-the-output-filter---output-float-covariance)).
+
+`gnss fuse --output-doppler-sigma-from-imu` (default off) lowers the sigma of the Doppler
+velocity in that filter to twice the scatter of Doppler less IMU over 5 s. The RTK stream
+is unchanged. On top of the options above, the fused position P95 fell on 10 of 56
+development inputs and rose on none
+([details](navi776_techniques.md#the-sigma-of-the-doppler-velocity---output-doppler-sigma-from-imu)).
+
+`gnss fuse --preset vehicle-attitude` sets the options from `--attitude-yaw-sigma-scaling` to the end of this section, except
+`--output-doppler-label-check`, `--output-heading-hold-steady-rate`, `--output-latch-tilt-limit` (or `--output-latch-tilt-sigma <deg>`), `--output-rest-level-covariance`, `--output-latch-turn-covariance`, `--output-latch-course-sigma`, `--output-outage-return`, `--output-rest-by-vibration`, `--output-rest-overrides-speed`, `--output-gyro-noise-from-rest` and `--output-doppler-robust`, with the RTK options they were tested with, and needs `--base`. As a whole it
+[passed a holdout](output_options_holdout_v2.md#result-pass) on 11 drives, which says nothing about a single option
+([use and limits](imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude)).
+`gnss fuse --preset vehicle-attitude-outage` is that preset with nine of them for GNSS outages, tested on development data only
+([use and limits](imu_fusion.md#with-tunnels---preset-vehicle-attitude-outage)).
+
+`gnss fuse --heading-latch-direction-check` (default off) tells after the
+heading latch whether the vehicle is reversing and then turns the heading by
+180°. On 450 development starts it turned 1 forward one wrongly and 99 % of the
+mirrored (reverse) ones rightly; it [failed its holdout](reverse_start_replay_holdout_v2_results.md),
+finding 37 of 46 with no wrong turn, so do not rely on it.
+
+`scripts/promo/render_attitude.py` turns the same two files into a video (3D
+chase view with the heading-uncertainty fan, attitude indicator, compass and
+error traces); its docstring has the commands for the repository's 40 s PPC
+Tokyo run1 fixture.
+
+### Antenna pointing (`gnss antenna-pointing`)
+
+`gnss antenna-pointing --attitude attitude.csv --reference-csv reference.csv
+--satellite J07 --visibility-csv vis.csv` turns the satellite direction (from
+`gnss visibility --csv`, or a fixed `--target-azel AZ,EL`) into a steering
+command in the vehicle frame with the estimated attitude, re-projects it
+through the reference attitude and reports the angle to the satellite, the
+main-lobe loss `12 (error / beamwidth)^2` dB (`--beamwidth-deg`, default 2.5;
+capped at `--max-loss-db`, default 20) and the share of epochs inside the
+half-power beam. It scores a second law without an attitude estimate next to
+it: a level deck with the course over ground as heading, held below
+`--min-speed`. That law uses the reference velocity unless
+`--course-velocity-csv` gives the receiver's own (`gnss vel-d --out-csv`), and
+takes a constant deck tilt and course offset from `--level-mount-rpy-deg`.
+Both laws are scored on the same epochs: course known and yaw sigma below
+10 deg. `--out-csv` writes the per-epoch commands, beam directions and errors.
+The antenna is simulated (rigid, no latency or slew limit). Results on the six
+PPC runs are in [Attitude on the PPC runs](attitude_ppc_validation.md);
+`scripts/promo/render_antenna_pointing.py` draws the video.
 
 ### Float-fix distance in `.pos` (`--pos-fix-diagnostics`)
 

@@ -102,7 +102,48 @@ Counts run(bool force_rejections, double drift_mps, int epochs, double spacing_s
     return counts;
 }
 
+// 5 Hz, the ranges accelerate by 12.5 m/s^2 (0.25 m between epochs; put on the
+// clock, so that every satellite sees it). At this interval the option decides;
+// at 1 Hz a moving rover always gets the mean. `slip_epoch`: three cycles are lost there.
+int slipsWhileAccelerating(bool mean_doppler, int slip_epoch) {
+    const auto nav = constellation();
+    const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
+    RTKProcessor::RTKConfig config;
+    config.position_mode = RTKProcessor::RTKConfig::PositionMode::KINEMATIC;
+    config.elevation_mask = 5.0 * M_PI / 180.0;
+    config.doppler_slip_mean_doppler = mean_doppler;
+    RTKProcessor processor(config);
+    ProcessorConfig processor_config;
+    processor_config.elevation_mask = 5.0;
+    EXPECT_TRUE(processor.initialize(processor_config));
+    processor.setBasePosition(kBase);
+    int slips = 0;
+    for (int epoch = 0; epoch < 8; ++epoch) {
+        const double t = kSpacingS * epoch;
+        const double moved_m = 6.25 * t * t;
+        const double bias = 30.0 + moved_m;
+        auto rover = observations(nav, epochTime(t), kRover, bias, prns, 0.0, /*with_doppler=*/true);
+        auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0, /*with_doppler=*/true);
+        rover.receiver_position = kRover;
+        for (auto& obs : rover.observations) {
+            obs.carrier_phase += moved_m / kWavelengthM;
+            obs.doppler -= 12.5 * t / kWavelengthM;
+            if (slip_epoch >= 0 && epoch >= slip_epoch) obs.carrier_phase += 3.0;
+        }
+        processor.processRTKEpoch(rover, base, nav);
+        slips += processor.getLastDebugTelemetry().doppler_slip_l1_count;
+    }
+    return slips;
+}
+
 }  // namespace
+
+TEST(RtkDopplerSlipDtTest, MeanDopplerDoesNotTakeAnAccelerationForASlip) {
+    EXPECT_FALSE(RTKProcessor::RTKConfig().doppler_slip_mean_doppler);
+    EXPECT_GT(slipsWhileAccelerating(false, -1), 30);
+    EXPECT_EQ(slipsWhileAccelerating(true, -1), 0);
+    EXPECT_GE(slipsWhileAccelerating(true, 5), 5);  // every satellite, in that epoch
+}
 
 TEST(RtkDopplerSlipDtTest, ConsistentDopplerDoesNotSlipWithClockDrift) {
     // Baseline: every epoch is remembered, the interval is the sample spacing.

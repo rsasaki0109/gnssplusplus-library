@@ -378,6 +378,8 @@ struct InsPriorRun {
     PositionSolution epoch1;
     PositionSolution epoch2;
     bool epoch1_rejected = false;
+    bool epoch1_reseed = false;
+    PositionSolution last;
     int epoch1_retained_code_rows = 0;
     RTKProcessor::InsTimeUpdateDiagnostics after_epoch2;
 };
@@ -385,13 +387,14 @@ struct InsPriorRun {
 // Epoch 0 initialises the filter at kRover. Epoch 1 receives an INS time
 // update whose displacement is `epoch1_error` away from the (static) truth;
 // epoch 2 receives an exact zero displacement.
-InsPriorRun runInsPrior(int min_code_rows, const Vector3d& epoch1_error) {
+InsPriorRun runInsPrior(int min_code_rows, const Vector3d& epoch1_error, bool reseed_after_spp_gate = false) {
     const auto nav = constellation();
     const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
     auto config = rtkConfig();
     config.require_spp_for_kinematic_epoch = true;  // library default
     config.use_external_position_time_update = true;
     config.ins_prior_min_code_rows = min_code_rows;
+    config.ins_prior_reseed_after_spp_gate = reseed_after_spp_gate;
     auto processor_owner = makeProcessor(config, 5.0);
     auto& processor = *processor_owner;
     auto solve = [&](double t) {
@@ -405,10 +408,15 @@ InsPriorRun runInsPrior(int min_code_rows, const Vector3d& epoch1_error) {
     processor.setExternalPositionTimeUpdate(epoch1_error, noise);
     run.epoch1 = solve(1.0);
     run.epoch1_rejected = processor.getLastDebugTelemetry().ins_prior_unsupported_rejected;
+    run.epoch1_reseed = processor.getLastDebugTelemetry().ins_prior_spp_gate_reseed;
     run.epoch1_retained_code_rows = processor.getLastDebugTelemetry().retained_code_rows;
     processor.setExternalPositionTimeUpdate(Vector3d::Zero(), noise);
     run.epoch2 = solve(2.0);
     run.after_epoch2 = processor.getInsTimeUpdateDiagnostics();
+    for (double t = 3.0; t < 10.0; t += 1.0) {
+        processor.setExternalPositionTimeUpdate(Vector3d::Zero(), noise);
+        run.last = solve(t);
+    }
     return run;
 }
 
@@ -427,6 +435,28 @@ TEST(RtkV8OptionsTest, ConsistentInsTimeUpdateKeepsItsFloat) {
     EXPECT_EQ(run.after_epoch2.applied_count, 2U);
     EXPECT_EQ(run.after_epoch2.rejected_count, 0U);
     EXPECT_TRUE(run.after_epoch2.applied_last_epoch);
+}
+
+// An INS that drifted over 150 m in an outage: the FLOAT is rejected for its
+// distance from SPP before the test of its code rows.
+TEST(RtkV8OptionsTest, FloatFarFromSppIsPropagatedForeverWithoutTheReseed) {
+    EXPECT_FALSE(RTKProcessor::RTKConfig{}.ins_prior_reseed_after_spp_gate);
+    const auto run = runInsPrior(4, Vector3d(400.0, 0.0, 0.0));
+    EXPECT_FALSE(run.epoch1_reseed);
+    EXPECT_EQ(run.epoch1.status, SolutionStatus::SPP);
+    EXPECT_EQ(run.after_epoch2.rejected_count, 0U);
+    EXPECT_EQ(run.last.status, SolutionStatus::SPP);
+}
+
+TEST(RtkV8OptionsTest, ReseedAfterSppGateBringsTheFloatBackAtTheNextEpoch) {
+    const auto run = runInsPrior(4, Vector3d(400.0, 0.0, 0.0), true);
+    EXPECT_TRUE(run.epoch1_reseed);
+    EXPECT_EQ(run.epoch1.status, SolutionStatus::SPP);
+    EXPECT_EQ(run.after_epoch2.rejected_count, 1U);
+    EXPECT_EQ(run.epoch2.status, SolutionStatus::FLOAT);
+    EXPECT_LT((run.epoch2.position_ecef - kRover).norm(), 5.0);
+    EXPECT_NE(run.last.status, SolutionStatus::SPP);
+    EXPECT_LT((run.last.position_ecef - kRover).norm(), 5.0);
 }
 
 TEST(RtkV8OptionsTest, UnsupportedInsSeededFloatIsEmittedWhenTheOptionIsOff) {
