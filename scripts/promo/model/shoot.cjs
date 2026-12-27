@@ -1,6 +1,6 @@
-// node shoot.cjs <three package> <data folder> <output folder> <scene> <WxH> <samples> <first> <end> <step>: frames at 30 a second.
+// node shoot.cjs <three package> <data folder> <output folder> <scene> <WxH> <samples> <first> <end> <step> <text scale>: frames at 30 a second.
 const {chromium} = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
-const [three, data, out, scene, size, samples, first, end, step] = process.argv.slice(2);
+const [three, data, out, scene, size, samples, first, end, step, text] = process.argv.slice(2);
 const [W, H] = size.split('x').map(Number), roots = {three, data};
 const types = {'.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json'};
 (async () => {
@@ -19,7 +19,7 @@ const types = {'.js': 'text/javascript', '.html': 'text/html', '.json': 'applica
     page.on('pageerror', error => console.error(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     await page.waitForFunction('window.shot', null, {timeout: 10000});
-    await page.evaluate(([w, h, name]) => init(w, h, name), [W, H, scene]);
+    await page.evaluate(([w, h, name, text]) => init(w, h, name, text), [W, H, scene, +text]);
     fs.mkdirSync(out, {recursive: true});
     for (let i = +first; i < +end; i += +step) {
       const name = path.join(out, String(i).padStart(4, '0'));

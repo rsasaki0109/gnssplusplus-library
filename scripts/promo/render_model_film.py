@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Render the attitude film as a scale model in daylight: a tunnel, a steered dish, a drone and a board with antennas.
+r"""Render the attitude film as a scale model in daylight: a tunnel, a steered dish, a drone and a board with antennas.
 
     python3 scripts/promo/render_model_film.py --inputs inputs.json --three <folder>/node_modules/three --output film.mp4
     ... --size 1080x1920 --scenes tunnel dish drone    # for phones
+
+    ... --size 960x540 --text 1.7 --scenes tunnel --no-end --no-notes
+    ffmpeg -i X.mp4 -vf "fps=8,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];\
+        [b][p]paletteuse=dither=none:diff_mode=rectangle" docs/attitude_tunnel.gif
 
 inputs.json names the solved data, the same as for the scripts whose readers are used here:
 
@@ -119,13 +123,13 @@ def smooth(x: float, a: float, b: float) -> float:
     return x * x * (3 - 2 * x)
 
 
-def finish(job: tuple[Path, str]) -> None:
+def finish(job: tuple[Path, str, float, bool]) -> None:
     """Put the marks and the small print on one drawn frame."""
-    path, scene = job
+    path, scene, scale, notes = job
     img, marks = Image.open(path).convert("RGB"), json.loads(path.with_suffix(".json").read_text())
     (w, h), k = img.size, 2
     tall = h > w
-    q = 1.0 if tall else w / 1920
+    q = (1.0 if tall else w / 1920) * scale
     upper, lower = ((300, 520), (1440, 1560)) if tall else ((70 * q, 210 * q), (h - 150 * q, h - 50 * q))
     mask = Image.new("L", (1, h))
     mask.putdata([int(255 * 0.86 * max(1 - smooth(y, *upper), smooth(y, *lower))) for y in range(h)])
@@ -146,7 +150,9 @@ def finish(job: tuple[Path, str]) -> None:
             text((70, 1500 + 32 * i), line, 23, GREY)
         text((w - 70, 300), "libgnss++", 30, INK, anchor="rs", weight="semibold")
     else:
-        text((64 * q, h - 46 * q), " ".join(CREDIT[scene]), 18 * q, GREY)
+        lines = wrap(d, " ".join(CREDIT[scene]), font("regular", round(18 * q * k)), (w - 260 * q) * k)
+        for i, line in enumerate(lines if notes else []):
+            text((64 * q, h - (46 + 24 * (len(lines) - 1 - i)) * q), line, 18 * q, GREY)
         text((w - 64 * q, h - 46 * q), "libgnss++", 22 * q, INK, anchor="rs", weight="semibold")
     img = Image.alpha_composite(img.convert("RGBA"), layer.resize((w, h), Image.LANCZOS)).convert("RGB")
     img.save(path.with_suffix(".jpg"), quality=95, subsampling=0)
@@ -190,8 +196,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scenes", nargs="+", choices=list(LENGTH)[:-1], default=list(LENGTH)[:-1])
     parser.add_argument("--size", default="1920x1080")
+    parser.add_argument("--text", type=float, default=1.0, help="size of the words, larger for a small picture")
     parser.add_argument("--samples", type=int, default=12, help="pictures averaged for one frame")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--no-notes", action="store_true", help="without the small print: say it beside the picture")
+    parser.add_argument("--no-end", action="store_true", help="without the end card, for one scene in a page")
     parser.add_argument("--still", type=float, action="append", help="only these seconds of every scene, as JPEG")
     args = parser.parse_args()
     for tool in ("node", "ffmpeg"):
@@ -211,11 +220,11 @@ def main() -> int:
         shots = [(round(s * FPS), round(s * FPS) + 1, 1) for s in args.still] if args.still else [(j, count, args.jobs) for j in range(args.jobs)]
         for i in range(0, len(shots), args.jobs):
             running = [subprocess.Popen(["node", str(HERE / "model/shoot.cjs"), str(args.three.resolve()), str((work / "data").resolve()), str(folder.resolve()), scene,
-                                         args.size, str(args.samples), *map(str, shot)]) for shot in shots[i:i + args.jobs]]
+                                         args.size, str(args.samples), *map(str, shot), str(args.text)]) for shot in shots[i:i + args.jobs]]
             if any([p.wait() for p in running]):
                 raise SystemExit(f"drawing {scene} failed")
         with Pool(args.jobs) as pool:
-            pool.map(finish, [(p, scene) for p in sorted(folder.glob("*.png"))])
+            pool.map(finish, [(p, scene, args.text, not args.no_notes) for p in sorted(folder.glob("*.png"))])
         for p in folder.glob("*.png"):  # large, and the finished frame is beside it
             p.unlink()
         clips.append((["-framerate", str(FPS), "-pattern_type", "glob", "-i", str(folder / "*.jpg")], length[scene]))
@@ -223,7 +232,8 @@ def main() -> int:
     if args.still:
         print(work)
         return 0
-    clips.append((["-loop", "1", "-framerate", str(FPS), "-t", str(length["end"]), "-i", str(work / "end.png")], length["end"]))
+    if not args.no_end:
+        clips.append((["-loop", "1", "-framerate", str(FPS), "-t", str(length["end"]), "-i", str(work / "end.png")], length["end"]))
     graph, last, at, d = [f"[{i}:v]format=yuv444p,setsar=1,settb=1/{FPS}[c{i}]" for i in range(len(clips))], "c0", clips[0][1], DISSOLVE / FPS
     for i in range(1, len(clips)):
         graph.append(f"[{last}][c{i}]xfade=duration={d:.4f}:offset={at - d:.4f}[x{i}]")

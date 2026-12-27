@@ -2,7 +2,7 @@
 // init(width, height, scene, data) builds one; shot(s, samples) draws second s and returns the lines and words to put on it.
 import * as THREE from 'three';
 const RAD=Math.PI/180,INK=[38,40,43],GREY=[112,112,110],OR=[190,74,36],TE=[20,104,98];
-let S,O=[0,0,0],W,H,tall,q,renderer,scene,cam,sun,target,acc,quad,current;
+let S,O=[0,0,0],W,H,tall,q,large,renderer,scene,cam,sun,target,acc,quad,current;
 const enu=v=>new THREE.Vector3(v[0],v[2],-v[1]),V=p=>enu([p[0]-O[0],p[1]-O[1],p[2]-O[2]]);
 const lerp=(a,b,k)=>a+(b-a)*k,geo=(a,b,k)=>a*Math.pow(b/a,k),vec=(...a)=>new THREE.Vector3(...a);
 const smooth=(x,a,b)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
@@ -91,7 +91,7 @@ draw(s){const o=ease(s,2.2,8.6),i=ease(s,10.6,14.2),t=s<10.6?20.4+s*.8+s*s*.125:
   tall&&n==='before'?T([Math.max(230,l[20][0]-26*q),l[20][1]+30*q],num(off(n)),58,c,a,'rs','semibold'):T([l[20][0]-(tall?30*q:0),l[20][1]+62*q],num(off(n)),tall?58:46,c,a,tall?'rs':'ms','semibold')};
  const top=n=>px(P[n].clone().add(vec(0,1.75,0))),close=ease(s,12.4,13.6);
  dim('before',2.2,OR,ease(s,3,4)*(1-ease(s,10.9,11.6)));dim('after',1.2,TE,close);
- tag(top('before'),'without outage settings',OR,ease(s,2,2.6)*(1-ease(s,10.8,11.3)),120,tall?'ls':'ms');tag(top('true'),'true position',INK,ease(s,.6,1.2),62);tag(top('after'),'with outage settings',TE,close,150);
+ tag(top('before'),'without outage settings',OR,ease(s,2,2.6)*(1-ease(s,10.8,11.3)),large?45:120,tall?'ls':'ms');tag(top('true'),'true position',INK,ease(s,.6,1.2),large?25:62);tag(top('after'),'with outage settings',TE,close,large?112:150);
  heading('Tokyo, a real drive',`GNSS off for ${f.t.toFixed(0)} s    ${f.v.toFixed(0)} km/h`);
  return{centre:P.true.clone().lerp(P.before,.5*m),extent:Math.max(30,D*.85),sun:[.35,1,.62],turn:S.az}}};
 
@@ -156,7 +156,7 @@ draw(s){const f=S.frames[Math.min(S.frames.length-1,Math.round(s*30))];placeFLU(
  heading(tall?'Five antennas, a real recording':'Five antennas on a turntable, a real recording',f.solved?`heading ${((h%360+360)%360).toFixed(1)}°    from carrier phases alone`:'no answer, drawn between');return{centre:vec(0,-.1,0),extent:.95,soft:.055,sun:[.35,1,.5],turn:1.2}}};
 
 const SCENES={tunnel,dish,drone,board};
-window.init=async(w,h,name)=>{W=w;H=h;tall=h>w;q=tall?1:w/1920;S=await(await fetch('/data/'+name+'.json')).json();current=SCENES[name];
+window.init=async(w,h,name,text)=>{W=w;H=h;tall=h>w;q=(tall?1:w/1920)*text;large=text>1.2;S=await(await fetch('/data/'+name+'.json')).json();current=SCENES[name];
  renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});renderer.setSize(W,H);document.body.style.margin=0;document.body.appendChild(renderer.domElement);
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;scene=new THREE.Scene();const bg=new THREE.Color(...[230,224,211].map(v=>{const y=((v/255+.055)/1.055)**2.4;let c=y;for(let i=0;i<60;i++)c=y*(1+.28*c)/(1+.12*c);return c}));scene.background=bg;scene.fog=new THREE.Fog(bg,70,330);cam=new THREE.PerspectiveCamera(26,W/H,.1,3000);
  scene.add(new THREE.HemisphereLight(0xffffff,0xd8cfc2,1.55));sun=new THREE.DirectionalLight(0xfff3e0,2.6);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);scene.add(sun,sun.target);
