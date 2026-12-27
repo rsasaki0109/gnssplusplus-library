@@ -3,7 +3,8 @@
 
     prepare_why.py --gml hk.gml --not-a-wall 22.30091,114.15572 --reference reference.csv \\
         --before old/track.pos --after new/track.pos --why why.json --numbers numbers.json \\
-        --visibility visibility.csv --rover rover.24O --base base_1s.24o --out <work>/why
+        --visibility visibility.csv --rover rover.24O --base base_1s.24o \\
+        --models models --out <work>/why
 
 FieldNav log 12-04-19 (https://github.com/Baoshan-Song/FieldNav), solved with the
 Doppler slip check before and after it used the Dopplers at both ends of the interval
@@ -12,8 +13,9 @@ why.json is from scripts/report/why_no_fix.py with the solver before the change.
 reference.csv is the robot's reference at the antenna (tow,week,lat,lon).
 visibility.csv is from gnss_visibility. numbers.json holds "drives" (the check on other logs). The picture is the aerial photo of
 the Imagery Map API of the Lands Department of Hong Kong; its terms ask for the logo and
-"Aerial Photograph from Lands Department" on the picture. --not-a-wall drops the footprint at
-that point: the photo shows the edge of a raised square there. Needs curl, numpy, shapely and Pillow.
+"Aerial Photograph from Lands Department" on the picture. models holds the 3D models of
+city_models.py. --not-a-wall drops the footprint at
+that point: the photo shows the edge of a raised square there. Needs curl, numpy, shapely, trimesh and Pillow.
 """
 
 import argparse
@@ -25,6 +27,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import city_models
 import numpy as np
 from PIL import Image
 from shapely.geometry import Point, Polygon
@@ -91,7 +94,7 @@ def solution(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("gml", "reference", "before", "after", "why", "numbers", "visibility", "rover", "base", "out"):
+    for name in ("gml", "reference", "before", "after", "why", "numbers", "visibility", "rover", "base", "models", "out"):
         ap.add_argument(f"--{name}", type=Path, required=True)
     ap.add_argument("--not-a-wall", metavar="LAT,LON", action="append", default=[])
     a = ap.parse_args()
@@ -132,8 +135,16 @@ def main():
     runs = np.split(sorted(beside), np.flatnonzero(np.diff(sorted(beside)) > 1) + 1)
     first, last = (int(t) for t in max(runs, key=len)[[0, -1]])  # the longest stretch beside one building
     wall = min((q for q, _ in shapes), key=lambda q: q.distance(Point(truth[(first + last) // 2])))
-    data["sky"] = sky(a.visibility, a.rover, a.base, truth, wall, first, last)
-    data["wall"] = {"span": [first, last], "ring": [[round(v, 2) for v in p] for p in wall.exterior.coords[:-1]]}
+    origin = city_models.hk1980(lat0, lon0)
+    height = city_models.ground(a.models, origin, [r[1:3] for r in track])
+    level = float(np.median([z for r, z in zip(track, height) if first <= r[0] <= last]))
+    for r, z in zip(track, height):
+        r[3] = round(z - level, 2)
+    beside_wall = {r[0]: (r[1], r[2], r[3] + level) for r in track if first <= r[0] <= last}
+    data["sky"] = sky(a.visibility, a.rover, a.base, beside_wall, city_models.near(a.models, origin, wall), first, last)
+    data["wall"] = {"span": [first, last]}
+    data["models"] = {"origin": [round(v, 2) for v in origin], "level": round(level, 2)}
+    print(city_models.copy(a.models, a.out / "models"), "models")
     print({k: v for k, v in data["sky"].items() if k not in ("rows", "skyline")}, data["wall"]["span"])
     data["photo"] = photo(truth, lat0, lon0, a.out)
     (a.out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
