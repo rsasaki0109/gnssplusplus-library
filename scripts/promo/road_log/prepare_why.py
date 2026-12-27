@@ -2,15 +2,15 @@
 """Build the data of why.html: why a robot got so little RTK FIX, found on its own log.
 
     prepare_why.py --gml hk.gml --not-a-wall 22.30091,114.15572 --reference reference.csv \\
-        --before old/track.pos --after new/track.pos --why why.json --numbers numbers.json --out <work>/why
+        --before old/track.pos --after new/track.pos --why why.json --numbers numbers.json \\
+        --visibility visibility.csv --rover rover.24O --base base_1s.24o --out <work>/why
 
 FieldNav log 12-04-19 (https://github.com/Baoshan-Song/FieldNav), solved with the
 Doppler slip check before and after it used the Dopplers at both ends of the interval
 ("after" with --max-consec-nonfix-reset 60).
 why.json is from scripts/report/why_no_fix.py with the solver before the change.
 reference.csv is the robot's reference at the antenna (tow,week,lat,lon).
-numbers.json holds "flagged" (share of phases the check called a slip, standing and with a
-change of speed) and "drives" (the check on other logs). The picture is the aerial photo of
+visibility.csv is from gnss_visibility. numbers.json holds "drives" (the check on other logs). The picture is the aerial photo of
 the Imagery Map API of the Lands Department of Hong Kong; its terms ask for the logo and
 "Aerial Photograph from Lands Department" on the picture. --not-a-wall drops the footprint at
 that point: the photo shows the edge of a raised square there. Needs curl, numpy, shapely and Pillow.
@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from shapely.geometry import Point, Polygon
+from wall_sky import sky
 
 HALF_M, ZOOM, TILE = 520.0, 20, 256
 API = "https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84"
@@ -90,7 +91,7 @@ def solution(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("gml", "reference", "before", "after", "why", "numbers", "out"):
+    for name in ("gml", "reference", "before", "after", "why", "numbers", "visibility", "rover", "base", "out"):
         ap.add_argument(f"--{name}", type=Path, required=True)
     ap.add_argument("--not-a-wall", metavar="LAT,LON", action="append", default=[])
     a = ap.parse_args()
@@ -128,6 +129,12 @@ def main():
     tried = [{"name": r["change"], "share": r["fix"] / why["epochs"]} for r in why["tried"]]
     data = {"track": track, "epochs": why["epochs"], "tried": tried, "helps": why["helps"], "near": near, **sides,
             **json.loads(a.numbers.read_text())}
+    runs = np.split(sorted(beside), np.flatnonzero(np.diff(sorted(beside)) > 1) + 1)
+    first, last = (int(t) for t in max(runs, key=len)[[0, -1]])  # the longest stretch beside one building
+    wall = min((q for q, _ in shapes), key=lambda q: q.distance(Point(truth[(first + last) // 2])))
+    data["sky"] = sky(a.visibility, a.rover, a.base, truth, wall, first, last)
+    data["wall"] = {"span": [first, last], "ring": [[round(v, 2) for v in p] for p in wall.exterior.coords[:-1]]}
+    print({k: v for k, v in data["sky"].items() if k not in ("rows", "skyline")}, data["wall"]["span"])
     data["photo"] = photo(truth, lat0, lon0, a.out)
     (a.out / "data.json").write_text(json.dumps(data, ensure_ascii=False))
     print(f"{len(shapes)} footprints, {len(track)} s of track, {json.dumps(sides)}, {json.dumps(near)}, {len(tried)} changes")
