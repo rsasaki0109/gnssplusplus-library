@@ -77,6 +77,13 @@ struct TdcpSolution {
 TdcpSolution solveTdcpDisplacement(const std::vector<TdcpRow>& rows,
                                    const TdcpConfig& config = TdcpConfig{});
 
+/// The rows whose carrier jumped: solveTdcpDisplacement() finds the displacement
+/// most rows agree on, and every row farther than `threshold_m` from it is
+/// returned as true. Empty when there is no such displacement, or when more
+/// than a third of the rows would be flagged.
+std::vector<bool> findSlippedRows(const std::vector<TdcpRow>& rows, double threshold_m,
+                                  const TdcpConfig& config = TdcpConfig{});
+
 /// Code-minus-geometry residuals of the satellites [m] (receiver clock still
 /// inside, removed by the median). Counts the satellites at or above
 /// `min_elevation_rad` whose residual is farther than `threshold_m` from the

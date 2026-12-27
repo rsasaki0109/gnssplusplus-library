@@ -99,6 +99,7 @@ nav:
       - PVA velocity-consistency results (v4): online_pva_candidate_v4_results.md
       - PVA velocity-consistency contract (v5): online_pva_candidate_v5.md
       - PVA velocity-consistency results (v5): online_pva_candidate_v5_results.md
+      - "RTK preset robot: results and limits": rtk_robot_preset.md
       - RTK FLOAT reported covariance: rtk_float_covariance.md
       - RTK wrong-FIX holdout: rtk_wrong_fix_holdout.md
       - PVA development results: online_pva_development_results.md

@@ -22,10 +22,12 @@
 #include "spp.hpp"
 #include <libgnss++/fusion/dd_imu_bridge.hpp>
 #include <Eigen/Dense>
+#include <array>
 #include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -231,6 +233,13 @@ public:
         /// when off.
         bool enable_canyon_carrier_prior = false;
 
+        /// Carry the position over from the previous epoch of a kinematic run
+        /// instead of re-seeding it from SPP with 30 m: the previous posterior,
+        /// with its correlation to the ambiguities, moves by the mean of the
+        /// Doppler velocities at both ends of the interval. This is the velocity
+        /// sigma per axis (m/s) of that step; 0 = off, bit-identical.
+        double doppler_time_update_sigma_mps = 0.0;
+
         /// Road-surface height prior (road_height_map.hpp). Before the float
         /// update of an epoch with satellite data, one scalar Kalman update
         /// pulls the re-seeded rover's ellipsoidal height toward the road
@@ -332,6 +341,13 @@ public:
         // interval and for a static rover too. False: only for a moving one
         // whose epochs are far apart (rtk_slip_detection::dopplerNeedsBothEnds).
         bool doppler_slip_mean_doppler = false;
+        /// Find slips from the carrier phases of all satellites together instead
+        /// of from each satellite's Doppler: the phase changes since the
+        /// previous epoch must fit one rover displacement and one clock change,
+        /// and a signal farther than this (m) from the fit has slipped. Speeding
+        /// up or braking fits a displacement, so it flags nothing. An epoch
+        /// without a fit keeps the Doppler test. 0 = off, bit-identical.
+        double phase_motion_slip_threshold = 0.0;
         bool enable_code_slip_detection = true;
         double code_slip_threshold = 5.0;
         bool use_dynamic_slip_threshold_floor = true;
@@ -1599,6 +1615,10 @@ private:
     Vector3d last_doppler_velocity_ecef_ = Vector3d::Zero();
     GNSSTime last_doppler_velocity_time_;
     bool has_last_doppler_velocity_ = false;
+    // RTKConfig::doppler_time_update_sigma_mps: velocity at the last seed.
+    Vector3d time_update_velocity_ecef_ = Vector3d::Zero();
+    GNSSTime time_update_velocity_time_;
+    bool has_time_update_velocity_ = false;
     Vector3d doppler_continuity_position_ecef_ = Vector3d::Zero();
     GNSSTime doppler_continuity_time_;
     GNSSTime doppler_continuity_anchor_time_;
@@ -2166,6 +2186,12 @@ private:
      * call; the Doppler slip test predicts the single-difference phase change
      * over the span each of them advanced since the previous call.
      */
+    /// RTKConfig::phase_motion_slip_threshold: the slipped signals of L1, L2 and
+    /// L5, or nothing when the phase changes do not fit one displacement.
+    std::optional<std::array<std::set<SatelliteId>, 3>> detectPhaseMotionSlips(
+        const std::map<SatelliteId, SatelliteData>& sat_data, const GNSSTime& epoch_time);
+    std::map<SatelliteId, SatelliteData> phase_motion_previous_;
+    GNSSTime phase_motion_previous_time_;
     void updateBias(const std::map<SatelliteId, SatelliteData>& sat_data, double dt_s,
                     const GNSSTime& epoch_time, const GNSSTime& base_epoch_time);
     void updateTdcpDiagnostics(const std::map<SatelliteId, SatelliteData>& sat_data,
@@ -2179,6 +2205,7 @@ private:
     /**
      * Kinematic position reset: SPP position with large variance (RTKLIB udpos)
      */
+    bool applyDopplerTimeUpdate(const ObservationData& rover_obs, const NavigationData& nav);
     void resetPositionToSPP(const ObservationData& rover_obs, const NavigationData& nav);
 
     /**

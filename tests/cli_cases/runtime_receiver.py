@@ -977,6 +977,16 @@ class RuntimeReceiverCases:
             flag_gates, flag_rows = solve("flags", *cdme)
             default_gates, _ = solve("default")
             override_gates, _ = solve("override", "--preset", "urban", "--max-fixed-doppler-consensus", "2")
+            # --preset robot (docs/rtk_robot_preset.md).
+            _, robot_rows = solve("robot", "--preset", "robot")
+            _, robot_flag_rows = solve(
+                "robot_flags", "--preset", "low-cost", "--phase-motion-slip-threshold", "0.05",
+                "--doppler-time-update-sigma", "0.2", "--ratio", "sat-count",
+                "--max-consec-nonfix-reset", "60", "--low-ratio-guard-threshold", "1e9",
+                "--low-ratio-min-fixed-ambiguities", "8", "--rtk-snr-elevation-mask", "8",
+                "--rtk-snr-elevation-mask-adaptive", "50",
+            )
+            _, low_cost_rows = solve("low_cost", "--preset", "low-cost")
 
         self.assertEqual(
             preset_gates,
@@ -988,13 +998,16 @@ class RuntimeReceiverCases:
         self.assertEqual(flag_gates, preset_gates)
         self.assertGreater(len(preset_rows), 0)
         self.assertEqual(flag_rows, preset_rows)
+        self.assertGreater(len(robot_rows), 0)
+        self.assertEqual(robot_flag_rows, robot_rows)
+        self.assertNotEqual(low_cost_rows, robot_rows)
         self.assertEqual(default_gates, [])
         self.assertEqual(len(override_gates), 1)
         self.assertIn("Doppler consensus 2 m,", override_gates[0])
         self.assertIn("consensus track age 5 s", override_gates[0])
 
         help_result = self.run_gnss("solve", "--help")
-        self.assertIn("survey|low-cost|moving-base|odaiba|urban", help_result.stdout)
+        self.assertIn("survey|low-cost|moving-base|odaiba|urban|robot", help_result.stdout)
 
     def test_urban_preset_and_its_flags_reach_the_solver_of_live_and_replay(self) -> None:
         # --preset urban (docs/rtk_doppler_consensus_age.md) in the streaming tools. The fixture has 12 fixable

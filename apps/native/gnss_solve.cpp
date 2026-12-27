@@ -91,7 +91,8 @@ enum class RTKTuningPreset {
     LOW_COST,
     MOVING_BASE,
     ODAIBA,
-    URBAN
+    URBAN,
+    ROBOT
 };
 
 struct SolveConfig {
@@ -179,8 +180,14 @@ struct SolveConfig {
     bool snr_elevation_aware = false;
     bool snr_inflate_code_only = false;
     double snr_elevation_mask_margin_dbhz = 0.0;
+    bool snr_elevation_mask_margin_dbhz_set = false;
     double snr_elevation_mask_adaptive_percentile = 0.0;
+    bool snr_elevation_mask_adaptive_percentile_set = false;
     bool enable_canyon_carrier_prior = false;
+    double doppler_time_update_sigma_mps = 0.0;
+    bool doppler_time_update_sigma_mps_set = false;
+    double phase_motion_slip_threshold = 0.0;
+    bool phase_motion_slip_threshold_set = false;
     double cycle_slip_threshold = 0.05;
     double doppler_slip_threshold = 0.20;
     double code_slip_threshold = 5.0;
@@ -317,6 +324,7 @@ struct SolveConfig {
     bool integrity_shadow_require_fixed_status = true;
     int max_consecutive_float_for_reset = 0;
     int max_consecutive_nonfix_for_reset = 0;
+    bool max_consecutive_nonfix_for_reset_set = false;
     double max_postfix_residual_rms = 0.0;
     double max_fix_ambiguity_misfit = 0.0;
     double max_fix_float_position_nis = 0.0;
@@ -1336,7 +1344,7 @@ void printUsage(const char* program_name) {
         << "  --nav <file>            Navigation RINEX file\n\n"
         << "Common options:\n"
         << "  --config <path>         Load flat TOML defaults; CLI options override them\n"
-        << "  --preset <name>         survey|low-cost|moving-base|odaiba|urban\n"
+        << "  --preset <name>         survey|low-cost|moving-base|odaiba|urban|robot\n"
         << "  --realtime              Use no data from after each epoch, as a real-time\n"
         << "                          receiver (see --help-advanced: --base-hold-seconds)\n"
         << "  --combined              Post-processing: also run the filter backward and\n"
@@ -1373,7 +1381,7 @@ void printAdvancedUsage(const char* program_name) {
         << "                             Position mode (default: auto)\n"
         << "  --iono <auto|off|iflc|est> Ionosphere option (default: auto)\n"
         << "  --ratio <value|sat-count>  Fixed or satellite-count-aware Ratio threshold\n"
-        << "  --preset <survey|low-cost|moving-base|odaiba|urban>\n"
+        << "  --preset <survey|low-cost|moving-base|odaiba|urban|robot>\n"
         << "                             Apply a named RTK tuning preset\n"
         << "  --rtk-reported-covariance <legacy|filter|first-pass|spp-consistency>\n"
         << "                             Covariance reported on RTK FLOAT epochs (default: legacy\n"
@@ -1485,6 +1493,17 @@ void printAdvancedUsage(const char* program_name) {
         << "                             under an overpass), keep that position/ambiguity\n"
         << "                             posterior instead of re-seeding the position from SPP\n"
         << "                             (default: off)\n"
+        << "  --doppler-time-update-sigma <m/s>\n"
+        << "                             Kinematic RTK: carry the position over from the previous\n"
+        << "                             epoch with the mean Doppler velocity of both epochs and\n"
+        << "                             this sigma, instead of re-seeding it from SPP\n"
+        << "                             (e.g. 0.2; default: 0, off)\n"
+        << "  --phase-motion-slip-threshold <m>\n"
+        << "                             Find slips from all carrier phases together: a signal\n"
+        << "                             farther than this from the one displacement that the\n"
+        << "                             others agree on has slipped. Used in place of the\n"
+        << "                             Doppler test, which also flags speeding up and braking\n"
+        << "                             (e.g. 0.05; default: 0, off)\n"
         << "  --cycle-slip-threshold <m> Geometry-free L1/L2 slip threshold (default: 0.05)\n"
         << "  --doppler-slip-threshold <m>\n"
         << "                             Doppler-predicted phase slip threshold (default: 0.20);\n"
@@ -2024,6 +2043,7 @@ RTKTuningPreset parseRTKTuningPreset(const std::string& value, const char* progr
     if (value == "moving-base") return RTKTuningPreset::MOVING_BASE;
     if (value == "odaiba") return RTKTuningPreset::ODAIBA;
     if (value == "urban") return RTKTuningPreset::URBAN;
+    if (value == "robot") return RTKTuningPreset::ROBOT;
     argumentError("unsupported --preset value: " + value, program_name);
 }
 
@@ -2054,6 +2074,27 @@ void applyRTKTuningPreset(SolveConfig& config) {
             // 10 s of MW averaging at the 10 Hz UrbanNav rover rate.
             if (!config.wide_lane_min_arc_samples_set) {
                 config.wide_lane_min_arc_samples = 100;
+            }
+            [[fallthrough]];
+        case RTKTuningPreset::ROBOT:
+            // low-cost profile for a rover between buildings at about 1 Hz
+            // (docs/rtk_robot_preset.md): slips are found from all carrier
+            // phases together, the position is carried over with the Doppler
+            // velocity, reflected signals much weaker than their elevation
+            // explains are left out, and a FIX needs 8 fixed ambiguities.
+            if (config.preset == RTKTuningPreset::ROBOT) {
+                if (!config.phase_motion_slip_threshold_set) config.phase_motion_slip_threshold = 0.05;
+                if (!config.doppler_time_update_sigma_mps_set) config.doppler_time_update_sigma_mps = 0.2;
+                if (!config.ratio_threshold_set) config.enable_satellite_count_ratio_threshold = true;
+                if (!config.max_consecutive_nonfix_for_reset_set) config.max_consecutive_nonfix_for_reset = 60;
+                if (!config.low_ratio_guard_threshold_set) config.low_ratio_guard_threshold = 1e9;
+                if (!config.low_ratio_min_fixed_ambiguities_set) config.low_ratio_min_fixed_ambiguities = 8;
+                if (!config.snr_elevation_mask_margin_dbhz_set) config.snr_elevation_mask_margin_dbhz = 8.0;
+                // Learned, not the fixed F9P curve: another receiver reports
+                // other C/N0 levels and would lose its good signals.
+                if (!config.snr_elevation_mask_adaptive_percentile_set) {
+                    config.snr_elevation_mask_adaptive_percentile = 50.0;
+                }
             }
             [[fallthrough]];
         case RTKTuningPreset::LOW_COST:
@@ -2732,9 +2773,17 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.snr_inflate_code_only = true;
         } else if (arg == "--rtk-snr-elevation-mask" && i + 1 < argc) {
             config.snr_elevation_mask_margin_dbhz = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.snr_elevation_mask_margin_dbhz_set = true;
         } else if (arg == "--rtk-snr-elevation-mask-adaptive" && i + 1 < argc) {
             config.snr_elevation_mask_adaptive_percentile =
                 libgnss_apps::optionDouble(arg, argv[++i]);
+            config.snr_elevation_mask_adaptive_percentile_set = true;
+        } else if (arg == "--doppler-time-update-sigma" && i + 1 < argc) {
+            config.doppler_time_update_sigma_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.doppler_time_update_sigma_mps_set = true;
+        } else if (arg == "--phase-motion-slip-threshold" && i + 1 < argc) {
+            config.phase_motion_slip_threshold = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.phase_motion_slip_threshold_set = true;
         } else if (arg == "--rtk-canyon-carrier-prior") {
             config.enable_canyon_carrier_prior = true;
         } else if (arg == "--cycle-slip-threshold" && i + 1 < argc) {
@@ -2911,6 +2960,7 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             config.max_consecutive_float_for_reset = libgnss_apps::optionInt(arg, argv[++i]);
         } else if (arg == "--max-consec-nonfix-reset" && i + 1 < argc) {
             config.max_consecutive_nonfix_for_reset = libgnss_apps::optionInt(arg, argv[++i]);
+            config.max_consecutive_nonfix_for_reset_set = true;
         } else if (arg == "--no-nonfix-drift-guard") {
             config.enable_nonfix_drift_guard = false;
         } else if (arg == "--nonfix-drift-max-anchor-gap" && i + 1 < argc) {
@@ -3170,6 +3220,12 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (config.cycle_slip_threshold <= 0.0) {
         argumentError("--cycle-slip-threshold must be > 0", argv[0]);
+    }
+    if (!(config.phase_motion_slip_threshold >= 0.0)) {
+        argumentError("--phase-motion-slip-threshold must be >= 0", argv[0]);
+    }
+    if (!(config.doppler_time_update_sigma_mps >= 0.0)) {
+        argumentError("--doppler-time-update-sigma must be >= 0", argv[0]);
     }
     if (config.doppler_slip_threshold <= 0.0) {
         argumentError("--doppler-slip-threshold must be > 0", argv[0]);
@@ -3793,6 +3849,8 @@ int main(int argc, char* argv[]) {
         rtk_config.snr_elevation_mask_adaptive_percentile =
             config.snr_elevation_mask_adaptive_percentile;
         rtk_config.enable_canyon_carrier_prior = config.enable_canyon_carrier_prior;
+        rtk_config.doppler_time_update_sigma_mps = config.doppler_time_update_sigma_mps;
+        rtk_config.phase_motion_slip_threshold = config.phase_motion_slip_threshold;
         rtk_config.cycle_slip_threshold = config.cycle_slip_threshold;
         rtk_config.doppler_slip_threshold = config.doppler_slip_threshold;
         rtk_config.code_slip_threshold = config.code_slip_threshold;
