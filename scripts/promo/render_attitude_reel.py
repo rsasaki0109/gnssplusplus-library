@@ -5,7 +5,8 @@
 
 Nothing is solved or drawn anew but the cards.  <folder> holds the outputs, 1920x1080 at 30 fps, of render_attitude.py
 (attitude.mp4), render_wrong_start.py, render_standing_heading.py, render_tunnel_exit.py, render_antenna_pointing.py and
-render_drone_attitude.py, each named like its script.  Needs Pillow and ffmpeg with libx264.
+render_drone_attitude.py, each named like its script.  --without leaves a chapter out: no licence was found for
+SmartPNT-MSF, the data of wrong_start, so a version to publish is made with `--without wrong_start`.  Needs Pillow and ffmpeg with libx264.
 """
 
 from __future__ import annotations
@@ -35,6 +36,9 @@ CHAPTERS = (
     ("What it is good for", "Keep a dish on a satellite from a moving car. Real drive, simulated antenna", "antenna_pointing", ((23.0, 30.0),)),
     ("More antennas, no need to move", "A drone reads its tilt from the radio waves. Simulated flight and signals", "drone_attitude", ((16.5, 23.5),)),
 )
+DATA = {"attitude": "PPC-Dataset (MIT, Taro Suzuki)", "tunnel_exit": "PPC-Dataset (MIT, Taro Suzuki)",
+        "antenna_pointing": "PPC-Dataset (MIT, Taro Suzuki)", "wrong_start": "SmartPNT-MSF",
+        "standing_heading": "UrbanNav (MIT, PolyU IPNL)"}
 
 
 def card(path: Path, lines: list[tuple]) -> None:
@@ -45,7 +49,8 @@ def card(path: Path, lines: list[tuple]) -> None:
     img.save(path)
 
 
-def end_lines() -> list[tuple]:
+def end_lines(chapters: list[tuple]) -> list[tuple]:
+    data = ", ".join(dict.fromkeys(DATA[c[2]] for c in chapters if c[2] in DATA))
     return [(130, "Roll, pitch and heading with libgnss++", "bold", 68, FG),
             (300, "gnss fuse ... --preset vehicle-attitude", "bold", 38, GOOD),
             (356, "for road vehicles; passed a test on 11 drives it was not tuned on", "regular", 27, MUTED),
@@ -56,14 +61,16 @@ def end_lines() -> list[tuple]:
             (720, "The drives were picked because they show the effect well, and the outages marked in red are simulated.", "regular", 26, (190, 199, 214)),
             (756, "Each clip compares the settings of its time. There are drives on which the newer options are worse.", "regular", 26, (190, 199, 214)),
             (860, "github.com/rsasaki0109/gnssplusplus-library", "bold", 34, FG),
-            (H - 60, "Data: PPC-Dataset (Taroz and others), SmartPNT-MSF, UrbanNav (PolyU). Solved and drawn with libgnss++.", "regular", 20, MUTED)]
+            (H - 60, f"Data: {data}. Solved and drawn with libgnss++.", "regular", 20, MUTED)]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--clips", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--without", action="append", default=[], choices=[c[2] for c in CHAPTERS], help="leave this chapter out")
     args = parser.parse_args()
+    chapters = [c for c in CHAPTERS if c[2] not in args.without]
     if shutil.which("ffmpeg") is None:
         raise SystemExit("ffmpeg not found")
     with tempfile.TemporaryDirectory() as folder:
@@ -82,11 +89,11 @@ def main() -> int:
 
         add_card("title", [(350, "Which way does it point?", "bold", 110, FG),
                            (510, "Roll, pitch and heading from GNSS and an IMU", "regular", 44, GOOD)], 3.0)
-        for i, (headline, below, clip, cuts) in enumerate(CHAPTERS):
-            add_card(f"c{i}", [(420, headline, "bold", 74, FG), (540, below, "regular", 36, BAD if i in (1, 2, 3) else GOOD)], CARD_S)
+        for i, (headline, below, clip, cuts) in enumerate(chapters):
+            add_card(f"c{i}", [(420, headline, "bold", 74, FG), (540, below, "regular", 36, BAD if clip in ("wrong_start", "standing_heading", "tunnel_exit") else GOOD)], CARD_S)
             for begin, end in cuts:
                 add(["-ss", f"{begin}", "-t", f"{end - begin}", "-i", str(args.clips / f"{clip}.mp4")], end - begin)
-        add_card("end", end_lines(), 8.0)
+        add_card("end", end_lines(chapters), 8.0)
         joined = "".join(f"[v{n}]" for n in range(len(filters)))
         graph = ";".join(filters) + f";{joined}concat=n={len(filters)}:v=1:a=0[out]"
         args.output.parent.mkdir(parents=True, exist_ok=True)
