@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Render the road-log promo (1080x1920, 30 fps, ja) from scene.html.
+// Render the road-log promo (1080x1920, 30 fps, ja; why.html also with PROMO_LANG=en) from scene.html.
 //
 //   python3 scripts/promo/road_log/prepare_scene.py --out <work>/data
 //   (cd <work> && npm i three @fontsource/noto-sans-jp)
@@ -35,7 +35,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 async function open() {
   const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
   page.on('pageerror', (e) => { console.error('page error:', e.message); process.exit(1); });
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?lang=${process.env.PROMO_LANG || 'ja'}`);
   await page.waitForFunction('window.READY', null, { timeout: 120000 });
   return page;
 }
