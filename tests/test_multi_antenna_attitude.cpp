@@ -96,6 +96,20 @@ TEST(MultiAntennaAttitudeTest, ABadSatelliteIsDroppedAndGapsAreAllowed) {
     EXPECT_LT(fix.q.angularDistance(truth) / kDeg, 1.5);
 }
 
+TEST(MultiAntennaAttitudeTest, AntennasOnALineAreRefusedWithoutAPrediction) {
+    std::mt19937 rng(5);
+    const Eigen::Quaterniond truth = pose(100.0, 10.0, 30.0);
+    auto epoch = makeEpoch(truth, square(), 8, rng);
+    epoch.carrier_m.row(3).setConstant(std::nan(""));
+    EXPECT_TRUE(solveMultiAntennaAttitude(epoch, square(), {}, {}).fixed);
+    epoch.carrier_m.row(2).setConstant(std::nan(""));  // two left: the turn about the line is unknown
+    EXPECT_FALSE(solveMultiAntennaAttitude(epoch, square(), {}, {}).fixed);
+    AttitudePrior prior;
+    prior.q = truth;
+    prior.covariance = 0.0009 * Eigen::Matrix3d::Identity();
+    EXPECT_TRUE(solveMultiAntennaAttitude(epoch, square(), prior, {}).fixed);
+}
+
 TEST(MultiAntennaAttitudeTest, TooFewSatellitesAreRefusedWithoutAndUsedWithAPrediction) {
     std::mt19937 rng(3);
     const Eigen::Quaterniond truth = pose(100.0, 10.0, 0.0);

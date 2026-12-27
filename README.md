@@ -122,7 +122,7 @@ on the left, `--preset vehicle-attitude-outage` on the right, 465 m and 8.6 m of
 
 Not for boats, aircraft or robots that slide or turn in place. A drive that starts in reverse can keep a heading 180° off.
 [Use and limits](docs/imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude). For a drone with several antennas there is
-`gnss multi-antenna`, so far checked on [simulated flights only](docs/multi_antenna_attitude.md).
+`gnss multi-antenna`, checked on [simulated flights and one real recording](docs/multi_antenna_attitude.md) of a turntable, not in real flight.
 
 ## Use the C++20 library
 

@@ -18,6 +18,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDeg = kPi / 180.0;
 constexpr std::size_t kKept = 40;   // grid attitudes refined
+constexpr double kBlindAxisSigmaRad = 10.0 * kDeg;
 constexpr double kGridShiftM = 0.045;  // largest move of an antenna from one grid attitude to the next
 
 /// Differences against one antenna, and per antenna against one satellite.
@@ -31,6 +32,13 @@ struct Differences {
     };
     std::vector<Row> rows;
 };
+
+/// False when the antennas with measurements lie on a line, e.g. because only
+/// two are left: the turn about it is unknown, whatever the integers.
+bool seesEveryAxis(const Eigen::Matrix3d& information) {
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(information, Eigen::EigenvaluesOnly);
+    return solver.eigenvalues()(0) > 1.0 / (kBlindAxisSigmaRad * kBlindAxisSigmaRad);
+}
 
 bool has(const MultiAntennaEpoch& e, int i, int j) { return !std::isnan(e.carrier_m(i, j)); }
 
@@ -599,7 +607,7 @@ MultiAntennaFix solveMultiAntennaAttitude(const MultiAntennaEpoch& epoch,
             return fix;
         }
         if (first.chi2 <= config.max_chi2_per_dof * first.dof) {
-            fix.fixed = fix.margin >= config.min_margin;
+            fix.fixed = fix.margin >= config.min_margin && (prior.q || prior.up_body || seesEveryAxis(fix.information));
             return fix;
         }
         const auto worst = std::max_element(first.satellite_cost.begin(), first.satellite_cost.end());

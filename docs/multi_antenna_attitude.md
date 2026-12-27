@@ -14,8 +14,10 @@ gnss multi-antenna --nav nav.rnx --imu imu.csv --out attitude.csv \
 output has roll, pitch, heading (forward-right-down in north-east-down), their
 standard deviations, and whether the carrier phase was used at that epoch.
 
-**Everything measured on this page is simulated.** No public recording of a
-drone with several raw GNSS antennas and an independent attitude was found.
+**The flights on this page are simulated.** No public recording of a drone with
+several raw GNSS antennas and an independent attitude was found. The method
+without IMU was tried on [one real recording](#one-real-recording), a turntable
+on the ground, which has no independent attitude either.
 
 ## How it works
 
@@ -28,7 +30,8 @@ drone with several raw GNSS antennas and an independent attitude was found.
   cycle slip or a satellite lost behind a tilt does no harm afterwards.
 - **It refuses.** An attitude is given only if the next best integers fit much
   worse (`--min-margin`) and the best fit is good. A satellite that does not fit
-  is left out.
+  is left out. Without an IMU it is also refused when the antennas with
+  measurements lie on a line, for example because only two are left.
 - **The IMU narrows the search**, often to one set of integers, so that three
   satellites still help. The filter has attitude, velocity and the two IMU
   biases; Doppler gives the velocity. Reflections last longer than an epoch, so
@@ -130,14 +133,54 @@ What this says:
 one with four satellites as a video: the satellites the tilted antennas lose, the
 phases at each antenna and the error of all five methods.
 
+## One real recording
+
+Kapralov and Kozlov published the observations of
+[their paper](https://doi.org/10.3390/s25216761) (Sensors 2025, 25(21):6761, CC BY 4.0):
+five antennas on a wooden platform 0.9 m by 0.3 m, Moscow, 2 August 2023. It stands still
+seven times, for up to 28 min, with three turns of 90° one way and three back. A1 and A2 share a NovAtel
+receiver, A5 has another, A3 and A4 a Javad each, whose clocks were 0.3 ms off at
+the start. Ephemerides: IGS broadcast file of that day. Used here: GPS and Galileo L1/E1,
+one epoch per second, all options at their defaults, no IMU.
+
+There is **no true attitude** with it, so this shows whether the integers are
+right and how much the result scatters, not its error. Over 7732 s of standstill:
+
+| Antennas | Method | Attitude given | More than 10° off the median of its standstill | Deviation p95, roll / pitch / heading |
+|---|---|---|---|---|
+| all five | antennas | 98.0 % | 0 | 1.9° / 0.7° / 0.3° |
+| | pairs | 98.9 % | 0 | 1.9° / 0.7° / 0.4° |
+| A1 A2 A3 A4 | antennas | 97.4 % | 0 | 2.3° / 0.7° / 0.3° |
+| A1 A2 A5 | antennas | 93.1 % | 11 | 2.4° / 0.9° / 0.4° |
+| | pairs | 86.2 % | 5 | 2.4° / 0.8° / 0.4° |
+| A3 A4 A5 | antennas | 93.5 % | 3 | 2.6° / 1.0° / 0.6° |
+
+A5 was switched on 5 min after the start, which costs the groups of three about 4 %.
+
+- **The turns come out as 90°**: 89.7° to 90.2° with all five antennas. How exact the
+  turns of the platform were is not known. The first heading, 333.0°, agrees with the -27.1° of the paper.
+- **Two groups of antennas that share only one** (A1 A2 A5 and A3 A4 A5) were never
+  more than 10° apart at 7003 common epochs. The median difference was 0.7° in pitch and 0.2° in heading, but
+  2.2° in roll, and up to 4° for a whole standstill: reflections and the phase centres of
+  three antenna types stay the same while the platform stands. Across 0.3 m, 1 cm is 2°.
+- **The stated uncertainty is for the scatter, not for that.** Within a standstill 82 to
+  90 % of the epochs were inside one sigma, 98 % or more inside two. The constant part comes on top.
+- **Pairs did as well with five antennas**: no wrong epoch and an attitude slightly more often. With
+  three antennas they gave one less often.
+- **A fault was found.** Whenever only two of the antennas had data, the search still
+  gave an attitude, with any roll: 272 wrong epochs with A1 A2 A5, most of them before A5 was
+  switched on. The simulated flights never had that. Such epochs are refused now, also in the check
+  that restarts the filter with IMU. The table is with the correction.
+
 ## Limits
 
+- The real recording stands still or turns slowly on the ground, without IMU.
 - The flights, reflections and IMU are made up. The IMU biases are constant and
   the frame is rigid, which favours every method with an IMU.
 - The filter and the simulator use the same model of the signals. Real antennas
   have phase centres that move by millimetres; on a 0.4 m frame 3 mm is 0.4°.
-- GPS L1 C/A only in the simulation. The reader also takes Galileo E1 and QZSS L1,
-  not yet tried.
+- GPS L1 C/A only in the simulation. Galileo E1 was used in the real recording; QZSS L1 is
+  read but not tried.
 - The receivers must sample at the same time. Offsets between receiver clocks of
   a millisecond are not corrected for the vehicle's own motion.
 - With four satellites, one antenna + IMU gets no velocity (the filter wants
