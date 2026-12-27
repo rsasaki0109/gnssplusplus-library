@@ -319,7 +319,7 @@ COMMANDS = {
     "signal-sim": {
         "kind": "binary",
         "target": "gnss_signal_sim",
-        "summary": "Simulate GPS L1 C/A baseband I/Q samples, or the RINEX observations of them, for a static or moving antenna.",
+        "summary": "Simulate GPS L1 C/A baseband I/Q samples, or the RINEX observations of them, for a static or moving receiver, with an optional spoofer or jammer.",
     },
     "signal-rx": {
         "kind": "binary",
@@ -334,7 +334,22 @@ COMMANDS = {
     "city-visibility": {
         "kind": "binary",
         "target": "gnss_city_visibility",
-        "summary": "Street-level sky forecast: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
+        "summary": "Street-level visibility map: line-of-sight satellites and PDOP on a grid over a PLATEAU 3D city model.",
+    },
+    "city-rtk-sim": {
+        "kind": "binary",
+        "target": "gnss_city_rtk_sim",
+        "summary": "Simulate base/rover RINEX for RTK in a PLATEAU 3D city, every satellite ray-traced (LOS / NLOS reflection / blocked), with truth.",
+    },
+    "city-nlos": {
+        "kind": "binary",
+        "target": "gnss_city_nlos",
+        "summary": "3D-map NLOS detection: per-satellite LOS probability around a solution and its covariance, as a `gnss solve --nlos-weights` CSV.",
+    },
+    "phase-check": {
+        "kind": "binary",
+        "target": "gnss_phase_check",
+        "summary": "Is a wrong FIX wrong, or the reference? Checks both against the carrier phases, without integers or a solver.",
     },
     "visibility-plot": {
         "kind": "python",

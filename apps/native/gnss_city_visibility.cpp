@@ -1,4 +1,4 @@
-// Street-level GNSS sky forecast over a 3D city model: for every point of a
+// Street-level GNSS visibility map over a 3D city model: for every point of a
 // grid around a place and every time step, how many satellites have line of
 // sight past the buildings, and the PDOP they give (docs/city_visibility.md).
 // At one point, or along a route, it can also ray-trace every satellite.
@@ -66,7 +66,7 @@ void printUsage(const char* program_name) {
     std::cout
         << "Usage: " << program_name
         << " --nav <nav.rnx> --city-model <gml> --center <lat> <lon> --out <grid.json> [options]\n"
-        << "Street-level sky forecast: line-of-sight satellites and PDOP on a grid around\n"
+        << "Street-level visibility map: line-of-sight satellites and PDOP on a grid around\n"
         << "--center, past the LOD1 buildings of a PLATEAU CityGML file, at every time step.\n"
         << "Options:\n"
         << "  --radius <m>                     Grid radius around the centre (default: 200)\n"

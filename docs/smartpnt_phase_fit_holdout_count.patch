@@ -1,0 +1,17 @@
+diff --git a/src/algorithms/rtk_ar_validate.cpp b/src/algorithms/rtk_ar_validate.cpp
+index 6e3705a3..5e700d3f 100644
+--- a/src/algorithms/rtk_ar_validate.cpp
++++ b/src/algorithms/rtk_ar_validate.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include <libgnss++/algorithms/rtk.hpp>
+ #include <libgnss++/algorithms/rtk_ar_evaluation.hpp>
+ #include <libgnss++/algorithms/rtk_ar_selection.hpp>
+@@ -1051,6 +1052,7 @@ bool RTKProcessor::tryHoldFix(const std::map<SatelliteId, SatelliteData>& sat_da
+          hold_nis_exceeded_epochs_ >= rtk_config_.hold_fix_update_nis_min_epochs)) {
+         const bool spared = hold_fits_phases();
+         reset_misfits();
++        if (spared) std::fprintf(stderr, "SPARED %.3f\n", time.tow);
+         if (!spared) {
+             hold_misfit_epochs_.clear();
+             hold_phase_fit_sum_ = 0.0;

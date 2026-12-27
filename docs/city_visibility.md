@@ -1,4 +1,4 @@
-# Street-level GNSS sky forecast
+# Street-level GNSS visibility map
 
 How many navigation satellites can a receiver on the street see past the
 buildings, at each point of a neighbourhood and at each hour of the day?
@@ -101,5 +101,5 @@ run over one place takes about 1–2 s; in the browser about 3 s.
 
 - LOD1 blocks: no signs, trees, elevated roads or roof details.
 - Satellites that only arrive reflected (NLOS) count as not in view; the
-  forecast does not model multipath.
+  map does not model multipath.
 - The ground is flat at the centre's height inside the radius.

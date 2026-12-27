@@ -6,7 +6,7 @@
 // <site dir>/app/; with scripts/docs/assemble_pages_root.py also the landing
 // page at its root). The site is served on localhost and driven in headless
 // Chromium with Playwright: the demo pipeline, RTK + IMU, FGO, SPP and PPP
-// runs, the urban canyon demo, the sky forecast, radio propagation and spoofing pages, the Observations and Plot views (map tiles answered locally, error
+// runs, the urban canyon demo, the visibility map, radio propagation, spoofing and log check pages, the Observations and Plot views (map tiles answered locally, error
 // colouring, PNG export) and "Keep files after reload"; with --samples, also
 // Galileo HAS (IDD and E6-B pages), MADOCA-PPP and CLAS on the public samples
 // (smoke.mjs PPP_SAMPLES) added through the file input. It fails on any page error, console error or
@@ -14,7 +14,7 @@
 // Playwright is resolved from $PLAYWRIGHT_PREFIX/node_modules when set (CI
 // installs it there), else from the usual module paths.
 import { strict as assert } from 'node:assert';
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -364,7 +364,7 @@ try {
   assert.match(await text('#tool-post [data-reason]'), /failed to read navigation data/);
   log(`failed run: ${await text('#tool-post [data-reason]')}`);
 
-  // Sky forecast page: Shibuya at 14:00 JST with a street point from the hash,
+  // Visibility map page: Shibuya at 14:00 JST with a street point from the hash,
   // no tile request until a map background is chosen, then a PNG share card.
   const ts = Date.now();
   const tilesBefore = tiles;
@@ -457,7 +457,29 @@ try {
   assert.ok(Number(dup) >= 2, await text('#checks'));
   await shot('web_app_spoof.png');
 
+  // Jamming: one click takes the position away, the next one (the notch in
+  // the verdict) brings it back.
+  await page.click('#try-jam');
+  await page.waitForSelector('#retry-notch:not([disabled])', { timeout: 300000 });
+  const jamVerdict = await text('#verdict');
+  log(`spoof page, jammed: ${jamVerdict}`);
+  assert.match(jamVerdict, /Jamming detected: no position/);
+  assert.equal(await page.isVisible('#spectrum'), true);
+  assert.equal(await page.isVisible('#cn0'), false); // no satellite, no bars
+  await shot('web_app_jam.png');
+  await page.click('#retry-notch');
+  await page.waitForFunction(() => /position back/.test(document.querySelector('#verdict').textContent), null, { timeout: 300000 });
+  log(`spoof page, notched: ${await text('#verdict')}`);
+  assert.match(page.url(), /attack=0&j=cw&notch=1/);
+  await shot('web_app_jam_notch.png');
+  await page.selectOption('select[name=jam]', '');
+  await page.check('input[name=attack]');
+  assert.equal(await page.isVisible('#jam-options'), false);
+
   // ... and at the visitor's own position: never in the link, fix 3 km east.
+  // The page takes the satellites of the current UTC hour. Pin it: at 08 h the mixed
+  // signals leave no fix here (a valid outcome of the demo, not the one tested).
+  await page.evaluate(() => { Date.prototype.getUTCHours = () => 15; });
   await page.click('#use-here');
   await page.waitForFunction(() => !document.querySelector('#here-note').hidden);
   await page.selectOption('select[name=target]', 'e3k');
@@ -501,6 +523,89 @@ try {
   assert.match(page.url(), /place=midtown/);
   await shot('web_app_spoof_city.png');
 
+  // Log check page: a spoofed phone and a bus ride from the samples, then
+  // files of the visitor's own (RTCM3 is converted and positioned with wasm).
+  await page.goto(`${base}logcheck.html#lang=en`, { waitUntil: 'networkidle' });
+  const checked = (what) => page.waitForFunction((re) => new RegExp(re).test(document.querySelector('#status').textContent), what, { timeout: 120000 });
+  await page.click('[data-sample="spoofed"]');
+  await checked('^Phone log');
+  assert.match(await text('#verdict'), /Suspected false signals/);
+  assert.match(await text('#spans'), /^1:34 – .*ranges of 9 satellites jumped/s);
+  assert.equal(await page.isVisible('#map'), true);
+  await page.click('#spans tr');
+  assert.match(await text('#readout'), /False signals/);
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.click('#save-png')]);
+  assert.equal(saved.suggestedFilename(), 'gps-log-check.png');
+  if (shotsDir) await saved.saveAs(join(shotsDir, 'web_app_logcheck_card.png'));
+  await shot('web_app_logcheck.png');
+  await page.click('[data-lang="ja"]');
+  assert.match(await text('#verdict'), /偽の信号/);
+  await page.click('[data-lang="en"]');
+  await page.click('[data-sample="bus"]');
+  await page.waitForFunction(() => /No sign/.test(document.querySelector('#verdict').textContent) && !document.querySelector('#details').hidden);
+  // rover.rtcm has no ephemerides, so no map; base.rtcm has.
+  for (const [name, map] of [['rover.rtcm', false], ['base.rtcm', true]]) {
+    await page.setInputFiles('#files', { name, mimeType: 'application/octet-stream', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
+    await page.waitForFunction((want) => /^Receiver log/.test(document.querySelector('#status').textContent)
+      && document.querySelector('#map-box').hidden !== want && document.querySelector('#no-map').hidden === want, map, { timeout: 120000 });
+  }
+  log(`log check page, RTCM3: ${await text('#verdict')}`);
+  await page.setInputFiles('#files', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await checked('^Unknown format');
+  assert.equal(await page.isVisible('#result'), false);
+
+  // Signal simulator page: a drawn route turned into data, then a jammer.
+  await page.goto(`${base}simulator.html#lang=en&s=10`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#run:not([disabled])', { timeout: 120000 });
+  const simBox = await page.locator('#map').boundingBox();
+  // Two points of the demo street (the map is 520 m wide, north up).
+  for (const [e, n] of [[-205, 65], [-60, 42]]) {
+    await page.mouse.click(simBox.x + (0.5 + e / 520) * simBox.width, simBox.y + (0.5 - n / 520) * simBox.height);
+  }
+  assert.match(await text('#route-note'), /^Route: 1[34]\d m, 10 s of driving/);
+  const made = (re) => page.waitForFunction((r) => !document.querySelector('#result').hidden && new RegExp(r).test(document.querySelector('#verdict').textContent), re, { timeout: 300000 });
+  await page.click('#run');
+  await made('Off by');
+  log(`simulator page: ${await text('#status')} · ${await text('#verdict')}`);
+  assert.ok(Number((await text('#verdict')).match(/Off by ([\d.]+) m/)[1]) < 15);
+  assert.match(await text('#verdict'), /Corrected with the 3D city model: [\d.]+ m on average/);
+  await page.uncheck('#show-map');
+  assert.doesNotMatch(await text('#verdict'), /Corrected/);
+  await page.check('#show-map');
+  assert.match(await text('#verdict'), /Corrected/);
+  assert.match(decodeURIComponent(page.url()), /spot=marunouchi.*r=35\.68/);
+  const [iqFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=0')]);
+  assert.equal(iqFile.suggestedFilename(), 'gnss-sim-marunouchi-13h.sigmf-data');
+  assert.equal(statSync(await iqFile.path()).size, 2 * 2048000 * 10);
+  const [metaFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=1')]);
+  assert.equal(JSON.parse(readFileSync(await metaFile.path(), 'utf8')).global['core:sample_rate'], 2048000);
+  await shot('web_app_simulator.png');
+  await page.check('#qzss');
+  await page.check('#galileo');
+  const terms = await page.evaluate(async () => (await fetch(document.querySelector('a[href*="galileo-e1-codes"]').href)).text());
+  assert.match(terms, /TERMS OF USE AND DISCLAIMERS/);
+  assert.match(page.url(), /&q=1&e=1/);
+  assert.equal(await page.isVisible('#result'), false);
+  await page.click('#run');
+  await made('Off by');
+  assert.match(await text('#cmdline'), /--qzss --galileo/);
+  const [obsFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=3')]);
+  assert.equal(obsFile.suggestedFilename(), 'gnss-sim-marunouchi-13h-qzss-galileo.obs');
+  assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d [^]*^E\d\d /m);
+  await page.uncheck('#qzss');
+  await page.uncheck('#galileo');
+  await page.check('#open');
+  assert.match(page.url(), /&o=1/);
+  await page.uncheck('#open');
+  await page.selectOption('#interference', 'chirp');
+  assert.equal(await page.isVisible('#result'), false); // the old data no longer match the settings
+  await page.fill('#jam', '45');
+  await page.click('#run');
+  await made('No position');
+  assert.match(await text('#verdict'), /jammer drowned/);
+  assert.doesNotMatch(await text('#verdict'), /city model/);
+  assert.match(page.url(), /x=chirp&js=45/);
+
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
   // old docs addresses redirect to /docs/.
@@ -509,7 +614,7 @@ try {
     await page.goto(`${root}?lang=en`, { waitUntil: 'networkidle' });
     assert.match(await page.title(), /libgnss\+\+/);
     const hrefs = await page.$$eval('a', (as) => as.map((a) => a.getAttribute('href')));
-    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'docs/']) {
+    for (const target of ['app/', 'app/sky.html', 'app/prop.html', 'app/spoof.html', 'app/logcheck.html', 'app/simulator.html', 'docs/']) {
       assert.ok(hrefs.includes(target), `landing page links to ${target}`);
     }
     assert.ok(await page.$$eval('img', (imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0)), 'landing images load');

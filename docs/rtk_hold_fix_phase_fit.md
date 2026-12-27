@@ -5,6 +5,9 @@ opt-in option that applies the hold-fix NIS limit only to a hold whose position
 also misfits the carrier phases. **No default and no preset change.** Record:
 [JSON](hold_fix_phase_fit_evaluation.json).
 
+With the options of `--preset low-cost-urban` a value of 0.9 works better:
+[Interfaces](interfaces.md#a-right-hold-that-the-nis-check-ends-hold-fix-update-nis-max-phase-fit).
+
 The reference trajectory and the truth DD export are used only for scoring, for
 the analysis-only [phase audit](rtk_phase_audit.md) and for the motivation
 below. Nothing here is a solver input.

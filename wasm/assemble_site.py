@@ -9,6 +9,7 @@ Layout of --out:
     wasm/<tool>.js|.wasm       the Emscripten build (wasm/CMakeLists.txt)
     wasm/build-info.json       version / commit shown in the status bar
     samples/                   demo inputs copied from tracked fixtures
+    licenses/                  terms of the data inside the wasm tools
 
 The result needs no server-side support: any static host (GitHub Pages,
 ``python3 -m http.server``) can serve it.
@@ -40,6 +41,8 @@ SAMPLES = {
     "synthetic_ppp.clk": "demo/fixtures/synthetic_ppp.clk",
     "signal_sim.nav": "tests/fixtures/signal_sim/base.nav",
     "sky_2024205.nav": "tests/fixtures/sky_forecast/brdc_2024205_thin.nav",
+    "phone_spoofed.txt": "tests/fixtures/interference/pixel5a_spoof.txt",
+    "phone_bus.txt": "tests/fixtures/interference/bus_normal.txt",
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -65,8 +68,8 @@ the Canyon and Spoofing demos simulate signals from
 (tests/fixtures/signal_sim/base.nav).
 
 sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
-(thinned; tests/fixtures/sky_forecast/README.md), the satellites of the sky
-forecast.
+(thinned; tests/fixtures/sky_forecast/README.md), the satellites of the
+visibility map.
 
 city_marunouchi/shibuya/nishishinjuku/umeda.gml: LOD1 buildings within 250 m of Tokyo Station (Marunouchi),
 Shibuya Crossing, Nishi-Shinjuku and Osaka Umeda, from Project PLATEAU
@@ -77,6 +80,12 @@ city_rafflesplace.gml: buildings within 250 m of New York Midtown, the City
 of London, Hong Kong Central and Singapore Raffles Place, extruded from
 OpenStreetMap outlines and heights, (c) OpenStreetMap contributors, ODbL 1.0
 (tests/fixtures/osm/README.md).
+
+phone_spoofed.txt / phone_bus.txt: shortened Android GnssLogger logs, a phone
+taken over by false GPS signals in an anechoic chamber (Argo and Closas,
+doi:10.5281/zenodo.22289148) and one on a bus (Medina and Lohan,
+doi:10.5281/zenodo.14712684), both CC BY 4.0
+(tests/fixtures/interference/README.md).
 """
 
 
@@ -143,6 +152,13 @@ def main() -> int:
     for name, source in SAMPLES.items():
         shutil.copy2(ROOT / source, samples_out / name)
     (samples_out / "README.txt").write_text(SAMPLE_NOTES, encoding="utf-8")
+
+    # The Galileo codes in gnss_signal_sim / gnss_signal_rx go with their terms.
+    codes = ROOT / "third_party" / "galileo-e1-codes"
+    licenses_out = out / "licenses" / codes.name
+    licenses_out.mkdir(parents=True)
+    for name in ("README.md", "TERMS.txt"):
+        shutil.copy2(codes / name, licenses_out / name)
 
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"assembled {out} ({size / 1e6:.1f} MB){' without wasm tools' if missing else ''}")

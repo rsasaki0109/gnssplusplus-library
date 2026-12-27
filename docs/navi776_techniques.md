@@ -461,7 +461,9 @@ update and the Doppler slip test gave the RTK of the file without Doppler. Both 
   `--tc-velocity-check 2` restarts the INS from the Doppler velocity whenever the two differ by more than 2 m/s.
 - **Accelerating looks like a slip.** The slip test predicts the phase from the Doppler of the present epoch, so an acceleration
   a leaves a\*dt^2/2: at 1 Hz, 0.4 m/s^2 is over the 0.2 m limit. `--rtk-doppler-slip-mean` takes the mean of both epochs.
-  Base files without Doppler never run this test.
+  Base files without Doppler never run this test. Since `develop` was merged on 2026-12-27 the RTK does this without
+  the option for a moving rover when the epochs are more than 0.22 s apart, so the option now only matters below that.
+  The table was made before.
 
 56 development inputs with Doppler (PPC, UrbanNav, GREAT-MSF, SmartPNT-MSF), one run each. Better and worse: by more than 10 %
 and 0.3 m (P95), 0.05 m (P50), 0.1 deg (roll / pitch) or 0.3 deg (heading).

@@ -16,7 +16,8 @@ inline constexpr double kLnavBitPeriodS = 0.02;
 inline constexpr int kLnavBitsPerSubframe = 300;
 inline constexpr double kLnavSubframePeriodS = 6.0;
 
-/// C/A code of a GPS PRN (1-32) as +1/-1 chips (logic 0 -> +1).
+/// C/A code of GPS PRN 1-32, or of QZSS PRN 193-201 without 198, as +1/-1
+/// chips (logic 0 -> +1).
 /// Throws std::out_of_range for any other PRN.
 const std::array<int8_t, kCaCodeLength>& caCode(int prn);
 
@@ -34,12 +35,14 @@ bool checkLnavWord(const LnavWord& word, uint8_t d29_prev, uint8_t d30_prev,
                    std::array<uint8_t, 24>* data = nullptr);
 
 /// LNAV subframe (300 bits, 0/1) starting at GPS time of week
-/// `subframe_start_tow` (a multiple of 6 s). Only the TLM (preamble) and HOW
-/// (TOW count of the next subframe, subframe ID 1-5) carry information;
-/// words 3-10 hold zero data bits with valid parity. Word 2 and word 10 end
+/// `subframe_start_tow` (a multiple of 6 s): the TLM (preamble), the HOW (TOW
+/// count of the next subframe, subframe ID 1-5) and words 3-10 of `data`
+/// (d1-d24 of each word, see lnavData()), or zero data bits without it, with
+/// valid parity. Word 2 and word 10 end
 /// in the two zero parity bits the ICD requires, so subframes chain without
 /// a polarity flip.
-std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start_tow);
+std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(
+    double subframe_start_tow, const std::array<uint8_t, 240>* data = nullptr);
 
 /// Navigation data bit (+1/-1) transmitted at satellite time of week `tow`.
 int lnavDataBit(double tow);

@@ -13,6 +13,7 @@ modifications.
 |-----------|----------|---------|---------|
 | `sofa/`   | IAU SOFA (Standards Of Fundamental Astronomy), issue 2021-05-12 | SOFA Software License | Earth rotation, polar motion, time scales, astronomical computations for PPP cm-level positioning |
 | `ginan-iers2010/` | GeoscienceAustralia/ginan (`535ef0a`) — IERS Conventions 2010 wrappers, GTime-independent subset | Apache License 2.0 | Solid-earth-tide displacement (Dehant) and Mendes-Pavlis tropospheric mapping (FCUL) |
+| `galileo-e1-codes/` | Galileo OS SIS ICD, Issue 2.0, Annex C | EU terms of the OS SIS ICD (not MIT, not licensable to others) | E1-B/E1-C spreading codes for the signal simulator and the software receiver |
 
 ## Conventions
 

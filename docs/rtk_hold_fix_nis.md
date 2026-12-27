@@ -114,6 +114,13 @@ fallback and the hold. The run ends when any of these happens:
 - an SPP fallback;
 - a FLOAT epoch without that rejection.
 
+`hold_fix_update_nis_min_epochs` (`--hold-fix-update-nis-min-epochs <n>`,
+default 1 = unchanged) applies the limit only once the NIS has exceeded it on
+n consecutive epochs, so a single spike does not end a correct hold. On the six
+PPC runs with 3D-map NLOS exclusion it keeps the gain on nagoya/run3 without
+the tokyo/run2 loss; see [urban RTK integrity](city_rtk_integrity.md). Test:
+`NisRejectsTheHoldOnlyAfterTheRequestedRunOfEpochs`.
+
 `consecutive_fix_count_` and its other uses are unchanged. Two tests cover it:
 `NisRejectedHoldKeepsTheHoldPathOpenOnlyWhenAsked` and
 `KeptHoldRunEndsAtAnyOtherHoldRejection`.

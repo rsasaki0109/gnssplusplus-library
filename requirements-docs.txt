@@ -1,3 +1,4 @@
 mkdocs>=1.6
 mkdocs-material>=9.6
 matplotlib>=3.8
+numpy>=1.24

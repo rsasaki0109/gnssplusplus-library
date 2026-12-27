@@ -111,5 +111,22 @@ bool conditionNarrowLaneOnFixedWideLane(
     Eigen::VectorXd& conditioned_n1_float,
     Eigen::MatrixXd& conditioned_Q_n1);
 
+/// Pairs the hold fix may use when some have no held integer (`held[i]` == 0,
+/// `held` with `dd_fixed(i)` set otherwise). A new pair's float is conditioned
+/// on the held integers, which removes what it shares with them (position,
+/// reference satellite). It is kept, with `dd_fixed(i)` set to the nearest
+/// integer, if it is then within `tolerance_cycles` of it and its conditional
+/// sigma is at most 2/3 of that. New pairs are not conditioned on each other.
+/// Returns the kept indices in ascending order, held pairs included; empty if
+/// the covariance of the held pairs cannot be factorized. `misfits`, if given,
+/// gets the new pairs left out for their distance alone: well known, but not an
+/// integer.
+std::vector<int> selectPairsGivenHeldIntegers(const Eigen::VectorXd& dd_float,
+                                              const Eigen::MatrixXd& covariance,
+                                              const std::vector<char>& held,
+                                              double tolerance_cycles,
+                                              Eigen::VectorXd& dd_fixed,
+                                              std::vector<int>* misfits = nullptr);
+
 }  // namespace rtk_ar_selection
 }  // namespace libgnss

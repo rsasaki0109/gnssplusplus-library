@@ -3,6 +3,7 @@
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/types.hpp>
 #include <libgnss++/models/city_model.hpp>
+#include <libgnss++/signal/receiver_track.hpp>
 
 #include <complex>
 #include <cstdint>
@@ -15,17 +16,25 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS L1 C/A baseband I/Q generator (CPU).
+/// GPS (and QZSS) L1 C/A and Galileo E1 baseband I/Q generator (CPU).
 ///
-/// Every satellite in `nav` that has a valid GPS ephemeris and is above the
+/// Every satellite in `nav` that has a valid GPS ephemeris (with `qzss` also
+/// the QZSS ones, whose L1 C/A has the same structure, with `galileo` the
+/// Galileo ones, see below) and is above the
 /// elevation mask at `start` is synthesised: C/A code, 50 bit/s LNAV
-/// (preamble + HOW with the true TOW, see lnavSubframeBits()), carrier with
+/// (time, clock, orbit and ionosphere, see nav_message.hpp), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
 /// it), Klobuchar ionosphere (code delay, carrier advance) and Saastamoinen
-/// troposphere, all against a receiver with an ideal clock, static or moving
-/// along `receiver_motion`. Complex white
-/// noise of unit variance per component is added, and each satellite's
+/// troposphere, all against a static receiver, or one moving along a
+/// ReceiverTrack or `receiver_motion`, with an ideal clock. Complex
+/// white noise of unit variance per component is added, and each satellite's
 /// amplitude is set from `cn0_dbhz`.
+///
+/// Galileo: E1-B with I/NAV pages (time, clock and orbit, see inavWord())
+/// minus the pilot E1-C with its secondary code, half the power each, both on
+/// a BOC(1,1) sub-carrier. The BOC(6,1) part of the real CBOC signal (1/11 of
+/// the power, 6 MHz off the carrier) is left out, and all of `cn0_dbhz` is in
+/// what is sent.
 ///
 /// Urban propagation (optional): an `UrbanCanyon` blocks line of sight behind
 /// building walls and adds the specular reflection off the far wall, so a
@@ -66,16 +75,39 @@ struct Spoofer {
     bool suppress_authentic = false;
 };
 
+enum class JammerKind {
+    None,
+    Noise,  ///< white noise over the whole sampled band
+    Cw,     ///< one unmodulated carrier
+    Chirp,  ///< a carrier swept linearly over `bandwidth_hz`, again and again
+};
+
+/// A jammer: interference of constant power on top of every signal.
+struct Jammer {
+    JammerKind kind = JammerKind::None;
+    /// Received power over that of a satellite at
+    /// SignalSimulatorConfig::cn0_dbhz (J/S).
+    double jammer_to_signal_db = 40.0;
+    /// The carrier, or the centre of the sweep, relative to L1.
+    double frequency_offset_hz = 0.0;
+    double bandwidth_hz = 1.0e6;     ///< of the sweep
+    double sweep_period_s = 100e-6;  ///< of the sweep
+};
+
 struct SignalSimulatorConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
     double duration_s = 1.0;
     GNSSTime start;
     Vector3d receiver_ecef = Vector3d::Zero();
+    /// A moving receiver: replaces `receiver_ecef` and must last at least
+    /// `duration_s`. Not with `canyon`, whose street has no place on the map.
+    ReceiverTrack track;
     /// ECEF position of the antenna, seconds after `start`. Empty: it stays
     /// at `receiver_ecef`, which otherwise only serves to pick the satellites
     /// above the mask and the atmosphere. Several antennas of one vehicle are
     /// several simulators with the same start and their own motion and seed.
+    /// Not with `track`, which joins timed or untimed points of a route.
     std::function<Vector3d(double)> receiver_motion;
     /// ECEF unit vector the antenna points along (its zenith), seconds after
     /// `start`. Empty: up. When set, a satellite below the antenna's own
@@ -98,19 +130,26 @@ struct SignalSimulatorConfig {
     bool apply_troposphere = true;
     bool add_noise = true;
     uint32_t noise_seed = 1;
-    /// Only these PRNs (empty: every visible GPS satellite).
+    /// Only these satellites, by the numbers of l1Prns() (empty: every visible
+    /// GPS satellite, with `qzss` and `galileo` those of the others too).
     std::vector<int> prns;
+    bool qzss = false;
+    bool galileo = false;
+    /// Send clock, orbit and ionosphere in the navigation messages (see
+    /// nav_message.hpp), so that a receiver needs no other source. Without it
+    /// they carry only the time.
+    bool send_ephemeris = true;
     UrbanCanyon canyon;
     /// A 3D city model (e.g. PLATEAU LOD1): walls block line of sight and
     /// reflect (up to `city_max_reflections` echoes, `canyon.reflection_loss_db`
-    /// each). Re-traced every 20 ms, every 1 ms for a
-    /// moving antenna.
+    /// each). Re-traced every 20 ms, for a moving receiver every 1 ms.
     std::shared_ptr<const models::CityModel> city;
     int city_max_reflections = 2;
     std::vector<SignalEcho> echoes;
     /// PRNs whose direct path is blocked (the echoes still arrive).
     std::vector<int> los_blocked;
     Spoofer spoofer;
+    Jammer jammer;
 };
 
 /// How a satellite reaches the antenna.
@@ -119,7 +158,7 @@ const char* propagationKindName(PropagationKind kind);
 
 /// One simulated satellite, as seen at the start time.
 struct SimulatedSatellite {
-    int prn = 0;
+    int prn = 0;  ///< see l1Prns()
     double elevation_deg = 0.0;
     double azimuth_deg = 0.0;
     double doppler_hz = 0.0;
@@ -152,6 +191,9 @@ public:
     /// azimuth, Doppler) and at the victim (code phase, pseudorange).
     const std::vector<SimulatedSatellite>& spoofedSatellites() const { return spoofed_; }
     std::size_t totalSamples() const;
+    /// Jammer power over the thermal noise power in the sampled band, dB
+    /// (0 without a jammer).
+    double jammerToNoiseDb() const;
 
     /// Code, carrier and Doppler `t` seconds after `start`, from the delays
     /// and paths generate() uses: noise free, with the pull of the echoes on
@@ -169,6 +211,8 @@ public:
     /// True code pseudorange (with satellite clock, TGD and atmosphere as
     /// simulated) of `prn` at receiver time `t_rx`.
     double truePseudorange(int prn, const GNSSTime& t_rx) const;
+    /// Where the receiver is `t_s` seconds after the first sample.
+    Vector3d receiverPosition(double t_s) const;
 
 private:
     struct Channel {
@@ -195,8 +239,7 @@ private:
     };
 
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
-    std::vector<Path> paths(const Channel& ch, const GNSSTime& t_rx, double azimuth, double elevation) const;
-    Vector3d receiverAt(const Channel& ch, const GNSSTime& t_rx) const;
+    std::vector<Path> paths(const Channel& ch, double azimuth, double elevation, double t_s) const;
     void addChannels(bool spoofed);
 
     SignalSimulatorConfig config_;
@@ -207,6 +250,25 @@ private:
     double lat_ = 0.0;
     double lon_ = 0.0;
     double height_ = 0.0;
+};
+
+/// Automatic gain control of a receiver front end: scales the samples so
+/// that their RMS per component stays at `target_rms`. Without it a strong
+/// jammer saturates the sample format; with it the jammer takes the levels
+/// and the thermal noise sinks towards the quantisation step.
+class AutomaticGainControl {
+public:
+    AutomaticGainControl(double target_rms, double sample_rate_hz, double time_constant_s = 0.01);
+    /// Scale consecutive samples in place, with one gain per call.
+    void apply(std::complex<float>* samples, std::size_t count);
+    double gain() const { return gain_; }
+
+private:
+    double target_rms_;
+    double sample_rate_hz_;
+    double time_constant_s_;
+    double power_ = -1.0;  // per component, smoothed
+    double gain_ = 0.0;
 };
 
 /// Write samples as interleaved signed 8-bit (sc8) or 16-bit (sc16) I/Q,

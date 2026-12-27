@@ -23,6 +23,16 @@ inline bool detectDopplerSlip(double previous_sd_phase_m,
     return std::abs(observed_delta_m - predicted_delta_m) > threshold_m;
 }
 
+// Samples further apart than this (5 Hz with a margin for time tag jitter) are predicted from
+// the mean of the Dopplers at both ends. One Doppler misses a change of speed on the way: at
+// 1 Hz, 0.4 m/s more or less already leaves 0.20 m, the threshold, on every satellite, and
+// restarted ambiguities that were fine.
+inline constexpr double kDopplerSingleSampleSpanS = 0.22;
+
+inline bool dopplerNeedsBothEnds(double span_s) {
+    return std::isfinite(span_s) && std::abs(span_s) > kDopplerSingleSampleSpanS;
+}
+
 inline double singleDifferenceRangeRateMps(double rover_doppler_hz,
                                            double base_doppler_hz,
                                            double wavelength_m) {

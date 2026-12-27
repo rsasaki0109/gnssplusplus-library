@@ -29,6 +29,33 @@ export function spoofVerdict(rxSummary) {
   };
 }
 
+/** What the receiver saw of a jammer (`interference` of the same summary). */
+export function jammingVerdict(rxSummary) {
+  const i = rxSummary.interference || {};
+  return {
+    detected: Boolean(i.detected),
+    excessDb: i.excess_power_db ?? 0,
+    peakKhz: (i.peak_frequency_hz ?? 0) / 1e3,
+    notch: Boolean(i.notch),
+    synced: (rxSummary.channels || []).filter((c) => c.frame_synced).length,
+  };
+}
+
+/**
+ * The spectra of `gnss signal-rx --spectrum-json` in dB over the thermal
+ * noise: the gain control and the sample scale of the simulator taken out.
+ */
+export function spectrumOverNoise(spectrum, simSummary) {
+  const scale = simSummary.scale || 1;
+  const offset = (simSummary.agc_gain_drop_db || 0) - 10 * Math.log10(2 * scale * scale);
+  const shift = (values) => (values || []).map((v) => v + offset);
+  return {
+    khz: (spectrum.input_db || []).map((_, k) => (spectrum.first_hz + k * spectrum.step_hz) / 1e3),
+    input: shift(spectrum.input_db),
+    notched: spectrum.notched_db ? shift(spectrum.notched_db) : null,
+  };
+}
+
 /** The channel to plot: the first with a second peak, else the strongest. */
 export function featuredChannel(rxSummary) {
   const channels = rxSummary.channels || [];
@@ -38,10 +65,10 @@ export function featuredChannel(rxSummary) {
   return strongest ? strongest.prn : null;
 }
 
-function prepare(canvas) {
-  const dpr = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth || 480;
-  const height = canvas.clientHeight || 240;
+function prepare(canvas, size = {}) {
+  const dpr = size.scale || window.devicePixelRatio || 1;
+  const width = size.width || canvas.clientWidth || 480;
+  const height = size.height || canvas.clientHeight || 240;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   const ctx = canvas.getContext('2d');
@@ -105,6 +132,62 @@ export function drawCorrelation(canvas, profile, channel, opts = {}) {
     if (channel.second_peak) mark(channel.second_code_phase_samples, c.second || '#22c55e', opts.secondLabel || 'second peak');
     mark(channel.acq_code_phase_samples, c.main || '#f43f5e', opts.mainLabel || 'tracked');
   }
+}
+
+/**
+ * Spectrum of the received samples over the thermal noise (dB), before and
+ * after the notch, with the level of one satellite's signal below it.
+ * `opts.size` ({ width, height, scale }) draws on a canvas off the page.
+ */
+export function drawSpectrum(canvas, spectrum, opts = {}) {
+  const { ctx, width, height } = prepare(canvas, opts.size);
+  const c = opts.colors || {};
+  const labels = opts.labels || {};
+  ctx.fillStyle = c.bg || '#0b1020';
+  ctx.fillRect(0, 0, width, height);
+  if (!spectrum || !spectrum.input.length) return;
+  const { khz, input, notched } = spectrum;
+  const pad = { l: 34, r: 10, t: 14, b: 28 };
+  const lo = -25;
+  const hi = Math.max(20, Math.ceil((Math.max(...input) + 4) / 10) * 10);
+  const px = (f) => pad.l + ((f - khz[0]) / (khz[khz.length - 1] - khz[0])) * (width - pad.l - pad.r);
+  const py = (v) => height - pad.b - ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (height - pad.t - pad.b);
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.strokeStyle = c.grid || 'rgba(255,255,255,0.12)';
+  ctx.fillStyle = c.muted || '#94a3b8';
+  for (let v = -20; v <= hi; v += 20) {
+    ctx.beginPath(); ctx.moveTo(pad.l, py(v)); ctx.lineTo(width - pad.r, py(v)); ctx.stroke();
+    ctx.fillText(String(v), 6, py(v) + 3);
+  }
+  for (const f of [-1000, -500, 0, 500, 1000]) ctx.fillText(String(f), px(f) - 10, height - 14);
+  const xl = labels.x || 'kHz from L1';
+  ctx.fillText(xl, (width - ctx.measureText(xl).width) / 2, height - 2);
+  const line = (values, color, fill) => {
+    ctx.beginPath();
+    values.forEach((v, k) => (k ? ctx.lineTo(px(khz[k]), py(v)) : ctx.moveTo(px(khz[k]), py(v))));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    if (fill) {
+      ctx.lineTo(px(khz[khz.length - 1]), py(lo)); ctx.lineTo(px(khz[0]), py(lo)); ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+  };
+  line(input, c.input || '#f43f5e', 'rgba(244, 63, 94, 0.18)');
+  if (notched) line(notched, c.notched || '#22c55e');
+  const level = (v, color, label) => {
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.moveTo(pad.l, py(v)); ctx.lineTo(width - pad.r, py(v)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.fillText(label, pad.l + 4, py(v) + 12);
+  };
+  level(0, c.noise || '#cbd5e1', labels.noise || 'thermal noise');
+  // The C/A code spreads the carrier power over about 1 MHz.
+  if (Number.isFinite(opts.cn0)) level(opts.cn0 - 60.1, c.signal || '#facc15', labels.signal || 'one satellite');
 }
 
 /** Tracked C/N0 per PRN, with the C/N0 the real signal arrives with as a tick. */

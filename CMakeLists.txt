@@ -149,12 +149,17 @@ set(GNSS_SOURCES
     src/core/types.cpp
     src/core/glonass_provenance.cpp
     src/models/city_model.cpp
+    src/signal/galileo_e1.cpp
     src/signal/gps_l1ca.cpp
+    src/signal/l1_satellites.cpp
+    src/signal/nav_message.cpp
+    src/signal/receiver_track.cpp
     src/signal/signal_simulator.cpp
     src/signal/software_receiver.cpp
     src/signal/spoofing_monitor.cpp
     src/fusion/multi_antenna_attitude.cpp
     src/fusion/multi_antenna_inertial.cpp
+    src/signal/interference_filter.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp
     src/fusion/preintegration.cpp
@@ -225,6 +230,7 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/rtk_road_height.cpp
     src/algorithms/road_height_map.cpp
     src/algorithms/rtk_covariance_consistency.cpp
+    src/algorithms/rtk_fix_consistency.cpp
     src/algorithms/rtk_tdcp_diagnostics.cpp
     src/algorithms/rtk_validation.cpp
     src/algorithms/forward_backward.cpp
@@ -239,11 +245,14 @@ set(GNSS_RTK_RUNTIME_SOURCES
     src/algorithms/rtk_ar_resolve.cpp
     src/algorithms/rtk_ar_validate.cpp
     src/algorithms/spp.cpp
+    src/algorithms/spp_fault_exclusion.cpp
     src/algorithms/barometer_height.cpp
     src/algorithms/spp_velocity.cpp
     src/algorithms/canyon_positioning.cpp
     src/algorithms/city_particle_filter.cpp
     src/algorithms/carrier_velocity.cpp
+    src/algorithms/carrier_track.cpp
+    src/algorithms/phase_coherence.cpp
     src/algorithms/code_differential.cpp
     src/algorithms/raw_p_seed.cpp
     src/algorithms/lambda.cpp

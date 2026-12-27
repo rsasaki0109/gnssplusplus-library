@@ -102,7 +102,7 @@ gnsspp_add_wasm_tool(gnss_signal_sim
 gnsspp_add_wasm_tool(gnss_signal_rx
     SOURCES ${GNSSPP_NATIVE_APP_DIR}/gnss_signal_rx.cpp
     LIBS gnss_lib gnss_lib_solvers)
-# Street-level sky forecast over a PLATEAU city model (docs/city_visibility.md).
+# Street-level visibility map over a PLATEAU city model (docs/city_visibility.md).
 gnsspp_add_wasm_tool(gnss_city_visibility
     SOURCES ${GNSSPP_NATIVE_APP_DIR}/gnss_city_visibility.cpp
     LIBS gnss_lib gnss_lib_solvers)

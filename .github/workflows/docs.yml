@@ -22,6 +22,8 @@ on:
       - "apps/native/**"
       - "third_party/**"
       - "tests/fixtures/realtime_stress/**"
+      - "tests/fixtures/interference/**"
+      - "scripts/report/interference_check.py"
       - "demo/fixtures/**"
   pull_request:
     branches: [ main, develop ]
@@ -44,6 +46,8 @@ on:
       - "apps/native/**"
       - "third_party/**"
       - "tests/fixtures/realtime_stress/**"
+      - "tests/fixtures/interference/**"
+      - "scripts/report/interference_check.py"
       - "demo/fixtures/**"
   workflow_dispatch:
 

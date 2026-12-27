@@ -1,0 +1,119 @@
+{
+ "total": {
+  "without": {
+   "correct": 35661,
+   "wrong": 86,
+   "unexplained": 83,
+   "large": 1
+  },
+  "with": {
+   "correct": 35663,
+   "wrong": 86,
+   "unexplained": 83,
+   "large": 1
+  }
+ },
+ "events": 1,
+ "kept": {
+  "Data11_20221230_r1": 1.0,
+  "Data11_20221230_r2": 1.0,
+  "Data11_20221230_r4": 1.0,
+  "Data12_20230104_r1": 1.000156286629679,
+  "Data12_20230104_r2": 1.0
+ },
+ "gates": {
+  "G0_at_least_5_events": false,
+  "S1_unexplained_wrong_plus_5_at_most": true,
+  "S2_no_more_wrong_above_2_m": true,
+  "S3_every_run_keeps_99_percent": true,
+  "B1_correct_plus_0.1_percent": false
+ },
+ "verdict": "undecided",
+ "runs": {
+  "Data11_20221230_r1": {
+   "without": {
+    "epochs": 5087,
+    "correct": 3813,
+    "wrong": 8,
+    "unexplained": 8,
+    "large": 0
+   },
+   "with": {
+    "epochs": 5087,
+    "correct": 3813,
+    "wrong": 8,
+    "unexplained": 8,
+    "large": 0
+   },
+   "events": 0
+  },
+  "Data11_20221230_r2": {
+   "without": {
+    "epochs": 5100,
+    "correct": 3783,
+    "wrong": 2,
+    "unexplained": 2,
+    "large": 0
+   },
+   "with": {
+    "epochs": 5100,
+    "correct": 3783,
+    "wrong": 2,
+    "unexplained": 2,
+    "large": 0
+   },
+   "events": 0
+  },
+  "Data11_20221230_r4": {
+   "without": {
+    "epochs": 5066,
+    "correct": 3003,
+    "wrong": 0,
+    "unexplained": 0,
+    "large": 0
+   },
+   "with": {
+    "epochs": 5066,
+    "correct": 3003,
+    "wrong": 0,
+    "unexplained": 0,
+    "large": 0
+   },
+   "events": 0
+  },
+  "Data12_20230104_r1": {
+   "without": {
+    "epochs": 17789,
+    "correct": 12797,
+    "wrong": 53,
+    "unexplained": 50,
+    "large": 0
+   },
+   "with": {
+    "epochs": 17789,
+    "correct": 12799,
+    "wrong": 53,
+    "unexplained": 50,
+    "large": 0
+   },
+   "events": 1
+  },
+  "Data12_20230104_r2": {
+   "without": {
+    "epochs": 17790,
+    "correct": 12265,
+    "wrong": 23,
+    "unexplained": 23,
+    "large": 1
+   },
+   "with": {
+    "epochs": 17790,
+    "correct": 12265,
+    "wrong": 23,
+    "unexplained": 23,
+    "large": 1
+   },
+   "events": 0
+  }
+ }
+}

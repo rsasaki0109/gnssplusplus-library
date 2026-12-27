@@ -1217,6 +1217,12 @@ bool RTKProcessor::finishAmbiguityResolution(
         }
         return false;
     }
+    if (!evaluateFixFloatConsistency(fixed_problem.Qab, fixed_problem.Qb,
+                                     fixed_problem.dd_float, dd_fixed)) {
+        debug_telemetry_.selected_fixed = false;
+        has_fixed_solution_ = false;
+        return false;
+    }
     fixed_baseline_ = xa.head<3>();
     has_fixed_solution_ = true;
     last_ar_ratio_ = ratio;

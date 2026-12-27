@@ -134,7 +134,8 @@ Pushed after the download and the conversion, before the estimator ran on any of
 - `urban-01`, `urban-02`: no rover observations. The archive's readme says they cannot be published.
 - `campus-03`, `campus-night`: no reference station in the archive.
 
-**Conversion** (`scripts/convert_gici_to_ppc_layout.py`):
+**Conversion** (`scripts/convert_gici_imu_to_ppc_layout.py`, named `convert_gici_to_ppc_layout.py` when
+this was run; renamed only, as another converter took that name):
 
 - The decoded rover log of `1.1` equals the authors' RINEX file in all 924,187 values the two share. It
   also holds BeiDou B2a, which theirs leaves out and which is kept here.

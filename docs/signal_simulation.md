@@ -3,12 +3,18 @@
 Two CLI tools and a library module (`libgnss++/signal/`) that close the loop
 from signal to position on the CPU:
 
-1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A for
-   a static receiver, from a RINEX navigation file.
+1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A
+   (with `--qzss` QZSS L1 C/A, with `--galileo` Galileo E1) for a static or
+   moving receiver, from a RINEX navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
-   capture in the same format), decodes the LNAV time of week, and writes
-   RINEX 3 observations.
-3. **`gnss spp`** solves those observations with the same navigation file.
+   capture in the same format), decodes the time of week, and writes
+   RINEX 3 observations. From 36 s on it can also read the satellite orbits
+   from the signals (`--nav-out`).
+3. **`gnss spp`** solves those observations with the same navigation file, or
+   with the decoded one.
+
+The samples carry the orbits, so other receiver software can use them too:
+see [Receiving with GNSS-SDR](#receiving-with-gnss-sdr).
 
 ```bash
 gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out capture.bin \
@@ -24,8 +30,13 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The C/A Gold code of each PRN (IS-GPS-200 G2 taps).
   - 50 bit/s LNAV data. Each subframe has the TLM preamble and a HOW with the
     true time of week and subframe ID, both with IS-GPS-200 parity.
-  - Words 3–10 carry zero data with valid parity. The receiver takes the
-    ephemeris from the RINEX nav file instead (assisted mode).
+  - Subframes 1–3 carry the clock and the orbit of the RINEX record that the
+    signal is made from.
+  - Subframe 4 is always page 18: the Klobuchar coefficients of the nav header
+    and the leap seconds. Real satellites send it once in 12.5 minutes.
+    Without coefficients, and for QZSS, it is a dummy page.
+  - Subframe 5 is a dummy page. There is no almanac.
+  - `--no-ephemeris` sends only the time (zero data with valid parity).
 - **Signal path.**
   - The satellite position comes from the broadcast ephemeris at transmit
     time, iterated with Earth rotation (Sagnac).
@@ -37,15 +48,18 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   - The geometry is evaluated every millisecond and interpolated linearly
     in between.
 - **Receiver side.**
-  - The receiver is static, or moves along `--motion` (see
-    [several antennas on a drone](multi_antenna_attitude.md)). Its clock is ideal,
-    so the first sample is at `--tow`.
+  - The receiver is static, or follows a track (`--track`, see
+    [Moving receiver](#moving-receiver)) or the exact motion of one antenna
+    (`--motion`, see [several antennas on a drone](multi_antenna_attitude.md)).
+    Its clock is ideal, so the first sample is at `--tow`.
   - Complex white noise has unit variance per component. Every satellite's
     amplitude is set from `--cn0`, less `--cn0-elevation-loss` dB × (1 − sin el)
     when given.
   - Output is interleaved `int8` (sc8) or `int16` (sc16) I/Q, at any IF.
 - **Satellites.** Every GPS satellite with an ephemeris that is above
-  `--elevation-mask-deg` at the start time is simulated.
+  `--elevation-mask-deg` at the start time is simulated, and with `--qzss`
+  every QZSS satellite too (see [QZSS](#qzss)), with `--galileo` every Galileo
+  one (see [Galileo E1](#galileo-e1)).
 - **Urban propagation** (optional, see [Urban canyon](#urban-canyon)):
   - wall blocking and wall reflections (`--urban-canyon`);
   - extra echoes per PRN (`--echo`);
@@ -54,6 +68,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
   satellite made for a fake position (`--spoof-llh` / `--spoof-offset`,
   `--spoof-cn0`, `--spoof-delay-m`, `--spoof-only`). `gnss signal-rx` reports
   the second acquisition peak per channel and the spoofing checks.
+- **Jammer** (optional, see [Jamming](#jamming)): noise, a carrier or a swept
+  carrier (`--jam`), and the front end's gain control (`--agc`).
 
 ## What the receiver does
 
@@ -120,6 +136,389 @@ All runs: Tokyo station, week 2324 TOW 187199.5, the fixture nav
 - the full loop in two tests:
   - C1C against the simulated range;
   - RINEX write and read, then SPP within a few metres of the truth.
+
+## QZSS
+
+`--qzss` adds the QZSS (Michibiki) satellites of the navigation file. Their L1
+C/A signal has the structure of the GPS one, with the codes of PRN 193–201
+(IS-QZSS-PNT, Table 3.2.2-1). They stand high over Japan, where buildings
+block less.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out qzss.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 4 --qzss
+gnss signal-rx --iq qzss.bin --gps-week 2324 --obs-out qzss.obs --qzss
+gnss spp --obs qzss.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out qzss.pos
+```
+
+- **Names.** `--prns`, `--echo` and `--block-los` take `J02` or `194`, `G05` or
+  `5`. The JSON files give the PRN (194); RINEX has J02.
+- **Left out.** PRN 198 and 202 are non-standard codes, not for positioning.
+  Newer satellites can send L1 C/B in place of C/A; here every one sends C/A.
+- **Without the option** nothing changes: the samples are those of GPS alone.
+- **City model.** `gnss spp --city-model` uses QZSS with `--city-multi-gnss`.
+
+## Galileo E1
+
+`--galileo` adds the Galileo satellites of the navigation file, on the Open
+Service signals E1-B and E1-C at the frequency of GPS L1.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out galileo.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 4 --galileo
+gnss signal-rx --iq galileo.bin --gps-week 2324 --obs-out galileo.obs --galileo
+gnss spp --obs galileo.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out galileo.pos
+```
+
+- **Signal** (OS SIS ICD).
+  - E1-B carries the I/NAV data and E1-C, the pilot, its 25-chip secondary
+    code. Each has half the power and a 4092-chip code of 4 ms, on a BOC(1,1)
+    sub-carrier.
+  - The real signal is CBOC: 1/11 of its power is on BOC(6,1). At 2.048 MHz
+    that part is outside the band, so it is left out. `--cn0` counts what is
+    sent, E1-B and E1-C together.
+- **Data.** I/NAV pages with the convolutional code, the interleaver, the CRC
+  and the synchronisation patterns, in the order of the ICD (30 s).
+  - Words 1–5 carry the clock, the orbit, the group delays and the health, and
+    word 6 the leap seconds.
+  - The pages for the almanac, the reduced ephemeris and FEC2 are spare words
+    (type 0) with the time. The ionosphere coefficients, the authentication
+    (OSNMA) and the SAR fields are zero.
+- **Acquisition.** The BOC(1,1) correlation has side peaks half a chip (147 m)
+  from the main one. The search adds the power on a sine and a cosine
+  sub-carrier, which has one broad peak, and then picks the main peak in steps
+  of 0.05 chip. It integrates 4 ms at a time, with Doppler steps of 125 Hz.
+- **Tracking.** The same loops as for C/A, on E1-B plus E1-C, with early and
+  late at ±0.2 chip. The sign of the sum is chosen every millisecond.
+- **Time.** Words 0 and 5 give the time of week. Other pages (2 s each) give
+  it modulo 6 s, by their secondary synchronisation pattern; the rest then
+  comes from any other satellite with the time. So a capture with GPS needs up
+  to about 8 s, and Galileo alone up to about 11 s. The Viterbi decoder is in
+  `src/signal/galileo_e1.cpp`.
+- **Observations.** C1X, L1X, D1X and S1X. In the test
+  (`tests/test_signal_sim.cpp`) the pseudoranges of three satellites are 0.1 to
+  0.4 m off on average and at most 1.2 m, at 45 dB-Hz.
+- **Names.** Options take `E11`. The JSON files give 311, the extended NMEA
+  number (E01 is 301); RINEX has E11.
+- **City model.** `gnss spp --city-model` uses Galileo with `--city-multi-gnss`.
+- **The codes** are data of the European Union, with terms of their own, not
+  under the MIT License: see `third_party/galileo-e1-codes/`. The European Union
+  has not approved or endorsed this software.
+
+## Receiving with GNSS-SDR
+
+[GNSS-SDR](https://gnss-sdr.org) is an open-source receiver that shares no code
+with this repository. It finds the position with the samples alone: no RINEX
+file, no assistance.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out gps.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187196.5 --duration 50 --galileo
+gnss-sdr --config_file=gnss-sdr.conf      # e.g. from apt-get install gnss-sdr
+```
+
+The configuration comes from the
+[simulator page](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+(*No buildings*, 36 s or more), where only `SignalSource.filename` has to be
+changed: `File_Signal_Source` with `ibyte` samples at 2.048 MHz, then
+GNSS-SDR's own GPS L1 C/A and Galileo E1 blocks.
+
+GNSS-SDR 0.0.19 on that capture (with `--qzss` too, which it does not receive),
+once with its GPS channels only and once with its Galileo channels
+only:
+
+| | First fix after | Horizontal error | Satellites |
+|---|---|---|---|
+| GPS L1 C/A | 47 s | 1.2 to 2.5 m (4 fixes) | 9 |
+| Galileo E1 | 40 s | 0.7 to 7.5 m (10 fixes) | 5 |
+
+It read the right date and time (2024-07-23 04:00:28 UTC at the end) from the
+signals. The GPS fix is late because GNSS-SDR began to track most satellites
+too late for their first subframe 1.
+
+- **Length.** All of an orbit is sent every 30 s, and a message can be cut at
+  the start of the capture: use 36 s or more, better 45 s.
+- **Buildings.** A 37 s drive through Marunouchi gave no fix: the signals broke
+  off before the orbits were received. `gnss spp` gets around that with the
+  RINEX nav file.
+- **The same with this receiver.** `gnss signal-rx --nav-out decoded.nav` writes
+  the received ephemerides as RINEX, with the clock and orbit values of the
+  original records (`tests/test_signal_sim.cpp`).
+
+## Moving receiver
+
+`--track` moves the receiver while the samples are made. The Doppler, the
+code phases, the blocking and the echoes follow from its position at each
+millisecond.
+
+```bash
+cat > route.csv <<EOF
+35.681804,139.762637
+35.681438,139.765477
+35.682479,139.765134
+EOF
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out drive.bin \
+    --track route.csv --track-speed 10 --track-height 40 --duration 20 \
+    --gps-week 2324 --tow 187199.5 --truth-csv truth.csv \
+    --city-model tests/fixtures/plateau/marunouchi_lod1.gml
+gnss signal-rx --iq drive.bin --gps-week 2324 --obs-out drive.obs --interval 0.5 \
+    --reacquire
+gnss spp --obs drive.obs --nav tests/fixtures/signal_sim/base.nav --out drive.pos \
+    --elevation-mask-deg 5
+```
+
+- **Route.** With `--track-speed` (m/s) each line is `lat,lon` or
+  `lat,lon,height`, driven at that speed. Corners are rounded over about two
+  seconds. `--track-height` is the ellipsoidal height of points without one.
+- **Timed track.** Without `--track-speed` each line is
+  `time,lat,lon,height`, for example from a recorded drive. The first line is
+  at the first sample. A smooth curve with a continuous velocity joins the
+  points.
+- **Duration.** The whole track, unless `--duration` is shorter.
+- **Truth.** `--truth-csv` writes the true position every 0.1 s, in the
+  reference CSV format of the PPC dataset.
+- **City.** A track that enters a building of the model is an error.
+- **Receiver.** `gnss signal-rx --reacquire` suits a drive.
+  - A channel ends when its C/N0 stays below 32 dB-Hz for 0.2 s, so that no
+    noise is written as a measurement. The satellites without a channel are
+    searched again every second.
+  - A stretch of lock without a subframe start takes its time of week from
+    another stretch of the same satellite. Its half-cycle is unknown, so it
+    has no L1C.
+  - The first epoch after a gap carries the loss-of-lock flag, and S1C
+    follows the signal.
+  - Without the option the receiver acquires once and tracks to the end.
+- **Not modelled.** The visible satellites are chosen at the start. A spoofer
+  (`--spoof-llh`, `--spoof-offset`) keeps one fixed fake position.
+  `--urban-canyon` is for a static receiver.
+
+The drive above (200 m, 45 dB-Hz, 39 epochs), solved with `gnss spp`,
+against the true track:
+
+| Surroundings, receiver | 2D RMS | 2D 95% | 2D max |
+| --- | ---: | ---: | ---: |
+| Open sky (without `--city-model`) | 1.3 m | 2.5 m | 2.7 m |
+| Marunouchi buildings, without `--reacquire` | 8.2 m | 13.4 m | 15.0 m |
+| Marunouchi buildings, `--reacquire` | 13.3 m | 10.8 m | 76.3 m |
+
+The 76 m is one epoch: five satellites, one of them G13, which arrives only
+as a reflection with some 146 m of extra path. Five are too few for `gnss spp`
+to tell which one is wrong.
+
+### In the browser
+
+[`simulator.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+runs this pipeline in the page: pick a city, tap a route on the map, choose the
+speed and a jammer or a spoofer, and download the result.
+
+- **I/Q samples** as a [SigMF](https://sigmf.org) pair: `.sigmf-data` is the
+  sc8 file of `gnss signal-sim`, `.sigmf-meta` its sample rate, centre
+  frequency and start time.
+- **The rest:** true track, RINEX observations, the RINEX navigation file,
+  positions, the per-satellite conditions and the route of the command line.
+- **Heights** come from the city model, 1.5 m above the ground
+  (`gnss city-visibility --track-csv`).
+- **Other receivers.** With *No buildings* and 36 s or more there is also a
+  configuration for [GNSS-SDR](#receiving-with-gnss-sdr).
+- **Limits.** Up to 45 s, because the receiver holds the capture in memory.
+  The ephemerides are those of 2024-07-23. Where few satellites are in
+  view there may be no position; the data are valid all the same.
+
+The page also positions the same observations with the city model
+(`gnss spp --city-model ... --city-filter --city-terrain 1.5`), which corrects
+the reflections the model predicts. Where only four or five satellites are
+received and one or two of them arrive as reflections, `gnss spp` alone cannot
+tell which are wrong. Both runs use `--joint-fde 4` (see
+[Several reflections at once](#several-reflections-at-once)). The example drives (13:00, 20 s at 36 km/h, no
+interference), horizontal error in metres:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 3.7 / 9.9 | 1.9 / 4.7 |
+| Nishi-Shinjuku | 37 | 22.0 / 157.2 | 4.6 / 30.4 |
+| Shibuya | 33 | 46.1 / 179.3 | 34.8 / 135.6 |
+| Umeda | 33 | 14.8 / 43.6 | 4.8 / 8.2 |
+| New York, Midtown | 30 | 14.1 / 55.6 | 4.1 / 13.8 |
+| London, the City | 31 | 4.8 / 33.4 | 2.8 / 9.2 |
+| Hong Kong, Central | 40 | 12.6 / 105.1 | 1.3 / 4.8 |
+| Singapore, Raffles Place | 35 | 5.8 / 19.2 | 2.7 / 8.4 |
+
+*Add QZSS* puts the QZSS satellites into the signals (`--qzss`). The same
+drives where QZSS is in view:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 3.6 / 9.7 | 1.2 / 2.9 |
+| Nishi-Shinjuku | 39 | 5.7 / 26.2 | 2.1 / 3.6 |
+| Shibuya | 39 | 7.4 / 69.2 | 3.0 / 9.5 |
+| Umeda | 39 | 4.1 / 20.7 | 4.0 / 9.7 |
+| Hong Kong, Central | 40 | 7.7 / 94.1 | 1.7 / 2.9 |
+| Singapore, Raffles Place | 39 | 5.2 / 28.5 | 1.8 / 10.7 |
+
+There is a fix almost all the time, and the mean error of `gnss spp` is smaller
+at every place.
+
+*Add Galileo* does the same with `--galileo`. GPS and Galileo:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 40 | 2.8 / 8.4 | 1.5 / 3.4 |
+| Nishi-Shinjuku | 39 | 7.8 / 127.1 | 3.2 / 12.9 |
+| Shibuya | 39 | 4.0 / 36.1 | 2.8 / 10.1 |
+| Umeda | 38 | 20.6 / 189.4 | 16.2 / 208.3 |
+| New York, Midtown | 39 | 18.1 / 112.3 | 4.4 / 20.4 |
+| London, the City | 32 | 3.0 / 29.0 | 1.6 / 4.6 |
+| Hong Kong, Central | 40 | 12.5 / 105.6 | 1.0 / 3.0 |
+| Singapore, Raffles Place | 39 | 6.3 / 51.2 | 1.9 / 6.7 |
+
+GPS, QZSS and Galileo:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 5.9 / 118.4 | 1.4 / 4.5 |
+| Nishi-Shinjuku | 39 | 6.3 / 30.2 | 4.0 / 12.2 |
+| Shibuya | 39 | 2.8 / 10.1 | 2.7 / 4.7 |
+| Umeda | 40 | 5.7 / 50.8 | 3.7 / 8.6 |
+| Hong Kong, Central | 40 | 5.5 / 100.7 | 0.9 / 2.6 |
+| Singapore, Raffles Place | 39 | 4.0 / 31.9 | 1.6 / 8.0 |
+
+More satellites give a fix almost all the time, but not always a better one:
+the added satellites arrive as reflections too. Umeda and Midtown get worse with
+Galileo as the only addition. With all three systems, every place but
+Marunouchi (one position there is 118 m off) has a smaller mean error than with
+GPS alone. Galileo makes a run take about 1.7 times as long.
+
+#### Several reflections at once
+
+In Marunouchi G13 and J07 stand in the same direction (azimuth 207° and 201°),
+and both arrive only as reflections, with 146 m and 124 m of extra path. The
+tests that `gnss spp` runs by default either leave out one satellite at a time
+or judge the residuals of all satellites together, and cannot find two that
+agree with each other. `--joint-fde 4` searches for the smallest set of up to
+four satellites whose removal makes the rest consistent
+(`spp_utils::findFaultyRows()`):
+
+- **Test.** The weighted square sum of the residuals against a chi-square limit.
+  The noise it expects is 0.3 times the sigma of the weights, which allow for
+  reflections themselves and would let 100 m pass.
+- **Choice between sets of the same size.** It prefers to remove weak signals,
+  and ranges that are too long rather than too short.
+- **Limit.** With few satellites a wrong set can pass too. That is why the option
+  is off by default.
+
+Mean horizontal error in metres. The first two rows are the 28 runs of the
+tables above, which the settings were chosen on; the next two are 8 new runs at
+09:00 with all three systems (GPS and Galileo in New York and London):
+
+| Data | Fixes | Default | `--joint-fde 4` |
+|---|---|---|---|
+| 13:00, `gnss spp` | 1055 | 14.7 | 9.2 |
+| 13:00, with the city model | 1055 | 5.3 | 4.0 |
+| 09:00, `gnss spp` | 304 | 14.9 | 7.7 |
+| 09:00, with the city model | 304 | 7.4 | 2.6 |
+
+At single places it can lose: Hong Kong with GPS goes from 11.4 to 12.6 m, and
+Midtown with Galileo from 14.7 to 18.1 m.
+
+Real drives gain less, because gross reflections are rarer there: UrbanNav Tokyo,
+whole runs, `gnss spp` with its other defaults. The settings were chosen on the
+first 3000 epochs of each run.
+
+| Run, receiver | Fixes | Mean, default → `--joint-fde 4` | 95 % |
+|---|---|---|---|
+| Shinjuku, u-blox | 10475 | 5.42 → 5.01 | 19.8 → 18.9 |
+| Shinjuku, Trimble | 20055 | 3.85 → 3.64 | 17.5 → 16.2 |
+| Odaiba, u-blox | 6204 | 3.52 → 3.16 | 9.9 → 8.1 |
+| Odaiba, Trimble | 12199 | 5.01 → 5.02 | 9.9 → 9.3 |
+
+This is a best case: the correction uses the very model that made the signals.
+A real street has buildings and vehicles that no model has. The page leaves the
+correction out with a spoofer, and when `gnss spp` finds no position. (The page
+runs the WebAssembly build, whose noise differs, so its numbers differ a little.)
+
+Do not transmit the samples. Transmitting on the GPS frequencies is illegal in
+many countries: use the files as they are, over a cable, or in a shielded
+enclosure.
+
+## Jamming
+
+`--jam <noise|cw|chirp>` adds interference to the samples, and
+`gnss signal-rx --notch` removes what can be removed. It all happens in the
+sample file: no SDR is needed and nothing is transmitted.
+
+```bash
+gnss signal-sim --nav tests/fixtures/signal_sim/base.nav --out jam.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 3 \
+    --jam chirp --jam-js 40 --agc
+gnss signal-rx --iq jam.bin --gps-week 2324 --obs-out jam.obs           # no satellites
+gnss signal-rx --iq jam.bin --gps-week 2324 --obs-out jam.obs --notch   # all of them
+```
+
+- **Jammers.** `noise` is white over the whole sampled band. `cw` is one
+  carrier. `chirp` sweeps a carrier over `--jam-bandwidth` (1 MHz) every
+  `--jam-sweep-us` (100 µs) and jumps back. `--jam-offset-hz` moves the
+  carrier, or the centre of the sweep, away from L1. The whole sweep has to
+  fit in the sampled band.
+- **Power.** `--jam-js` is J/S: the jammer's power over that of a satellite
+  at `--cn0`. At 45 dB-Hz and 2.048 MHz, J/S 40 dB is 21.9 dB over the
+  thermal noise.
+- **Gain control.** Samples have a fixed scale by default, and a strong
+  jammer saturates them. `--agc` holds the RMS per component at `--scale`
+  (10 ms time constant), as a real front end does. The summary JSON has the
+  `saturated_fraction` and the `agc_gain_drop_db`.
+- **Notch** (`libgnss++/signal/interference_filter.hpp`).
+  - Hann-windowed blocks with 75 % overlap. Every frequency bin above 10
+    times the median bin is zeroed, and the blocks are added back together.
+  - Satellite signals are far below the noise in each bin, so they lose only
+    the zeroed bins. The filter has zero phase, so it does not bias the
+    pseudoranges.
+  - The block length (16 to 1024 samples) is chosen from the capture: long
+    for a carrier, short for a fast sweep.
+- **Detection.** `gnss signal-rx` always looks at the spectrum and reports
+  what stands out (`interference` in `--summary-json`). Noise over the whole
+  band has no such line: it is neither reported nor removed.
+  `--spectrum-json` writes the mean spectrum before and after the notch.
+- **In the browser.** The [spoofing page](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
+  has the three jammers and the notch as controls.
+
+### Results
+
+The same capture as in [Results](#results) (45 dB-Hz, 3 s, 2.048 MHz sc8),
+with `--agc`. Each cell has the synced satellites, the mean C/N0 the receiver
+reports (dB-Hz) and the 3D RMS of `gnss spp`. Without a jammer it is
+10 / 43.6 / 3.2 m.
+
+| Jammer | J/S | Without `--notch` | With `--notch` |
+| --- | ---: | --- | --- |
+| noise | 25 dB | 9 / 36.4 / 7.4 m | 10 / 36.3 / 6.8 m |
+| noise | 30 dB | no fix | no fix |
+| cw, 100 kHz off L1 | 30 dB | no fix | 10 / 43.5 / 3.3 m |
+| cw, 100 kHz off L1 | 40 dB | no fix | 10 / 43.4 / 3.7 m |
+| cw, 100 kHz off L1 | 50 dB | no fix | 10 / 42.0 / 4.7 m |
+| cw, 100 kHz off L1 | 60 dB | no fix | 5 / 36.7 / 7.1 m |
+| chirp | 30 dB | no fix | 10 / 41.7 / 4.6 m |
+| chirp | 40 dB | no fix | 10 / 41.2 / 5.1 m |
+| chirp | 50 dB | no fix | 10 / 38.7 / 7.8 m |
+| chirp | 60 dB | no fix | no fix |
+
+- **Noise** acts as theory says: J/S 25 dB should leave 37.3 dB-Hz of the
+  45, and the receiver's estimate drops by 7.2 dB. At 30 dB the 20 ms
+  acquisition no longer finds the satellites.
+- **8 bits set the limit at J/S 60 dB.** With the gain set by the jammer, the
+  thermal noise is an eighth of a quantisation step. `--scale 40` instead of
+  16 brings the `cw` case back to 10 / 41.3 / 2.8 m.
+- **Without `--agc`** the `cw` jammer saturates every sample. The notch still
+  gives 10 / 38.5 / 4.9 m at 40 dB, but no fix at 50 dB.
+
+### Limits
+
+- The receiver acquires once, at the start, and has no lock detector. The
+  jammer therefore runs through the whole capture.
+- Real sweep jammers often cover 10 MHz or more. In a 2 MHz capture they are
+  short pulses, which this model does not make and the notch does not blank.
+- The gain control and the quantiser are ideal: no amplifier compression,
+  filter shape or mixing products. Not checked against recordings of real
+  jammers.
 
 ## Urban canyon
 
@@ -302,7 +701,8 @@ CityGML (`libgnss++/models/city_model.hpp`).
   - A query costs about 70 µs for the 1 848 wall triangles of a 300 m
     radius around Tokyo Station.
 - **Simulator.** `gnss signal-sim --city-model <gml>` puts the model's
-  origin at the receiver and loads buildings within 500 m.
+  origin at the receiver and loads buildings within 500 m (of any point of
+  the track, for a [moving receiver](#moving-receiver)).
   - LOS satellites can carry up to two wall echoes.
   - Non-LOS satellites keep only their reflections.
   - The reflection loss is `--reflection-loss-db`.
@@ -1224,7 +1624,10 @@ signals is also the one that solves for them.
 
 ## Limits
 
-- **Signals.** GPS L1 C/A only, for a static receiver.
+- **Signals.** L1 C/A of GPS and QZSS, and Galileo E1 without its BOC(6,1)
+  part.
+- **Checked in software only.** The samples have been received with
+  `gnss signal-rx` and GNSS-SDR, not with a hardware receiver.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   Bridges only block.
@@ -1236,10 +1639,9 @@ signals is also the one that solves for them.
 - **City-model tests use the same ray tracer for the scene and the
   solver.** A real street differs from LOD1 boxes, so the PLATEAU numbers
   are an upper bound on what a perfect model would give.
-- **Navigation data.** The simulated LNAV holds no ephemeris, and the GPS
-  week comes from `--gps-week`. A real capture works the same way when its
-  broadcast nav is available as RINEX.
+- **Navigation data.** There is no almanac, and the orbits do not change during
+  a capture. `gnss signal-rx` takes the GPS week from `--gps-week`.
 - **Sample rate.** The receiver loads the whole capture into memory. Samples
   per millisecond must be a power of two (2.048, 4.096, 8.192 MHz …).
-- **Ionosphere.** The fixture nav has no Klobuchar header. The ionosphere
-  path is therefore not exercised by the tests.
+- **Ionosphere.** `tests/fixtures/signal_sim/base.nav` has no Klobuchar header,
+  so the captures made from it have no ionospheric delay.

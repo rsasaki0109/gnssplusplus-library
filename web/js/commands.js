@@ -525,8 +525,8 @@ export function parseCanyonSummary(text) {
   }));
 }
 
-// ---------------------------------------------------------------- sky forecast
-// Street-level GNSS sky forecast (docs/city_visibility.md): line-of-sight
+// ---------------------------------------------------------------- visibility map
+// Street-level GNSS visibility map (docs/city_visibility.md): line-of-sight
 // satellites and PDOP over a grid around a place, past its LOD1 buildings,
 // hour by hour. The places are the bundled city models (PLATEAU in Japan,
 // tests/fixtures/plateau; OpenStreetMap elsewhere, tests/fixtures/osm), the
@@ -534,7 +534,9 @@ export function parseCanyonSummary(text) {
 // (tests/fixtures/sky_forecast) unless the user brings a NAV file.
 export const SKY_NAV = 'sky_2024205.nav';
 // demo: the street point prop.html opens on; route: the demo walk of its
-// route mode (along open street from the demo point); tz: local time (hours
+// route mode (along open street from the demo point); drive: the example of
+// simulator.html where route sees too few GPS satellites for a fix (a street
+// with more open sky, OpenStreetMap roads in driving direction); tz: local time (hours
 // from UTC) on that day, tzName its name; source: where the buildings come from.
 const JAPAN = Object.freeze({ tz: 9, tzName: 'JST', source: 'plateau' });
 export const SKY_SPOTS = Object.freeze({
@@ -543,10 +545,10 @@ export const SKY_SPOTS = Object.freeze({
   marunouchi: { lat: 35.6812, lon: 139.765, demo: [35.681649, 139.763839], route: [[35.681804, 139.762637], [35.681438, 139.765477], [35.682479, 139.765134]], file: 'city_marunouchi.gml', ja: '東京駅 丸の内', en: 'Tokyo Station, Marunouchi', ...JAPAN },
   umeda: { lat: 34.7025, lon: 135.4959, demo: [34.702635, 135.497157], route: [[34.702621, 135.497143], [34.703515, 135.498023], [34.703953, 135.496826]], file: 'city_umeda.gml', ja: '大阪 梅田', en: 'Osaka Umeda', ...JAPAN },
   // OpenStreetMap buildings (scripts/signal/fetch_osm_area.py); summer time on 2024-07-23.
-  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], route: [[40.754754, -73.987764], [40.754341, -73.986819], [40.756977, -73.986079]], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
+  midtown: { lat: 40.7553, lon: -73.9855, demo: [40.755659, -73.986449], route: [[40.754754, -73.987764], [40.754341, -73.986819], [40.756977, -73.986079]], drive: [[40.753500, -73.985082], [40.754842, -73.984118], [40.754639, -73.983634]], file: 'city_midtown.gml', ja: 'ニューヨーク ミッドタウン', en: 'New York, Midtown', tz: -4, tzName: 'EDT', source: 'osm' },
   cityoflondon: { lat: 51.5134, lon: -0.089, demo: [51.512861, -0.088783], route: [[51.513108, -0.088501], [51.512919, -0.089026], [51.512526, -0.087382]], file: 'city_cityoflondon.gml', ja: 'ロンドン シティ', en: 'London, the City', tz: 1, tzName: 'BST', source: 'osm' },
-  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], route: [[22.28123, 114.158536], [22.280953, 114.157948], [22.281761, 114.158133]], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
-  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], route: [[1.284179, 103.851263], [1.283719, 103.852682], [1.283236, 103.852369]], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
+  central: { lat: 22.2819, lon: 114.158, demo: [22.281181, 114.158], route: [[22.28123, 114.158536], [22.280953, 114.157948], [22.281761, 114.158133]], drive: [[22.283133, 114.158319], [22.282815, 114.158809], [22.282575, 114.159309], [22.282260, 114.160055]], file: 'city_central.gml', ja: '香港 中環（セントラル）', en: 'Hong Kong, Central', tz: 8, tzName: 'HKT', source: 'osm' },
+  rafflesplace: { lat: 1.284, lon: 103.8514, demo: [1.284135, 103.8514], route: [[1.284179, 103.851263], [1.283719, 103.852682], [1.283236, 103.852369]], drive: [[1.284027, 103.852782], [1.284497, 103.852954], [1.285065, 103.853096], [1.285158, 103.853087], [1.285199, 103.853066], [1.285237, 103.853024], [1.285417, 103.852465]], file: 'city_rafflesplace.gml', ja: 'シンガポール ラッフルズプレイス', en: 'Singapore, Raffles Place', tz: 8, tzName: 'SGT', source: 'osm' },
 });
 
 /**
@@ -702,6 +704,172 @@ export function buildPropagationCommands(opts) {
   return { sim: sim.result(), rx: rx.result(), spp: spp.result(), map: map.result() };
 }
 
+// ---------------------------------------------------------------- simulator
+// Drive data maker (simulator.html, docs/signal_simulation.md#in-the-browser):
+// GPS and QZSS L1 C/A and Galileo E1 I/Q of a receiver driven along a route through a SKY_SPOTS city
+// model, then the software receiver (RINEX) and SPP.
+export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof']);
+export const SIM_MAX_SECONDS = 45; // the receiver holds the whole capture in memory
+export const SIM_SAMPLE_RATE_HZ = 2048000;
+
+/**
+ * opts: { spot, points: [[lat, lon, ellipsoidal height]] along the route,
+ * week, tow, speed (m/s), seconds (at most), interference ('' or
+ * SIM_INTERFERENCE), jamJs (dB), prns (satellites above the horizon, 5 or
+ * 'G05', 'J02' or 'E11', so that the receiver need not search for the others),
+ * qzss, galileo (add those satellites), openSky (no buildings), nav, cn0, seed }
+ * Returns { csvName, csv, duration, sim, rx, spp, map }: write `csv` to
+ * `csvName` before running. map: the same observations positioned with the
+ * city model (3D-map-aided particle filter); null with a spoofer, whose signals
+ * no building reflects.
+ */
+export function buildSimulatorCommands(opts) {
+  const spot = SKY_SPOTS[opts.spot];
+  if (!spot) throw new Error(`unknown place: ${opts.spot}`);
+  const nav = opts.nav || SKY_NAV;
+  const num = (value, fallback, label, min, max) => {
+    const v = finite(value);
+    const n = v === null ? fallback : v;
+    if (n < min || n > max) throw new Error(`${label} must be in [${min}, ${max}]: ${value}`);
+    return n;
+  };
+  const points = (opts.points || []).map((p) => p.map(Number));
+  if (points.length < 2 || points.some((p) => p.length !== 3 || !p.every(Number.isFinite))) {
+    throw new Error('a route needs at least two points with heights');
+  }
+  const week = count(opts.week, 'GPS week');
+  const tow = num(opts.tow, null, 'TOW', 0, 604800);
+  if (!week || tow === null) throw new Error('choose a time');
+  const speed = num(opts.speed, 10, 'Speed', 0.5, 40);
+  const seconds = num(opts.seconds, 20, 'Length', 3, SIM_MAX_SECONDS);
+  const interference = opts.interference || '';
+  if (interference && !SIM_INTERFERENCE.includes(interference)) throw new Error(`unknown interference: ${interference}`);
+
+  const mLat = 111320;
+  const mLon = mLat * Math.cos((points[0][0] * Math.PI) / 180);
+  const length = points.slice(1).reduce((sum, p, i) => sum
+    + Math.hypot((p[0] - points[i][0]) * mLat, (p[1] - points[i][1]) * mLon, p[2] - points[i][2]), 0);
+  // A little under the whole route: the tool measures its length in ECEF.
+  const duration = Math.min(seconds, Math.floor((length / speed) * 9.9) / 10);
+  if (duration < 3) throw new Error('the route is too short');
+
+  const csvName = 'sim_route.csv';
+  const csv = `${points.map(([lat, lon, h]) => `${lat.toFixed(7)},${lon.toFixed(7)},${h.toFixed(2)}`).join('\n')}\n`;
+  const sim = new Command('gnss_signal_sim');
+  sim.input('--nav', nav).output('--out', 'sim.bin').input('--track', csvName);
+  sim.flag('--track-speed', round(speed, 3), '--duration', duration, '--gps-week', week, '--tow', tow);
+  sim.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
+  if (!opts.openSky) sim.input('--city-model', spot.file);
+  if (opts.qzss) sim.flag('--qzss');
+  if (opts.galileo) sim.flag('--galileo');
+  if (interference === 'spoof') {
+    sim.flag('--spoof-offset', 0, 300, 0, '--spoof-cn0', 55);
+  } else if (interference) {
+    sim.flag('--jam', interference, '--jam-js', num(opts.jamJs, 40, 'J/S', 0, 80));
+    if (interference === 'cw') sim.flag('--jam-offset-hz', 100000);
+    sim.flag('--agc');
+  }
+  sim.output('--truth-csv', 'sim_truth.csv').output('--summary-json', 'sim_summary.json').flag('--quiet');
+
+  const rx = new Command('gnss_signal_rx');
+  rx.input('--iq', 'sim.bin').flag('--gps-week', week, '--reacquire');
+  // J06: no usable C/A code.
+  const prns = (opts.prns || []).map(String).filter((v) => (opts.qzss ? v !== 'J06' : v[0] !== 'J') && (opts.galileo || v[0] !== 'E'));
+  if (prns.some((v) => !/^(G?(0?[1-9]|[12]\d|3[0-2])|J0[1-9]|E(0[1-9]|[12]\d|3[0-6]))$/.test(v))) throw new Error(`unknown PRN in ${prns}`);
+  if (prns.length) rx.flag('--prns', prns.join(','));
+  else rx.flag(...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []));
+  rx.output('--obs-out', 'sim.obs').flag('--interval', 0.5, '--quiet');
+
+  const spp = new Command('gnss_spp');
+  spp.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim.pos').flag('--elevation-mask-deg', 5, '--joint-fde', 4);
+
+  // --city-terrain: the antenna 1.5 m above the ground, as in the route, instead
+  // of the given height.
+  const map = new Command('gnss_spp');
+  map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5, '--joint-fde', 4);
+  map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
+  if (opts.qzss || opts.galileo) map.flag('--city-multi-gnss');
+  return {
+    csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(),
+  };
+}
+
+/**
+ * SigMF metadata (https://sigmf.org) of the capture of buildSimulatorCommands,
+ * so that software that reads SigMF opens it without settings.
+ * utc: ISO time of the first sample.
+ */
+export function sigmfMeta({ description, utc }) {
+  return {
+    global: {
+      'core:datatype': 'ci8',
+      'core:sample_rate': SIM_SAMPLE_RATE_HZ,
+      'core:version': '1.0.0',
+      'core:num_channels': 1,
+      'core:recorder': 'libgnss++ gnss signal-sim',
+      'core:description': description,
+    },
+    captures: [{ 'core:sample_start': 0, 'core:frequency': 1575420000, 'core:datetime': utc }],
+    annotations: [],
+  };
+}
+
+/// Seconds of signal in which every satellite's orbit has been sent once.
+export const SIM_ORBIT_SECONDS = 36;
+
+/// Configuration for GNSS-SDR (gnss-sdr.org), an independent open-source
+/// receiver, that positions with the samples alone. It has no QZSS.
+export function gnssSdrConfig({ fileName, galileo }) {
+  const entries = [
+    ['GNSS-SDR.internal_fs_sps', SIM_SAMPLE_RATE_HZ],
+    ['SignalSource.implementation', 'File_Signal_Source'],
+    ['SignalSource.filename', fileName],
+    ['SignalSource.item_type', 'ibyte'],
+    ['SignalSource.sampling_frequency', SIM_SAMPLE_RATE_HZ],
+    ['SignalSource.samples', 0],
+    ['SignalConditioner.implementation', 'Signal_Conditioner'],
+    ['DataTypeAdapter.implementation', 'Ibyte_To_Complex'],
+    ['InputFilter.implementation', 'Pass_Through'],
+    ['InputFilter.item_type', 'gr_complex'],
+    ['Resampler.implementation', 'Pass_Through'],
+    ['Resampler.item_type', 'gr_complex'],
+    ['Channels_1C.count', 10],
+    ...(galileo ? [['Channels_1B.count', 9]] : []),
+    ['Channels.in_acquisition', 1],
+    ['Acquisition_1C.implementation', 'GPS_L1_CA_PCPS_Acquisition'],
+    ['Acquisition_1C.item_type', 'gr_complex'],
+    ['Acquisition_1C.pfa', 0.0001],
+    ['Acquisition_1C.doppler_max', 5000],
+    ['Acquisition_1C.doppler_step', 250],
+    ['Tracking_1C.implementation', 'GPS_L1_CA_DLL_PLL_Tracking'],
+    ['Tracking_1C.item_type', 'gr_complex'],
+    ['Tracking_1C.pll_bw_hz', 35],
+    ['Tracking_1C.dll_bw_hz', 2],
+    ['TelemetryDecoder_1C.implementation', 'GPS_L1_CA_Telemetry_Decoder'],
+    ...(galileo ? [
+      ['Acquisition_1B.implementation', 'Galileo_E1_PCPS_Ambiguous_Acquisition'],
+      ['Acquisition_1B.item_type', 'gr_complex'],
+      ['Acquisition_1B.pfa', 0.0001],
+      ['Acquisition_1B.doppler_max', 5000],
+      ['Acquisition_1B.doppler_step', 125],
+      ['Tracking_1B.implementation', 'Galileo_E1_DLL_PLL_VEML_Tracking'],
+      ['Tracking_1B.item_type', 'gr_complex'],
+      ['Tracking_1B.track_pilot', true],
+      ['Tracking_1B.pll_bw_hz', 15],
+      ['Tracking_1B.dll_bw_hz', 2],
+      ['TelemetryDecoder_1B.implementation', 'Galileo_E1B_Telemetry_Decoder'],
+    ] : []),
+    ['Observables.implementation', 'Hybrid_Observables'],
+    ['PVT.implementation', 'RTKLIB_PVT'],
+    ['PVT.positioning_mode', 'Single'],
+    ['PVT.iono_model', 'Broadcast'],
+    ['PVT.trop_model', 'Saastamoinen'],
+    ['PVT.output_rate_ms', 100],
+    ['PVT.display_rate_ms', 1000],
+  ];
+  return `; gnss-sdr --config_file=<this file>, in the folder of the samples\n[GNSS-SDR]\n${entries.map((e) => e.join('=')).join('\n')}\n`;
+}
+
 // ---------------------------------------------------------------- spoofing demo
 // GPS spoofing demo (docs/spoofing.md): the receiver of the canyon scene
 // (Tokyo Station) under the open sky; a spoofer sends every satellite's
@@ -779,8 +947,12 @@ export function spoofSceneInCity(spotKey, point, k) {
   });
 }
 
+export const JAMMERS = Object.freeze(['cw', 'chirp', 'noise']);
+
 /**
- * opts: { nav, attack, target, spoofCn0, spoofOnly, cn0, elevationLoss, duration, seed }
+ * opts: { nav, attack, target, spoofCn0, spoofOnly, jam, jamJs, notch, cn0, elevationLoss, duration, seed }
+ * `jam` names a jammer of JAMMERS ('' for none) at J/S `jamJs` dB; `notch`
+ * turns on the receiver's notch.
  * scene: where and when the receiver is ({ lat, lon, height, week, tow }),
  * and with `city` the city model its real signals go through.
  * `target` names SPOOF_TARGETS (a fixed place) or SPOOF_OFFSETS (an offset
@@ -814,6 +986,13 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
     sim.flag('--spoof-cn0', num(opts.spoofCn0, 50, 'Spoofer C/N0', 40, 65));
     if (opts.spoofOnly) sim.flag('--spoof-only');
   }
+  if (opts.jam) {
+    if (!JAMMERS.includes(opts.jam)) throw new Error(`unknown jammer: ${opts.jam}`);
+    sim.flag('--jam', opts.jam, '--jam-js', num(opts.jamJs, 40, 'J/S', 0, 80));
+    // Off the centre of L1, where the line in the spectrum is easier to see.
+    if (opts.jam === 'cw') sim.flag('--jam-offset-hz', 100000);
+    sim.flag('--agc');
+  }
   sim.output('--summary-json', 'spoof_sim.json');
   sim.flag('--quiet');
 
@@ -821,6 +1000,10 @@ export function buildSpoofCommands(opts, scene = SPOOF_SCENE) {
   rx.input('--iq', 'spoof.bin').flag('--gps-week', scene.week);
   rx.output('--obs-out', 'spoof.obs').flag('--interval', 0.5);
   rx.output('--summary-json', 'spoof_rx.json').output('--acq-profile-json', 'spoof_acq.json');
+  if (opts.jam) {
+    rx.output('--spectrum-json', 'spoof_spectrum.json');
+    if (opts.notch) rx.flag('--notch');
+  }
   rx.flag('--quiet');
 
   const spp = new Command('gnss_spp');

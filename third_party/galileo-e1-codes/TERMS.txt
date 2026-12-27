@@ -1,0 +1,523 @@
+TERMS OF USE AND DISCLAIMERS
+
+
+  1. Authorised Use and Scope of Use
+         The European GNSS (Galileo) Open Service Signal-In-Space Interface Control Document
+         Issue 2.1 (hereinafter referred to as OS SIS ICD) and the information contained herein
+         is made available to the public by the European Union (hereinafter referred to as
+         Publishing Authority) for information, standardisation, research and development and
+         commercial purposes for the benefit and the promotion of the European Global
+         Navigation Satellite Systems programmes (European GNSS Programmes) and according
+         to terms and conditions specified thereafter.
+
+  2. General Disclaimer of Liability
+         With respect to the OS SIS ICD and any information contained in the OS SIS ICD, neither
+         the EU as the Publishing Authority nor the generator of such information make any
+         warranty, express or implied, including the warranty of fitness for a particular purpose,
+         or assumes any legal liability or responsibility for the accuracy, completeness, or
+         usefulness of any information hereby disclosed or for any product developed based on
+         this information, or represents that the use of this information would not cause
+         damages or would not infringe any intellectual property rights. No liability is hereby
+         assumed for any direct, indirect, incidental, special or consequential damages,
+         including but not limited to, damages for interruption of business, loss of profits,
+         goodwill or other intangible losses, resulting from the use of the OS SIS ICD or of the
+         information contained herein. Liability is excluded as well for consequences of the use
+         and / or abuse of the OS SIS ICD or the information contained herein.
+
+  3. Intellectual Property Rights
+         The information contained in the OS SIS ICD, including its Annexes, is subject to
+         intellectual property rights (hereinafter referred to as IPR).
+
+     Copyright
+         The OS SIS ICD is protected by copyright. Any alteration or translation in any language
+         of the OS SIS ICD as a whole or parts of it is prohibited unless the Publishing Authority
+         provides a specific written prior permission. The OS SIS ICD may only be partly or wholly
+         reproduced and/or transmitted to a third party in accordance with the herein described
+         permitted use and under the following conditions:
+
+                 •   the present “Terms of Use and Disclaimers”, as well as the terms of Annex
+                     H, are accepted, reproduced and transmitted entirely and unmodified
+                     together with the reproduced and/or transmitted information;
+
+                 •   the copyright notice “© European Union 2023” is not removed from any page.
+
+     Industrial Property Rights
+         The use of the information contained in the OS SIS ICD, including the spreading codes
+
+
+                                  © European Union 2023                                              i
+                                  Document subject to terms of use and disclaimers p. i-ii
+                                  OS SIS ICD, Issue 2.1, September 2023
+
+        which are subject to IPR, is authorised under the terms and conditions stated in Annex
+        H. The information on the process to obtain additional Galileo PRN codes is provided in
+        Annex I.
+
+ 4. Miscellaneous
+        No failure or delay in exercising any right in relation to the OS SIS ICD or the information
+        contained therein shall operate as a waiver thereof, nor shall any single or partial
+        exercise preclude any other or further exercise of such rights.
+
+ 5. Updates
+        The disclaimers contained in this document apply to the extent permitted by applicable
+        law. The OS SIS ICD in its current version could be subject to modification, update, and
+        variations. The publication of updates will be subject to the same terms as stated
+        herein unless otherwise evidenced. Although the Publishing Authority will deploy its
+        efforts to give notice to the public for further updates of OS SIS ICD, it does not assume
+        any obligation to advise on further developments and updates of the OS SIS ICD, nor to
+        take into account any inputs, comments proposed by interested persons or entities,
+        involved in the updating process.
+
+
+ISBN: 978-92-9206-077-0
+doi: 10.2878/39727
+
+
+                                  © European Union 2023                                                ii
+                                  Document subject to terms of use and disclaimers p. i-ii
+                                  OS SIS ICD, Issue 2.1, November 2023
+
+                         Authorisation Concerning the OS SIS ICD IPRs
+
+
+ By practicing, using or copying the OS SIS ICD IPRs or any portion thereof, YOU ACCEPT ALL
+ TERMS AND CONDITIONS OF THIS AUTHORISATION, including in particular the limitations
+ on use, warranty and liability. If you are acting on behalf of a company or other legal
+ entity, you represent and warrant that you have the legal authority to bind that company
+ or legal entity to these terms and conditions. IF YOU DO NOT HAVE SUCH AUTHORITY OR
+ IF YOU AND/OR THAT COMPANY OF LEGAL ENTITY DO NOT WISH TO BE BOUND TO THESE
+ TERMS DO NOT PRACTICE, USE OR COPY THE OS SIS ICD IPRs OR ANY PORTION THEREOF.
+
+The European Union (hereinafter "the EU") is the owner of, holds the right over, and/or controls
+the intellectual and industrial property rights to, the OS SIS ICD IPRs listed in section G.12.
+In the interest of facilitating and encouraging the adoption of technologies using the EU GNSS,
+the EU represented by the European Commission hereby issues the Authorisation (as defined in
+Section 1 below) concerning the OS SIS ICD IPRs towards any individual, corporation or other
+natural or legal person worldwide, subject to the terms, conditions and limitations described
+herein. The Authorisation is non- exclusive and royalty-free.
+The Authorisation is issued in the context where other GNSS providers provide open and free
+access to the information necessary to build equipment using civil GNSS signals.
+
+H.1. Definitions
+          The under mentioned terms printed with an initial capital letter shall have herein
+          the following meanings unless the context otherwise requires:
+          "Authorisation" – shall mean the EU's covenant that it shall not assert, seek to assert
+          and/ or enforce any of the rights and claims it has in relation to the OS SIS ICD IPRs
+          against the practicing, using or copying thereof, subject to the terms, conditions
+          and limitations described herein.
+          "Authorised Person" – shall mean the natural or legal person that benefits from the
+          Authorisation under the terms, conditions and limitations described herein.
+          "Export Controls" – shall mean any international or national export control law or
+          regulation applicable to activities carried out under the OS SIS ICD IPRs that
+          regulates, embargoes or sanctions the export of products, information and/or
+          technology in any way.
+          "Field of Use" – shall mean research and development on, manufacturing,
+          commercialisation, distribution, sale, supply and maintenance of, the Products.
+          "GNSS" – shall mean Global Navigation Satellite System.
+
+          "OS Signal" – shall mean the open signal broadcasted by the infrastructure developed
+          under the European GNSS Programme.
+          "OS SIS ICD" – shall mean the Open Service Signal-In-Space Interface Control
+          Document in the version as of the date of issuance of this Authorisation and/or, as
+          the case may be, as modified after that date (available at https://www.gsc-
+
+
+                                © European Union 2023                                          103
+                                Document subject to terms of use and disclaimers p. i-ii
+                                OS SIS ICD, Issue 2.1, November 2023
+
+       europa.eu).
+       "OS SIS ICD Copyright" – shall mean the copyright on and to the OS SIS ICD document
+       and/or its content.
+       "OS SIS ICD IPRs" – shall mean the intellectual or industrial property rights listed in
+       section G.12, including Patents and OS SIS ICD Copyright. For the purpose of this
+       Authorisation, OS SIS ICD IPRs also include any and all intellectual or industrial
+       property rights and other proprietary rights on and to the Technical Data of the OS
+       SIS ICD.
+       "Patents" – shall mean any and all patents and/or patent applications mentioned in
+       section G.12, including the inventions described and claimed therein as well as any
+       divisions, continuations, continuations-in-part, re-examinations and reissues
+       thereof, and any patents issued from said patent applications.
+       "Products" – shall mean software, electronic devices (e.g., chipsets and receivers)
+       and Value Added Services that are developed – directly or indirectly – by the
+       Authorised Person and that are making use of the OS Signal.
+       "Technical Data of the OS SIS ICD" – shall mean the data related to: Galileo Signal
+       characteristics, the Galileo Spreading Codes characteristics, Galileo Message
+       Structure, Message Data Contents and E1 and E5 Memory Codes, as such terms are
+       used in the OS SIS ICD.
+       "Territory" – shall mean, with respect to each OS SIS ICD IPRs individually, and subject
+       to Export Controls, the territories covered by said individual OS SIS ICD IPR.
+       "Value Added Services" – shall mean any service developed based on, or by using, the
+       OS SIS ICD IPRs and delivering different or additional capabilities with respect to
+       the OS Signal.
+
+H.2. Ownership of Rights
+       Ownership and/or control of the OS SIS ICD IPRs shall remain with the EU and
+       therefore, no title of any intellectual property right on the OS SIS ICD IPRs under
+       the Authorisation shall be acquired by the Authorised Person, whether by
+       implication, estoppel or otherwise.
+       The Authorisation shall be withdrawn and shall not apply against any individual,
+       corporation or other natural or legal person that challenges the validity of any of
+       the OS SIS ICD IPRs or participates in such a challenge, or encourages or supports
+       any third parties in such a challenge.
+
+H.3. Scope of the Authorisation
+       The scope of the Authorisation is limited to the Territory and Field of Use.
+       The Authorisation is non-transferable and non-licensable. The Authorised Person
+       shall not assign, transfer or license any of the rights granted under the
+       Authorisation.
+       The Authorised Person shall practice, use and/or copy the OS SIS ICD IPRs in the
+
+
+                             © European Union 2023                                           104
+                             Document subject to terms of use and disclaimers p. i-ii
+                             OS SIS ICD, Issue 2.1, November 2023
+
+       Field of Use under the Authorisation in a manner so as not to harm the security
+       interests of the EU or its Member States as set forth in article 13 and article 17 of
+       the Regulation (EU) No 1285/2013 of the European Parliament and of the Council of
+       11th December 2013 on the implementation and exploitation of European satellite
+       navigation systems and repealing Council Regulation (EC) No 876/2002 and
+       Regulation (EC) No 683/2008 of the European Parliament and of the Council.
+       The commercial exploitation of the Products in the Field of Use under the
+       Authorisation shall be under the sole responsibility of the Authorised Person.
+       The Authorised Person shall not state or imply in any promotional material or
+       elsewhere that the Products were developed by, are used by or for or have been
+       approved or endorsed by the EU or by the owner of any of the Patents.
+       Pursuant to the Authorisation, the EU's covenant not to assert covers the following
+       activities of the Authorised Person:
+
+       a)   the use of the Technical Data of the OS SIS ICD, including their integration and
+            incorporation into any Products, by the Authorised Person or by third parties
+            contractors used by the Authorised Person for manufacturing said Products;
+
+       b)   the storage of the Technical Data of the OS SIS ICD, provided the source is
+            acknowledged;
+
+       c)   the reproduction of the OS SIS ICD, in whole or in part, its distribution and its
+            publication for non-commercial not-for-profit purposes and scale without
+            amending the document or adding any element;
+
+       d)   providing links to the EU website where the document is published, provided the
+            source is acknowledged, in accordance with the copyright notice in the OS SIS ICD.
+       This list is exhaustive. No other activity shall benefit from the Authorisation. The
+       practice of any of the OS SIS ICD IPRs outside of the scope of the Authorisation shall
+       be deemed in breach of the intellectual property rights of the EU.
+       Subject to the foregoing, the Authorised Person shall have the discretion to select
+       distributors and otherwise determine the commercial strategy, including all
+       channels of distribution, regarding the distribution and sale of the Products in the
+       Territory.
+       The Authorised Person shall be solely responsible for (but failure to strictly abide
+       by a) and b) below shall not be in contradiction with the Authorisation):
+
+       a)   exercising its activities hereunder strictly in compliance with all laws and
+            regulations of each of the countries in which such activity takes place;
+
+       b)   compliance with all Export Controls.
+
+H.4. Additional Intellectual Property Rights and Maintenance of
+     Patent Rights
+       The EU reserves the right, in the course of the Authorisation term, to acquire
+       ownership or control of additional intellectual or industrial property rights related
+
+
+                             © European Union 2023                                         105
+                             Document subject to terms of use and disclaimers p. i-ii
+                             OS SIS ICD, Issue 2.1, November 2023
+
+       to the OS Signal. In that case, the EU may update section G.12 accordingly. The EU
+       however takes no obligation to communicate the acquisition of or licence to
+       additional intellectual or industrial property rights related to the OS Signal.
+       The Authorisation shall automatically cover any such additional intellectual or
+       industrial property rights included in the updated section G.12, without the need to
+       amend the Authorisation.
+       The EU shall have no obligation, duty or commitment whatsoever to:
+
+        a)   maintain the OS SIS ICD IPRs in force, whether in full or partly, nor shall it be
+             obliged to communicate any decision thereto to the Authorised Person;
+
+        b)   furnish any assistance, technical information or know-how to the Authorised
+             Person.
+
+H.5. Duration and Termination
+       With respect to each of the OS SIS ICD IPRs, the Authorisation shall be valid for the
+       whole duration of said OS SIS ICD IPR insofar as the terms, conditions and limitations
+       of the Authorisation are respected.
+       The Authorisation shall terminate automatically upon any act of the Authorised
+       Person that violates any of the terms, conditions or limitation of the Authorisation,
+       unless the European Union agrees to the remedial measures proposed by the
+       Authorised Person and the latter are implemented in reasonable time set by the
+       Union.
+       In the event of a termination of the Authorisation for whatever reason, the
+       Authorised Person shall:
+
+        a)   immediately discontinue the development or use of the Products or any other
+             activity covered under the scope of the Authorisation as defined in Section H.4
+             above; and
+
+        c)   except in cases of termination for violation of this Authorisation by the
+             Authorised Person, as a temporary exception to point a. above, have the right,
+             during 6 (six) months after the termination of the Authorisation, to sell all
+             remaining Products in stock or in process of being manufactured at that date, or
+             within that term of 6 (six) months, have terminated, finished and/or fulfilled all
+             agreements which have been entered into prior to the termination.
+       The Authorisation and its validity shall not be influenced by the fact that one or
+       more of the OS SIS ICD IPRs whose practice, use or copy is authorised hereunder
+       should finally be declared not granted or invalid.
+
+H.6. Warranties and Liability
+       The Authorisation is issued under the OS SIS ICD IPRs as they are. The EU makes no
+       representation and no express or implied warranty, and assumes no liabilities as to
+       any matter whatsoever concerning the OS SIS ICD IPRs, including as to:
+
+
+                            © European Union 2023                                          106
+                            Document subject to terms of use and disclaimers p. i-ii
+                            OS SIS ICD, Issue 2.1, November 2023
+
+        a)   the condition, the patentability and/or validity and enforceability of the OS SIS
+             ICD IPRs;
+
+        b)   the freedom to practice, use or copy the OS SIS ICD IPRs, to perform the activities
+             that benefit from the Authorisation, or to develop, commercialise or exploit the
+             Products;
+
+        c)   any third party's prior rights to use the OS SIS ICD IPRs and/or to enjoin the
+             activities that benefit from the Authorisation;
+
+        d)   the dependency of the OS SIS ICD IPRs on third parties' intellectual or industrial
+             property rights;
+
+        e)   the merchantability or fitness for a particular purpose of the OS SIS ICD IPRs and/
+             or the Products.
+       To the full extent allowed by law, all warranties, whether expressed or implied, for
+       any use of OS SIS ICD IPRs or related to the Products, including on product liability,
+       are excluded, and the EU shall not be held liable for any claim or damage related
+       thereto, being asserted by the Authorised Person or any third party with respect to
+       the activities of the Authorised Person under the Authorisation.
+
+H.7. Infringements by Third Parties
+       The EU shall have the discretionary right and faculty to decide whether or not to
+       bring an action for any infringements of the OS SIS ICD IPRs in the case where a third
+       party does not benefit from the Authorisation, even where the EU has been duly
+       informed about such alleged infringement by the Authorised Person. The EU shall
+       have no obligation whatsoever to bring such an action nor to notify any decision
+       thereto to the Authorised Person.
+
+H.8. Action for Infringement Brought by Third Parties
+       The Authorised Person shall defend itself and at its own expenses, and bear all the
+       consequences, including the payment of damages and attorney fees, against any
+       claim, suit or proceeding made or brought against the Authorised Person and arising
+       from its activities under the Authorisation, including any claim, suit or proceeding
+       for infringement of third parties' rights as a result of the Authorised Person's
+       practice, use or copy of the OS SIS ICD IPRs or commercialisation of Products. The
+       Authorised Person shall notify the EU without undue delay about any such claim,
+       suit or proceeding. The EU may, at its sole discretion, agree to provide the
+       Authorised Person with any assistance which the EU considers to be appropriate,
+       but the EU shall not in any way be obliged to do so. If the EU decides to defend
+       either the Authorised Person or the OS SIS ICD IPRs, the Authorised Person shall
+       collaborate with the EU and provide the EU with all the assistance necessary to such
+       defence.
+
+
+                            © European Union 2023                                          107
+                            Document subject to terms of use and disclaimers p. i-ii
+                            OS SIS ICD, Issue 2.1, November 2023
+
+H.9. Permits
+      The necessary steps for obtaining all permits and licences required for the activities
+      under the Authorisation, under the laws and regulations in force at the place where
+      said activities of the Authorised Person are provided or to be provided, shall be the
+      exclusive responsibility of the Authorised Person.
+
+H.10. Applicable Law and Dispute Resolution
+      The Authorisation shall be governed by European Union law, complemented where
+      necessary by the law of Belgium.
+      Except for the right of the EU and/or the Authorised Person to apply to a court of
+      competent jurisdiction for a temporary restraining order or a preliminary injunction
+      to prevent irreparable harm, any dispute, controversy or claim arising under, out of
+      or relating to the Authorisation and any subsequent amendments thereof, including,
+      without limitation, its validity, binding effect, interpretation, performance, breach
+      or termination shall be submitted to mediation in accordance with the WIPO
+      Mediation Rules. The place of mediation shall be Brussels. The language to be used
+      in the mediation shall be English.
+      If, and to the extent that, any such dispute, controversy or claim has not been
+      settled pursuant to the mediation within sixty (60) days of the commencement of
+      the mediation, it shall, upon filing of a Request for Arbitration by either the EU or
+      the Authorised Person, be referred to and finally determined by arbitration in
+      accordance with the WIPO Expedited Arbitration Rules. Alternatively, if, before the
+      expiration of said period of sixty (60) days, either the EU or the Authorised Person
+      fails to participate or to continue to participate in the mediation, the dispute,
+      controversy or claim shall, upon the filing of a Request for Arbitration by the
+      participating EU or Authorised Person, be referred to and finally determined by
+      arbitration in accordance with the WIPO Expedited Arbitration Rules. The arbitral
+      tribunal shall consist of three arbitrators. The place of arbitration shall be Brussels.
+      The language used in the arbitration proceedings shall be English.
+      In any action to enforce the Authorisation, the prevailing entity shall be entitled to
+      recover its reasonable attorney's fees, court costs and related expenses from the
+      other entity.
+
+H.11. Miscellaneous
+      The provisions of the Authorisation are severable in the sense that the invalidity or
+      unenforceability of any provision of the Authorisation that is not fundamental to its
+      performance shall not affect the validity and/or enforceability of the remaining
+      provisions hereof. Such invalidity or unenforceability of such non-fundamental
+      provision shall not relieve the Authorised Person of its obligations under the
+      remaining provisions of the Authorisation.
+      This Authorisation fully and exclusively states the scope of the authorisation
+      concerning the OS SIS ICD IPRs that the EU wishes to issue.
+
+
+                            © European Union 2023                                           108
+                            Document subject to terms of use and disclaimers p. i-ii
+                            OS SIS ICD, Issue 2.1, November 2023
+
+       The EU reserves the exclusive right to amend the Authorisation upon due public
+       notice.
+       The fact that the Authorisation is self-executing and that the EU requires no
+       signature of the Authorisation shall not be considered a waiver and shall have no
+       effect on the binding character of the terms, conditions and limitations of the
+       Authorisation upon the practice, use or copy of the OS SIS ICD IPRs by the Authorised
+       Person.
+
+H.12. List of IPRs
+       The IPRs listed in the following table are an integral part of the Authorisation.
+
+
+                            © European Union 2023                                          109
+                            Document subject to terms of use and disclaimers p. i-ii
+                            OS SIS ICD, Issue 2.1, November 2023
+
+                                                             Application    Date of
+       IPR                  Name of IPR                                                Applicant                   Owner           Designated Countries
+                                                              Number         filing
+1   Patent   Multi-band antenna for satellite positioning PCT/EP2006/0640 10/07/2006 GSA                      EU           Australia Canada Norway USA
+             system                                       67                                                               S.Korea China India Japan
+                                                                                                                           Russia
+
+
+2   Patent   Method for providing assistance data to a    PCT/EP2006/0681 07/11/2006 GSA                      EU           Australia Canada
+             mobile station of a satellite positioning    77                                                               Europe designated countries: (AT, BE,
+             system                                                                                                        CH, CZ, DEDK, ES, FI, FR, GB, GR, HU,
+                                                                                                                           IE, IT, LU, NL, PL, PT, RO, SE, TR)
+                                                                                                                           USA
+                                                                                                                           S.Korea China India Japan Russia
+
+
+3   Patent   Method and generator for generating a       11738006                20/04/2007 GSA               EU           USA
+             spread- spectrum signal (initially referred
+             to as Use of antiphase CBOC (6.1)
+             modulation to improve ranging accuracy in
+             satellite navigation signals)
+4   Patent   Method and generator for generating a       12559874                15/09/2009 GSA               EU           USA
+             spread-
+             spectrum signal
+
+
+                                                   © European Union 2023                                                                                     110
+                                                   Document subject to terms of use and disclaimers p. i-ii
+                                                   OS SIS ICD, Issue 2.1, November 2023
+
+                                                               Application    Date of
+       IPR                   Name of IPR                                                 Applicant                   Owner                Designated Countries
+                                                                Number         filing
+5   Patent    Chaotic spreading codes and their             PCT/EP2007/0630 30/11/2007 GSA                      EU               Australia Brazil Canada China
+              generation                                    80                                                                   Europe designated countries: (AT, BE,
+                                                                                                                                 BG, CH, CY, CZ, DE, DK, EE, ES, FI, FR,
+                                                                                                                                 GB, GR, HU, IE, IS, IT, LT,
+                                                                                                                                 LU, MC, NL, PL, PT, RO, SE, SI, SK, TR)
+                                                                                                                                 India Japan S.Korea Russia USA
+
+
+6   Copyright OS SIS ICD                                    NA                     NA               NA          EU               Worldwide
+7   Patent    Spreading codes for a satellite navigation    PCT/EP2004/0144 17/12/2004 ESA                      EU               Canada
+              system (concerning memory codes)              88                                                                   Europe designated countries: (AT, BE,
+                                                                                                                                 BG, CH, CY, CZ, DE, DK, EE, ES, FI, FR,
+                                                                                                                                 GB, GR, HU, IE, IS, IT,
+                                                                                                                                 LT, LU, MC, NL, PL, PT, RO, SE, SI, SK,
+                                                                                                                                 TR) USA
+                                                                                                                                 Brazil China Japan
+8   Patent    Spreading codes for a satellite navigation    PCT/EP2005/0072 01/07/2005 ESA                      EU               Canada
+              system (concerning secondary Codes)           35                                                                   Europe designated countries: (BE, CH,
+                                                                                                                                 CZ, DE, ES, FI, FR, GB, GR, HU, IE, IT,
+                                                                                                                                 LU, MC, NL, PT, SE, TR) USA
+                                                                                                                                 Brazil China Japan
+
+9   Patent    Method and device for generating a            PCT/FR2003/0036 12/12/2003 CENTRE NAT               Control by the   Europe designated countries (AT, BE,
+              constant envelope navigation signal with      95                         ETD                      EU under         BG, CH, CY, CZ, DE, DK, EE, ES, FI, FR,
+              four independent codes                                                   SPATIALES                licence from     GB, GR, HU, IE, IT, LI, LU, MC, NL, PT,
+                                                                                       (CNES)                   CNES             RO, SE, SI, SK, TR)
+                                                                                                                                 USA
+
+
+                                                     © European Union 2023                                                                                          111
+                                                     Document subject to terms of use and disclaimers p. i-ii
+                                                     OS SIS ICD, Issue 2.1, November 2023
+
+                                                           Application    Date of
+      IPR                  Name of IPR                                               Applicant                  Owner                 Designated Countries
+                                                            Number         filing
+10 Patent   Spread spectrum signal                      PCT/EP2006/0501 12/01/2006 CNES                     Control by the   Canada China
+                                                        79                                                  EU under         Europe designated countries (AT, BE,
+                                                                                                            licence from     BG, CH, CY, CZ, DE, DK, EE, ES, FI, FR,
+                                                                                                            CNES             GB, GR, HU, IE, IS, IT, LI,
+                                                                                                                             LT, LU, LV, MC, NL, PL, PT, RO, SE, SI,
+                                                                                                                             SK, TR)
+                                                                                                                             Japan Russia USA
+11 Patent   GNSS radio signal with an improved          PCT/EP2013/0644 09/07/2013 CNES                     Control by the   China
+            navigation message                          77                                                  EU under         Europe designated countries (AL, AT,
+                                                                                                            licence from     BE, BG, CH, CY, CZ, DE, DK, EE, ES, FI,
+                                                                                                            CNES             FR, GB, GR, HR, HU, IE,
+                                                                                                                             IS, IT, LI, LT, LU, LV, MC, MK, MT, NL,
+                                                                                                                             NO, PL, PT, RO, RS, SE, SI, SK, SM, TR)
+                                                                                                                             Japan South Korea USA
+12 Patent   GNSS radio signal for improved              PCT/EP2013/0645 10/07/2013 CNES                     Control by the   China
+            synchronisation                             73                                                  EU under         Europe designated countries (AL, AT,
+                                                                                                            licence from     BE, BG, CH, CY, CZ, DE, DK, EE, ES, FI,
+                                                                                                            CNES             FR, GB, GR, HR, HU, IE,
+                                                                                                                             IS, IT, LI, LT, LU, LV, MC, MK, MT, NL,
+                                                                                                                             NO, PL, PT, RO, RS, SE, SI, SK, SM, TR)
+                                                                                                                             Japan South Korea USA
+13 Patent   Modulation signals for a satellite navigation PCT/GB2004/003 01/09/2004 Secretary of            Control by the   Australia Canada China
+            system                                        745                       State for               EU under         Europe designated countries (BE, DE,
+                                                                                    Defence of              licence from     DK, ES, FI, FR, GB, IT, NL, SE)
+                                                                                    the UK                  the Secretary    India Japan
+                                                                                                            of State for     New Zealand Russia
+                                                                                                            Defence of the   USA
+                                                                                                            UK
+
+
+                                                 © European Union 2023                                                                                          112
+                                                 Document subject to terms of use and disclaimers p. i-ii
+                                                 OS SIS ICD, Issue 2.1, November 2023
+
+                                                            Application   Date of
+       IPR                  Name of IPR                                                             Applicant       Owner                 Designated Countries
+                                                             Number        filing
+14 Patent     Signals, system, method and apparatus      PCT/GB2007/002 20/06/07                 Secretary of   Control by the   Australia Brazil Canada China
+                                                         293                                     State for      EU under         Europe designated countries (BE, CZ,
+                                                                                                 Defence of     licence from     DE, DK, ES, FI, FR, GB, HU, IT, NL, PT,
+                                                                                                 the UK         the Secretary    SE, SK)
+                                                                                                                of State for     Israel India Japan
+                                                                                                                Defence of the   Republic of Korea Malaysia
+                                                                                                                UK               Norway
+                                                                                                                                 New Zealand Russia Singapore USA
+
+
+15 Patent     Techniques for Transmitting and Receiving 16174636.7              15/06/16         Airbus         Control          EU (Pending)
+   Applicatio GNSS Navigation Messages                                                           Defence and    by the EU
+   n                                                                                             Space GmbH     under licence
+                                                                                                                from Airbus
+                                                                                                                Defence and
+                                                                                                                Space GmbH
+16 Patent     Techniques for Transmitting and Receiving PCT/EP2017/0641 09/06/17                 Airbus         Control          USA, China, Japan (Pending)
+   Applicatio GNSS Navigation Messages                  20                                       Defence and    by the EU
+   n                                                                                             Space GmbH     under licence
+                                                                                                                from Airbus
+                                                                                                                Defence and
+                                                                                                                Space GmbH
+
+
+                                                  © European Union 2023                                                                                              113
+                                                  Document subject to terms of use and disclaimers p. i-ii
+                                                  OS SIS ICD, Issue 2.1, November 2023

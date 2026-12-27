@@ -117,6 +117,21 @@ TEST(RtkPresetsTest, NoPresetTouchesTheOptInHoldFixMinMatchedPairsOption) {
     }
 }
 
+TEST(RtkPresetsTest, NoPresetTouchesTheOptInHoldFixNewPairToleranceOption) {
+    for (const std::string name : {"none", "", "survey", "low-cost", "odaiba", "moving-base"}) {
+        for (const double initial : {0.0, 0.15}) {
+            Cfg lib;
+            Cfg app;
+            lib.hold_fix_new_pair_tolerance_cycles = initial;
+            app.hold_fix_new_pair_tolerance_cycles = initial;
+            ASSERT_TRUE(applyRtkPreset(lib, name)) << name;
+            ASSERT_TRUE(libgnss_apps::applyRtkConfigPreset(name, app)) << name;
+            EXPECT_EQ(lib.hold_fix_new_pair_tolerance_cycles, initial) << name;
+            EXPECT_EQ(app.hold_fix_new_pair_tolerance_cycles, initial) << name;
+        }
+    }
+}
+
 TEST(RtkPresetsTest, NoPresetTouchesTheOptInMinFixSatellitesOption) {
     // min_fix_satellites is an explicit opt-in (--min-fix-satellites): every preset
     // leaves it off (0), and neither the library table nor the app helper sets or

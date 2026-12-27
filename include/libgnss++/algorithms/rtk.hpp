@@ -328,9 +328,9 @@ public:
         double cycle_slip_threshold = 0.05;
         bool enable_doppler_slip_detection = true;
         double doppler_slip_threshold = 0.20;
-        // Predict the phase change from the mean Doppler of both epochs, not from
-        // the present one: at 1 Hz that one takes 0.4 m/s^2 of acceleration for a
-        // slip of 0.2 m. False keeps the behaviour of existing users.
+        // Predict the phase change from the mean Doppler of both epochs at every
+        // interval and for a static rover too. False: only for a moving one
+        // whose epochs are far apart (rtk_slip_detection::dopplerNeedsBothEnds).
         bool doppler_slip_mean_doppler = false;
         bool enable_code_slip_detection = true;
         double code_slip_threshold = 5.0;
@@ -431,6 +431,25 @@ public:
         /// unchanged bit-for-bit; a smaller value has no effect.
         int hold_fix_min_matched_pairs = 4;
 
+        /// What the hold-fix fallback does with a DD pair that has no held
+        /// integer. 0 (default) keeps the legacy behavior bit-for-bit: its float
+        /// is rounded, however far from an integer, and enters the held set.
+        /// > 0: the float is first conditioned on the held integers; the pair
+        /// joins with the nearest integer only if it is then within this many
+        /// cycles of it with a sigma of at most 2/3 of this. Otherwise it is
+        /// left out of the epoch's fix and of the held set.
+        double hold_fix_new_pair_tolerance_cycles = 0.0;
+
+        /// With hold_fix_new_pair_tolerance_cycles: when the NIS limit below ends
+        /// a hold ("hold_fix_update_nis"), re-initialize, as after a cycle slip,
+        /// each ambiguity whose pair the last n or more hold fixes in a row left
+        /// out although it was known well enough. Such a float has settled away
+        /// from the integers and keeps the LAMBDA ratio near 1, so the FIX could
+        /// not come back. Nothing is touched while the hold lasts, unless
+        /// hold_fix_update_nis_max_phase_fit spared it: a pair that does not fit
+        /// is also the sign of a wrong hold. 0 (default) = off.
+        int hold_fix_misfit_reset_epochs = 0;
+
         /// Reject a hold-fix candidate ("hold_fix_update_nis") when the float
         /// update of the same epoch has a normalized innovation squared per
         /// observation above this limit. max_fixed_update_nis_per_observation
@@ -447,14 +466,24 @@ public:
         /// (default): the rejected epoch is FLOAT and resets the run as before.
         bool hold_fix_update_nis_keeps_hold_run = false;
 
+        /// Apply hold_fix_max_update_nis_per_observation only once the float
+        /// update NIS per observation has exceeded it on this many consecutive
+        /// epochs (this one included). A single spike from bad measurements
+        /// leaves a correct hold standing; a wrong hold keeps the update
+        /// inconsistent epoch after epoch. 1 (default) rejects on the first
+        /// epoch, unchanged bit-for-bit.
+        int hold_fix_update_nis_min_epochs = 1;
+
         /// Apply hold_fix_max_update_nis_per_observation only to a hold whose
         /// position also misfits the epoch's carrier phases: the integer-free DD
         /// phase fit (mean cos of the DD phase residual over the hold pairs, its
         /// maximum within +-0.10 m of the hold position) is below this value, or
         /// unknown because fewer than 10 pairs are usable. A NIS spike from bad
         /// measurements leaves a correct hold phase-consistent; a hold that
-        /// overwrote a stale float does not fit. 0 (default) keeps the NIS-only
-        /// rejection bit-for-bit.
+        /// overwrote a stale float does not fit. With hold_fix_update_nis_min_epochs
+        /// above 1 the mean of the fit since the hold was first spared counts, and
+        /// hold_fix_misfit_reset_epochs acts on a spared hold too. 0 (default) keeps
+        /// the NIS-only rejection bit-for-bit.
         double hold_fix_update_nis_max_phase_fit = 0.0;
 
         /// Minimum number of non-reference satellites in the fixed DD set of an
@@ -612,6 +641,46 @@ public:
         /// Computed after the LAMBDA fix is obtained, using the fixed DD ambiguities.
         /// 0 (default) disables the check — existing behavior preserved.
         double max_postfix_residual_rms = 0.0;
+
+        /// Fix-float consistency (false-fix detection). The LAMBDA candidate
+        /// is accepted only when the float ambiguities fit the integers: the
+        /// integer misfit (a_float - a_fixed)' Qb^-1 (a_float - a_fixed),
+        /// chi-square with nb degrees of freedom for a correct fix, divided
+        /// by nb, must not exceed this value. A float pulled off by NLOS
+        /// carrier biases fits no integer vector well, so the best one wins
+        /// the ratio test and still misfits. Also applies to the WL/NL
+        /// fallback. 0 (default) disables the check bit-for-bit.
+        double max_fix_ambiguity_misfit = 0.0;
+
+        /// Fix-float consistency in the position domain: the jump d from the
+        /// float to the fixed position against its own covariance under a
+        /// correct fix, D = Qab Qb^-1 Qba (= P_float - P_fixed), as
+        /// d' D^-1 d (chi-square, 3 degrees of freedom). 0 (default) disables.
+        double max_fix_float_position_nis = 0.0;
+
+        /// Report a FIXED solution's own covariance instead of the legacy
+        /// constant (RTKConfig::kLegacyReportedVarianceM2 per axis): the
+        /// conditional covariance P_fixed = P_float - Qab Qb^-1 Qba of the
+        /// LAMBDA fix, multiplied by max(1, integer misfit per ambiguity) so a
+        /// fix whose float did not fit the integers is not reported at
+        /// millimetres, plus d d' of the float-to-fixed jump d when the
+        /// position NIS exceeds the 99.9 % chi-square(3) point (the fix may be
+        /// the wrong one, and the float it moved away from is as likely), plus
+        /// fixed_covariance_floor_m^2 per axis.
+        /// Hold-fix epochs carry the last AR fix's covariance. false (default)
+        /// keeps the legacy constant bit-for-bit.
+        bool report_fixed_covariance = false;
+        /// Model-error floor (m, 1-sigma per axis) added to that covariance
+        /// (rtk_fix_consistency::reportedFixedCovariance). On the six PPC
+        /// drives correct fixes are 1-10 cm off (median horizontal error), so
+        /// a 2 cm floor doubled the misleading epochs and 5 cm reduced them
+        /// (docs/city_rtk_integrity.md).
+        double fixed_covariance_floor_m = 0.05;
+        /// Confirmation time (s) of a FIX run for that covariance: until the
+        /// solution has stayed FIXED this long, the float position covariance
+        /// of its LAMBDA fix is added (a fresh fix is no more trustworthy
+        /// than the float it came from; wrong fixes are short runs). 0 = off.
+        double fixed_covariance_confirm_s = 2.0;
 
         /// Enable MW wide-lane AR pre-step.
         /// When true, fix wide-lane integers per L1/L2 pair before the N1/N2 LAMBDA
@@ -1256,6 +1325,11 @@ public:
         bool road_height_applied = false;
         double road_height_innovation_m = std::numeric_limits<double>::quiet_NaN();
         double road_height_sigma_m = std::numeric_limits<double>::quiet_NaN();
+        // Fix-float consistency of the epoch's LAMBDA fix (see
+        // RTKConfig::max_fix_ambiguity_misfit / max_fix_float_position_nis).
+        double fix_ambiguity_misfit = std::numeric_limits<double>::quiet_NaN();
+        double fix_float_position_nis = std::numeric_limits<double>::quiet_NaN();
+        int fix_ambiguity_count = 0;
         bool cp_pr_gate_evaluated = false;
         bool cp_pr_gate_rejected = false;
         bool cp_pr_gate_escalated = false;
@@ -1683,6 +1757,13 @@ private:
 
     // Fixed solution baseline (from LAMBDA)
     Vector3d fixed_baseline_ = Vector3d::Zero();
+    // Covariance of the last LAMBDA fix (RTKConfig::report_fixed_covariance).
+    Matrix3d fixed_position_covariance_ = Matrix3d::Constant(std::numeric_limits<double>::quiet_NaN());
+    Matrix3d fixed_float_position_covariance_ = Matrix3d::Constant(std::numeric_limits<double>::quiet_NaN());
+    // Start and last epoch of the current run of reported FIXED solutions.
+    GNSSTime fixed_run_start_time_;
+    GNSSTime fixed_run_last_time_;
+    bool has_fixed_run_ = false;
     bool has_fixed_solution_ = false;
 
     // Last validated fixed position (for position reset in next epoch)
@@ -1724,6 +1805,18 @@ private:
     // Fix run kept for the hold-fix fallback after a hold fix rejected only by
     // hold_fix_max_update_nis_per_observation (hold_fix_update_nis_keeps_hold_run).
     int nis_suspended_hold_run_ = 0;
+    // Consecutive epochs whose float update NIS per observation exceeded
+    // hold_fix_max_update_nis_per_observation (hold_fix_update_nis_min_epochs).
+    int hold_nis_exceeded_epochs_ = 0;
+    // Phase fits of the hold since then (hold_fix_update_nis_max_phase_fit), for their mean.
+    double hold_phase_fit_sum_ = 0.0;
+    int hold_phase_fit_epochs_ = 0;
+    // (satellite, frequency) -> hold fixes in a row that left its pair out for
+    // not being near an integer (hold_fix_misfit_reset_epochs).
+    std::map<std::pair<SatelliteId, int>, int> hold_misfit_epochs_;
+    // Ambiguities updateBias re-initializes at the next epoch: the misfits of a
+    // hold that exceeded the NIS limit.
+    std::set<std::pair<SatelliteId, int>> hold_misfit_resets_;
     int holdEligibleFixCount() const {
         return std::max(consecutive_fix_count_, nis_suspended_hold_run_);
     }
@@ -1906,7 +1999,7 @@ private:
     std::map<SatelliteId, double> doppler_phase_history_l1_m_;
     std::map<SatelliteId, double> doppler_phase_history_l2_m_;
     std::map<SatelliteId, double> doppler_phase_history_l5_m_;  // Phase 18 Step 5
-    // Rover and base Doppler (Hz) of the same samples.
+    // The Dopplers (rover, base) of the same samples, Hz.
     std::map<SatelliteId, std::pair<double, double>> doppler_history_l1_hz_;
     std::map<SatelliteId, std::pair<double, double>> doppler_history_l2_hz_;
     std::map<SatelliteId, std::pair<double, double>> doppler_history_l5_hz_;
@@ -2229,6 +2322,12 @@ private:
         const MatrixXd& base_Qab,
         const VectorXd& base_head_state,
         const std::vector<ArWideLaneConstraint>& wide_lane_constraints);
+
+    /// Fix-float consistency of a LAMBDA fix (integer misfit, position NIS)
+    /// and its conditional covariance; records telemetry and returns false
+    /// when an enabled fix-float gate rejects the fix.
+    bool evaluateFixFloatConsistency(const MatrixXd& Qab, const MatrixXd& Qb,
+                                     const VectorXd& dd_float, const VectorXd& dd_fixed);
 
     PositionSolution generateSolution(const GNSSTime& time,
                                     SolutionStatus status,

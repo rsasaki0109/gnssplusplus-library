@@ -267,6 +267,38 @@ withholding 19 to 33 % of the solutions
 ([Wrong FIX on the real-time path](../realtime_stress.md#wrong-fix-on-the-real-time-path)).
 It does not remove wrong fixes.
 
+`--max-fixed-carrier-track 0.3` is opt-in too and also adds no delay. It writes a
+FIX as FLOAT when the rover's own carrier phase says the antenna did not move
+there. With `--preset low-cost --min-fix-satellites 5` it cut the wrong FIX
+epochs from 291 to 38 on the six PPC runs and from 352 to 232 on the four
+UrbanNav Tokyo runs, for 0.7 % and 0.5 % of the correct ones. With the preset
+alone it cost 4 % of the correct PPC FIX epochs. On 11 other urban runs at 1 Hz,
+which the rule was not chosen on, it removed only 18 % of the wrong FIX, for 0.2 %
+of the correct ones
+([details](../interfaces.md#carrier-track-fix-check-for-gnss-live-max-fixed-carrier-track)).
+
+**`--preset low-cost-urban`: for a car in a city.** It is `low-cost` with that check,
+`--min-fix-satellites 5`, `--hold-fix-new-pair-tolerance 0.15`,
+`--hold-fix-max-update-nis-per-obs 5`, `--hold-fix-update-nis-min-epochs 5`,
+`--hold-fix-misfit-reset-epochs 5` and `--hold-fix-update-nis-max-phase-fit 0.9`. An option you give yourself wins.
+
+| Data, against `low-cost --min-fix-satellites 5` | wrong FIX epochs | correct FIX epochs |
+|---|---|---|
+| GICI, Shanghai, 10 Hz, 8 runs | 1985 to 1358 | +6.3 % |
+| PPC (5 Hz) and UrbanNav Tokyo (5 and 10 Hz), 10 runs the options were chosen on | 643 to 243 | +3.1 % |
+| SmartPNT-POS, 1 Hz, 11 runs | 309 to 246 | +0.4 % |
+
+Without the last two options the preset passed a [frozen holdout](../gici_hold_fix_holdout.md)
+on GICI, after three runs had to be repeated (1604 to 985, +3.2 %). Those two were added
+later, for a 1 Hz run (SmartPNT-POS Data16) that lost 22 % of its correct FIX and now loses
+none. They were chosen on the runs of this table. A
+[frozen holdout](../smartpnt_phase_fit_holdout.md) of the last one was undecided: on five unused
+recordings it acted once.
+The table is from after a [fix of the replay streams](../realtime_stress.md#epochs-with-more-than-64-msm-cells), the holdout
+from before. The run that loses most is PPC Nagoya run 2, 6 %. Most of the wrong FIX left on
+GICI are due to the [reference](../reference_phase_check.md). The preset does not remove all wrong FIX,
+and `gnss solve` does not have it: there the setup missed one gate of the holdout.
+
 ## Replay before you deploy
 
 Before a field run, replay a recording through the same options with

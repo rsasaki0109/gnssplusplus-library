@@ -20,6 +20,10 @@ and it shows where GPS puts you, which checks raised an alarm, the
 correlation of one satellite with its two peaks and the C/N0 of every
 channel.
 
+*Try jamming* turns the spoofer off and a jammer on, which takes the position
+away instead of moving it; a notch filter in the receiver brings it back
+([Jamming](signal_simulation.md#jamming)).
+
 *Try it where you are* puts the receiver at your own position (the
 browser's geolocation) and offers offsets from it instead: 300 m north,
 3 km east, 30 km south or 300 km west (`--spoof-offset <e> <n> <u>`). The
@@ -46,7 +50,7 @@ those overlap the real sky so little that the fix often does not converge.
 ### In a city street
 
 *Place* also offers a street of each bundled city of the
-[sky forecast](city_visibility.md) (PLATEAU in Tokyo and Osaka,
+[visibility map](city_visibility.md) (PLATEAU in Tokyo and Osaka,
 OpenStreetMap buildings in New York, London, Hong Kong and Singapore), at
 13:00 local time on 2024-07-23. The page first ray-traces the street
 (`gnss city-visibility --point ... --paths`, as on the
@@ -130,6 +134,42 @@ maximum over Doppler) for plotting.
 with `--spoof-only`, where only the power check can fire.) The other
 destinations, Haneda (15 km), Tokyo Bay and Mt Fuji (3776 m up), raise the
 alarm the same way.
+
+## Checking your own log
+
+[`logcheck.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html)
+looks for signs of jamming and false signals in a log you already have: a text
+log of Google's GnssLogger app (Android), RINEX 3/4 observations, a u-blox
+`.ubx` or an RTCM3 file. The file is read in the browser and not sent. A map
+needs positions: the phone's own fixes, or a navigation file next to the
+observations. The same check on the command line:
+
+```bash
+python3 scripts/report/interference_check.py --rover-obs gnss_log.txt
+```
+
+| Result | Sign |
+| --- | --- |
+| False signals | receiver: ranges jump by over 3 km, or the clock by 10 ms or more. Phone: ranges of five or more satellites jump by over 200 m within 15 s, and the signals are 8 dB or more stronger afterwards |
+| Interference | receiver only: over 30 % of the ranges change by 10 m or more differently from their Doppler |
+| Weak signals | every satellite loses 6 dB or more together; tunnels and buildings do this too |
+
+What the phone rule gives on public logs. These logs were also used to choose
+its thresholds, so this is not an independent test:
+
+- 24 laboratory logs without an attack (eight Android models): nothing reported.
+- 18 logs of the six models that the false signals took over: all reported as
+  false signals, within seconds of the takeover.
+- Three logs of a Pixel 6, which was not taken over: weak signals only.
+- Three logs of a Samsung phone, which mostly stop at the attack: weak signals
+  in one, nothing in two.
+- Six everyday trips (car, bus, bicycle, ferry, walk, flight; about 5 hours):
+  no false signals; weak signals for 54 s in the flight.
+
+Data: Argo and Closas (doi:10.5281/zenodo.22289148) and Medina and Lohan
+(doi:10.5281/zenodo.14712684), both CC BY 4.0. No public log of a phone being
+jammed was found, so that case is untested. The scores for receivers are in
+`scripts/report/README.md`.
 
 ## Limits
 

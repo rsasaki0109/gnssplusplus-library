@@ -8,9 +8,10 @@
 // kinematic RTK (gnss_solve), SPP and static PPP on the repository fixtures,
 // with accuracy checks against the fixture reference trajectory, and the
 // urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
-// street-level sky forecast (gnss_city_visibility over PLATEAU buildings), the
+// street-level visibility map (gnss_city_visibility over PLATEAU buildings), the
 // radio propagation page (ray-traced paths, then GPS I/Q through the same
-// buildings -> receiver -> SPP / 3D-map-aided SPP) and
+// buildings -> receiver -> SPP / 3D-map-aided SPP), the signal simulator page
+// (a drive through the buildings -> reacquiring receiver -> SPP) and
 // the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
 // CLAS corrections on public samples (PPP_SAMPLES below), checked against
@@ -24,11 +25,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityTrackCommand, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
+  buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
   spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
+import { compareTracks, parseTruthCsv } from '../../web/js/simulatorview.js';
 import { canyonErrors, rms2d } from '../../web/js/canyon.js';
 import { parseSolution, parseVisibilityCsv, Q } from '../../web/js/formats.js';
 import { errorSummary, isFixQuality, referenceErrors } from '../../web/js/analysis.js';
@@ -89,7 +91,7 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   const files = new Map(Object.entries(FIXTURES).map(([name, path]) => [name, readFileSync(join(ROOT, path))]));
   const text = (name) => new TextDecoder().decode(files.get(name));
 
-  async function run(cmd) {
+  async function run(cmd, { okCodes = [0] } = {}) {
     const stdout = [];
     const stderr = [];
     const result = await runTool(await factoryFor(cmd.tool), {
@@ -101,7 +103,7 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     // Emscripten's Node quit handler records the tool's exit status here.
     process.exitCode = 0;
     log(`$ ${cmd.commandLine}  -> exit ${result.exitCode}, ${result.elapsedMs.toFixed(0)} ms`);
-    assert.equal(result.exitCode, 0, `${cmd.commandLine}\n${[...stdout, ...stderr].join('\n')}`);
+    assert.ok(okCodes.includes(result.exitCode), `${cmd.commandLine}\n${[...stdout, ...stderr].join('\n')}`);
     for (const out of result.outputs) files.set(out.name, out.data);
     for (const name of cmd.outputs) assert.ok(files.has(name), `${cmd.tool} did not write ${name}`);
     return { ...result, stdout: stdout.join('\n') };
@@ -306,11 +308,11 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(canyonMap < 4, `map-aided 2D RMS ${canyonMap} m`);
   assert.ok(canyonSpp > 10, `SPP 2D RMS ${canyonSpp} m (expected the NLOS bias)`);
 
-  // Sky forecast over Tokyo Station: the 24 h grid and one street point.
+  // Visibility map over Tokyo Station: the 24 h grid and one street point.
   await run(buildCityVisibilityCommand({ spot: 'marunouchi' }));
   const sky = parseCityGrid(text('marunouchi_sky.json'));
   const meanLos = sky.mean_los_fraction.reduce((a, b) => a + b, 0) / sky.mean_los_fraction.length;
-  log(`Sky forecast: ${sky.times.length} hours, ${sky.open_cells} street cells, `
+  log(`Visibility map: ${sky.times.length} hours, ${sky.open_cells} street cells, `
     + `${sky.times[0].satellites} satellites, mean LOS fraction ${meanLos.toFixed(2)}`);
   assert.equal(sky.times.length, 24);
   assert.ok(sky.open_cells > 1000 && sky.buildings.length > 50);
@@ -382,6 +384,31 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(mean(mapOff) < 5, `map-aided ${mapOff}`);
   assert.ok(mean(sppOff) > 2 * mean(mapOff), `SPP ${sppOff} vs map-aided ${mapOff}`);
 
+  // Signal simulator page: 8 s of the demo route by car.
+  const driveOpts = {
+    spot: 'marunouchi', points: trackJson.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), week: sky.times[k13].week,
+    tow: sky.times[k13].tow - 0.5, speed: 10, seconds: 8,
+    prns: trackJson.points[0].sky[0].satellites.map((s) => s.id).filter((id) => 'GJE'.includes(id[0])),
+  };
+  const drive = buildSimulatorCommands(driveOpts);
+  files.set(drive.csvName, Buffer.from(drive.csv));
+  for (const cmd of [drive.sim, drive.rx, drive.spp, drive.map]) await run(cmd);
+  const driven = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
+    { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+  log(`Simulated drive: ${driven.stats.n} fixes, off by ${driven.stats.mean.toFixed(1)} m on average, ${driven.stats.max.toFixed(1)} m at worst`);
+  assert.ok(driven.stats.n >= 12 && driven.stats.mean < 10, JSON.stringify(driven.stats));
+  const aided = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim_map.pos', text('sim_map.pos')),
+    { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+  log(`The same with the city model: off by ${aided.stats.mean.toFixed(1)} m on average, ${aided.stats.max.toFixed(1)} m at worst`);
+  assert.ok(aided.stats.n >= 12 && aided.stats.mean < driven.stats.mean, JSON.stringify(aided.stats));
+  assert.doesNotMatch(text('sim.obs'), /^[JE]\d\d/m);
+  // With QZSS and Galileo, all in one RINEX file.
+  const withQzss = buildSimulatorCommands({ ...driveOpts, seconds: 5, qzss: true, galileo: true });
+  for (const cmd of [withQzss.sim, withQzss.rx, withQzss.spp, withQzss.map]) await run(cmd);
+  const seen = [...new Set(text('sim.obs').match(/^[GJE]\d\d(?= )/gm))].sort();
+  log(`The same with QZSS and Galileo: ${seen.join(' ')}`);
+  assert.ok(seen.includes('J07') && seen.includes('G11') && seen.filter((id) => id[0] === 'E').length >= 3, seen.join(' '));
+
   // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
   // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).
   const ny = SKY_SPOTS.midtown;
@@ -428,6 +455,26 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
       + `C/N0 std ${checks.cn0_std_db.toFixed(2)} dB), fix ${miss.toFixed(1)} m from ${attack ? 'the tower' : 'the receiver'}`);
     assert.equal(checks.alarm, attack);
     assert.ok(miss < 30, `spoofing ${attack ? 'attack' : 'clean'} fix ${miss} m off`);
+  }
+  // Jamming: a tone 40 dB above the satellites leaves no position (signal-rx
+  // exits with 2), the notch brings it back.
+  for (const notch of [false, true]) {
+    const jam = buildSpoofCommands({ nav: 'signal_sim.nav', attack: false, jam: 'cw', jamJs: 40, notch });
+    await run(jam.sim);
+    await run(jam.rx, { okCodes: notch ? [0] : [2] });
+    const rx = JSON.parse(text('spoof_rx.json'));
+    const synced = rx.channels.filter((c) => c.frame_synced).length;
+    assert.equal(rx.interference.detected, true);
+    assert.equal(JSON.parse(text('spoof_spectrum.json')).input_db.length, 256);
+    log(`Jamming ${notch ? 'with' : 'without'} the notch: ${synced} satellites synced`);
+    if (!notch) {
+      assert.ok(synced < 4, `jammed: ${synced} satellites`);
+      continue;
+    }
+    await run(jam.spp);
+    const miss = horizontal(fixOf('spoof_spp.pos'), [CANYON_SCENE.lat, CANYON_SCENE.lon]);
+    log(`Position after the notch: ${miss.toFixed(1)} m off`);
+    assert.ok(miss < 30, `notched fix ${miss} m off`);
   }
   // ... and at the visitor's own position (here London, 15:00 UTC), the
   // spoofer pushing the fix 3 km east.

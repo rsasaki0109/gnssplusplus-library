@@ -2153,6 +2153,22 @@ TEST_F(RTCMProcessorTest, BeiDou1042RoundTripMatchesRinexRecord) {
     }
 }
 
+TEST_F(RTCMProcessorTest, BeiDou1042ToeCountedOnFromTheWeekBefore) {
+    // Seen in a network stream on a Sunday morning: week 906 with a toe of 626400 s.
+    const auto records = readMultiGnssRecords();
+    const Ephemeris* input = findRecord(records, GNSSSystem::BeiDou, 21);
+    ASSERT_NE(input, nullptr);
+    Ephemeris sent = *input;
+    sent.week -= 1;
+    sent.toes += 604800.0;
+    const Ephemeris decoded = encodeAndDecode(processor, sent, io::RTCMMessageType::RTCM_1042);
+    EXPECT_EQ(decoded.week, input->week);
+    EXPECT_NEAR(decoded.toes, input->toes, 1e-9);
+    EXPECT_NEAR(decoded.toe - input->toe, 0.0, 1e-9);
+    EXPECT_NEAR(decoded.toc - input->toc, 0.0, 1e-9);
+    expectSameSatelliteState(*input, decoded);
+}
+
 TEST_F(RTCMProcessorTest, BeiDou1042GeoUsesGeoOrbitModel) {
     const auto records = readMultiGnssRecords();
     const Ephemeris* geo = findRecord(records, GNSSSystem::BeiDou, 1);

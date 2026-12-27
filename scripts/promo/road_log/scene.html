@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:NS;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-700-normal.woff2)}
+@font-face{font-family:NS;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-900-normal.woff2)}
+@font-face{font-family:NL;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-700-normal.woff2)}
+@font-face{font-family:NL;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-900-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+body{width:1080px;height:1920px;overflow:hidden;background:#060a13;color:#fff;font-family:NL,NS;font-weight:700;font-feature-settings:"palt"}
+canvas{position:absolute;inset:0}
+.shade{position:absolute;inset:0;background:linear-gradient(#060a13 0,#060a13b8 17%,#060a1300 33%,#060a1300 70%,#060a13e0 86%,#060a13 100%)}
+.s{position:absolute;left:0;right:0;opacity:0;text-align:center}
+.top{top:170px}
+h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em}
+h2{font-size:68px;line-height:1.34;font-weight:900}
+p{font-size:38px;line-height:1.55;color:#c4cede}
+.o{color:#ff9345}.m{color:#4df0b4}.r{color:#ff5d6c}
+.meters{top:1340px;display:flex;gap:28px;padding:0 60px;justify-content:center}
+.card{flex:1;background:#0c1424e6;border:2px solid #24324a;border-radius:26px;padding:26px 20px 24px}
+.card .k{font-size:30px;color:#c4cede}
+.card .v{font-size:104px;line-height:1.15;font-weight:900;font-variant-numeric:tabular-nums}
+.card .v small{font-size:46px;margin-left:8px}
+.tag{position:absolute;transform:translate(-50%,-100%);font-size:32px;padding:7px 20px;border-radius:14px;white-space:nowrap;color:#07101c;opacity:0}
+.tag:after{content:"";position:absolute;left:50%;top:100%;width:3px;height:44px;background:inherit}
+#foot{position:absolute;left:30px;right:30px;bottom:150px;text-align:center;font-size:24px;line-height:1.5;color:#93a1b8}
+#full{position:absolute;inset:0;background:#060a13;opacity:0}
+.big{font-size:210px;line-height:1.1;font-weight:900;font-variant-numeric:tabular-nums}
+.big small{font-size:90px}
+.bar{position:absolute;left:110px;height:52px;border-radius:12px}
+.btn{display:inline-block;margin-top:64px;padding:30px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head><body>
+<div class="shade"></div>
+<div class="tag" id="tagO" style="background:#ff9345">従来の解析が出した位置</div>
+<div class="tag" id="tagR" style="background:#fff">実際の位置</div>
+<div class="tag" id="tagM" style="background:#4df0b4">libgnss++</div>
+
+<div class="s top" id="a"><h1>この車、<br>本当に<span class="o">ここ</span>にいる？</h1></div>
+<div class="s top" id="b"><h2>実際は、となり。<br>位置が <span class="o">7 m</span> 以上ズレていた</h2></div>
+<div class="s top" id="c"><h2>街なかでは<br>衛星 25 機中 <span class="r" id="nl"></span> が死角に</h2></div>
+<div class="s top" id="d"><h2><span class="m">同じ走行ログ</span>を<br>計算だけで解き直す</h2></div>
+<div class="s meters" id="mt">
+ <div class="card"><div class="k">従来の解析</div><div class="v o"><span id="eo"></span><small>m</small></div></div>
+ <div class="card" id="cm"><div class="k">libgnss++</div><div class="v m"><span id="em"></span><small>m</small></div></div>
+</div>
+<div id="full"></div>
+<div class="s" id="e" style="top:300px;height:1200px">
+ <h2>自信満々の「間違い」も<br>見つけて減らす</h2>
+ <p style="margin-top:80px">測位が「確定」と言ったのに外れていた割合</p>
+ <div style="position:relative;height:640px;margin-top:40px">
+  <div style="position:absolute;left:110px;top:10px;font-size:36px;color:#c4cede">対策なし</div>
+  <div class="big o" style="position:absolute;left:100px;top:46px;font-size:150px">3.89<small style="font-size:64px"> %</small></div>
+  <div class="bar" id="b1" style="top:226px;background:#ff9345"></div>
+  <div style="position:absolute;left:110px;top:340px;font-size:36px;color:#c4cede">3D 都市地図 + 検査をすべて使用</div>
+  <div class="big m" style="position:absolute;left:100px;top:376px;font-size:150px"><span id="n2"></span><small style="font-size:64px"> %</small></div>
+  <div class="bar" id="b2" style="top:556px;background:#4df0b4"></div>
+ </div>
+</div>
+<div class="s" id="f" style="top:470px">
+ <h1>その走行ログ、<br>解き直してみませんか</h1>
+ <p style="margin-top:56px;font-size:44px">ブラウザで動く。データは送信しない。<br>無料・オープンソース</p>
+ <div class="btn">libgnss++ で検索</div>
+ <p style="margin-top:44px;font-size:34px">rsasaki0109.github.io/gnssplusplus-library</p>
+</div>
+<div id="foot"></div>
+<script type="module">
+import * as THREE from 'three';
+const $=i=>document.getElementById(i);
+const S=await (await fetch('/data/scene.json')).json();
+const tri=new Float32Array(await (await fetch('/data/buildings.bin')).arrayBuffer());
+await Promise.all(['700','900'].flatMap(w=>[document.fonts.load(w+' 40px NS','走'),document.fonts.load(w+' 40px NL','a')]));
+
+const R=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+R.setSize(1080,1920);document.body.prepend(R.domElement);
+const sc=new THREE.Scene();sc.background=new THREE.Color('#060a13');sc.fog=new THREE.Fog('#060a13',150,620);
+const cam=new THREE.PerspectiveCamera(52,1080/1920,.5,1500);cam.up.set(0,0,1);
+sc.add(new THREE.HemisphereLight('#9fc0ff','#1a2a4a',2.2));
+const sun=new THREE.DirectionalLight('#cfe0ff',1.6);sun.position.set(-1,.6,1.3);sc.add(sun);
+
+// Ground: the tracked OSM snapshot, recoloured for a night look.
+const im=new Image();im.src='/repo/docs/odaiba_hero_basemap.png';await im.decode();
+const cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
+const g=cv.getContext('2d');g.drawImage(im,0,0);
+const px=g.getImageData(0,0,cv.width,cv.height);
+for(let i=0;i<px.data.length;i+=4){const l=(px.data[i]*.3+px.data[i+1]*.59+px.data[i+2]*.11)/255;const k=Math.pow(l,2.2);
+ px.data[i]=20+k*16;px.data[i+1]=29+k*24;px.data[i+2]=50+k*38;}
+g.putImageData(px,0,0);
+const tx=new THREE.CanvasTexture(cv);tx.colorSpace=THREE.SRGBColorSpace;tx.anisotropy=16;
+const [sw,se,nw,ne]=S.basemap,gg=new THREE.BufferGeometry();
+gg.setAttribute('position',new THREE.Float32BufferAttribute([...sw,0,...se,0,...nw,0,...ne,0],3));
+gg.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));gg.setIndex([0,1,2,2,1,3]);
+sc.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({map:tx})));
+
+// A crisp 5 m grid gives the ground a readable scale.
+{const v=[];for(let i=-600;i<=600;i+=5)v.push(i,-600,.03,i,600,.03,-600,i,.03,600,i,.03);
+ const q=new THREE.BufferGeometry();q.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
+ const G=new THREE.LineSegments(q,new THREE.LineBasicMaterial({color:'#6f93d6',transparent:true,opacity:.3}));G.rotation.z=(90-236)*Math.PI/180;sc.add(G)}
+
+const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(tri,3));bg.computeVertexNormals();
+sc.add(new THREE.Mesh(bg,new THREE.MeshLambertMaterial({color:'#4a6cab',side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})));
+sc.add(new THREE.LineSegments(new THREE.EdgesGeometry(bg,25),new THREE.LineBasicMaterial({color:'#7fa8ee',transparent:true,opacity:.75})));
+
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),ease=x=>{x=cl(x);return x*x*(3-2*x)},mix=(a,b,k)=>a+(b-a)*k;
+// Position between two samples; null across a gap longer than 0.9 s.
+function at(rows,t){let i=rows.findIndex(r=>r[0]>=t-1e-9);if(i<0)return null;const b=rows[i];if(i===0||b[0]-t<1e-6)return b[0]-t>.3?null:b;
+ const a=rows[i-1];if(b[0]-a[0]>.95)return null;const k=(t-a[0])/(b[0]-a[0]);return[t,mix(a[1],b[1],k),mix(a[2],b[2],k),b[3],mix(a[4],b[4],k)]}
+const hd=t=>at(S.reference,cl(t,0,S.duration))[4]*Math.PI/180;
+
+function car(col,ghost){const G=new THREE.Group(),m=(c,o)=>new THREE.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:.35,roughness:.5,transparent:true,opacity:o});
+ const add=(w,l,h,y,z,mt)=>{const q=new THREE.Mesh(new THREE.BoxGeometry(w,l,h),mt);q.position.set(0,y,z);G.add(q)};
+ const body=m(col,ghost?.9:1);add(1.85,4.5,.75,0,.72,body);add(1.6,2.3,.62,-.25,1.4,m('#101a2c',.95));add(1.5,2.0,.08,-.25,1.74,body);
+ for(const x of[-.85,.85])for(const y of[-1.4,1.4]){const w=new THREE.Mesh(new THREE.CylinderGeometry(.36,.36,.26,20),new THREE.MeshBasicMaterial({color:'#05070c'}));w.rotation.z=Math.PI/2;w.position.set(x,y,.36);G.add(w)}
+ for(const x of[-.65,.65]){const t=new THREE.Mesh(new THREE.BoxGeometry(.4,.06,.16),new THREE.MeshBasicMaterial({color:'#ff4055'}));t.position.set(x,-2.27,.82);G.add(t)}
+ const c=document.createElement('canvas');c.width=c.height=128;const q=c.getContext('2d'),gr=q.createRadialGradient(64,64,4,64,64,64);
+ gr.addColorStop(0,col);gr.addColorStop(1,'transparent');q.fillStyle=gr;q.fillRect(0,0,128,128);
+ const glow=new THREE.Mesh(new THREE.PlaneGeometry(11,11),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),transparent:true,opacity:.55,depthWrite:false,blending:THREE.AdditiveBlending}));glow.position.z=.12;G.add(glow);
+ sc.add(G);return G}
+const cars={o:car('#ff8a3a',true),r:car('#ffffff'),m:car('#35e8a6',true)};
+function place(G,p,t,show){G.visible=!!(p&&show);if(G.visible){G.position.set(p[1],p[2],0);G.rotation.z=-hd(t)}}
+
+// Tracks as flat ribbons on the road, joined only where samples are close.
+function ribbon(rows,col,w,z){const v=[],T=[];for(let i=1;i<rows.length;i++){const a=rows[i-1],b=rows[i];if(b[0]-a[0]>.95)continue;
+  const dx=b[1]-a[1],dy=b[2]-a[2],L=Math.hypot(dx,dy);if(L<1e-6)continue;const nx=-dy/L*w,ny=dx/L*w,ex=dx/L*w*.5,ey=dy/L*w*.5;
+  const A=[a[1]+nx-ex,a[2]+ny-ey,z],B=[a[1]-nx-ex,a[2]-ny-ey,z],C=[b[1]+nx+ex,b[2]+ny+ey,z],D=[b[1]-nx+ex,b[2]-ny+ey,z];v.push(...A,...B,...C,...C,...B,...D);T.push(b[0])}
+ const q=new THREE.BufferGeometry();q.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
+ const M=new THREE.Mesh(q,new THREE.MeshBasicMaterial({color:col,side:THREE.DoubleSide}));sc.add(M);M.frustumCulled=false;
+ return(t)=>q.setDrawRange(0,6*T.filter(x=>x<=t+1e-6).length)}
+const rib={o:ribbon(S.rtklib,'#ff8a3a',.42,.10),r:ribbon(S.reference,'#ffffff',.75,.06),m:ribbon(S.libgnss,'#25e09c',.36,.14)};
+
+// Satellite rays at the frozen epoch: directions and labels from the zenith model.
+const FREEZE=6,sky=S.sky.reduce((a,b)=>Math.abs(b.t-FREEZE)<Math.abs(a.t-FREEZE)?b:a);
+const blocked=sky.sats.filter(s=>s[3]==='NLOS').length;$('nl').textContent=blocked+' 機';
+if(sky.sats.length!==25)throw new Error('satellite count changed');
+const rays=sky.sats.filter(s=>s[3]!=='unassessed').map(([id,az,el,st])=>{const a=az*Math.PI/180,e=el*Math.PI/180;
+ const d=new THREE.Vector3(Math.sin(a)*Math.cos(e),Math.cos(a)*Math.cos(e),Math.sin(e)),bad=st==='NLOS';
+ const mt=new THREE.MeshBasicMaterial({color:bad?'#ff4d60':'#4df0b4',transparent:true,opacity:0,fog:false,depthWrite:false});
+ const q=new THREE.CylinderGeometry(.13,.13,1,8);q.translate(0,.5,0);const L=new THREE.Mesh(q,mt);L.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d);
+ const D=new THREE.Mesh(new THREE.SphereGeometry(1.5,20,14),mt);sc.add(L,D);return{L,D,d,mt,bad}});
+
+const seg={a:[0,3],b:[3,7.6],c:[7.6,12.4],d:[12.4,20.4],e:[20.4,25],f:[25,29]};window.DURATION=29;
+const vis=(t,[a,b],f=.3)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f));
+const err=x=>x==null?'--':x.toFixed(1);
+function tag(el,p,o,h=3.2){if(!p||o<=0){el.style.opacity=0;return}const v=new THREE.Vector3(p[1],p[2],h).project(cam);
+ el.style.left=(v.x+1)*540+'px';el.style.top=(1-v.y)*960-44+'px';el.style.opacity=v.z<1?o:0}
+let smooth=null;
+window.renderAt=t=>{
+ const c=vis(t,seg.c),d=vis(t,seg.d),inD=t>=seg.d[0],k=ease((t-seg.c[0])/1.6);
+ let s;if(t<seg.c[0])s=FREEZE*t/seg.c[0];else if(!inD)s=FREEZE;else s=cl((t-seg.d[0]-.3)/6.6)*S.duration;
+ const r=at(S.reference,s),o=at(S.rtklib,s),m=at(S.libgnss,s);
+ // heading averaged over +-1 s so that the camera does not twitch
+ let h=0;for(let i=-5;i<=5;i++)h+=hd(cl(s+i*.2,0,S.duration));h/=11;
+ const f=[Math.sin(h),Math.cos(h)],rt=[f[1],-f[0]];
+ let back=24,up=11,side=0,look=17,lz=1.5,tx=o?mix(r[1],o[1],.5):r[1],ty=o?mix(r[2],o[2],.5):r[2];
+ if(t<seg.b[0]+1.2&&o){const w=1-ease((t-seg.b[0])/1.2);tx=mix(tx,o[1],w);ty=mix(ty,o[2],w);back=mix(24,15,w);up=mix(11,5.6,w)}
+ if(!inD&&t>=seg.c[0]){back=mix(24,50,k);up=mix(11,21,k);side=mix(0,16+(t-seg.c[0])*2.2,k);look=mix(17,4,k);lz=mix(1.5,19,k)}
+ if(inD){const z=ease((t-seg.d[0])/7);tx=r[1]-rt[0]*2;ty=r[2]-rt[1]*2;back=mix(26,34,z);up=mix(15,33,z);look=mix(16,8,z);lz=0}
+ if(t>seg.e[0]+1){const q=t*.09;tx=-55;ty=-40;back=0;look=0;side=0;f[0]=Math.sin(q);f[1]=Math.cos(q);back=190;up=135;lz=10}
+ cam.position.set(tx-f[0]*back+rt[0]*side,ty-f[1]*back+rt[1]*side,up);cam.lookAt(tx+f[0]*look,ty+f[1]*look,lz);
+ // Shift the picture up while the error cards are shown, so they do not cover the cars.
+ const lift=inD?(t>seg.e[0]+1?0:250):t<seg.c[0]?300*ease((t-seg.b[0])/1.2):300*(1-k);
+ cam.setViewOffset(1080,1920,0,lift,1080,1920);cam.updateMatrixWorld();
+ const showR=t>=seg.b[0];
+ place(cars.o,o,s,true);place(cars.r,r,s,showR);place(cars.m,m,s,inD);
+ rib.o(s);rib.r(showR?s:-1);rib.m(inD?s:-1);
+ rays.forEach((q,i)=>{const p=cl((t-seg.c[0]-.7-i*.045)/.6),len=62*ease(p);q.L.visible=q.D.visible=p>0&&!inD;
+  q.L.position.set(r[1],r[2],1.8);q.L.scale.set(1,Math.max(len,.01),1);q.D.position.set(r[1],r[2],1.8).addScaledVector(q.d,len);
+  q.mt.opacity=(q.bad?.5+.4*Math.abs(Math.sin(t*4)):.85)*c});
+ R.render(sc,cam);
+ for(const i of'abcdef')$(i).style.opacity=vis(t,seg[i]);
+ $('f').style.opacity=t>=seg.f[0]?cl((t-seg.f[0])/.4):0;
+ $('mt').style.opacity=t<seg.c[0]?vis(t,[seg.b[0]+.5,seg.c[0]]):d;
+ $('cm').style.display=inD?'':'none';document.querySelector('.meters').style.padding=inD?'0 60px':'0 290px';
+ const fin=inD&&t>seg.d[0]+7.05;
+ $('eo').textContent=fin?S.metrics.rtklib.median_h_m.toFixed(1):err(o&&o[4]);$('em').textContent=fin?S.metrics.libgnss.median_h_m.toFixed(1):err(m&&m[4]);
+ document.querySelectorAll('.card .k').forEach((e,i)=>e.textContent=['従来の解析','libgnss++'][i]+(fin?'・誤差の中央値':'・誤差'));
+ tag($('tagO'),o,t<seg.c[0]?cl(t/.4):0);tag($('tagR'),r,showR&&t<seg.c[0]?cl((t-seg.b[0]-.4)/.4):0);tag($('tagM'),m,0);
+ $('full').style.opacity=t<seg.f[0]?cl((t-seg.e[0]+.3)/.4):1-.32*ease((t-seg.f[0])/.8);
+ const g1=ease((t-seg.e[0]-.4)/.9),g2=ease((t-seg.e[0]-1.4)/.8);$('b1').style.width=860*g1+'px';$('b2').style.width=mix(860,860*.05/3.89,g2)*(g1>0?1:0)+'px';
+ $('n2').textContent=mix(3.89,.05,g2).toFixed(2);
+ $('foot').innerHTML=t<seg.c[0]||inD&&t<seg.e[0]-.15?'従来の解析 = RTKLIB demo5。差が大きい 20 秒を選んで表示（全体の平均ではない）<br>UrbanNav Tokyo Odaiba ／ © OpenStreetMap contributors ／ 建物: PLATEAU'
+  :t<seg.d[0]?'死角の判定は 3D 都市モデル（建物・高架）による推定<br>UrbanNav Tokyo Odaiba ／ © OpenStreetMap contributors ／ 建物: PLATEAU'
+  :t<seg.f[0]?'wrong FIX 率。PPC 東京・名古屋 6 走行、50 cm 超のズレを「外れ」と集計。<br>設定の調整にも使った走行での値。未使用の走行では改善幅はこれより小さい':'地図 © OpenStreetMap contributors ／ 建物: PLATEAU（国土交通省）';
+};
+window.READY=true;
+</script></body></html>

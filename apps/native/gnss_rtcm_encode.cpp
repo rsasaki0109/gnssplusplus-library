@@ -5,7 +5,8 @@
 //
 // The stream layout mirrors a reference-station feed: periodic 1005 station
 // position, round-robin 1019/1020 broadcast ephemerides (plus 1042/1044/1045/1046
-// with --eph-systems), and one observation message per constellation for every epoch. The index file has one line per
+// with --eph-systems), and one observation message per constellation for every epoch
+// (several when the epoch exceeds the 64 satellite x signal cells of an MSM). The index file has one line per
 // epoch: "<tow> <week> <byte_offset> <byte_length> <obs_messages> <aux_messages>".
 // The aux messages (station/ephemeris) are placed in front of the epoch they
 // are attached to, so a consumer can pace the stream per epoch without
@@ -25,6 +26,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -162,6 +164,34 @@ libgnss::ObservationData filterGpsLegacyPairs(const libgnss::ObservationData& in
         }
     }
     return filtered;
+}
+
+// An MSM holds at most 64 cells (satellites x signals). An epoch with more is sent as several
+// messages of the same type, each with part of the satellites, as RTCM 10403.x provides for.
+std::vector<std::pair<libgnss::ObservationData, RTCMMessage>> encodeEpoch(
+    libgnss::io::RTCMProcessor& encoder, const libgnss::ObservationData& selected, RTCMMessageType type) {
+    std::vector<std::pair<libgnss::ObservationData, RTCMMessage>> messages;
+    RTCMMessage whole = encoder.encodeObservations(selected, type);
+    if (whole.valid) {
+        messages.emplace_back(selected, std::move(whole));
+        return messages;
+    }
+    std::set<libgnss::SatelliteId> satellites;
+    for (const auto& obs : selected.observations) satellites.insert(obs.satellite);
+    if (satellites.size() < 2) return messages;
+    const libgnss::SatelliteId middle =
+        *std::next(satellites.begin(), static_cast<std::ptrdiff_t>(satellites.size() / 2));
+    libgnss::ObservationData low = selected;
+    libgnss::ObservationData high = selected;
+    low.observations.clear();
+    high.observations.clear();
+    for (const auto& obs : selected.observations) {
+        (obs.satellite < middle ? low : high).observations.push_back(obs);
+    }
+    for (const auto* part : {&low, &high}) {
+        for (auto& message : encodeEpoch(encoder, *part, type)) messages.push_back(std::move(message));
+    }
+    return messages;
 }
 
 }  // namespace
@@ -391,7 +421,7 @@ static int runTool(int argc, char** argv) {
             }
         }
 
-        // One observation message per system. Per RTCM 10403.x the multiple-message bit
+        // One observation message per system, or more if it does not fit. Per RTCM 10403.x the multiple-message bit
         // is 1 on every message of the epoch except the last one actually emitted, so
         // "last" is decided after the (possibly empty/invalid) messages are known.
         struct PendingObsMessage {
@@ -411,9 +441,9 @@ static int runTool(int argc, char** argv) {
                     selected.observations.end());
             }
             if (selected.observations.empty()) continue;
-            RTCMMessage msg = encoder.encodeObservations(selected, plan.type);
-            if (!msg.valid) continue;
-            obs_msgs.push_back({&plan, std::move(selected), std::move(msg)});
+            for (auto& [part, msg] : encodeEpoch(encoder, selected, plan.type)) {
+                obs_msgs.push_back({&plan, std::move(part), std::move(msg)});
+            }
         }
         for (size_t i = 0; i < obs_msgs.size(); ++i) {
             if (i + 1 < obs_msgs.size()) {

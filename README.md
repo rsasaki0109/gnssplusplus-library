@@ -22,13 +22,15 @@ Zenith inset: satellite IDs and LOS/NLOS predictions from PLATEAU buildings and 
 - Inputs/tools: RINEX, RTCM, UBX, SBF, NMEA, BINEX, QZSS L6
 - Products: `SP3`, `CLK`, `IONEX`, `DCB`
 - Extras: benchmarks, web dashboard, Python bindings, Docker, ROS 2 playback
-- Signal level: GPS L1 C/A I/Q simulator (with urban-canyon NLOS) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)) and a street-level sky forecast `gnss city-visibility` ([guide](docs/city_visibility.md))
+- Signal level: GPS/QZSS L1 C/A and Galileo E1 I/Q simulator (static or moving receiver, with urban-canyon NLOS; the open-source GNSS-SDR positions with its samples alone) and software receiver, `gnss signal-sim` → `gnss signal-rx` → `gnss spp`, plus map-aided ranging `gnss spp --urban-canyon-map` / `--city-model` (PLATEAU 3D city model) ([guide](docs/signal_simulation.md)), spoofing checks (`gnss signal-sim --spoof-llh`, [guide](docs/spoofing.md)), jammers and a notch against them (`gnss signal-sim --jam`, `gnss signal-rx --notch`, [guide](docs/signal_simulation.md#jamming)) and a street-level visibility map `gnss city-visibility` ([guide](docs/city_visibility.md))
+- Urban RTK integrity: 3D-map NLOS detection `gnss city-nlos`, false-fix detection `gnss solve --max-fix-misfit` and an honest FIX covariance `--fixed-covariance`, benchmarked on PLATEAU city drives simulated by `gnss city-rtk-sim` and on the six PPC runs (`--min-fix-satellites 5`: wrong FIX 3.89 to 1.43 %; with 3D-map NLOS exclusion on PLATEAU LOD2 walls corrected by C/N0 and a sustained-NIS hold check, correct FIX 76.2 %, wrong 0.55 %, misleading epochs 851 / 1040 to 5 / 140; also checking each FIX against a carrier-phase motion track, `--max-fixed-carrier-track 0.3`, 75.6 %, 0.05 %, 0 / 7) ([guide](docs/city_rtk_integrity.md))
 
 [Choose a use case](docs/use_cases.md): [urban RTK + IMU continuity](docs/use_cases/urban_rtk_fgo.md),
 [urban canyon RTK options](docs/use_cases/urban_canyon_rtk_options.md),
 [real-time RTK with `gnss live`](docs/use_cases/realtime_rtk_gnss_live.md),
 [RTKLIB migration](docs/use_cases/rtklib_migration.md),
-[ROS2 receiver/bag replay](docs/use_cases/ros2.md), or [QZSS L6 / CLAS / MADOCA](docs/use_cases/qzss_l6.md).
+[ROS2 receiver/bag replay](docs/use_cases/ros2.md),
+[picking the usable positions of a driving log](scripts/report/README.md) for training data and maps, or [QZSS L6 / CLAS / MADOCA](docs/use_cases/qzss_l6.md).
 
 ![Feature overview](docs/libgnsspp_feature_overview.png)
 
@@ -40,17 +42,22 @@ runs `gnss convert`, `gnss solve`, `gnss fuse`, `gnss fgo`, `gnss spp` and
 observations), on your files or a bundled RTCM3 sample, without uploading
 anything ([guide](docs/web_app.md)).
 
-Three demos in the browser:
-[street-level GNSS sky forecast](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
+Five demos in the browser:
+[a GPS signal simulator](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
+(draw a route through a city, download its I/Q samples, RINEX and true track, with jamming or spoofing;
+[guide](docs/signal_simulation.md#in-the-browser)),
+[street-level GNSS visibility map](https://rsasaki0109.github.io/gnssplusplus-library/app/sky.html)
 (satellites in view past the buildings of Shibuya, Shinjuku, Marunouchi
 and Umeda from PLATEAU, and of New York, London, Hong Kong and Singapore
 from OpenStreetMap, hour by hour; [guide](docs/city_visibility.md)),
 [GNSS radio propagation in the city](https://rsasaki0109.github.io/gnssplusplus-library/app/prop.html)
 (every satellite's signal ray-traced through the buildings in 3D: direct,
 reflected or blocked, and how far the reflections move your fix;
-[guide](docs/city_propagation.md)) and
+[guide](docs/city_propagation.md)),
 [GPS spoofing attack and detection](https://rsasaki0109.github.io/gnssplusplus-library/app/spoof.html)
-(fake signals move your fix to Tokyo Tower, away from where you are, or out of a street in New York or Hong Kong; [guide](docs/spoofing.md)).
+(fake signals move your fix to Tokyo Tower, away from where you are, or out of a street in New York or Hong Kong; [guide](docs/spoofing.md)) and
+[a jamming and spoofing check of your own log](https://rsasaki0109.github.io/gnssplusplus-library/app/logcheck.html)
+(from an Android phone or a receiver, read only in your browser; [guide](docs/spoofing.md#checking-your-own-log)).
 
 ![Browser GUI: the demo pipeline decodes 40 s of PPC Tokyo run1 RTCM3 to RINEX, runs RTK, and plots the track over GSI aerial photos coloured by error vs the reference, then the skyplot and the positioning modes](docs/web_app_demo.gif)
 
@@ -600,6 +607,8 @@ ctest --test-dir build --output-on-failure
 
 ## License
 
-MIT License. See [LICENSE](LICENSE). Permissive third-party attributions and
+MIT License. See [LICENSE](LICENSE). The Galileo E1 codes in
+`third_party/galileo-e1-codes/` are under the European Union's own terms, not MIT.
+Permissive third-party attributions and
 the separate GPL-only competitor-benchmark boundary are documented in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

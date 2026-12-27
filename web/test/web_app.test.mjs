@@ -1,8 +1,12 @@
 // Unit tests for the browser app's pure modules (no wasm needed):
 //   node --test web/test/web_app.test.mjs
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE, canyonCentreLine,
@@ -23,8 +27,8 @@ import { Workspace } from '../js/workspace.js';
 import { calendarToGpsSeconds, ecefToLlh, enuFrame, formatGpst, gpsSeconds, llhToEcef } from '../js/geo.js';
 import { chooseZoom, enuPlane, TILE_SOURCES, tileCorner, tilesForView, tileUrl, tileXY } from '../js/tiles.js';
 import {
-  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSpoofCityCommands, buildSpoofCommands,
-  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity,
+  buildCityTrackCommand, buildCityVisibilityCommand, buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands,
+  densifyRoute, SKY_NAV, SKY_SPOTS, SPOOF_OFFSETS, SPOOF_TARGETS, spoofSceneAt, spoofSceneInCity, gnssSdrConfig, sigmfMeta,
 } from '../js/commands.js';
 import {
   direction, errorSeries, localScene, makeCamera, nlosError, routeRun, satellitesFor, stateCounts,
@@ -32,8 +36,11 @@ import {
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
+import { checkInterference, readLog } from '../js/interference.js';
+import { clock } from '../js/logcheckview.js';
+import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
-import { featuredChannel, offsetBetween, spoofVerdict } from '../js/spoofview.js';
+import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
 const root = new URL('../../', import.meta.url);
 const fixture = (path) => readFileSync(new URL(path, root));
@@ -927,8 +934,65 @@ test('canyon demo: summary, errors and skyline', () => {
   assert.ok(skylineElevation(right, 90) > 45 && skylineElevation(right, 270) < 45);
 });
 
-// ---------------------------------------------------------------- sky forecast / spoofing
-test('sky forecast: gnss city-visibility over a bundled place', () => {
+// ---------------------------------------------------------------- interference check
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+test('log check: the same episodes as the Python tool', async () => {
+  for (const [name, phone, expected] of [
+    ['interference/pixel5a_spoof.txt', true, ['false_signals']],
+    ['interference/bus_normal.txt', true, []],
+  ]) {
+    const path = join(ROOT, 'tests/fixtures', name);
+    const log = await readLog(new Blob([readFileSync(path)]));
+    const report = checkInterference(log.epochs, log.phone);
+    assert.equal(log.phone, phone);
+    assert.deepEqual(report.episodes.map((e) => e.suspicion), expected);
+    assert.ok(log.track.length > 100);
+    const out = join(mkdtempSync(join(tmpdir(), 'interference-')), 'check.json');
+    execFileSync('python3', [join(ROOT, 'scripts/report/interference_check.py'), '--rover-obs', path, '--out', out]);
+    const python = JSON.parse(readFileSync(out, 'utf8'));
+    for (const e of python.episodes) delete e.signs.motion_excess_m; // needs a wheel speed
+    assert.deepEqual(report.episodes, python.episodes);
+    assert.equal(report.duration_s, python.duration_s);
+  }
+});
+
+test('log check: receiver RINEX with a jamming-like minute, as in Python', async () => {
+  // Eight satellites for 600 s; from 300 s on every range drifts off its Doppler and weakens for 60 s.
+  const lines = ['     3.04           OBSERVATION DATA    G                   RINEX VERSION / TYPE',
+    'G    3 C1C D1C S1C                                          SYS / # / OBS TYPES',
+    '                                                            END OF HEADER'];
+  for (let s = 0; s < 600; s += 1) {
+    const bad = s >= 300 && s < 360;
+    lines.push(`> 2024 07 23 ${String(Math.floor(s / 3600)).padStart(2, '0')} ${String(Math.floor(s / 60)).padStart(2, '0')} ${(s % 60).toFixed(7).padStart(10)}  0  8`);
+    for (let k = 1; k <= 8; k += 1) {
+      const code = 2.2e7 + k * 1e5 + (bad ? ((s * k * 7919) % 97) * 3 : 0);
+      lines.push(`G0${k}${code.toFixed(3).padStart(14)}  ${(0).toFixed(3).padStart(14)}  ${(45 - (bad ? 12.25 : 0)).toFixed(3).padStart(14)}  `);
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'interference-'));
+  writeFileSync(join(dir, 'rover.obs'), `${lines.join('\n')}\n`);
+  const log = await readLog(new Blob([lines.join('\n')]));
+  const report = checkInterference(log.epochs, log.phone);
+  assert.deepEqual(report.episodes.map((e) => [e.suspicion, e.start_s, e.end_s]), [['interference', 300, 361]]);
+  execFileSync('python3', [join(ROOT, 'scripts/report/interference_check.py'), '--rover-obs', join(dir, 'rover.obs'), '--out', join(dir, 'check.json')]);
+  const python = JSON.parse(readFileSync(join(dir, 'check.json'), 'utf8'));
+  for (const e of python.episodes) delete e.signs.motion_excess_m;
+  assert.deepEqual(report.episodes, python.episodes);
+});
+
+test('log check: damaged and empty input', async () => {
+  const read = (text) => readLog(new Blob([text]));
+  assert.equal((await read('')).epochs.size, 0);
+  assert.throws(() => checkInterference(new Map()), /no observation epochs/);
+  const fixture = readFileSync(join(ROOT, 'tests/fixtures/interference/pixel5a_spoof.txt'), 'utf8').split('\n').slice(0, 40).join('\n');
+  const cut = await read(`${fixture.slice(0, -60)}\nRaw,1,x,,\nRaw,\n`);
+  assert.ok(cut.epochs.size >= 1);
+  assert.equal(clock(3675), '1:01:15');
+});
+
+// ---------------------------------------------------------------- visibility map / spoofing
+test('visibility map: gnss city-visibility over a bundled place', () => {
   const grid = buildCityVisibilityCommand({ spot: 'shibuya' });
   assert.equal(grid.commandLine,
     'gnss city-visibility --nav sky_2024205.nav --city-model city_shibuya.gml --center 35.6595 139.7005 '
@@ -974,7 +1038,7 @@ const TINY_GRID = {
   buildings: [{ height_m: 30, top_m: 70, ring: [[-2, -2], [2, -2], [2, 2], [-2, 2]] }],
 };
 
-test('sky forecast: grid parsing, cells, classes and the day statistics', () => {
+test('visibility map: grid parsing, cells, classes and the day statistics', () => {
   const grid = parseCityGrid(JSON.stringify(TINY_GRID));
   assert.equal(grid.half, 1);
   assert.equal(cellIndex(grid, 0, 0), 4);
@@ -984,8 +1048,8 @@ test('sky forecast: grid parsing, cells, classes and the day statistics', () => 
   const [e, n] = toLocal(grid, ...toLatLon(grid, 12.5, -7.5));
   assert.ok(Math.abs(e - 12.5) < 1e-6 && Math.abs(n + 7.5) < 1e-6);
   assert.equal(losClass(3).en, 'no fix');
-  assert.equal(losClass(4).en, 'stormy');
-  assert.equal(losClass(40).en, 'clear');
+  assert.equal(losClass(4).en, 'very few');
+  assert.equal(losClass(40).en, 'very many');
   assert.equal(pdopClass(0).en, '> 10 / none');
   assert.equal(pdopClass(15).en, '≤ 1.5');
   assert.equal(pdopClass(45).en, '≤ 5');
@@ -1024,6 +1088,32 @@ test('spoofing demo: signal-sim with a spoofer -> signal-rx checks -> spp', () =
   assert.throws(() => buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', spoofCn0: 90 }), /Spoofer C\/N0/);
   assert.throws(() => buildSpoofCommands({ attack: false }), /navigation/);
   assert.equal(Object.keys(SPOOF_TARGETS).length, 4);
+});
+
+test('spoofing demo: jammers and the notch', () => {
+  const cw = buildSpoofCommands({ nav: 'n', attack: false, jam: 'cw', jamJs: '40' });
+  assert.match(cw.sim.commandLine, /--cn0-elevation-loss 10 --jam cw --jam-js 40 --jam-offset-hz 100000 --agc --summary-json/);
+  assert.match(cw.rx.commandLine, /--spectrum-json spoof_spectrum.json --quiet$/);
+  assert.ok(cw.rx.outputs.includes('spoof_spectrum.json'));
+  const chirp = buildSpoofCommands({ nav: 'n', attack: true, target: 'tower', jam: 'chirp', jamJs: 30, notch: true });
+  assert.match(chirp.sim.commandLine, /--spoof-cn0 50 --jam chirp --jam-js 30 --agc/);
+  assert.match(chirp.rx.commandLine, /--notch/);
+  // The notch belongs to the jammer: without one the commands stay as they were.
+  assert.doesNotMatch(buildSpoofCommands({ nav: 'n', jam: '', notch: true }).rx.commandLine, /notch|spectrum/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', jam: 'laser' }), /unknown jammer/);
+  assert.throws(() => buildSpoofCommands({ nav: 'n', jam: 'cw', jamJs: 200 }), /J\/S/);
+
+  const v = jammingVerdict({
+    interference: { detected: true, excess_power_db: 21.5, peak_frequency_hz: 100000, notch: true },
+    channels: [{ prn: 5, frame_synced: true }, { prn: 6, frame_synced: false }],
+  });
+  assert.deepEqual(v, { detected: true, excessDb: 21.5, peakKhz: 100, notch: true, synced: 1 });
+  assert.equal(jammingVerdict({}).detected, false);
+  // Thermal noise (RMS 1 per component, times the scale, less the AGC drop) is 0 dB.
+  const s = spectrumOverNoise({ first_hz: -1024000, step_hz: 8000, input_db: [10 * Math.log10(2 * 256) - 20, 40] }, { scale: 16, agc_gain_drop_db: 20 });
+  assert.ok(Math.abs(s.input[0]) < 1e-9);
+  assert.deepEqual(s.khz, [-1024, -1016]);
+  assert.equal(s.notched, null);
 });
 
 test('spoofing demo at the visitor\'s own position: scene and offset targets', () => {
@@ -1104,6 +1194,77 @@ test('propagation page: ray-traced point and the signal-level check commands', (
   assert.throws(() => buildPropagationCommands({ spot: 'mars', lat: 1, lon: 1, height: 1, week: 1, tow: 1 }), /unknown place/);
   assert.throws(() => buildPropagationCommands({ spot: 'umeda', week: 2324, tow: 1 }), /street point/);
   assert.throws(() => buildPropagationCommands({ spot: 'umeda', lat: 1, lon: 1, height: 1, tow: 1 }), /time/);
+});
+
+test('simulator page: commands, SigMF metadata and the comparison with the truth', () => {
+  const points = [[35.681804, 139.762637, 41], [35.681438, 139.765477, 41.5]];
+  const opts = { spot: 'marunouchi', points, week: 2324, tow: 187217.5, speed: 10, seconds: 20, prns: [5, 13] };
+  const cmds = buildSimulatorCommands(opts);
+  assert.equal(cmds.csv, '35.6818040,139.7626370,41.00\n35.6814380,139.7654770,41.50\n');
+  assert.equal(cmds.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out sim.bin --track sim_route.csv --track-speed 10 --duration 20 '
+    + '--gps-week 2324 --tow 187217.5 --cn0 45 --seed 1 --city-model city_marunouchi.gml --truth-csv sim_truth.csv --summary-json sim_summary.json --quiet');
+  assert.deepEqual(cmds.sim.inputs, ['sky_2024205.nav', 'sim_route.csv', 'city_marunouchi.gml']);
+  assert.equal(cmds.rx.commandLine, 'gnss signal-rx --iq sim.bin --gps-week 2324 --reacquire --prns 5,13 --obs-out sim.obs --interval 0.5 --quiet');
+  assert.match(cmds.spp.commandLine, /^gnss spp --obs sim.obs --nav sky_2024205.nav --out sim.pos --elevation-mask-deg 5 --joint-fde 4$/);
+  assert.equal(cmds.map.commandLine, 'gnss spp --obs sim.obs --nav sky_2024205.nav --out sim_map.pos --elevation-mask-deg 5 --joint-fde 4 '
+    + '--city-model city_marunouchi.gml 35.6812 139.765 41 --city-filter --city-terrain 1.5');
+  assert.equal(buildSimulatorCommands({ ...opts, interference: 'spoof' }).map, null);
+  // QZSS: in the signals, the search and the map-aided fix, or in none of them.
+  const names = ['G05', 'J02', 'J06', 'J07'];
+  const qzss = buildSimulatorCommands({ ...opts, prns: names, qzss: true });
+  assert.match(qzss.sim.commandLine, /--city-model city_marunouchi.gml --qzss --truth-csv/);
+  assert.match(qzss.rx.commandLine, /--prns G05,J02,J07 /);
+  assert.match(qzss.map.commandLine, /--city-terrain 1.5 --city-multi-gnss$/);
+  assert.match(buildSimulatorCommands({ ...opts, prns: [], qzss: true }).rx.commandLine, /--reacquire --qzss /);
+  const all = buildSimulatorCommands({ ...opts, prns: [...names, 'E11'], qzss: true, galileo: true });
+  assert.match(all.sim.commandLine, / --qzss --galileo /);
+  assert.match(all.rx.commandLine, /--prns G05,J02,J07,E11 /);
+  const galileo = buildSimulatorCommands({ ...opts, prns: [], galileo: true });
+  assert.match(galileo.rx.commandLine, /--reacquire --galileo /);
+  assert.match(galileo.map.commandLine, /--city-multi-gnss$/);
+  const gps = buildSimulatorCommands({ ...opts, prns: [...names, 'E11'] });
+  assert.match(gps.rx.commandLine, /--prns G05 /);
+  assert.doesNotMatch(gps.sim.commandLine + gps.rx.commandLine + gps.map.commandLine, /qzss|galileo|multi-gnss/);
+  // The route (260 m) ends before 30 s are over.
+  const short = buildSimulatorCommands({ ...opts, seconds: 30 }).duration;
+  assert.ok(short > 25 && short < 26.1, String(short));
+  assert.match(buildSimulatorCommands({ ...opts, interference: 'chirp', jamJs: 25 }).sim.commandLine, /--jam chirp --jam-js 25 --agc/);
+  assert.match(buildSimulatorCommands({ ...opts, interference: 'spoof' }).sim.commandLine, /--spoof-offset 0 300 0 --spoof-cn0 55/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, points: points.slice(1) }), /two points/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, points: [points[0], [35.68181, 139.76264, 41]] }), /too short/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, interference: 'laser' }), /unknown interference/);
+  assert.throws(() => buildSimulatorCommands({ ...opts, seconds: 60 }), /Length/);
+  const open = buildSimulatorCommands({ ...opts, openSky: true });
+  assert.doesNotMatch(open.sim.commandLine, /city-model/);
+  assert.equal(open.map, null);
+  const sdr = gnssSdrConfig({ fileName: 'a.sigmf-data', galileo: true });
+  assert.match(sdr, /^SignalSource.filename=a.sigmf-data$/m);
+  assert.match(sdr, /^SignalSource.sampling_frequency=2048000$/m);
+  assert.match(sdr, /1B/);
+  assert.doesNotMatch(gnssSdrConfig({ fileName: 'a' }), /1B/);
+  for (const bad of [0, 33, 'E37', 'J00', 'C05']) assert.throws(() => buildSimulatorCommands({ ...opts, prns: [bad], qzss: true, galileo: true }), /PRN/);
+
+  const meta = sigmfMeta({ description: 'x', utc: '2024-07-23T04:00:00.000Z' });
+  assert.equal(meta.global['core:datatype'], 'ci8');
+  assert.equal(meta.captures[0]['core:frequency'], 1575.42e6);
+
+  // The example drives are 200 m or more (20 s by car) and inside the city models.
+  for (const [name, spot] of Object.entries(SKY_SPOTS)) {
+    const local = (spot.drive || spot.route).map(([lat, lon]) => toLocal({ center: spot }, lat, lon));
+    assert.ok(local.every(([e, n]) => Math.hypot(e, n) < 250), name);
+    const length = local.slice(1).reduce((sum, [e, n], i) => sum + Math.hypot(e - local[i][0], n - local[i][1]), 0);
+    assert.ok(length > 199 || !spot.drive, `${name}: ${length}`);
+  }
+
+  const flat = { center: { lat: 35.68, lon: 139.76 } };
+  const truth = parseTruthCsv('header\n10.0,2324,35.68,139.76,40\n10.1,2324,35.68001,139.76,40\n', flat);
+  assert.ok(Math.abs(truth[1].s - 0.1) < 1e-6 && Math.abs(truth[1].n - 1.1132) < 1e-6);
+  const [x, y, z] = llhToEcef(35.68001, 139.76, 40);
+  const { fixes, stats } = compareTracks(truth, { n: 2, t: [0, 0.1].map((s) => gpsSeconds(2324, 10) + s), x: [x, x], y: [y, y], z: [z, z] }, { week: 2324, tow: 10 }, flat);
+  assert.ok(Math.abs(fixes[0].error - 1.1132) < 1e-3 && fixes[1].error < 1e-3);
+  assert.ok(Math.abs(stats.max - 1.1132) < 1e-3 && stats.n === 2);
+  assert.equal(compareTracks(truth, null, { week: 2324, tow: 10 }, flat).stats, null);
+  assert.throws(() => parseTruthCsv('header\n', flat), /truth/);
 });
 
 test('propagation page: NLOS position error, scene and camera', () => {

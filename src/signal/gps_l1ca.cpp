@@ -17,16 +17,34 @@ constexpr int kG2Taps[32][2] = {
     {5, 7},  {6, 8},  {7, 9},  {8, 10}, {1, 6},  {2, 7},  {3, 8},  {4, 9},
 };
 
+constexpr int kFirstQzssPrn = 193;
+constexpr int kLastQzssPrn = 201;
+
+// G2 register at the first chip for PRN 193-201, IS-QZSS-PNT Table 3.2.2-1
+// (stage 10 is the most significant bit). QZSS takes G2 from stage 10 alone.
+// 0: PRN 198, a non-standard code that users must not position with.
+constexpr int kQzssG2Initial[kLastQzssPrn - kFirstQzssPrn + 1] = {
+    01050, 01607, 01747, 01305, 00540, 0, 00727, 00147, 01206};
+
 std::array<int8_t, kCaCodeLength> generateCaCode(int prn) {
     std::array<int, 10> g1;
     std::array<int, 10> g2;
     g1.fill(1);
     g2.fill(1);
-    const int s1 = kG2Taps[prn - 1][0] - 1;
-    const int s2 = kG2Taps[prn - 1][1] - 1;
+    const bool qzss = prn >= kFirstQzssPrn;
+    int s1 = 9;
+    int s2 = 9;
+    if (qzss) {
+        for (int k = 0; k < 10; ++k) {
+            g2[static_cast<std::size_t>(k)] = (kQzssG2Initial[prn - kFirstQzssPrn] >> k) & 1;
+        }
+    } else {
+        s1 = kG2Taps[prn - 1][0] - 1;
+        s2 = kG2Taps[prn - 1][1] - 1;
+    }
     std::array<int8_t, kCaCodeLength> code{};
     for (int i = 0; i < kCaCodeLength; ++i) {
-        const int chip = g1[9] ^ g2[s1] ^ g2[s2];
+        const int chip = g1[9] ^ (qzss ? g2[9] : g2[s1] ^ g2[s2]);
         code[static_cast<std::size_t>(i)] = chip ? -1 : 1;
         const int g1_feedback = g1[2] ^ g1[9];
         const int g2_feedback = g2[1] ^ g2[2] ^ g2[5] ^ g2[7] ^ g2[8] ^ g2[9];
@@ -93,14 +111,19 @@ LnavWord encodeWithZeroTail(std::array<uint8_t, 24> d, uint8_t d29_prev, uint8_t
 }  // namespace
 
 const std::array<int8_t, kCaCodeLength>& caCode(int prn) {
-    if (prn < 1 || prn > 32) {
-        throw std::out_of_range("GPS C/A code: PRN must be 1-32");
+    const bool gps = prn >= 1 && prn <= 32;
+    const bool qzss = prn >= kFirstQzssPrn && prn <= kLastQzssPrn &&
+                      kQzssG2Initial[prn - kFirstQzssPrn] != 0;
+    if (!gps && !qzss) {
+        throw std::out_of_range("C/A code: PRN must be 1-32, or 193-201 without 198");
     }
-    static std::array<std::array<int8_t, kCaCodeLength>, 32> codes;
+    static std::array<std::array<int8_t, kCaCodeLength>, kLastQzssPrn> codes;
     static std::once_flag once;
     std::call_once(once, [] {
-        for (int p = 1; p <= 32; ++p) {
-            codes[static_cast<std::size_t>(p - 1)] = generateCaCode(p);
+        for (int p = 1; p <= kLastQzssPrn; ++p) {
+            if (p <= 32 || (p >= kFirstQzssPrn && kQzssG2Initial[p - kFirstQzssPrn] != 0)) {
+                codes[static_cast<std::size_t>(p - 1)] = generateCaCode(p);
+            }
         }
     });
     return codes[static_cast<std::size_t>(prn - 1)];
@@ -136,7 +159,8 @@ bool checkLnavWord(const LnavWord& word, uint8_t d29_prev, uint8_t d30_prev,
     return true;
 }
 
-std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start_tow) {
+std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start_tow,
+                                                          const std::array<uint8_t, 240>* data) {
     const long long start = std::llround(subframe_start_tow);
     const long long tow_count_next = ((start / 6) + 1) % 100800;
     const int subframe_id = static_cast<int>((start / 6) % 5) + 1;
@@ -147,6 +171,9 @@ std::array<uint8_t, kLnavBitsPerSubframe> lnavSubframeBits(double subframe_start
     for (int w = 0; w < 10; ++w) {
         std::array<uint8_t, 24> d{};
         LnavWord word;
+        if (w >= 2 && data != nullptr) {
+            std::copy_n(data->begin() + 24 * w, d.size(), d.begin());
+        }
         if (w == 0) {
             putBits(d, 0, 8, 0x8B);  // preamble 10001011
             word = encodeLnavWord(d, d29, d30);

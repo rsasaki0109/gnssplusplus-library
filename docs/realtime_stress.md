@@ -438,6 +438,33 @@ error > 0.5 m):
 * Tokyo run1 was used while developing the change. Tokyo run2 and Nagoya run1 were check runs of the No-Go
   first version.
 
+### Epochs with more than 64 MSM cells
+
+An MSM has room for 64 satellite x signal cells. Up to 2026-12-22 `gnss rtcm-encode`
+dropped a constellation from an epoch that needs more, without a word. BeiDou at a base
+with an open sky does: 23 satellites and three signals are 69 cells. Such an epoch is now
+sent as several messages of the same type, each with part of the satellites.
+
+Only replays encoded by this tool were hit, not `gnss live` on a receiver's own RTCM. Of the
+29 urban runs used in these docs, nine lost BeiDou epochs of the base: SmartPNT-POS Data01,
+11, 12 and 16 (83-96 %), 13 (27 %) and 04 (7 %), GICI 3.3 (46 %) and 4.2 (15 %), and PPC
+Tokyo run 1 (5 %). The streams of the other 20 are unchanged. `gnss live`, epochs with
+3D error up to 0.5 m / above it / above it and not explained by the reference
+([`gnss phase-check`](reference_phase_check.md)):
+
+| 29 runs | before | after |
+|---|---|---|
+| `--preset low-cost --min-fix-satellites 5` | 151063 / 2603 / 1533 | 157509 / 2937 / 1494 |
+| all options of `--preset low-cost-urban` | 155224 / 1533 / 431 | 161667 / 1847 / 374 |
+
+- The largest error in `gnss live` on SmartPNT-POS, a FIX 5.6 m off for 45 s on Data12, was
+  due to this. It is gone, and correct FIX there go from 7250 to 10729.
+- The wrong epochs that come in addition are on GICI 3.3, where the reference is off.
+- `low-cost-urban` keeps its advantage. The other `gnss live` figures of the frozen holdouts
+  ([SmartPNT-POS](smartpnt_carrier_track_holdout.md), [GICI](gici_hold_fix_holdout.md)) and of
+  the option tables in [Interfaces](interfaces.md) are from before the fix and were not
+  measured again.
+
 ## Ephemerides in the base stream (`--eph-systems`)
 
 Until now the encoded base stream carried 1019 and 1020 only, so a G+R+E+J+C replay without `--nav-rinex` solved with

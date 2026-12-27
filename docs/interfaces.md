@@ -581,6 +581,93 @@ gains `post_filter_dropped_epochs=`; dropped epochs are missing rows in the
 `.pos`. Measured effect and its limits: [Real-time stress
 harness](realtime_stress.md#wrong-fix-on-the-real-time-path).
 
+### Carrier-track FIX check for `gnss live` (`--max-fixed-carrier-track`)
+
+Opt-in (default `0` = off, output unchanged) and adds no output delay.
+`--max-fixed-carrier-track 0.3` writes a FIX as FLOAT when it is more than
+0.3 m, plus `--max-fixed-carrier-track-drift` (default 0.03 m/s) times the time
+since the last accepted FIX (at most 0.2 m), away from the track of the accepted FIX (3 s
+running mean) carried forward by the rover's own time-differenced carrier
+phase. Where that phase breaks, Doppler bridges the track and the limit grows
+by 0.5 m per bridged second. The position stays; with `--pos-uncertainty` its
+covariance grows by the squared distance. The rule is that of `gnss solve`
+(`libgnss::CarrierTrackCheck`), applied after `--kinematic-post-filter`. It
+never touches the RTK filter, and it keeps following the rover through epochs
+without a base. The `summary:` line gains `carrier_track_demoted_epochs=`. It
+has no effect in `--mode moving-base`.
+
+It cannot see a wrong first FIX: that one starts the track, and correct FIX
+that disagree with it are written as FLOAT until they have agreed with each
+other for 20 s (2 s after a bridged break, or while the FIX behind the track span
+less than 2 s). A wrong FIX that holds that long takes the track over in the same way. Use it with `--min-fix-satellites 5`,
+which removes many of those.
+
+RTCM3 replays from files, multi-GNSS, `--nav-rinex`, unpaced; FIX epochs, wrong =
+3D error > 0.5 m:
+
+| `gnss live` | PPC, 6 runs: wrong FIX | correct FIX | UrbanNav Tokyo, 4 runs: wrong FIX | correct FIX |
+|---|---|---|---|---|
+| `--preset low-cost` | 952 (2.60 %) | 35654 | 1287 (4.32 %) | 28497 |
+| + track 0.3 m | 135 (0.39 %) | 34069 | 677 (2.37 %) | 27844 |
+| `--preset low-cost --min-fix-satellites 5` | 291 (0.82 %) | 35118 | 352 (1.31 %) | 26515 |
+| + track 0.3 m | **38 (0.11 %)** | 34863 | **232 (0.87 %)** | 26371 |
+| the same with `--kinematic-post-filter` | 248 (0.71 %) | 34695 | 314 (1.19 %) | 26084 |
+| + track 0.3 m | 30 (0.09 %) | 34548 | 219 (0.84 %) | 25839 |
+| `--preset urban` | 531 (1.66 %) | 31486 | 213 (0.88 %) | 23972 |
+| + track 0.3 m | 261 (0.83 %) | 31290 | 197 (0.82 %) | 23836 |
+
+The rule was chosen on recordings of these same ten runs, so expect less on
+other data: on 11 urban SmartPNT-POS runs at 1 Hz, wrong FIX went from 356
+(0.85 %) to 291 (0.70 %) and correct FIX from 41383 to 41339 (290 and 41308 with
+the 0.2 m cap, added later)
+([frozen holdout, not passed](smartpnt_carrier_track_holdout.md)).
+
+All these figures are from before the 2 s for a track with few FIX. Without it one wrong FIX
+after a break kept the right ones out for up to 20 s, for example 15 s on GICI 4.2 and 18 s on
+UrbanNav Shinjuku. On 29 urban runs with all options of `--preset low-cost-urban` it adds 90
+correct and 16 wrong FIX epochs in `gnss live`, and 498 and 19 in `gnss solve --preset odaiba`.
+The 16 are a hold 5.6 m off that used to be accepted 15 s later.
+
+Many of the wrong FIX left on UrbanNav are probably errors of the
+reference; see [City RTK integrity](city_rtk_integrity.md).
+
+### Satellites that agree with a FIX (`--min-fix-agreement`)
+
+Opt-in in `gnss solve` and `gnss live` (default `0` = off, output unchanged). A filter that
+drops observations as outliers can hold a FIX metres off with the few satellites that are
+left. `--min-fix-agreement 0.4` writes a FIX as FLOAT when less than 40 % of the satellites
+in view, the dropped ones included, agree with it. A satellite agrees if, on more than half
+of its signals, the rover - base phase is within 0.15 cycles of the mean of the signal and
+the code within 3 m of the median (above 15 degrees, without GLONASS). The check runs before
+`--max-fixed-carrier-track` and never touches the filter. The position and its covariance
+stay, so a FLOAT made this way can still claim a sigma of 0.1 m. It has no effect in
+moving-base mode and cannot be used with `gnss solve --combined`. `gnss live` adds
+`fix_agreement_demoted_epochs=` to the `summary:` line.
+
+The case behind it: on PPC Nagoya run 3 (TOW 554761-554782) the car stood where only the
+southern sky was open. The FLOAT solution settled 14 m towards those satellites, an error
+that looks much like a receiver clock error, and was fixed there with a ratio of up to 105.
+Only 4-6 of 16 satellites agreed.
+
+29 urban runs (SmartPNT-POS, PPC, UrbanNav Tokyo, GICI) with all options of
+`--preset low-cost-urban` (`gnss solve`: on `--preset odaiba`). Wrong = 3D error > 0.5 m,
+without the epochs that errors of the reference explain
+([`gnss phase-check`](reference_phase_check.md)):
+
+| | correct FIX epochs | wrong | more than 2 m off |
+|---|---|---|---|
+| `gnss solve` | 157698 | 499 | 140 |
+| + 0.4 | 157094 (-0.4 %) | 368 | 34 |
+| + 0.5 | 156611 (-0.7 %) | 347 | 28 |
+| `gnss live` | 161667 | 374 | 21 |
+| + 0.4 | 161397 (-0.2 %) | 363 | 20 |
+| + 0.5 | 160887 (-0.5 %) | 343 | 15 |
+
+110 of the wrong epochs it removes in `gnss solve` are that one case, and Nagoya run 1 loses
+8 % of its correct FIX. In `gnss live` it costs about 25 correct epochs for each wrong one.
+It is therefore in no preset. Use it in `gnss solve` where a FIX metres off is worse than a
+missing one.
+
 ### Stall watchdog for `gnss live` (`--stall-timeout-ms`)
 
 Opt-in (default `0` = off: reads block as before and the output, including the
@@ -837,7 +924,8 @@ keeps the closed-loop INS velocity near the Doppler velocity and does not take a
 acceleration for a cycle slip. Mostly for 1 Hz data and baselines over 1 km: on 56
 development inputs the RTK position P95 fell on 34 and rose on 1, but wrong FIX rose on some:
 add `--min-fix-satellites 4`, which cut them from 2.1 to 0.7 % of the epochs for 4 points of FIX
-([details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
+(measured before the RTK took the mean Doppler on its own for epochs more than 0.22 s apart;
+[details](navi776_techniques.md#two-opt-ins-for-low-rate-data---tc-velocity-check-and---rtk-doppler-slip-mean)).
 
 `gnss fuse --rtk-reseed-after-spp-gate` (default off) lets RTK return after a long outage with
 `--navi776-tc`. A FLOAT over 150 m from the code position is rejected, but the filter keeps it and
@@ -1317,6 +1405,133 @@ Until the default changes:
   in particular on a cold start without a navigation file.
 - Without either option, treat a FIXED row whose ratio equals the ratio threshold
   as held, not validated.
+
+### New DD pairs in the RTK hold fix (`--hold-fix-new-pair-tolerance`)
+
+Opt-in in `gnss solve`, `gnss live` and `gnss replay`
+(`RTKConfig::hold_fix_new_pair_tolerance_cycles`, default `0` = off, output
+byte-identical). The fallback above rounds the float of every pair that has no held
+integer, however far from an integer it is, and then holds the result. Many wrong
+hold fixes start that way: on UrbanNav Shinjuku (Trimble, TOW 282352.8) 4 of 8 pairs
+were rounded, and the next 19 s were 0.7-1.1 m off.
+
+With `--hold-fix-new-pair-tolerance 0.15` the float of a new pair is first
+conditioned on the held integers. The pair joins only if it is then within 0.15
+cycles of an integer, with a sigma of at most 0.10 (2/3 of the option). Otherwise it
+is left out; the epoch is still fixed with the held pairs.
+
+6 PPC, 4 UrbanNav Tokyo and 11 urban SmartPNT-POS runs, all with
+`--min-fix-satellites 5 --max-fixed-carrier-track 0.3`; wrong = 3D error > 0.5 m:
+
+| Setup | wrong FIX epochs | correct FIX epochs |
+|---|---|---|
+| `gnss solve --preset odaiba` + NIS hold check, 21 runs | 736 to 631 | 103868 to 109290 (+5.2 %) |
+| the same without the NIS hold check, 21 runs | 709 to 756 | 105101 to 109582 (+4.3 %) |
+| the same with it and LOD2 map weights, PPC and UrbanNav | 286 to 330 | 64363 to 65368 (+1.6 %) |
+| `gnss live --preset low-cost`, 21 runs | 560 to 570 | 102542 to 104404 (+1.8 %) |
+| the same, adding the NIS hold check too | 560 to 531 | 102542 to 104210 (+1.6 %) |
+| the same, adding only the NIS hold check | 560 to 623 | 102542 to 103300 (+0.7 %) |
+
+NIS hold check: `--hold-fix-max-update-nis-per-obs 5 --hold-fix-update-nis-min-epochs 5`,
+in all three tools ([origin](rtk_hold_fix_nis.md)). The second row is an offline replay of the carrier-track check.
+
+- **It is a gain in correct FIX, not in integrity.** They rise in each data
+  set of the first four rows. Wrong FIX fall clearly only in the first row, and about 90 of
+  those 105 epochs are one stretch of nagoya/run1; with the map they rise by 44,
+  mostly 0.5-0.75 m off.
+- **In `gnss live`, use both or neither.** The NIS hold check alone keeps a hold
+  1.7 m off on nagoya/run1 for 14 s longer (+72 wrong FIX epochs); with the new-pair
+  rule that hold does not happen. The check costs FIX on the 1 Hz SmartPNT-POS runs:
+  with both, correct FIX there fall by 1.0 %, on Data16 by 22 %. The
+  [misfit reset](#a-fix-that-does-not-come-back-after-the-nis-hold-check-hold-fix-misfit-reset-epochs)
+  wins most of that back.
+- Single runs can lose: in the first row 15 of 21 gain correct FIX and 5 lose some,
+  Odaiba Trimble most (-2.7 %).
+- The value hardly matters: 0.10, 0.15, 0.20 and 0.30 give 632, 631, 631 and 634
+  wrong FIX in the first row, and +4.7 to +5.2 % correct ones.
+- **`gnss live --preset low-cost-urban`** is `low-cost` with `--min-fix-satellites 5`,
+  `--max-fixed-carrier-track 0.3`, this option at 0.15, the NIS hold check,
+  `--hold-fix-misfit-reset-epochs 5` and `--hold-fix-update-nis-max-phase-fit 0.9`. An option given beside it wins. `gnss solve` and `gnss replay` do not have it.
+- All these runs had been looked at before. On unused data (GICI, Shanghai, 10 Hz, 8 runs;
+  [frozen holdout](gici_hold_fix_holdout.md)) all three options together passed in
+  `gnss live`: wrong FIX rate 3.23 to 1.95 %, correct FIX +3.2 %. In `gnss solve` they
+  did not: 4.97 to 3.27 % and +1.8 % pooled, but one run kept only 85 % of its correct
+  FIX.
+
+### A FIX that does not come back after the NIS hold check (`--hold-fix-misfit-reset-epochs`)
+
+Opt-in in `gnss solve`, `gnss live` and `gnss replay`
+(`RTKConfig::hold_fix_misfit_reset_epochs`, default `0` = off, output byte-identical).
+It needs the new-pair tolerance and the NIS hold check above.
+
+The new-pair rule leaves out a pair that is not near an integer, but its float stays in
+the filter. On SmartPNT-POS Data16 G16 stayed 0.45 cycles off for 750 s with a sigma of
+0.01, which kept the LAMBDA ratio of the whole set at 1.05. The epochs were fixed by the
+hold all that time, correctly. Then the NIS check ended the hold, and without it no FIX
+was possible for 9 minutes, with a float 0.1-0.4 m off.
+
+With `--hold-fix-misfit-reset-epochs 5`, the epoch in which the NIS check ends a hold also
+re-initializes, as after a cycle slip, each ambiguity whose pair the last 5 or more hold
+fixes left out although its sigma was small enough. Correct / wrong FIX epochs with the
+three options of the preset, without and with this one:
+
+| Data | `gnss live --preset low-cost` | `gnss solve --preset odaiba` |
+|---|---|---|
+| SmartPNT-POS, 11 runs, 1 Hz | 40915 / 288 to 41434 / 288 | 45539 / 257 to 45554 / 257 |
+| PPC and UrbanNav, 10 runs, 5-10 Hz | 63295 / 243 to 63416 / 243 | 63751 / 374 to 63855 / 382 |
+| GICI, 8 runs, 10 Hz | 49572 / 985 to 50284 / 986 | 46848 / 1584 to 47760 / 1584 |
+
+- On Data16, `gnss live` goes from 2061 to 2570 correct FIX epochs; 2649 without the
+  preset's options.
+- **Nothing is reset while the hold lasts.** That was tried first, after 5 misfits in a
+  row: better in `gnss live`, but in `gnss solve` wrong FIX on PPC and UrbanNav
+  rose from 374 to 622 epochs. Several misfits at once are also the sign of a wrong hold, and
+  resetting them removed the evidence.
+- The rule was made and chosen on the first two data sets. GICI was only run afterwards,
+  but it had been used for the other options, so this is no frozen holdout.
+
+### A right hold that the NIS check ends (`--hold-fix-update-nis-max-phase-fit`)
+
+Opt-in in `gnss solve` ([origin](rtk_hold_fix_phase_fit.md)) and `gnss live`, at 0.9 part of
+`gnss live --preset low-cost-urban` (figures elsewhere in these docs are without it;
+`RTKConfig::hold_fix_update_nis_max_phase_fit`, default `0` = off, output byte-identical).
+A high NIS says that hold and observations disagree, not which of them is wrong. On
+SmartPNT-POS Data16 a few cycle slips raised it to 30 at TOW 375766. The hold, 4-10 cm from
+the reference, was ended, and with a LAMBDA ratio near 1 no FIX came back for five minutes.
+
+With this option the hold goes on if its position fits the carrier phases: the mean cosine of
+the phase residuals, without integers, over at least 10 pairs is at least the given value.
+Two things are new, for use with the other options of that preset:
+
+- With `--hold-fix-update-nis-min-epochs` above 1 the mean of the fit since the hold was first
+  spared counts. On Data16 one epoch of 0.899 after eight of 0.90-0.94 ended the hold otherwise.
+- `--hold-fix-misfit-reset-epochs` acts on a spared hold too, so the ambiguity that raised the
+  NIS starts again while the FIX goes on.
+
+**Use 0.9, not the 0.5 of the origin.** Of the holds the check ended on 29 urban runs
+(`gnss live` and `gnss solve`, reference known), by their phase fit:
+
+| Phase fit | holds ended | within 0.2 m | more than 0.5 m off |
+|---|---|---|---|
+| 0.9 and more | 73 | 69 | 0 |
+| less, or fewer than 10 pairs | 121 | 66 | 14 |
+
+At 0.5 a hold 0.37 m off is spared on Tokyo run 2, and on GICI 3.2 `gnss solve` gets 454
+wrong FIX epochs more (both seen before the mean was added). Correct FIX epochs, and wrong ones (> 0.5 m) that the reference does not
+[explain](reference_phase_check.md), with all other options of `low-cost-urban`:
+
+| 29 runs | `gnss live --preset low-cost` | `gnss solve --preset odaiba` |
+|---|---|---|
+| without | 161667 / 374 | 157698 / 499 |
+| 0.85 | 162770 / 374 | 160816 / 495 |
+| **0.9** | **162671 / 374** | **159044 / 495** |
+| 0.95 | 161679 / 374 | 158160 / 499 |
+
+- `gnss live`: no run loses. Data16 goes from 2876 to 3183, against 3185 without the preset's
+  options.
+- `gnss solve`: GICI 4.1 loses 2.8 % at 0.9 and gains 5 % at 0.85; GICI 3.3 gets 2 wrong epochs.
+- Rule and value were chosen on these runs. A [frozen holdout](smartpnt_phase_fit_holdout.md) on
+  five unused recordings was undecided: the check acted once, with no effect on wrong FIX.
 
 ### RTK fixes from few satellites
 

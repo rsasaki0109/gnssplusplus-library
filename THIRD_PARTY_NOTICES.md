@@ -1,7 +1,7 @@
 # Third-party notices
 
 LibGNSS++ is distributed under the MIT License in `LICENSE`. The notices
-below cover permissively licensed components or prior work used by optional
+below cover components under other terms or prior work used by optional
 features. They do not change the license of original LibGNSS++ code.
 
 ## GICI benchmark boundary
@@ -12,6 +12,14 @@ separate program from a separate checkout and evaluates only its exported
 NMEA solution. LibGNSS++ implementations may use published mathematical
 descriptions and independently written code; GPL source is not ported into
 this repository.
+
+## Galileo E1 primary codes
+
+`third_party/galileo-e1-codes/` holds the E1-B and E1-C spreading codes of the
+Galileo OS SIS ICD, © European Union. They are not MIT-licensed: the European
+Union's terms in `third_party/galileo-e1-codes/TERMS.txt` allow their use free
+of charge with the source named, and cannot be licensed on to others. The
+European Union has not approved or endorsed LibGNSS++.
 
 ## tightly-coupled-gnss-imu-fgo
 

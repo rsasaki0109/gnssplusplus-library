@@ -172,6 +172,7 @@ if(GTest_FOUND)
         test_rtk.cpp
         test_rtk_ins_prior.cpp
         test_rtk_smoke.cpp
+        test_rtk_fix_consistency.cpp
         test_ntrip.cpp
         test_rtcm.cpp
         test_rtcm_stream.cpp
@@ -383,6 +384,34 @@ if(GTest_FOUND)
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
+        NAME python_signal_sim_cli_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_signal_sim_cli.py
+    )
+    set_tests_properties(
+        python_signal_sim_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_city_rtk_cli_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_city_rtk_cli.py
+    )
+    set_tests_properties(
+        python_city_rtk_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_rtk_plan_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_rtk_plan.py
+    )
+    set_tests_properties(
+        python_rtk_plan_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_plateau_extract_route_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_plateau_extract_route.py
+    )
+    add_test(
         NAME python_urbannav_skymask_nlos_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_urbannav_skymask_nlos.py
     )
@@ -513,6 +542,10 @@ if(GTest_FOUND)
     add_test(
         NAME python_gici_conversion_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_conversion.py
+    )
+    add_test(
+        NAME python_gici_imu_conversion_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gici_imu_conversion.py
     )
     add_test(
         NAME python_heading_hold_holdout_tests
@@ -737,6 +770,14 @@ if(GTest_FOUND)
     add_test(
         NAME python_growth_snapshot_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_growth_snapshot.py
+    )
+    add_test(
+        NAME python_report_bridge_track_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_report_bridge_track.py
+    )
+    add_test(
+        NAME python_report_interference_check_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_report_interference_check.py
     )
     add_test(
         NAME python_community_health_tests
@@ -974,6 +1015,10 @@ if(GTest_FOUND)
         python_cli_json_contract_validator_tests
         python_cli_ux_tests
         python_fisheye_nlos_cli_tests
+        python_signal_sim_cli_tests
+        python_city_rtk_cli_tests
+        python_rtk_plan_tests
+        python_plateau_extract_route_tests
         python_urbannav_skymask_nlos_tests
         python_realtime_stress_tests
         python_optional_clas_zd_component_diff_tests
@@ -1006,6 +1051,7 @@ if(GTest_FOUND)
         python_smartpnt_msf_conversion_tests
         python_great_conversion_tests
         python_gici_conversion_tests
+        python_gici_imu_conversion_tests
         python_uncertainty_eval_tests
         python_performance_report_tests
         python_smartphone_quality_report_tests
@@ -1044,6 +1090,8 @@ if(GTest_FOUND)
         python_release_contract_tests
         python_growth_snapshot_tests
         python_community_health_tests
+        python_report_bridge_track_tests
+        python_report_interference_check_tests
     )
     set(GNSSPP_EXTENDED_TESTS
         python_packaging_tests

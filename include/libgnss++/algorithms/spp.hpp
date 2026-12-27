@@ -54,6 +54,14 @@ public:
         int large_residual_exclusion_min_rows = 7;
         double raim_fde_min_rms_improvement_ratio = 0.25; ///< Minimum fractional RMS improvement
         double raim_fde_min_rms_improvement_m = 1.0;  ///< Minimum absolute RMS improvement [m]
+        /// Search for up to this many faulty satellites at once (0 disables,
+        /// the default) before the two tests above, see
+        /// spp_utils::findFaultyRows(). For streets, where several signals are
+        /// reflections. Not used with a barometer height.
+        int joint_fde_max_exclusions = 0;
+        /// Noise the search expects, as a fraction of the sigma used for the
+        /// weights, which also allows for reflections.
+        double joint_fde_noise_scale = 0.3;
         double max_gdop = 50.0;                       ///< Reject solutions above this GDOP (<=0 disables)
         /// Reject solutions whose own formal position sigma, sqrt(trace(position_covariance)),
         /// exceeds this [m] (<=0 disables). Unlike the GDOP gate this uses the design matrix
@@ -521,6 +529,42 @@ namespace spp_utils {
                                const std::vector<double>& candidate_rms_values,
                                double min_improvement_ratio,
                                double min_improvement_m);
+
+    /// One pseudorange around a solution of all of them.
+    struct FaultTestRow {
+        Vector3d los = Vector3d::Zero();  ///< unit vector, receiver to satellite
+        double residual_m = 0.0;          ///< measured minus predicted
+        double variance_m2 = 0.0;
+        GNSSSystem clock_group = GNSSSystem::UNKNOWN;
+    };
+
+    struct FaultSearch {
+        int max_exclusions = 0;
+        double test_sigma = 3.0;  ///< chi-square limit as a normal quantile
+        int min_redundancy = 1;   ///< rows more than unknowns that must remain
+        /// Weight of a squared residual that says an excluded range is too
+        /// short: a reflection only makes it longer.
+        double short_range_penalty = 0.5;
+        /// Between sets of one size, added per excluded row times its weight
+        /// over the largest: reflections are weaker and so have less weight.
+        double strong_signal_penalty = 5.0;
+        int beam_width = 60;
+    };
+
+    /**
+     * @brief The smallest set of rows whose removal makes the rest consistent.
+     *
+     * Consistent: the weighted square sum of the residuals passes a chi-square
+     * test. Sets are grown row by row, keeping the `beam_width` best of each
+     * size; each is tested with a linear solution of its own, so that faults
+     * that hide each other in the residuals of all rows are found. With few
+     * satellites a wrong set can pass too.
+     *
+     * @return Ascending row indices; empty if all rows are consistent or if no
+     * set within the limits is.
+     */
+    std::vector<int> findFaultyRows(const std::vector<FaultTestRow>& rows,
+                                    const FaultSearch& search);
 }
 
 } // namespace libgnss

@@ -20,9 +20,10 @@ import {
 const I18N = {
   ja: {
     pageTitle: 'ビル街の GNSS 電波伝搬シミュレーター | libgnss++',
-    navSky: 'GNSS天気予報',
+    navSky: '衛星見え方マップ',
     navSpoof: 'GPSスプーフィング実験',
-    navGui: 'フル機能GUI',
+    navLog: 'ログの妨害チェック',
+    navSim: '信号シミュレータ', navGui: 'フル機能GUI',
     navDocs: '仕組み',
     title: 'ビル街の GNSS 電波伝搬シミュレーター',
     lead: '衛星からの電波は、ビルの谷間でまっすぐ届く・壁で跳ね返って届く・遮られて届かない、のどれ？ 3D都市モデル PLATEAU（日本）や OpenStreetMap（ニューヨーク・ロンドン・香港・シンガポール）の建物で全衛星の電波をレイトレースし、反射波で位置が何メートルずれるかを計算します。GPS 信号の生成から受信機まで、全部このブラウザの中（WebAssembly）で動きます。',
@@ -125,9 +126,10 @@ const I18N = {
   },
   en: {
     pageTitle: 'GNSS radio propagation in the city | libgnss++',
-    navSky: 'Sky forecast',
+    navSky: 'Visibility map',
     navSpoof: 'GPS spoofing demo',
-    navGui: 'Full GUI',
+    navLog: 'Check your log',
+    navSim: 'Signal simulator', navGui: 'Full GUI',
     navDocs: 'How it works',
     title: 'GNSS radio propagation in the city',
     lead: 'Does a satellite signal reach the street directly, only as a reflection off a wall, or not at all? Every satellite is ray-traced through the buildings of the PLATEAU 3D city model (Japan) or OpenStreetMap (New York, London, Hong Kong, Singapore), and the page shows how far the reflections throw your position. GPS signal generation and the receiver run here in your browser (WebAssembly).',

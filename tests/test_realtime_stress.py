@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -299,6 +300,106 @@ class EncoderEphSystemsOptionTests(unittest.TestCase):
 
         done = subprocess.run([self.encode, "--help"], capture_output=True, text=True, timeout=30)
         self.assertIn("--eph-systems", done.stdout + done.stderr)
+
+
+class EncoderLargeEpochTests(unittest.TestCase):
+    """An MSM holds 64 cells: an epoch with more satellites x signals takes several messages."""
+
+    def encode_beidou(self, satellites: int) -> tuple[dict, set[str]]:
+        try:
+            encode = rt.find_binary("gnss_rtcm_encode", build_dir())
+            convert = rt.find_binary("gnss_convert", build_dir())
+        except SystemExit:
+            self.skipTest("gnss_rtcm_encode or gnss_convert is not built")
+
+        def field(value: float) -> str:
+            return f"{value:14.3f}  "
+
+        lines = [f"{'     3.04           OBSERVATION DATA    M':<60}RINEX VERSION / TYPE",
+                 f"{'C    6 C2I L2I C7I L7I C6I L6I':<60}SYS / # / OBS TYPES", f"{'':<60}END OF HEADER",
+                 f"> 2024 01 07 00 00  0.0000000  0{satellites:3d}"]
+        for prn in range(1, satellites + 1):
+            code = 2.2e7 + 1e4 * prn
+            # BDS-2 with B1I + B2I, BDS-3 with B1I + B3I: three signals in the message, two per satellite.
+            b1, b2, b3 = (field(code) + field(code * hz / 299792458.0) for hz in (1561.098e6, 1207.14e6, 1268.52e6))
+            lines.append(f"C{prn:02d}" + b1 + (b2 if prn <= 12 else " " * 32 + b3))
+        with tempfile.TemporaryDirectory() as tmp:
+            obs, rtcm, back = (Path(tmp) / name for name in ("in.obs", "out.rtcm", "back.obs"))
+            obs.write_text("\n".join(lines) + "\n")
+            done = subprocess.run([encode, "--obs", str(obs), "--out", str(rtcm), "--systems", "C"],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            subprocess.run([convert, "--input", str(rtcm), "--format", "rtcm", "--gps-week", "2296",
+                            "--obs-out", str(back), "--quiet"], check=True, capture_output=True, timeout=30)
+            body = back.read_text().split("END OF HEADER", 1)[1].splitlines()
+        self.assertEqual(sum(line.startswith(">") for line in body), 1)   # still one epoch
+        return json.loads(done.stdout), {line[:3] for line in body if line.startswith("C")}
+
+    def test_an_epoch_that_fits_is_one_message(self) -> None:
+        summary, satellites = self.encode_beidou(21)
+        self.assertEqual((summary["obs_messages"], len(satellites)), (1, 21))
+
+    def test_a_larger_epoch_is_split_and_no_satellite_is_lost(self) -> None:
+        summary, satellites = self.encode_beidou(24)
+        self.assertEqual((summary["obs_messages"], len(satellites)), (2, 24))
+
+
+@unittest.skipUnless(live_has_flag("--max-fixed-carrier-track"), "gnss_live is not built")
+class CarrierTrackTests(unittest.TestCase):
+    """--max-fixed-carrier-track changes the status of a FIX, never the solver or the positions."""
+
+    def run_live(self, out: Path, *extra: str) -> tuple[list[list[str]], str]:
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", str(FIXTURE / "rover.rtcm"),
+             "--base-rtcm", str(FIXTURE / "base.rtcm"), "--out", str(out), "--preset", "low-cost",
+             "--quiet", *extra],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rows = [line.split() for line in out.read_text().splitlines() if not line.startswith("%")]
+        return rows, done.stdout
+
+    def test_demotes_only_the_status_and_counts_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, text = self.run_live(Path(tmp) / "plain.pos")
+            self.assertNotIn("carrier_track_demoted_epochs", text)
+            self.assertGreater(sum(row[8] == "4" for row in plain), 150)
+            # The recorded fixes follow the carrier track at the documented limit.
+            checked, text = self.run_live(Path(tmp) / "checked.pos", "--max-fixed-carrier-track", "0.3")
+            self.assertIn("carrier_track_demoted_epochs=0", text)
+            self.assertEqual(checked, plain)
+            # No fix follows it to 0.01 mm: the check has a current track and demotes.
+            strict, text = self.run_live(Path(tmp) / "strict.pos", "--max-fixed-carrier-track", "0.00001",
+                                         "--max-fixed-carrier-track-drift", "0")
+            demoted = sum(a[8] == "4" and b[8] == "3" for a, b in zip(plain, strict))
+            self.assertGreater(demoted, 100)
+            self.assertIn(f"carrier_track_demoted_epochs={demoted}", text)
+            self.assertEqual([row[:8] for row in strict], [row[:8] for row in plain])
+
+    def test_rejects_a_negative_limit(self) -> None:
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", "a", "--base-rtcm", "b", "--out", "c",
+             "--max-fixed-carrier-track", "-1"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--max-fixed-carrier-track must be >= 0", done.stderr)
+
+    @unittest.skipUnless(live_has_flag("--min-fix-agreement"), "gnss_live is older")
+    def test_min_fix_agreement_demotes_only_the_status_and_counts_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, text = self.run_live(Path(tmp) / "plain.pos")
+            self.assertNotIn("fix_agreement_demoted_epochs", text)
+            counts = []
+            for share in ("0.5", "1"):  # half of the satellites, all of them
+                rows, text = self.run_live(Path(tmp) / "checked.pos", "--min-fix-agreement", share)
+                demoted = sum(a[8] == "4" and b[8] == "3" for a, b in zip(plain, rows))
+                self.assertIn(f"fix_agreement_demoted_epochs={demoted}", text)
+                self.assertEqual([row[:8] for row in rows], [row[:8] for row in plain])
+                counts.append(demoted)
+            self.assertLess(counts[0], counts[1])
+        done = subprocess.run(
+            [rt.find_binary("gnss_live", build_dir()), "--rover-rtcm", "a", "--base-rtcm", "b", "--out", "c",
+             "--min-fix-agreement", "1.5"], capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--min-fix-agreement must be 0..1", done.stderr)
 
 
 class SmokeSuiteTests(unittest.TestCase):

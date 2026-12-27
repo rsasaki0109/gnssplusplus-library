@@ -28,12 +28,14 @@ test_rinex_read.cpp
 *.png
 !docs/*.png
 !tests/fixtures/**/*.png
+!tests/fixtures/interference/*.txt
 *.html
 !site-pages/**/*.html
 !web/**/*.html
 !pages/**/*.html
 !apps/commands/visualization/gnss_web.html
 !scripts/readme_hero/viewer.html
+!scripts/promo/**/*.html
 *.kml
 *.pos
 !tests/fixtures/**/*.pos
@@ -41,6 +43,7 @@ site/
 
 # Explicit tracked text files
 !requirements-docs.txt
+!third_party/galileo-e1-codes/TERMS.txt
 
 # Python cache
 __pycache__/
