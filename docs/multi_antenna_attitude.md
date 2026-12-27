@@ -159,6 +159,8 @@ A5 was switched on 5 min after the start, which costs the groups of three about 
 
 - **The turns come out as 90°**: 89.7° to 90.2° with all five antennas. How exact the
   turns of the platform were is not known. The first heading, 333.0°, agrees with the -27.1° of the paper.
+  Before the first turn the board was turned by 90° and straight back; the solution shows that too.
+  During the turns up to 6 s pass without an answer.
 - **Two groups of antennas that share only one** (A1 A2 A5 and A3 A4 A5) were never
   more than 10° apart at 7003 common epochs. The median difference was 0.7° in pitch and 0.2° in heading, but
   2.2° in roll, and up to 4° for a whole standstill: reflections and the phase centres of
@@ -171,6 +173,8 @@ A5 was switched on 5 min after the start, which costs the groups of three about 
   gave an attitude, with any roll: 272 wrong epochs with A1 A2 A5, most of them before A5 was
   switched on. The simulated flights never had that. Such epochs are refused now, also in the check
   that restarts the filter with IMU. The table is with the correction.
+
+`scripts/promo/render_real_antennas.py` draws the turns, and the two antennas before and after the correction, as a video.
 
 ## Limits
 
