@@ -1091,8 +1091,8 @@ The seven options that `--preset vehicle-attitude-outage` had then > with this o
 
 ### A wrong Doppler velocity at the heading latch
 
-The first case above: `20240720_data00` latched its heading 65 deg wrong, with a sigma of 5 deg. The car drove at 4 m/s, but the filter was at 11 to 14 m/s for four seconds
-because of wrong Doppler velocities, and took the direction of one of them for the heading. The later corrections put the rest of the error into the gyro bias.
+The first case above: `20240720_data00` latched its heading 65 deg wrong, with a sigma of 5 deg. The car drove at 4 m/s towards 198 deg, but
+three Doppler velocities in a row said 12 to 15 m/s towards 133 to 135 deg, and the filter took that for the heading. `scripts/promo/render_wrong_start.py` shows it as a video. The later corrections put the rest of the error into the gyro bias.
 
 No new option was needed. The existing `--output-doppler-robust` weights the signals by C/N0 and against each other; with it the speed is within 0.2 m/s of the truth at the
 latch, the heading is 1 deg off, and 0.4 instead of 152 deg at the end of the 180 s (other IMU: 0.1 instead of 97). `--output-prelatch-guard` changed nothing there;

@@ -142,7 +142,7 @@ def draw_small_map(data: Drive, name: str, t: float, half: float) -> Image.Image
     for p, c in ((true, TRUTH), (est, col)):
         x, y = P(p)[0]
         d.ellipse((x - 5 * SS, y - 5 * SS, x + 5 * SS, y + 5 * SS), fill=c + (255,), outline=(10, 14, 21, 255), width=SS)
-    bar = next(v for v in (200, 100, 50, 20, 10, 5) if v <= 0.8 * half)
+    bar = next(v for v in (1000, 500, 200, 100, 50, 20, 10, 5) if v <= 0.8 * half)
     x, y = 12 * SS, (MAP - 14) * SS
     d.line((x, y, x + bar / half * MAP * SS / 2, y), fill=FG + (255,), width=2 * SS)
     d.text((x, y - 24 * SS), f"{bar} m", font=font("regular", 16 * SS), fill=FG + (255,))
