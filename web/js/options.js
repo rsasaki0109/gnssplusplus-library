@@ -81,6 +81,7 @@ export function exportOptionsToml(opts, commandHint = '') {
     if (opts.attitude && opts.attitudeErrors) {
       for (const [flag, value] of attitudeErrorFlags(opts.preset)) entries.push([flag.slice(2).replace(/-/g, '_'), value]);
     }
+    if (opts.attitude && opts.mountingPitch) entries.push(['attitude_mounting_pitch', true]);
     if (opts.imuFormat && opts.imuFormat !== 'ppc') entries.push(['imu_format', opts.imuFormat]);
     for (const [field, key] of Object.entries(FUSE_KEYS)) {
       if (hasValue(opts[field])) entries.push([key, opts[field]]);
@@ -244,7 +245,7 @@ export function importOptionsToml(text) {
   if (isPpp) fields.pppCorr = 'products';
   // MADOCA PPP-AR convergence keys equal to the GUI's are implied by the mode.
   const madocaAr = isPpp && entries.some(([k, v]) => k === 'ar_method' && v === 'per-freq');
-  if (isFuse) Object.assign(fields, { tightCoupling: false, outageOutput: false, attitudeErrors: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
+  if (isFuse) Object.assign(fields, { tightCoupling: false, outageOutput: false, attitudeErrors: false, mountingPitch: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
   // The box in the form stands for these options only when all of them are there with its values.
   const errorKeys = attitudeErrorFlags(entries.find(([k]) => k === 'preset')?.[1]).map(([flag]) => flag.slice(2).replace(/-/g, '_'));
   const errorsAsInForm = isFuse && errorKeys.every((key) => entries.some(([k, v]) => k === key
@@ -252,6 +253,7 @@ export function importOptionsToml(text) {
   if (errorsAsInForm) fields.attitudeErrors = true;
   for (const [key, value] of entries) {
     if (errorsAsInForm && errorKeys.includes(key)) continue;
+    if (isFuse && key === 'attitude_mounting_pitch' && value === true) { fields.mountingPitch = true; continue; }
     if (FILE_KEYS.includes(key) && typeof value === 'string') {
       files[key === 'obs' ? 'rover' : key] = value.split(/[\\/]/).pop();
       continue;

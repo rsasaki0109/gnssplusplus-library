@@ -262,6 +262,9 @@ public:
         /// Its mountingYawRad() and mountingYawSigmaRad().
         double mounting_yaw_rad = 0.0;
         double mounting_yaw_sigma_rad = 0.0;
+        /// Its mountingPitch().
+        double mounting_pitch_rad = 0.0;
+        double mounting_pitch_sigma_rad = 0.0;
     };
 
     /// rtk_config is the caller's RTK tuning; the fields that couple RTK to

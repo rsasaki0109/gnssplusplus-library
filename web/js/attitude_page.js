@@ -29,6 +29,7 @@ const I18N = {
     roll: '左右の傾き', pitch: '前後の傾き', yaw: '向き',
     rollNote: '＋は右下がり', pitchNote: '＋は前上がり', yawNote: '北が0°、東が90°',
     sigma: '推定誤差 ±{s}°', noSigma: '推定誤差の記録なし', yawUnknown: 'まだ分かっていません',
+    carPitch: '車体の傾き', carPitchFrom: 'センサーの取り付け角 {m} ±{s}° を引いた値', carPitchUnknown: '走った時間が短く、取り付け角はまだ分かっていません',
     charts: '時間ごとの変化', chartHint: '帯は計算が見積もった誤差（1σ）で、小さいと線に隠れます。グラフに触れるとその時刻へ移ります。',
     openTitle: '自分の結果を開く', dropTitle: '2つのファイルをここに置く／タップして選ぶ',
     dropKinds: '姿勢の .csv と位置の .pos（位置はなくても可）', dropPrivate: 'ファイルはこのブラウザの中だけで読みます。外には送りません。',
@@ -46,7 +47,7 @@ const I18N = {
     noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
     noOverlap: '姿勢と位置の時刻が重なっていません。同じ走行のファイルを選んでください。', failed: '読めませんでした: {msg}',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。数字とグラフだけを表示します。', gap: '記録の抜け',
-    caveat: '推定誤差は計算による見積もりです。見本では、測っていない取り付け角の分として左右・前後 0.5°、向き 1° を加えています。基準の測定と比べた差は、普通の走行の見本で左右 0.3°・前後 0.4°・向き 1.5° と、ほぼ一定でした。GNSS が切れた vehicle-attitude の車は、前後の傾きが最大 6° ずれ、推定誤差はそれより小さすぎます。数字はセンサーの傾きで、3Dの車は取り付けの傾きとみられる一定の分を引いて描いています。道は車が通った跡をなめらかにして描いたもので、道幅、車線、車の形は実物と違います。',
+    caveat: '推定誤差は計算による見積もりです。見本では、測っていない取り付け角の分として左右・前後 0.5°、向き 1° を加えています。基準の測定と比べた差は、普通の走行の見本で左右 0.3°・前後 0.4°・向き 1.5° と、ほぼ一定でした。GNSS が切れた vehicle-attitude の車は、前後の傾きが最大 6° ずれ、推定誤差はそれより小さすぎます。大きな数字はセンサーの傾きです。車体の前後の傾きは、進む向きから求めた取り付け角がファイルにあるときに、それを引いて示します。3Dの車も同じ角度を引いて描き、左右と、取り付け角のないファイルの前後は、路面に対して一定に残る分を取り付けの傾きとみなして引いています。道は車が通った跡をなめらかにして描いたもので、道幅、車線、車の形は実物と違います。',
     credits: '見本: PPC-Dataset 東京 run1（MIT ライセンス、© 2025 Taro Suzuki）の一部を gnss fuse で解いた結果。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
@@ -60,6 +61,7 @@ const I18N = {
     roll: 'Roll', pitch: 'Pitch', yaw: 'Heading',
     rollNote: '+ is right side down', pitchNote: '+ is nose up', yawNote: 'north 0°, east 90°',
     sigma: 'estimated error ±{s}°', noSigma: 'no estimated error in the file', yawUnknown: 'not known yet',
+    carPitch: 'The car itself:', carPitchFrom: 'without the mounting angle of the sensor, {m} ±{s}°', carPitchUnknown: 'mounting angle not known yet: too little driving',
     charts: 'Over time', chartHint: 'The band is the error estimated by the solver (1σ); a small one hides behind the line. Touch a chart to go to that moment.',
     openTitle: 'Open your own result', dropTitle: 'Drop both files here, or tap to choose',
     dropKinds: 'the attitude .csv and the position .pos (works without the positions)', dropPrivate: 'The files are read in this browser only. Nothing is sent.',
@@ -77,7 +79,7 @@ const I18N = {
     noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
     noOverlap: 'The attitude and the positions do not overlap in time. Choose files of the same drive.', failed: 'Could not read the files: {msg}',
     noWebgl: 'This browser cannot draw in 3D (WebGL). Only the numbers and charts are shown.', gap: 'gap in the record',
-    caveat: 'The estimated error comes from the solver. In the samples it includes 0.5° in roll and pitch and 1° in heading for a mounting angle nobody measured. Against the reference of the dataset the ordinary drive is off by 0.3° in roll, 0.4° in pitch and 1.5° in heading, nearly constant. Without GNSS the pitch of vehicle-attitude is off by up to 6°, more than its estimated error allows for. The numbers are the tilt of the sensor; the 3D car is drawn without the constant part that looks like its mounting. The road is the smoothed path of the car; its width, its lanes and the shape of the car are not the real ones.',
+    caveat: 'The estimated error comes from the solver. In the samples it includes 0.5° in roll and pitch and 1° in heading for a mounting angle nobody measured. Against the reference of the dataset the ordinary drive is off by 0.3° in roll, 0.4° in pitch and 1.5° in heading, nearly constant. Without GNSS the pitch of vehicle-attitude is off by up to 6°, more than its estimated error allows for. The large numbers are the tilt of the sensor. The pitch of the car itself is given where the file holds the mounting angle found from the direction of travel. The 3D car is drawn without that angle; for roll, and for the pitch of files without it, what stays constant against the road is taken for the mounting. The road is the smoothed path of the car; its width, its lanes and the shape of the car are not the real ones.',
     credits: 'Sample: part of PPC-Dataset Tokyo run1 (MIT licence, © 2025 Taro Suzuki), solved with gnss fuse. 3D drawing: three.js (MIT licence).',
   },
 };
@@ -122,6 +124,18 @@ function apartText(d) {
   return [d.distance, d.roll, d.pitch, d.yaw].map((v, k) => (v === null ? '–' : k ? signed(v) : `${v.toFixed(v < 10 ? 1 : 0)} m`));
 }
 
+/** The pitch of the car: that of the sensor without its mounting angle, where the file has one. */
+function showCarPitch(s) {
+  const mount = drive.attitude.mountPitch;
+  const line = $('#car-pitch');
+  line.hidden = !mount;
+  if (!mount) return;
+  if (!mount.known) { line.textContent = t('carPitchUnknown'); return; }
+  const value = document.createElement('strong');
+  value.textContent = s.gap ? '–' : signed(s.pitch - mount.value);
+  line.replaceChildren(`${t('carPitch')} `, value, document.createElement('br'), t('carPitchFrom', { m: signed(mount.value), s: mount.sigma.toFixed(1) }));
+}
+
 function frame(now) {
   queued = false;
   if (!drive || filming) return;
@@ -142,6 +156,7 @@ function frame(now) {
     $(`#${key}`).textContent = angleText(s, key);
     const sigma = s[`${key}Sigma`];
     $(`#${key}-sigma`).textContent = key === 'yaw' && sigma > 45 ? t('yawUnknown') : Number.isFinite(sigma) ? t('sigma', { s: sigma.toFixed(sigma < 1 ? 2 : 1) }) : t('noSigma');
+    if (key === 'pitch') showCarPitch(s);
     const series = [drive, ...others.map((o) => o.drive)].map((d, i) => {
       const state = i ? over[i - 1] : s;
       return { t: d.attitude.t, value: d.attitude[key], sigma: d.attitude[`${key}Sigma`], color: COLORS[i], now: state && !state.gap ? state[key] : null };

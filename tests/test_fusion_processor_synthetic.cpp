@@ -675,6 +675,57 @@ TEST(FusionProcessorSyntheticTest, SigmaScalesGrowWithLastingGnssErrorsOnly) {
     EXPECT_EQ(off.yaw_x, lasting.yaw_x);
 }
 
+TEST(FusionProcessorSyntheticTest, MountingPitchFromTheDirectionOfTravel) {
+    // An IMU whose nose points up by a constant angle in a car on a 3 deg climb, speeding up and braking.
+    struct Result { double pitch_deg; double sigma_deg; Eigen::Matrix<double, 15, 15> covariance; double x; };
+    const auto drive = [](bool enable, double nose_up_deg, double seconds) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.mounting_pitch_enable = enable;
+        LooseCouplingProcessor processor(config);
+        const double slope = 3.0 * M_PI / 180.0, pitch = slope + nose_up_deg * M_PI / 180.0;
+        double speed = 0.0, along = 0.0;
+        for (int i = 1; i * kDt <= seconds; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            const double forward = accel * std::cos(slope), up = accel * std::sin(slope) + kGravity;
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(forward * std::cos(pitch) + up * std::sin(pitch), 0.0,
+                                               up * std::cos(pitch) - forward * std::sin(pitch));
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            along += speed * kDt;
+            if (i % 20 != 0 || !processor.isInitialized()) continue;
+            PositionSolution fix;  // at the equator: x up, y east
+            fix.time = sample.time;
+            fix.status = SolutionStatus::FIXED;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0 + along * std::sin(slope), along * std::cos(slope), 0.0);
+            fix.position_covariance = 1e-4 * Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(speed * std::sin(slope), speed * std::cos(slope), 0.0);
+            fix.velocity_covariance = 1e-3 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        return Result{processor.mountingPitch().angleRad() * 180.0 / M_PI,
+                      processor.mountingPitch().sigmaRad() * 180.0 / M_PI, processor.state().covariance,
+                      processor.state().nominal.attitude_body_to_enu.x()};
+    };
+    const Result up = drive(true, 2.0, 200.0);
+    EXPECT_NEAR(up.pitch_deg, 2.0, 0.1);
+    EXPECT_LT(up.sigma_deg, 0.2);
+    EXPECT_NEAR(drive(true, -1.0, 200.0).pitch_deg, -1.0, 0.1);
+    const Result parked = drive(true, 2.0, 3.0);  // nothing seen yet
+    EXPECT_EQ(parked.pitch_deg, 0.0);
+    EXPECT_NEAR(parked.sigma_deg, 3.0, 1e-9);
+    const Result off = drive(false, 2.0, 200.0);
+    EXPECT_EQ(off.pitch_deg, 0.0);
+    EXPECT_EQ(off.covariance, up.covariance);  // observes only
+    EXPECT_EQ(off.x, up.x);
+}
+
 TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {
     // Drives along body +X for 10 s, turns with 0.1 rad/s in its last 2 s,
     // stops, then stands for 30 s with a gyro reading of `parked_rate_dps`.

@@ -415,6 +415,8 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = (work / f"{tag}.csv").read_text(encoding="utf-8").splitlines()
                 mounting = ",mounting_yaw_deg,mounting_yaw_sigma_deg" if "--output-mounting-yaw" in extra else ""
+                if "--attitude-mounting-pitch" in extra:
+                    mounting += ",mounting_pitch_deg,mounting_pitch_sigma_deg"
                 self.assertEqual(lines[0], "gps_week,tow,roll_deg,pitch_deg,yaw_deg,"
                                            "roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg" + mounting)
                 return [[float(v) for v in line.split(",")] for line in lines[1:]]
@@ -622,6 +624,12 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual([row[:5] + row[7:] for row in level], [row[:5] + row[7:] for row in plain])
             self.assertTrue(all(s[k] >= p[k] for s, p in zip(level, plain) for k in (5, 6)))
             self.assertGreater(level[-1][5], plain[-1][5])
+            # The mounting pitch is two more columns. This drive stays below the 5 m/s it
+            # needs, so they keep the prior (FusionProcessorSyntheticTest covers the angle).
+            pitched = fuse("pitched", "--attitude-mounting-pitch")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "pitched.pos").read_bytes())
+            self.assertEqual([row[:8] for row in pitched], plain)
+            self.assertTrue(all(row[8:] == [0.0, 3.0] for row in pitched))
             # The sideways constraint acts after the heading latch only, on the
             # output filter only (same RTK stream), and tightens the heading.
             fuse("rtk_plain", "--rtk-pos-out", str(work / "plain.rtk"))

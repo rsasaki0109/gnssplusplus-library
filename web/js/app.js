@@ -573,10 +573,10 @@ function updatePostVisibility() {
   for (const el of $$('[data-show]', postForm)) el.hidden = !postShown(el);
   const ecef = postForm.elements.basePos.value === 'ecef';
   // The vehicle presets belong to gnss fuse and bring tight coupling along.
-  const { preset, tightCoupling, attitude, attitudeErrors } = postForm.elements;
+  const { preset, tightCoupling, attitude, attitudeErrors, mountingPitch } = postForm.elements;
   for (const option of $$('[data-mode]', preset)) option.hidden = option.disabled = group !== 'imu';
   if (preset.selectedOptions[0]?.disabled) preset.value = '';
-  attitudeErrors.disabled = !attitude.checked;
+  attitudeErrors.disabled = mountingPitch.disabled = !attitude.checked;
   tightCoupling.disabled = group === 'imu' && VEHICLE_PRESETS.includes(preset.value);
   for (const el of $$('[data-show-base]', postForm)) el.hidden = !ecef || !['rtk', 'imu'].includes(group);
 }
@@ -609,6 +609,7 @@ function postOptions() {
     tightCoupling: v.tightCoupling,
     attitude: v.attitude,
     attitudeErrors: v.attitudeErrors,
+    mountingPitch: v.mountingPitch,
     outageOutput: v.outageOutput,
     imuFormat: v.imuFormat,
     out: v.out.trim(),
@@ -734,9 +735,9 @@ postForm.addEventListener('submit', (event) => {
 });
 postForm.addEventListener('input', updatePostPreview);
 postForm.addEventListener('change', (event) => {
-  // A car seen in 3D would stand still in a tunnel without these rows.
+  // For a car seen in 3D: rows in tunnels, honest errors, and its own pitch besides that of the sensor.
   if (event.target.name === 'preset' && VEHICLE_PRESETS.includes(event.target.value)) {
-    postForm.elements.outageOutput.checked = postForm.elements.attitudeErrors.checked = true;
+    for (const name of ['outageOutput', 'attitudeErrors', 'mountingPitch']) postForm.elements[name].checked = true;
   }
   updatePostVisibility();
   refreshFileSelectors();

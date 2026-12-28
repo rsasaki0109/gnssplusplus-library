@@ -521,6 +521,8 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::currentOutput() const 
         result.tilt_sigma_scale = output_source.tiltSigmaScale();
         result.mounting_yaw_rad = output_source.mountingYawRad();
         result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
+        result.mounting_pitch_rad = output_source.mountingPitch().angleRad();
+        result.mounting_pitch_sigma_rad = output_source.mountingPitch().sigmaRad();
     }
     return result;
 }
