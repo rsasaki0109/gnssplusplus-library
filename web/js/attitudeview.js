@@ -58,8 +58,11 @@ const BODY = [[-2.2, 0.66, 0.42, 0.86], [-2.12, 0.78, 0.32, 1], [-1.75, 0.86, 0.
   [1.55, 0.875, 0.22, 0.89], [2, 0.82, 0.27, 0.82], [2.15, 0.74, 0.33, 0.75], [2.22, 0.62, 0.4, 0.68]]; // x, half width, bottom, top
 const ROOF = [[-1.95, 0], [-1.55, 0.24], [-1.05, 0.44], [-0.5, 0.5], [0, 0.485], [0.35, 0.42], [0.75, 0.22], [1.15, 0]]; // x, height over the body
 
+/** Colours of the result shown and of those laid over it. */
+export const COLORS = ['#26282b', '#c2491d', '#00897b'];
+
 /** A car 4.4 m long: x forward, y up, z right, the road at y = 0. */
-function makeCar() {
+function makeCar(color = 0xfafafa, opacity = 1) {
   const car = new THREE.Group();
   const ring = 48;
   const steps = 48;
@@ -82,7 +85,9 @@ function makeCar() {
       return [x, y, curve(Math.cos(a), 2 / 3.4) * (0.8 - (0.19 * (y - 0.93)) / 0.5)];
     });
   });
-  const material = (color, roughness, more = {}) => new THREE.MeshPhysicalMaterial({ color, roughness, side: THREE.DoubleSide, ...more });
+  const material = (c, roughness, more = {}) => new THREE.MeshPhysicalMaterial({
+    color: c, roughness, side: THREE.DoubleSide, transparent: opacity < 1, opacity, ...more,
+  });
   const add = (geometry, m, at) => {
     const x = new THREE.Mesh(geometry, m);
     if (at) x.position.set(...at);
@@ -90,13 +95,13 @@ function makeCar() {
     x.receiveShadow = true;
     car.add(x);
   };
-  const paint = material(0xfafafa, 0.42, { clearcoat: 0.6, clearcoatRoughness: 0.25 });
+  const paint = material(color, 0.42, { clearcoat: 0.6, clearcoatRoughness: 0.25 });
   add(loft(body, ring), paint);
   const top = loft(cabin, ring);
   const [n, q, rgb] = [top.attributes.normal, top.attributes.position, []];
   for (let i = 0; i < n.count; i += 1) { // roof in the colour of the body, the rest glass
     const roof = smooth(Math.abs(n.getY(i)), 0.86, 0.9) * smooth(q.getY(i), 1.28, 1.33);
-    const c = new THREE.Color(0xfafafa).lerp(new THREE.Color(0x20262c), 1 - roof);
+    const c = new THREE.Color(color).lerp(new THREE.Color(0x20262c), 1 - roof);
     rgb.push(c.r, c.g, c.b);
   }
   top.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
@@ -181,7 +186,13 @@ export function makeScene(canvas) {
   stand.receiveShadow = true;
   scene.add(stand);
   const car = makeCar();
-  scene.add(car);
+  const others = COLORS.slice(1).map((c) => makeCar(new THREE.Color(c), 0.62));
+  scene.add(car, ...others);
+  const links = COLORS.slice(1).map((color) => { // from car to car on the road
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, 1), new THREE.MeshBasicMaterial({ color }));
+    scene.add(m);
+    return m;
+  });
   const road = new THREE.Group();
   scene.add(road);
 
@@ -189,6 +200,7 @@ export function makeScene(canvas) {
   let built = null; // [road piece, first point, last point] now drawn
   let view = { az: 180, el: 17, dist: 13 };
   let exaggerate = 1;
+  let fit = true;
 
   function buildRoad(time) {
     const piece = drive.roads.findIndex((r) => time >= r.t[0] - 3 && time <= r.t[r.t.length - 1] + 3);
@@ -211,8 +223,19 @@ export function makeScene(canvas) {
     built = [piece, from, to];
   }
 
-  /** Draw the moment `s` of drive.at(); `calmYaw` turns the camera. */
-  function draw(s, calmYaw) {
+  /** Put a car at a place in the drawing, tilted as in `s`, on a road of this slope. */
+  function pose(model, s, at, slope) {
+    const { roll: roll0, pitch: pitch0 } = (drive && drive.mount) || { roll: 0, pitch: 0 };
+    const { forward, right, up } = bodyAxes((s.roll - roll0) * exaggerate, slope + (s.pitch - pitch0 - slope) * exaggerate, s.yaw);
+    const [f, r, u] = [enu(forward), enu(right), enu(up)];
+    // a body tilted against the road stands on its lowest wheel
+    let lift = -1;
+    for (const x of [-1.36, 1.36]) for (const z of [-0.85, 0.85]) lift = Math.max(lift, x * Math.sin(slope * RAD) - (x * f.y + z * r.y));
+    model.matrix.set(f.x, u.x, r.x, at.x, f.y, u.y, r.y, at.y + 0.02 + lift, f.z, u.z, r.z, at.z, 0, 0, 0, 1);
+  }
+
+  /** Draw the moment `s` of drive.at(), with up to two others ([state or null, ...]); `calmYaw` turns the camera. */
+  function draw(s, calmYaw, over = []) {
     const [width, height] = [canvas.clientWidth, canvas.clientHeight];
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
@@ -223,23 +246,43 @@ export function makeScene(canvas) {
     }
     if (drive) buildRoad(s.time);
     const at = enu(s.place);
-    const { roll: roll0, pitch: pitch0 } = (drive && drive.mount) || { roll: 0, pitch: 0 };
-    const slope = s.slope ?? 0;
-    const { forward, right, up } = bodyAxes((s.roll - roll0) * exaggerate, slope + (s.pitch - pitch0 - slope) * exaggerate, s.yaw);
-    const [f, r, u] = [enu(forward), enu(right), enu(up)];
-    // a body tilted against the road stands on its lowest wheel
-    const ahead = new THREE.Vector3(Math.sin(s.yaw * RAD), Math.tan(slope * RAD), -Math.cos(s.yaw * RAD));
-    let lift = -1;
-    for (const x of [-1.36, 1.36]) for (const z of [-0.85, 0.85]) lift = Math.max(lift, x * ahead.y * Math.cos(slope * RAD) - (x * f.y + z * r.y));
-    car.matrix.set(f.x, u.x, r.x, at.x, f.y, u.y, r.y, at.y + 0.02 + lift, f.z, u.z, r.z, at.z, 0, 0, 0, 1);
+    pose(car, s, at, s.slope ?? 0);
+    const shown = [];
+    others.forEach((model, i) => {
+      const o = over[i];
+      model.visible = Boolean(o);
+      links[i].visible = false;
+      if (!o) return;
+      const near = drive.roadNear(o.place);
+      const to = near ? enu([o.place[0], o.place[1], near.height]) : enu(o.place);
+      pose(model, o, to, near ? near.slope : 0);
+      shown.push(to);
+      const flatWay = Math.hypot(to.x - at.x, to.z - at.z);
+      if (flatWay < 5) return; // the cars touch: no room for a line
+      const way = to.clone().sub(at);
+      links[i].visible = true;
+      links[i].position.copy(at).addScaledVector(way, 0.5).add(new THREE.Vector3(0, 0.12, 0));
+      links[i].rotation.set(0, 0, 0);
+      links[i].lookAt(to.clone().add(new THREE.Vector3(0, 0.12, 0)));
+      links[i].scale.set(1, 1, way.length()); // the width follows the camera below
+    });
     stand.visible = !drive || !drive.roads.length;
     stand.position.set(at.x, at.y - 0.06, at.z);
     ground.position.set(at.x, at.y - 9, at.z);
     const look = at.clone().add(new THREE.Vector3(0, 0.75, 0));
-    const a = (calmYaw + view.az) * RAD;
-    const e = view.el * RAD;
+    // step back until the cars laid over fit; from 120 m on they would be dots, so come back to the white car
+    let apart = 0;
+    if (fit) for (const p of shown) { 
+      const away = p.distanceTo(at);
+      const share = 1 - smooth(away, 120, 200);
+      if (away * share > apart) { apart = away * share; look.copy(at).lerp(p, 0.5 * share); look.y += 0.75; }
+    }
+    const wide = smooth(apart, 4, 60);
+    const a = (calmYaw + view.az + 35 * wide) * RAD;
+    const e = (view.el + (Math.max(view.el, 38) - view.el) * wide) * RAD;
     // a tall picture needs a longer distance to hold the car
-    const d = view.dist * Math.max(1, 1.25 / camera.aspect);
+    const d = Math.max(view.dist, 6 + apart * 1.55) * Math.max(1, 1.25 / camera.aspect);
+    for (const l of links) l.scale.x = 0.006 * d;
     camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(d));
     camera.lookAt(look);
     scene.fog.near = 50 + d * 2;
@@ -253,6 +296,7 @@ export function makeScene(canvas) {
     draw,
     setDrive(next) { drive = next; built = null; road.clear(); },
     setView(name) { const [az, el, dist] = VIEWS[name]; view = { az, el, dist }; },
+    setFit(on) { fit = on; },
     setExaggeration(times) { exaggerate = times; },
     turn(dx, dy) { view.az -= dx * 0.4; view.el = Math.min(85, Math.max(2, view.el + dy * 0.3)); },
     zoom(factor) { view.dist = Math.min(90, Math.max(5, view.dist * factor)); },
@@ -263,7 +307,6 @@ export function makeScene(canvas) {
 // ---------------------------------------------------------------- charts
 const INK = '#5d5f60';
 const GRID = '#e3dfd6';
-const LINE = '#14685f';
 
 /** Step of the value axis: 1, 2 or 5 times a power of ten, about three lines. */
 export function niceStep(range) {
@@ -271,8 +314,12 @@ export function niceStep(range) {
   return [1, 2, 5, 10].map((k) => k * p).find((s) => range / s <= 3.5);
 }
 
-/** One angle over the whole file with its 1-sigma band and the moment shown. */
-export function drawAngle(canvas, { t, value, sigma, start, end, now, clock }) {
+/**
+ * Lines over the whole drive with the moment shown. Each of `series` is
+ * { t, value, sigma, color, now }: sigma (or null) draws a 1-sigma band, now is the value
+ * at `time` or null.
+ */
+export function drawChart(canvas, { series, start, end, time, clock, unit = '°', floor = null }) {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const [w, h] = [canvas.clientWidth, canvas.clientHeight];
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
@@ -282,14 +329,25 @@ export function drawAngle(canvas, { t, value, sigma, start, end, now, clock }) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const box = { left: 44, right: w - 8, top: 8, bottom: h - 18 };
-  const [from, to] = [lastAtOrBefore(t, start), lastAtOrBefore(t, end)];
+  const box = { left: 48, right: w - 8, top: 8, bottom: h - 18 };
   let [low, high] = [Infinity, -Infinity];
-  for (let i = from; i <= to; i += 1) { low = Math.min(low, value[i]); high = Math.max(high, value[i]); }
+  const lines = series.map((s) => {
+    const [from, to] = [lastAtOrBefore(s.t, start), lastAtOrBefore(s.t, end)];
+    for (let i = from; i <= to; i += 1) { low = Math.min(low, s.value[i]); high = Math.max(high, s.value[i]); }
+    // long files: one point per half pixel is enough for the line, all points count for the axis
+    const every = Math.max(1, Math.floor((to - from) / (2 * (box.right - box.left))));
+    const spans = [];
+    for (let i = from, last = -1; i <= to; i += every) {
+      if (last < 0 || s.t[i] - s.t[last] > 3 + every) spans.push([]);
+      spans[spans.length - 1].push(i);
+      last = i;
+    }
+    return { ...s, spans };
+  });
   const pad = Math.max(0.5, (high - low) * 0.12);
-  low -= pad;
+  low = floor === null ? low - pad : floor;
   high += pad;
-  const x = (time) => box.left + ((time - start) / (end - start)) * (box.right - box.left);
+  const x = (at) => box.left + ((at - start) / (end - start)) * (box.right - box.left);
   const y = (v) => box.bottom - ((v - low) / (high - low)) * (box.bottom - box.top);
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillStyle = INK;
@@ -303,53 +361,50 @@ export function drawAngle(canvas, { t, value, sigma, start, end, now, clock }) {
     ctx.moveTo(box.left, y(v));
     ctx.lineTo(box.right, y(v));
     ctx.stroke();
-    ctx.fillText(`${Number(v.toFixed(3))}°`, box.left - 6, y(v));
+    ctx.fillText(`${Number(v.toFixed(3))}${unit}`, box.left - 6, y(v));
   }
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.fillText(clock(0), box.left, h - 4);
   ctx.textAlign = 'right';
   ctx.fillText(clock(end - start), box.right, h - 4);
+  ctx.strokeStyle = '#8b8a86';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x(time), box.top);
+  ctx.lineTo(x(time), box.bottom);
+  ctx.stroke();
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.left, box.top, box.right - box.left, box.bottom - box.top);
   ctx.clip();
-  // long files: one point per half pixel is enough for the line, all points count for the axis
-  const every = Math.max(1, Math.floor((to - from) / (2 * (box.right - box.left))));
-  const spans = [];
-  for (let i = from, last = -1; i <= to; i += every) {
-    if (last < 0 || t[i] - t[last] > 3 + every) spans.push([]);
-    spans[spans.length - 1].push(i);
-    last = i;
-  }
-  ctx.fillStyle = 'rgba(20, 104, 95, 0.16)';
-  ctx.strokeStyle = LINE;
   ctx.lineWidth = 2;
   ctx.lineJoin = 'round';
-  for (const s of spans) {
-    if (s.every((i) => Number.isFinite(sigma[i]))) {
+  for (const { t, value, sigma, color, spans } of lines) {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    for (const s of spans) {
+      if (sigma && s.every((i) => Number.isFinite(sigma[i]))) {
+        ctx.globalAlpha = 0.15;
+        ctx.beginPath();
+        s.forEach((i) => ctx.lineTo(x(t[i]), y(value[i] + sigma[i])));
+        [...s].reverse().forEach((i) => ctx.lineTo(x(t[i]), y(value[i] - sigma[i])));
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       ctx.beginPath();
-      s.forEach((i) => ctx.lineTo(x(t[i]), y(value[i] + sigma[i])));
-      [...s].reverse().forEach((i) => ctx.lineTo(x(t[i]), y(value[i] - sigma[i])));
-      ctx.fill();
+      s.forEach((i) => ctx.lineTo(x(t[i]), y(value[i])));
+      ctx.stroke();
     }
-    ctx.beginPath();
-    s.forEach((i) => ctx.lineTo(x(t[i]), y(value[i])));
-    ctx.stroke();
   }
   ctx.restore();
-  ctx.strokeStyle = '#26282b';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(x(now.time), box.top);
-  ctx.lineTo(x(now.time), box.bottom);
-  ctx.stroke();
-  if (!now.gap) {
-    ctx.fillStyle = LINE;
+  for (const { color, now } of lines) {
+    if (now === null) continue;
+    ctx.fillStyle = color;
     ctx.strokeStyle = '#fffdf8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x(now.time), y(now.value), 5, 0, 7);
+    ctx.arc(x(time), y(now), 5, 0, 7);
     ctx.fill();
     ctx.stroke();
   }

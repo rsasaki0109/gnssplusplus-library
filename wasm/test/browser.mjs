@@ -630,7 +630,20 @@ try {
   await page.waitForFunction(() => /attitude CSV is needed/.test(document.querySelector('#status').textContent));
   await page.setInputFiles('#files', [await attitudeFile('tokyo_run1.att.csv')]);
   await page.waitForFunction(() => /^tokyo_run1.att.csv.*on the spot/.test(document.querySelector('#status').textContent));
-  log(`attitude viewer: ${await text('#status')}`);
+  await page.click('[data-sample="outage"]');
+  await page.waitForFunction(() => document.querySelectorAll('#apart tbody tr').length === 2);
+  await page.click('#play');
+  await page.fill('#seek', '26');
+  await page.waitForFunction(() => /^158 m/.test(document.querySelector('#apart tr[data-other="0"] td').textContent));
+  assert.match(await text('#apart tr[data-other="1"] td'), /^2\.\d m$/);
+  await shot('web_app_attitude_compare.png');
+  await page.click('#remove-others');
+  assert.equal(await page.isVisible('#compare'), false);
+  await page.setInputFiles('#others', [await attitudeFile('outage_plain.att.csv'), await attitudeFile('outage_plain.pos')]);
+  await page.waitForFunction(() => /^158 m/.test(document.querySelector('#apart tr[data-other="0"] td')?.textContent));
+  await page.setInputFiles('#others', [await attitudeFile('tokyo_run1.att.csv')]);
+  await page.waitForFunction(() => /do not overlap/.test(document.querySelector('#status').textContent));
+  log(`attitude viewer, two results: ${await text('#apart tbody')}`);
 
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the

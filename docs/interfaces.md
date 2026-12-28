@@ -879,6 +879,9 @@ heading. Without it the attitude can tip over at the start
 `--output-latch-turn-covariance` goes with it and turns the covariance of position and velocity with the first heading
 ([details](attitude_ppc_validation.md#the-first-heading-turns-the-vehicle-not-its-covariance-gnss-fuse---output-latch-turn-covariance)). `--output-latch-course-sigma 8` waits with that heading until the Doppler velocities
 give a good course ([details](attitude_ppc_validation.md#waiting-for-a-good-first-heading-gnss-fuse---output-latch-course-sigma)). None of the three has been tested on a holdout.
+`--outage-output 0.2` (default off, needs `--base`) also writes the position and attitude carried on by the IMU every 0.2 s where
+nothing was written for more than 1 s, because the rover file has no epochs there or no base epoch fits. Without it `--out` and
+`--attitude-csv` have a hole there. The rows look like the others; their attitude sigmas grow, but not as fast as the real error. All other rows stay the same.
 `--output-outage-return 10` sets position and velocity of the output filter to the new
 positions after an outage of 10 s or more, once they agree with their Doppler velocity
 ([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).

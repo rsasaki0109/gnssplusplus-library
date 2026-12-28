@@ -93,23 +93,36 @@ function roads(t, places) {
   });
 }
 
+/** Sort dropped files ([{ name, text }]) into results: each attitude CSV with the position file most alike in name. */
+export function pairFiles(files) {
+  const alike = (a, b) => { let k = 0; while (k < a.length && a[k] === b[k]) k += 1; return k; };
+  const others = files.filter((f) => !isAttitudeCsv(f.text));
+  const results = files.filter((f) => isAttitudeCsv(f.text)).map((attitude) => ({ attitude, positions: null }));
+  const pairs = results.flatMap((r) => others.map((p) => [alike(r.attitude.name, p.name), r, p])).sort((a, b) => b[0] - a[0]);
+  const used = new Set();
+  for (const [, r, p] of pairs) if (!r.positions && !used.has(p)) { r.positions = p; used.add(p); }
+  return results;
+}
+
 /**
  * Join an attitude with the positions of the same run (`solution` of
  * formats.js, or null: then the car stands on the spot). Result: { attitude,
- * start, end, roads, at(time) }, times in GPS seconds.
+ * start, end, roads, at(time) }, times in GPS seconds. A result laid over
+ * another takes its `frame`, so that both share one map.
  */
-export function buildDrive(attitude, solution) {
+export function buildDrive(attitude, solution, frame = null) {
   let start = attitude.t[0];
   let end = attitude.t[attitude.n - 1];
   let places = null;
   let track = null;
+  let toEnu = frame;
   if (solution) {
     track = solution.t;
     start = Math.max(start, track[0]);
     end = Math.min(end, track[solution.n - 1]);
     if (!(end > start)) throw new Error('times do not overlap');
     const k = lastAtOrBefore(track, start);
-    const toEnu = enuFrame(solution.lat[k], solution.lon[k], solution.h[k]);
+    if (!toEnu) toEnu = enuFrame(solution.lat[k], solution.lon[k], solution.h[k]);
     places = Array.from(track, (_, i) => toEnu(solution.x[i], solution.y[i], solution.z[i]));
   }
   const lines = places ? roads(track, places) : [];
@@ -129,18 +142,32 @@ export function buildDrive(attitude, solution) {
   const roadUnder = (time, place) => {
     for (const r of lines) {
       if (time < r.t[0] - GAP_S || time > r.t[r.t.length - 1] + GAP_S) continue;
-      const k = Math.min(lastAtOrBefore(r.t, time), r.points.length - 2);
-      const [a, b] = [r.points[k], r.points[k + 1]];
-      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-      const u = Math.min(1, Math.max(0, ((place[0] - a[0]) * dx + (place[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-      const slope = (i) => {
-        const [p, q] = [r.points[Math.max(0, i - 2)], r.points[Math.min(r.points.length - 1, i + 2)]];
-        return Math.atan2(q[2] - p[2], Math.hypot(q[0] - p[0], q[1] - p[1])) / RAD;
-      };
-      return { height: a[2] + u * (b[2] - a[2]), slope: slope(k) * (1 - u) + slope(k + 1) * u };
+      return onRoad(r, Math.min(lastAtOrBefore(r.t, time), r.points.length - 2), place);
     }
     return null;
   };
+  /** The same where the drawn road is nearest to any place. */
+  const roadNear = (place) => {
+    let best = null;
+    for (const r of lines) {
+      for (let k = 0; k < r.points.length - 1; k += 1) {
+        const d = Math.hypot(place[0] - r.points[k][0], place[1] - r.points[k][1]);
+        if (!best || d < best.d) best = { d, r, k };
+      }
+    }
+    return best && onRoad(best.r, best.k, place);
+  };
+  /** Height and slope between points k and k + 1 of a piece of road. */
+  function onRoad(r, k, place) {
+    const [a, b] = [r.points[k], r.points[k + 1]];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const u = Math.min(1, Math.max(0, ((place[0] - a[0]) * dx + (place[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    const slope = (i) => {
+      const [p, q] = [r.points[Math.max(0, i - 2)], r.points[Math.min(r.points.length - 1, i + 2)]];
+      return Math.atan2(q[2] - p[2], Math.hypot(q[0] - p[0], q[1] - p[1])) / RAD;
+    };
+    return { height: a[2] + u * (b[2] - a[2]), slope: slope(k) * (1 - u) + slope(k + 1) * u };
+  }
   const at = (time) => {
     const a = attitude;
     const [i, j, u] = between(a.t, time);
@@ -172,5 +199,17 @@ export function buildDrive(attitude, solution) {
     mount = { roll: middle(driven.map((s) => s.roll)), pitch: middle(driven.map((s) => s.pitch - s.slope)) };
     if (Math.max(Math.abs(mount.roll), Math.abs(mount.pitch)) > 15) mount = null;
   }
-  return { attitude, solution, mount, start, end, roads: lines, at, calmYaw };
+  return { attitude, solution, mount, frame: toEnu, roadNear, start, end, roads: lines, at, calmYaw };
+}
+
+/** How far `other` is from `drive` at a time: metres on the map and degrees, or null where one has no answer. */
+export function difference(drive, other, time) {
+  if (time < other.start || time > other.end) return null;
+  const [a, b] = [drive.at(time), other.at(time)];
+  if (a.gap || b.gap) return null;
+  const turn = b.yaw - a.yaw;
+  return {
+    distance: drive.solution && other.solution ? Math.hypot(b.place[0] - a.place[0], b.place[1] - a.place[1]) : null,
+    roll: b.roll - a.roll, pitch: b.pitch - a.pitch, yaw: turn - 360 * Math.round(turn / 360),
+  };
 }

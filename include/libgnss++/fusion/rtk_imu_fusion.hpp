@@ -283,6 +283,8 @@ public:
     const RTKProcessor& rtk() const { return rtk_processor_; }
     const LooseCouplingProcessor& fusion() const { return fusion_processor_; }
     const LooseCouplingProcessor& outputFilter() const { return output_filter_; }
+    /// The output part of EpochResult at the last IMU sample, also between epochs.
+    EpochResult currentOutput() const;
     const TightCouplingProcessor& closedLoop() const { return tc_closed_loop_processor_; }
 
 private:

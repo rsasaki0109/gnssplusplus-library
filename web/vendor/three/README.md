@@ -12,7 +12,7 @@ npx esbuild entry.js --bundle --minify --format=esm --legal-comments=inline --ou
 
 ```js
 export {
-  BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Fog, Group,
+  BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Fog, Group,
   HemisphereLight, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhysicalMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry,
   Scene, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three';
