@@ -147,6 +147,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 /* prop.html */
 canvas.scene { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 12px; cursor: grab; touch-action: none; }
 canvas.scene:active { cursor: grabbing; }
+body.filming :is(label.btn, .drop) { opacity: 0.45; pointer-events: none; }
+body.filming canvas.scene { object-fit: contain; background: #e6e1d7; pointer-events: none; }
 canvas.map.small { max-width: 420px; margin: 0 auto 6px; }
 .table-wrap { max-height: 300px; overflow: auto; }
 table.sats td, table.sats th { padding: 3px 4px; font-variant-numeric: tabular-nums; }

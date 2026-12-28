@@ -38,6 +38,8 @@ import {
 } from '../js/skymap.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
+import { mp4File } from '../js/mp4.js';
+import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
@@ -1483,4 +1485,27 @@ test('attitude viewer: own files start where the car moves and the heading is kn
   });
   const drive = buildDrive(parseAttitudeCsv('a.csv', `gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg\n${rows.join('\n')}\n`), null);
   assert.equal(drive.underway() - drive.start, 60);
+});
+
+test('films: MP4 index, frames coded out of order, room for the cars', () => {
+  const frames = [0, 3, 1, 2]; // the order of an encoder with B-frames
+  const chunks = frames.map((k, i) => ({ data: new Uint8Array(10 + i).fill(k), timestamp: Math.round((k * 1e6) / 30), key: k === 0 }));
+  const file = Buffer.concat(mp4File({ chunks, config: { codec: 'avc1.640028', description: Uint8Array.of(1, 100, 0, 40) }, width: 1920, height: 1080, fps: 30 }).map((p) => Buffer.from(p)));
+  const field = (name, k) => file.readUInt32BE(file.indexOf(name) + 8 + 4 * k); // k-th number after version and flags
+  assert.equal(file.toString('latin1', 4, 8), 'ftyp');
+  const mdat = file.indexOf('mdat');
+  assert.equal(file.readUInt32BE(mdat - 4), 8 + 10 + 11 + 12 + 13);
+  assert.equal(mdat + 4 + 46, file.length);
+  assert.equal(field('stco', 1), mdat + 4);
+  assert.deepEqual([field('stts', 1), field('stts', 2)], [4, 3000]);
+  assert.deepEqual([0, 1, 2, 3].map((k) => field('stsz', 2 + k)), [10, 11, 12, 13]);
+  // shown at 0, 3, 1, 2 frames, all one frame later, which the edit list takes back
+  const offsets = [0, 1, 2, 3].map((k) => field('ctts', 2 + 2 * k));
+  assert.deepEqual(offsets.map((o, i) => (o + i * 3000) / 3000 - 1), frames);
+  assert.equal(field('elst', 2), 3000);
+  const inOrder = mp4File({ chunks: chunks.map((c, i) => ({ ...c, timestamp: Math.round((i * 1e6) / 30) })), config: { codec: 'vp09.00.40.08' }, width: 2, height: 2, fps: 30 });
+  assert.ok(!Buffer.concat(inOrder.map((p) => Buffer.from(p))).includes('ctts'));
+  const apart = { rows: [1, 2], note: '' };
+  assert.equal(writtenOver([1920, 1080], null).right, 0);
+  assert.ok(writtenOver([1920, 1080], apart).right > 600 && writtenOver([1080, 1920], apart).top > 200);
 });
