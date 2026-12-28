@@ -88,9 +88,11 @@ Every frame is drawn and encoded in the browser (WebCodecs), nothing is uploaded
 film stays smooth. The format is H.264, or VP9 where the browser has no H.264 encoder, which some apps
 cannot play. Without WebCodecs the button is not shown.
 
-- The numbers are the angles in the file, those of the sensor. The 3D car is drawn without the
-  constant roll and pitch left on the road (the middle over all moments above 18 km/h), which
-  looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.
+- The large numbers are the angles in the file, those of the sensor. If it was written with
+  [`--attitude-mounting-pitch`](attitude_ppc_validation.md#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch), the pitch of the car itself stands below:
+  that of the sensor without the last mounting angle in the file, once its error is at most 0.3 degrees.
+- The 3D car is drawn without that angle. For roll, and for pitch without the option, it is drawn without what stays constant
+  against the road (the middle over all moments above 18 km/h), which looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.
 - The estimated errors are the 1-sigma columns of the CSV. The samples were made with
   [`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)
   and claim 0.5 (roll, pitch) and 1.0 (heading) degrees; the ordinary drive is 0.3, 0.4 and 1.5 degrees off the reference of the
@@ -197,6 +199,8 @@ along with the vehicle presets: without those rows the car stands still in a tun
 So is *Realistic attitude errors* (`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`): it widens the errors in the CSV,
 not the angles. Untick it, or give your own floor under *Extra arguments*, if the mounting angle of the IMU was calibrated. With another preset it
 adds `--attitude-yaw-sigma-scaling`, which the vehicle presets contain; the combination was checked with `vehicle-attitude` only.
+*Pitch of the car itself* (`--attitude-mounting-pitch`), ticked with them too, finds how far the IMU is tilted against the car, for road vehicles after
+a minute or more above 18 km/h; the 40 s excerpt never gets that fast, so the viewer says that the angle is not known yet.
 A whole PPC drive runs in the tab: Tokyo run1 (40 min, 130 MB of files) took 80 s and run3 (51 min, 240 MB) 140 s,
 both at once in Chromium on a 4-core cloud machine. On run1 the positions agree with the native tool to 4 mm.
 A result opens where the car first moves with a known heading.

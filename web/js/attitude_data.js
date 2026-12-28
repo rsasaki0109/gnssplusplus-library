@@ -8,6 +8,8 @@ const RAD = Math.PI / 180;
 export const GAP_S = 3;
 const ROAD_STEP_M = 1.5;
 const MAX_SPEED_MPS = 70;
+/** A mounting pitch in the file counts as known once its sigma is this small (deg): about a minute of driving. */
+const MOUNT_KNOWN_DEG = 0.3;
 
 export const isAttitudeCsv = (text) => /(^|,)\s*roll_deg\s*,/i.test(text.slice(0, 400));
 
@@ -19,18 +21,25 @@ export function parseAttitudeCsv(name, text) {
   const need = ['gps_week', 'tow', 'roll_deg', 'pitch_deg', 'yaw_deg'].map(col);
   if (need.some((i) => i < 0)) throw new Error(`${name}: not an attitude CSV of gnss fuse`);
   const sigma = ['roll_sigma_deg', 'pitch_sigma_deg', 'yaw_sigma_deg'].map(col);
+  const mount = ['mounting_pitch_deg', 'mounting_pitch_sigma_deg'].map(col);
   const rows = [];
   for (const line of lines.slice(1)) {
     if (!line) continue;
     const f = line.split(',').map(Number);
-    const row = [gpsSeconds(f[need[0]], f[need[1]]), f[need[2]], f[need[3]], f[need[4]], ...sigma.map((i) => (i < 0 ? NaN : f[i]))];
+    const row = [gpsSeconds(f[need[0]], f[need[1]]), f[need[2]], f[need[3]], f[need[4]], ...sigma.map((i) => (i < 0 ? NaN : f[i])), f];
     if (row.slice(0, 4).every(Number.isFinite)) rows.push(row);
   }
   if (!rows.length) throw new Error(`${name}: no attitude epochs found`);
   rows.sort((a, b) => a[0] - b[0]);
   for (let i = 1; i < rows.length; i += 1) rows[i][3] -= 360 * Math.round((rows[i][3] - rows[i - 1][3]) / 360);
   const column = (i) => Float64Array.from(rows, (r) => r[i]);
-  return { name, n: rows.length, t: column(0), roll: column(1), pitch: column(2), yaw: column(3), rollSigma: column(4), pitchSigma: column(5), yawSigma: column(6) };
+  // `gnss fuse --attitude-mounting-pitch`: a constant of the car, so its last and best value holds for the whole file
+  let mountPitch = null;
+  if (mount.every((i) => i >= 0)) {
+    const [value, error] = mount.map((i) => rows[rows.length - 1][7][i]);
+    mountPitch = { value, sigma: error, known: Number.isFinite(value) && error <= MOUNT_KNOWN_DEG };
+  }
+  return { name, n: rows.length, t: column(0), roll: column(1), pitch: column(2), yaw: column(3), rollSigma: column(4), pitchSigma: column(5), yawSigma: column(6), mountPitch };
 }
 
 /** Index of the last entry of the sorted `t` that is <= x, at least 0. */
@@ -196,7 +205,8 @@ export function buildDrive(attitude, solution, frame = null) {
     }
     return start;
   };
-  // How the sensor sits in the car: what is left of the tilt on the road, in the middle of all moments driven.
+  // How the sensor sits in the car: what is left of the tilt on the road, in the middle of all moments driven;
+  // the pitch from the file where it holds one.
   let mount = null;
   const driven = [];
   for (let k = 0; lines.length && k < 1500; k += 1) {
@@ -208,6 +218,7 @@ export function buildDrive(attitude, solution, frame = null) {
     mount = { roll: middle(driven.map((s) => s.roll)), pitch: middle(driven.map((s) => s.pitch - s.slope)) };
     if (Math.max(Math.abs(mount.roll), Math.abs(mount.pitch)) > 15) mount = null;
   }
+  if (attitude.mountPitch?.known) mount = { roll: mount ? mount.roll : 0, pitch: attitude.mountPitch.value };
   return { attitude, solution, mount, frame: toEnu, roadNear, start, end, roads: lines, at, calmYaw, underway };
 }
 

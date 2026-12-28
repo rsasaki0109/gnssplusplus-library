@@ -191,7 +191,7 @@ export function defaultPosName(rover, mode, corrections) {
  * opts: { mode, rover, base, nav, sp3, clk, out, elevationMask, maxEpochs,
  *         preset, iono, ratio, baseEcef: [x,y,z] | null, kml, verbose,
  *         ionoFree, enableAr, realtime, combined, imu, leverArm: [x,y,z] | null, tightCoupling,
- *         imuFormat, attitude, attitudeErrors, outageOutput, fgoPreset, corrections, l6e: [names], l6d: [names],
+ *         imuFormat, attitude, attitudeErrors, mountingPitch, outageOutput, fgoPreset, corrections, l6e: [names], l6d: [names],
  *         clasL6, hasIdd, hasPages, hasPagesFormat, b2bLog, antex, dcb, extra, workspaceNames }
  */
 export function buildPostCommand(opts) {
@@ -294,6 +294,7 @@ export function buildPostCommand(opts) {
     if (opts.attitude && opts.attitudeErrors) {
       for (const [flag, value] of attitudeErrorFlags(opts.preset)) cmd.flag(flag, ...(value === true ? [] : [value.join(',')]));
     }
+    if (opts.attitude && opts.mountingPitch) cmd.flag('--attitude-mounting-pitch');
     if (opts.outageOutput) cmd.flag('--outage-output', OUTAGE_OUTPUT_S);
     const ratio = finite(opts.ratio);
     if (ratio !== null) cmd.flag('--ratio', ratio);

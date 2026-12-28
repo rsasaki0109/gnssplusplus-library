@@ -158,7 +158,7 @@ try {
   // Vehicle preset, and its attitude in the 3D viewer: a new tab that asks this one for the files.
   await post('RTK + IMU, vehicle-attitude', async () => {
     await page.selectOption('#post-form select[name="preset"]', 'vehicle-attitude');
-    assert.match(await text('#tool-post [data-cmd]'), /--preset vehicle-attitude --attitude-csv rover_fused\.att\.csv --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0\.5,0\.5,1 --outage-output 0\.2/);
+    assert.match(await text('#tool-post [data-cmd]'), /--preset vehicle-attitude --attitude-csv rover_fused\.att\.csv --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0\.5,0\.5,1 --attitude-mounting-pitch --outage-output 0\.2/);
     assert.doesNotMatch(await text('#tool-post [data-cmd]'), /navi776-tc/);
   }, ['rover_fused.pos', 'rover_fused.att.csv']);
   const [viewer] = await Promise.all([context.waitForEvent('page'), page.click('#tool-post [data-outputs] .view-3d')]);
@@ -641,6 +641,7 @@ try {
   await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));
   await page.waitForFunction(() => document.querySelector('#clock').textContent === '0:14 / 1:08');
   assert.equal(await text('#pitch'), '+6.6°');
+  assert.match(await text('#car-pitch'), /^The car itself: \+4\.0°.*\+2\.6° ±0\.1°/);
   assert.equal(await page.isVisible('#scene'), true, 'the 3D view is drawn');
   const shades = await page.$eval('#scene', (canvas) => { // the scene holds light and dark parts, not one colour
     const c = Object.assign(document.createElement('canvas'), { width: 40, height: 25 });

@@ -6,12 +6,12 @@ GPS time of week 189736 to 189804: two streets, two corners and a slope. The fil
 
 ```bash
 gnss fuse --data-dir tokyo/run1 --lever-arm 0.31,0,0.55 --preset vehicle-attitude --out tokyo_run1.pos --attitude-csv tokyo_run1.att.csv \
-  --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1
+  --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1 --attitude-mounting-pitch
 ```
 
 Against the reference of the dataset (rms over these 68 s): roll 0.32, pitch 0.40, heading 1.49 degrees, nearly constant offsets;
-position within 0.24 m. The sigmas in the CSV (0.5 degrees for roll and pitch, 1.0 for heading) allow for such offsets through the last option;
-without the last two they are 0.02 to 0.2 degrees.
+position within 0.24 m. The sigmas in the CSV (0.5 degrees for roll and pitch, 1.0 for heading) allow for such offsets through `--attitude-sigma-floor-deg`;
+without the two sigma options they are 0.02 to 0.2 degrees. The last option adds the mounting pitch of the IMU in the car, 2.62 +/- 0.07 degrees here.
 
 Picked because the car turns and tilts a lot there. `web/attitude.html` opens with it, and the tests read it.
 
@@ -21,7 +21,7 @@ Picked because the car turns and tilts a lot there. `web/attitude.html` opens wi
 
 - `outage_reference`: the command above, with GNSS (within 2.1 m of the reference of the dataset).
 - `outage_plain`, `outage_preset`: `--preset vehicle-attitude` and `--preset vehicle-attitude-outage`, both with
-  `--outage-output 0.2` and the last two options above, on observations from 187843 to 188063 without the rover epochs between 187943 and 188003.
+  `--outage-output 0.2` and the last three options above, on observations from 187843 to 188063 without the rover epochs between 187943 and 188003.
 
 Picked because the two differ a lot there; it says nothing about outages in general
 (see `docs/attitude_ppc_validation.md`).

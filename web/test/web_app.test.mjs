@@ -1409,6 +1409,7 @@ test('attitude viewer: CSV without steps at north, gaps held', () => {
   assert.equal(isAttitudeCsv(SPP_POS), false);
   const drive = buildDrive(parseAttitudeCsv('a.csv', csv), null);
   assert.equal(drive.at(drive.start + 0.5).yaw, 180);
+  assert.equal(drive.attitude.mountPitch, null);
   assert.equal(drive.at(drive.start + 0.5).speed, null);
   assert.equal(drive.at(drive.start + 6).gap, true);
   assert.equal(drive.at(drive.start + 6).roll, 1);
@@ -1422,7 +1423,14 @@ test('attitude viewer: the bundled drive', () => {
   const drive = buildDrive(parseAttitudeCsv('tokyo_run1.att.csv', file('att.csv')), solution);
   assert.equal(drive.end - drive.start, 68);
   assert.equal(drive.roads.length, 1);
-  assert.ok(Math.abs(drive.mount.pitch - 2.6) < 0.5 && Math.abs(drive.mount.roll + 0.6) < 0.3, JSON.stringify(drive.mount));
+  // the mounting pitch comes from the file; the guess from the drawn road is close to it
+  assert.deepEqual(drive.attitude.mountPitch, { value: 2.6199, sigma: 0.0681, known: true });
+  assert.equal(drive.mount.pitch, 2.6199);
+  const early = file('att.csv').replaceAll(/,0\.0\d+$/gm, ',0.9'); // hardly driven yet
+  const guess = buildDrive(parseAttitudeCsv('a.csv', early), solution);
+  assert.equal(guess.attitude.mountPitch.known, false);
+  assert.ok(Math.abs(guess.mount.pitch - 2.6) < 0.5 && Math.abs(guess.mount.pitch - 2.6199) > 1e-3, JSON.stringify(guess.mount));
+  assert.ok(Math.abs(drive.mount.roll + 0.6) < 0.3, JSON.stringify(drive.mount));
   for (let s = 5; s < 68; s += 3) {
     const [a, b] = [drive.at(drive.start + s - 0.5), drive.at(drive.start + s + 0.5)];
     const course = Math.atan2(b.place[0] - a.place[0], b.place[1] - a.place[1]) * 180 / Math.PI;
@@ -1457,13 +1465,13 @@ test('attitude viewer: results laid over each other', () => {
 test('app to attitude viewer: vehicle presets, attitude CSV, options file', () => {
   const opts = {
     mode: 'rtk-imu', rover: 'rover.obs', base: 'base.obs', nav: 'base.nav', imu: 'imu.csv',
-    leverArm: ['0.31', '0', '0.55'], tightCoupling: true, attitude: true, attitudeErrors: true, outageOutput: true, preset: 'vehicle-attitude',
+    leverArm: ['0.31', '0', '0.55'], tightCoupling: true, attitude: true, attitudeErrors: true, mountingPitch: true, outageOutput: true, preset: 'vehicle-attitude',
   };
   const cmd = buildPostCommand(opts);
   // --navi776-tc after the preset would undo a part of it
   assert.equal(cmd.commandLine, 'gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --out rover_fused.pos '
     + '--rtk-pos-out rover_fused_rtk.pos --lever-arm 0.31,0,0.55 --preset vehicle-attitude --attitude-csv rover_fused.att.csv '
-    + '--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1 --outage-output 0.2');
+    + '--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1 --attitude-mounting-pitch --outage-output 0.2');
   assert.ok(cmd.outputs.includes('rover_fused.att.csv'));
   const toml = exportOptionsToml(opts);
   assert.doesNotMatch(toml, /navi776_tc|attitude_csv/);
@@ -1471,13 +1479,15 @@ test('app to attitude viewer: vehicle presets, attitude CSV, options file', () =
   assert.equal(back.fields.preset, 'vehicle-attitude');
   assert.equal(back.fields.outageOutput, true);
   assert.equal(back.fields.attitudeErrors, true);
+  assert.equal(back.fields.mountingPitch, true);
+  assert.equal(importOptionsToml(exportOptionsToml({ ...opts, mountingPitch: false })).fields.mountingPitch, false);
   assert.equal(back.extra, '');
   // without a vehicle preset the yaw sigma needs its option too; without the CSV there is nothing to widen
   const plain = { ...opts, preset: '' };
   assert.match(buildPostCommand(plain).commandLine, /--attitude-yaw-sigma-scaling --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1/);
   assert.equal(importOptionsToml(exportOptionsToml(plain)).fields.attitudeErrors, true);
   assert.equal(importOptionsToml(exportOptionsToml(plain)).extra, '');
-  assert.doesNotMatch(buildPostCommand({ ...opts, attitude: false }).commandLine, /sigma/);
+  assert.doesNotMatch(buildPostCommand({ ...opts, attitude: false }).commandLine, /sigma|mounting/);
   assert.doesNotMatch(buildPostCommand({ ...opts, attitudeErrors: false }).commandLine, /sigma/);
   // another floor than the form's stays as it is
   const other = importOptionsToml(toml.replace('[0.5, 0.5, 1]', '[0.2, 0.2, 0.4]'));
