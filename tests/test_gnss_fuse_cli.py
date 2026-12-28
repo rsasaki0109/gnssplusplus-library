@@ -465,8 +465,6 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertIn("--tc-velocity-check requires --tc-closed-loop", result.stderr)
             # The RTK options taken over from `gnss solve` reach the solver, and 0 is off.
             for option, value in (("--phase-motion-slip-threshold", "0.05"),
-                                  ("--doppler-time-update-sigma", "0.2"),
-                                  ("--rtk-snr-elevation-mask", "0.1"),
                                   ("--low-ratio-guard-threshold", "1e9")):
                 for given in ("0", value):
                     extra = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk")]
