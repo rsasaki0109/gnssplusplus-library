@@ -4,7 +4,7 @@
 // the tool's --no-* form, arrays only where the tool accepts them. Input and
 // output files are not written, as RTKPOST's options file omits them.
 
-import { IMU_FORMATS, MADOCA_AR, POST_MODES, OUTAGE_OUTPUT_S, RTK_IONO, RTK_PRESETS, VEHICLE_PRESETS, splitArgs } from './commands.js';
+import { attitudeErrorFlags, IMU_FORMATS, MADOCA_AR, POST_MODES, MOUNTING_FLOOR_DEG, OUTAGE_OUTPUT_S, RTK_IONO, RTK_PRESETS, VEHICLE_PRESETS, splitArgs } from './commands.js';
 
 // GUI option -> CLI key per tool. Keys follow the CLI flag names.
 const SOLVE_KEYS = { preset: 'preset', iono: 'iono', ratio: 'ratio', elevationMask: 'elevation_mask_deg', maxEpochs: 'max_epochs' };
@@ -78,6 +78,9 @@ export function exportOptionsToml(opts, commandHint = '') {
     if (arm.length === 3 && arm.some((v) => Number(v) !== 0)) entries.push(['lever_arm', arm]);
     if (opts.tightCoupling && !VEHICLE_PRESETS.includes(opts.preset)) entries.push(['navi776_tc', true]);
     if (opts.outageOutput) entries.push(['outage_output', OUTAGE_OUTPUT_S]);
+    if (opts.attitude && opts.attitudeErrors) {
+      for (const [flag, value] of attitudeErrorFlags(opts.preset)) entries.push([flag.slice(2).replace(/-/g, '_'), value]);
+    }
     if (opts.imuFormat && opts.imuFormat !== 'ppc') entries.push(['imu_format', opts.imuFormat]);
     for (const [field, key] of Object.entries(FUSE_KEYS)) {
       if (hasValue(opts[field])) entries.push([key, opts[field]]);
@@ -197,10 +200,14 @@ export function parseFlatToml(text) {
   return { sections };
 }
 
+// gnss fuse options that take their list as one argument (TomlArrayStyle::COMMA_JOINED).
+const COMMA_JOINED = ['lever_arm', 'imu_boresight_rpy_deg', 'imu_misalignment_rpy_deg', 'attitude_sigma_floor_deg'];
+
 function entryToArgs(key, value) {
   const flag = `--${key.replace(/_/g, '-')}`;
   if (value === true) return [flag];
   if (value === false) return [`--${NEGATIVE_FLAG[key] || `no-${key.replace(/_/g, '-')}`}`];
+  if (COMMA_JOINED.includes(key) && Array.isArray(value)) return [flag, value.join(',')];
   if (Array.isArray(value)) return [flag, ...value.map(String)];
   return [flag, String(value)];
 }
@@ -237,8 +244,14 @@ export function importOptionsToml(text) {
   if (isPpp) fields.pppCorr = 'products';
   // MADOCA PPP-AR convergence keys equal to the GUI's are implied by the mode.
   const madocaAr = isPpp && entries.some(([k, v]) => k === 'ar_method' && v === 'per-freq');
-  if (isFuse) Object.assign(fields, { tightCoupling: false, outageOutput: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
+  if (isFuse) Object.assign(fields, { tightCoupling: false, outageOutput: false, attitudeErrors: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
+  // The box in the form stands for these options only when all of them are there with its values.
+  const errorKeys = attitudeErrorFlags(entries.find(([k]) => k === 'preset')?.[1]).map(([flag]) => flag.slice(2).replace(/-/g, '_'));
+  const errorsAsInForm = isFuse && errorKeys.every((key) => entries.some(([k, v]) => k === key
+    && (key === 'attitude_sigma_floor_deg' ? String(v) === String(MOUNTING_FLOOR_DEG) : v === true)));
+  if (errorsAsInForm) fields.attitudeErrors = true;
   for (const [key, value] of entries) {
+    if (errorsAsInForm && errorKeys.includes(key)) continue;
     if (FILE_KEYS.includes(key) && typeof value === 'string') {
       files[key === 'obs' ? 'rover' : key] = value.split(/[\\/]/).pop();
       continue;

@@ -91,9 +91,11 @@ cannot play. Without WebCodecs the button is not shown.
 - The numbers are the angles in the file, those of the sensor. The 3D car is drawn without the
   constant roll and pitch left on the road (the middle over all moments above 18 km/h), which
   looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.
-- The estimated errors are the sigmas of the filter. They leave out constant offsets: the sample
-  claims 0.02 to 0.14 degrees, and is 0.3 (roll), 0.4 (pitch) and 1.5 (heading) degrees off the
-  reference of the dataset.
+- The estimated errors are the 1-sigma columns of the CSV. The samples were made with
+  [`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)
+  and claim 0.5 (roll, pitch) and 1.0 (heading) degrees; the ordinary drive is 0.3, 0.4 and 1.5 degrees off the reference of the
+  dataset. Without these options a file claims 0.02 to 0.2 degrees for the same angles. They do not cover everything: without GNSS
+  the pitch of `vehicle-attitude` is up to 6 degrees off with an estimated error of at most 1.4.
 - The road is the driven path, smoothed over about 13 m; its width and lanes are made up.
 
 ## Quick tour
@@ -192,6 +194,9 @@ settings, so that box is off then. *Attitude CSV* (on by default) writes `<solut
 next to it, or *3D* in Files, shows it with the solution in the [attitude viewer](#attitude-viewer) in a new tab.
 The files go from tab to tab, so keep the app's tab open. *Write through GNSS outages* (`--outage-output 0.2`) is ticked
 along with the vehicle presets: without those rows the car stands still in a tunnel; their error grows with time.
+So is *Realistic attitude errors* (`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`): it widens the errors in the CSV,
+not the angles. Untick it, or give your own floor under *Extra arguments*, if the mounting angle of the IMU was calibrated. With another preset it
+adds `--attitude-yaw-sigma-scaling`, which the vehicle presets contain; the combination was checked with `vehicle-attitude` only.
 A whole PPC drive runs in the tab: Tokyo run1 (40 min, 130 MB of files) took 80 s and run3 (51 min, 240 MB) 140 s,
 both at once in Chromium on a 4-core cloud machine. On run1 the positions agree with the native tool to 4 mm.
 A result opens where the car first moves with a known heading.
