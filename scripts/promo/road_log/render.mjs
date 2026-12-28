@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Render the road-log promo (1080x1920, 30 fps, ja; why.html also with PROMO_LANG=en) from scene.html.
+// Render the road-log promo (1080x1920, 30 fps, ja; why.html and trust.html also with PROMO_LANG=en) from scene.html.
 //
 //   python3 scripts/promo/road_log/prepare_scene.py --out <work>/data
 //   (cd <work> && npm i three @fontsource/noto-sans-jp)
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const [workArg, outArg, ...stills] = process.argv.slice(2);
 if (!outArg) { console.error('usage: render.mjs <work> <out.mp4 | stills dir> [seconds ...]'); process.exit(2); }
-const scene = process.env.SCENE || 'scene.html'; // or blame.html
+const scene = process.env.SCENE || 'scene.html'; // or blame.html, why.html or trust.html
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..'), work = resolve(workArg), out = resolve(outArg);
 const FPS = 30, WORKERS = +(process.env.WORKERS || 4); // why.html needs about 4.5 GB each
