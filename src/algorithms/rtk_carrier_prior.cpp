@@ -89,6 +89,44 @@ TdcpSolution solveTdcpDisplacement(const std::vector<TdcpRow>& input_rows,
     return solution;
 }
 
+std::vector<bool> findSlippedRows(const std::vector<TdcpRow>& rows, double threshold_m,
+                                  const TdcpConfig& config) {
+    // Least squares spreads one jump over the good rows, so start from a fit
+    // with absolute-value weights, which a few jumps do not move.
+    std::vector<TdcpRow> weighted = rows;
+    LeastSquares start;
+    for (int iteration = 0; iteration < 20; ++iteration) {
+        if (static_cast<int>(rows.size()) < std::max(config.min_rows, 5)) return {};
+        start = solve(weighted);
+        if (!start.ok) return {};
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const double normalized =
+                std::abs(start.residual(static_cast<Eigen::Index>(i))) / rows[i].sigma_m;
+            weighted[i].sigma_m = rows[i].sigma_m * std::sqrt(std::max(normalized, 1.0));
+        }
+    }
+    std::vector<TdcpRow> agreeing;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (std::abs(start.residual(static_cast<Eigen::Index>(i))) <= threshold_m) {
+            agreeing.push_back(rows[i]);
+        }
+    }
+    const TdcpSolution fit = solveTdcpDisplacement(agreeing, config);
+    if (!fit.ok) return {};
+    std::vector<bool> slipped(rows.size(), false);
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const double residual =
+            rows[i].delta_m + rows[i].los.dot(fit.displacement_ecef) - fit.clock_term_m;
+        if (std::abs(residual) > threshold_m) {
+            slipped[i] = true;
+            ++count;
+        }
+    }
+    if (3 * count > rows.size()) return {};
+    return slipped;
+}
+
 CodeConsistency evaluateCodeConsistency(const std::vector<double>& residuals_m,
                                         const std::vector<double>& elevations_rad,
                                         double threshold_m,

@@ -33,7 +33,7 @@ export const POST_MODES = {
   'ppp-static': { tool: 'gnss_ppp', label: 'PPP Static', pppMotion: '--static', needs: ['rover'] },
 };
 
-export const RTK_PRESETS = ['survey', 'low-cost', 'moving-base', 'odaiba', 'urban'];
+export const RTK_PRESETS = ['survey', 'low-cost', 'moving-base', 'odaiba', 'urban', 'robot'];
 export const RTK_IONO = ['auto', 'off', 'iflc', 'est'];
 export const IMU_FORMATS = ['ppc', 'rtklibexplorer-sf'];
 export const FGO_PRESETS = ['real-data-float', 'real-data-fixed', 'default'];

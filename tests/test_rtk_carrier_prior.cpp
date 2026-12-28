@@ -44,6 +44,31 @@ std::vector<TdcpRow> makeRows(const Eigen::Vector3d& displacement, double clock_
     return rows;
 }
 
+// RTKConfig::phase_motion_slip_threshold.
+TEST(RtkPhaseMotionSlips, FlagsOnlyTheJumpedCarrierWhateverTheMotion) {
+    // 2 m/s^2 of braking over 1 s moves the rover 1 m off a constant-velocity
+    // prediction; it is still one displacement.
+    for (const Eigen::Vector3d& motion :
+         {Eigen::Vector3d(0.0, 0.0, 0.0), Eigen::Vector3d(4.0, -9.0, 1.0)}) {
+        auto rows = makeRows(motion, 27.0, 10, 0.002);
+        for (const bool flag : findSlippedRows(rows, 0.05)) EXPECT_FALSE(flag);
+        rows[3].delta_m += 0.19;  // one L1 cycle
+        rows[7].delta_m -= 0.095;  // half a cycle
+        const auto slipped = findSlippedRows(rows, 0.05);
+        ASSERT_EQ(slipped.size(), rows.size());
+        for (std::size_t i = 0; i < slipped.size(); ++i) {
+            EXPECT_EQ(slipped[i], i == 3 || i == 7) << i;
+        }
+    }
+}
+
+TEST(RtkPhaseMotionSlips, GivesNoAnswerWithoutACommonDisplacement) {
+    EXPECT_TRUE(findSlippedRows(makeRows(Eigen::Vector3d::Zero(), 0.0, 4, 0.0), 0.05).empty());
+    auto rows = makeRows(Eigen::Vector3d::Zero(), 0.0, 10, 0.0);
+    for (std::size_t i = 0; i < rows.size(); ++i) rows[i].delta_m += 0.19 * double((i * i) % 7);
+    EXPECT_TRUE(findSlippedRows(rows, 0.05).empty());
+}
+
 TEST(RtkCarrierPriorTdcp, RecoversDisplacementAndClockTerm) {
     const Eigen::Vector3d truth(0.31, -0.12, 0.07);
     const auto solution = solveTdcpDisplacement(makeRows(truth, 13.4, 8, 0.002));
@@ -330,6 +355,83 @@ TEST(RtkCarrierPriorScene, BlockedZenithSideCodeNoLongerDefinesThePosition) {
     EXPECT_GT(on.stats.phase_initialised_ambiguities, 0U);
     EXPECT_LT(on.max_error_m, 1.0);
     EXPECT_LT(on.max_error_m, 0.5 * off.max_error_m);
+}
+
+// RTKConfig::phase_motion_slip_threshold and doppler_time_update_sigma_mps on
+// a rover logged once a second that speeds up and brakes within each second, so
+// that neither the Doppler at one end nor the mean of both predicts the phase.
+struct MovingResult {
+    int slips = 0;
+    int slips_at_jump = 0;
+    double mean_error_m = 0.0;
+};
+
+MovingResult runMovingScene(double slip_threshold, double time_update_sigma, bool jump,
+                            double code_error_m) {
+    const auto nav = constellation();
+    const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
+    RTKProcessor::RTKConfig config;
+    config.position_mode = RTKProcessor::RTKConfig::PositionMode::KINEMATIC;
+    config.elevation_mask = 5.0 * M_PI / 180.0;
+    config.ratio_threshold = 1.0e9;
+    config.ambiguity_ratio_threshold = 1.0e9;
+    config.outlier_threshold = 30.0;  // as gnss_solve
+    config.phase_motion_slip_threshold = slip_threshold;
+    config.doppler_time_update_sigma_mps = time_update_sigma;
+    RTKProcessor processor(config);
+    ProcessorConfig processor_config;
+    processor_config.elevation_mask = 5.0;
+    EXPECT_TRUE(processor.initialize(processor_config));
+    processor.setBasePosition(kBase);
+
+    const Vector3d direction = Vector3d(0.0, 0.8, 0.6);
+    constexpr double kAmplitudeM = 2.0;
+    constexpr double kRate = 1.3;  // rad/s
+    MovingResult result;
+    constexpr int kEpochs = 60;
+    constexpr int kJumpEpoch = 40;
+    for (int epoch = 0; epoch < kEpochs; ++epoch) {
+        const double t = epoch;
+        const Vector3d position = kRover + direction * kAmplitudeM * std::sin(kRate * t);
+        const Vector3d velocity = direction * kAmplitudeM * kRate * std::cos(kRate * t);
+        auto rover = observations(nav, epochTime(t), position, 30.0, prns, 0.0, true);
+        const auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0, true);
+        rover.receiver_position = position;
+        for (auto& obs : rover.observations) {
+            const uint8_t prn = obs.satellite.prn;
+            obs.doppler -= (geometry(nav, prn, epochTime(t), position + 0.5 * velocity).range_m -
+                            geometry(nav, prn, epochTime(t), position - 0.5 * velocity).range_m) /
+                           kWavelengthM;
+            obs.pseudorange += code_error_m * std::sin(2.1 * epoch + 1.7 * prn);
+            if (jump && prn == prns[2] && epoch >= kJumpEpoch) obs.carrier_phase += 1.0;
+        }
+        const auto solution = processor.processRTKEpoch(rover, base, nav);
+        const int slips = processor.getLastDebugTelemetry().doppler_slip_l1_count;
+        result.slips += slips;
+        if (epoch == kJumpEpoch) result.slips_at_jump = slips;
+        if (epoch >= 10 && solution.isValid()) {
+            result.mean_error_m += (solution.position_ecef - position).norm() / (kEpochs - 10);
+        }
+    }
+    return result;
+}
+
+TEST(RtkPhaseMotionSlips, MotionIsNoSlipButAJumpIs) {
+    EXPECT_EQ(RTKProcessor::RTKConfig().phase_motion_slip_threshold, 0.0);
+    // The Doppler test takes the motion for slips on most satellites.
+    EXPECT_GT(runMovingScene(0.0, 0.0, false, 0.0).slips, 60);
+    EXPECT_EQ(runMovingScene(0.05, 0.0, false, 0.0).slips, 0);
+    const auto jumped = runMovingScene(0.05, 0.0, true, 0.0);
+    EXPECT_EQ(jumped.slips, 1);
+    EXPECT_EQ(jumped.slips_at_jump, 1);
+}
+
+TEST(RtkDopplerTimeUpdate, FloatFollowsTheRoverAndAveragesTheCode) {
+    EXPECT_EQ(RTKProcessor::RTKConfig().doppler_time_update_sigma_mps, 0.0);
+    const auto seeded = runMovingScene(0.05, 0.0, false, 3.0);
+    const auto carried = runMovingScene(0.05, 0.2, false, 3.0);
+    EXPECT_LT(carried.mean_error_m, 1.5);
+    EXPECT_LE(carried.mean_error_m, 1.1 * seeded.mean_error_m);
 }
 
 }  // namespace

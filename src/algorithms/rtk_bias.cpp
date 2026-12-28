@@ -184,6 +184,58 @@ void RTKProcessor::updateTdcpDiagnostics(
     }
 }
 
+std::optional<std::array<std::set<SatelliteId>, 3>> RTKProcessor::detectPhaseMotionSlips(
+    const std::map<SatelliteId, SatelliteData>& sat_data, const GNSSTime& epoch_time) {
+    const std::map<SatelliteId, SatelliteData> previous = std::move(phase_motion_previous_);
+    const double dt = std::abs(epoch_time - phase_motion_previous_time_);
+    phase_motion_previous_ = sat_data;
+    phase_motion_previous_time_ = epoch_time;
+    if (previous.empty() || !(dt > 0.0) || dt > 5.0) return std::nullopt;
+
+    // Metres of position error move the change of the range by millimetres only.
+    const Vector3d position = base_position_ + filter_state_.state.head<3>();
+    const auto range = [&](const SatelliteData& s) {
+        return geodist_range(s.sat_pos, position) + tropModel(position, s.elevation) -
+               geodist_range(s.sat_pos_base, base_position_) -
+               tropModel(base_position_, s.base_elevation);
+    };
+    const auto phase = [](const SatelliteData& s, int freq) {
+        if (freq == 0) return s.has_l1 ? (s.rover_l1_phase - s.base_l1_phase) * s.l1_wavelength : 0.0;
+        if (freq == 1) return s.has_l2 ? (s.rover_l2_phase - s.base_l2_phase) * s.l2_wavelength : 0.0;
+        return s.has_l5 ? (s.rover_l5_phase - s.base_l5_phase) * s.l5_wavelength : 0.0;
+    };
+    const rtk_carrier_prior::TdcpConfig config;
+    std::vector<rtk_carrier_prior::TdcpRow> rows;
+    std::vector<std::pair<SatelliteId, int>> signals;
+    for (const auto& [sat, sd] : sat_data) {
+        const auto before = previous.find(sat);
+        if (before == previous.end() || sd.elevation <= 0.0) continue;
+        const double range_change = range(sd) - range(before->second);
+        for (int freq = 0; freq < (rtk_config_.enable_l5 ? 3 : 2); ++freq) {
+            const double now = phase(sd, freq);
+            const double then = phase(before->second, freq);
+            if (now == 0.0 || then == 0.0) continue;
+            // The receiver itself says so: updateBias() resets these already.
+            if (((sd.roverLli(freq) | sd.baseLli(freq)) & 0x01) != 0) continue;
+            rtk_carrier_prior::TdcpRow row;
+            row.delta_m = now - then - range_change;
+            row.los = (sd.sat_pos - position).normalized();
+            row.sigma_m = config.sigma_zenith_m /
+                          std::max(std::sin(sd.elevation), config.min_sin_elevation);
+            rows.push_back(row);
+            signals.emplace_back(sat, freq);
+        }
+    }
+    const auto slipped = rtk_carrier_prior::findSlippedRows(
+        rows, rtk_config_.phase_motion_slip_threshold, config);
+    if (slipped.empty()) return std::nullopt;
+    std::array<std::set<SatelliteId>, 3> result;
+    for (std::size_t i = 0; i < slipped.size(); ++i) {
+        if (slipped[i]) result[static_cast<std::size_t>(signals[i].second)].insert(signals[i].first);
+    }
+    return result;
+}
+
 void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_data, double dt_s,
                               const GNSSTime& epoch_time, const GNSSTime& base_epoch_time) {
     updateTdcpDiagnostics(sat_data, dt_s);
@@ -415,6 +467,13 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
             doppler_history_l5_hz_.clear();
             has_doppler_history_time_ = false;
             has_doppler_history_base_time_ = false;
+        }
+    }
+    if (rtk_config_.phase_motion_slip_threshold > 0.0) {
+        if (auto slips = detectPhaseMotionSlips(sat_data, epoch_time)) {
+            doppler_slips_l1 = std::move((*slips)[0]);
+            doppler_slips_l2 = std::move((*slips)[1]);
+            doppler_slips_l5 = std::move((*slips)[2]);
         }
     }
     debug_telemetry_.doppler_slip_l1_count = static_cast<int>(doppler_slips_l1.size());

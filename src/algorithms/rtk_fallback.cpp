@@ -336,6 +336,29 @@ void RTKProcessor::recordFallbackEpoch(
     resetAmbiguityStatesForReacquisition(rover_obs, nav, false);
 }
 
+bool RTKProcessor::applyDopplerTimeUpdate(const ObservationData& rover_obs,
+                                          const NavigationData& nav) {
+    constexpr double kMaxGapS = 2.1;
+    const bool had_velocity = has_time_update_velocity_;
+    const Vector3d previous_velocity = time_update_velocity_ecef_;
+    const double dt = had_velocity ? rover_obs.time - time_update_velocity_time_ : 0.0;
+    has_time_update_velocity_ = false;
+    if (filter_state_.state.size() < BASE_STATES) return false;
+    const auto velocity = spp_velocity::solveRobustVelocityFromObservations(
+        rover_obs, nav, base_position_ + filter_state_.state.head<3>());
+    if (!velocity.ok || !velocity.velocity_ecef.allFinite()) return false;
+    time_update_velocity_ecef_ = velocity.velocity_ecef;
+    time_update_velocity_time_ = rover_obs.time;
+    has_time_update_velocity_ = true;
+    // dt == 0: a reset within this epoch wants a new position from SPP.
+    if (!had_velocity || !std::isfinite(dt) || dt == 0.0 || std::abs(dt) > kMaxGapS) return false;
+    const double sigma = rtk_config_.doppler_time_update_sigma_mps * dt;
+    return rtk_ins_time_update::apply(
+        filter_state_.state, filter_state_.covariance,
+        0.5 * (previous_velocity + velocity.velocity_ecef) * dt,
+        sigma * sigma * Matrix3d::Identity(), 0.0);
+}
+
 void RTKProcessor::resetPositionToSPP(
     const ObservationData& rover_obs,
     const NavigationData& nav) {
@@ -433,6 +456,11 @@ void RTKProcessor::resetPositionToSPP(
             }
         }
         filter_state_.covariance.block<BASE_STATES, BASE_STATES>(0, 0) = prior_cov;
+        return;
+    }
+
+    if (rtk_config_.doppler_time_update_sigma_mps > 0.0 && !moving_base_mode &&
+        applyDopplerTimeUpdate(rover_obs, nav)) {
         return;
     }
 
