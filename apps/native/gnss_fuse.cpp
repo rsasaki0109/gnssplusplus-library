@@ -559,6 +559,8 @@ void printAdvancedUsage(const char* program_name) {
         << "                                (>= 1) by which the filter's own yaw corrections exceed\n"
         << "                                what it expects of them; the filter is unchanged. Leaves\n"
         << "                                out the mounting angle. Default: off\n"
+        << "  --attitude-tilt-sigma-scaling\n"
+        << "                                The same for the roll and pitch sigma. Default: off\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -998,6 +1000,7 @@ public:
     /// covariance (rad^2); written as 1-sigma roll/pitch/yaw in degrees.
     void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
                const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale,
+               double tilt_sigma_scale,
                double mounting_yaw_rad = 0.0, double mounting_yaw_sigma_rad = 0.0) {
         if (!file_.is_open()) {
             return;
@@ -1006,6 +1009,7 @@ public:
         Eigen::Matrix3d rpy_cov = libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(
             attitude_body_to_enu, attitude_error_cov_rad2);
         rpy_cov(2, 2) *= yaw_sigma_scale * yaw_sigma_scale;
+        rpy_cov.topLeftCorner<2, 2>() *= tilt_sigma_scale * tilt_sigma_scale;
         file_ << time.week << "," << std::fixed << std::setprecision(3) << time.tow << ","
               << std::setprecision(4) << angles.roll_deg << "," << angles.pitch_deg << ","
               << angles.yaw_deg;
@@ -1251,6 +1255,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_lateral_constraint = true;
         } else if (arg == "--attitude-yaw-sigma-scaling") {
             options.fusion_config.yaw_sigma_scale_enable = true;
+        } else if (arg == "--attitude-tilt-sigma-scaling") {
+            options.fusion_config.tilt_sigma_scale_enable = true;
         } else if (arg == "--output-heading-hold") {
             options.output_heading_hold = true;
         } else if (arg == "--output-heading-hold-steady-rate") {
@@ -1911,7 +1917,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                                   fusion_processor.state().covariance.block<3, 3>(
                                       libgnss::fusion_index::ATTITUDE,
                                       libgnss::fusion_index::ATTITUDE),
-                                  fusion_processor.yawSigmaScale());
+                                  fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale());
         }
         ++processed_epochs;
     }
@@ -2020,7 +2026,7 @@ int runPositionSolutionFusion(
                 fusion_processor.state().nominal.attitude_body_to_enu,
                 fusion_processor.state().covariance.block<3, 3>(
                     libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE),
-                fusion_processor.yawSigmaScale());
+                fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale());
         }
         ++processed_epochs;
     }
@@ -2311,7 +2317,8 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     const auto write_output = [&](const EpochOutput& row) {
         fused_solution.addSolution(row.output);
         attitude_writer.write(row.attitude_time, row.attitude_body_to_enu, row.attitude_error_cov_rad2,
-                              row.yaw_sigma_scale, row.mounting_yaw_rad, row.mounting_yaw_sigma_rad);
+                              row.yaw_sigma_scale, row.tilt_sigma_scale, row.mounting_yaw_rad,
+                              row.mounting_yaw_sigma_rad);
     };
     // Writes the carried rows if they fill a gap of more than 1 s up to `end`.
     const auto close_gap = [&](const libgnss::GNSSTime& end) {
