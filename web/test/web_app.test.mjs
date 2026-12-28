@@ -1457,19 +1457,32 @@ test('attitude viewer: results laid over each other', () => {
 test('app to attitude viewer: vehicle presets, attitude CSV, options file', () => {
   const opts = {
     mode: 'rtk-imu', rover: 'rover.obs', base: 'base.obs', nav: 'base.nav', imu: 'imu.csv',
-    leverArm: ['0.31', '0', '0.55'], tightCoupling: true, attitude: true, outageOutput: true, preset: 'vehicle-attitude',
+    leverArm: ['0.31', '0', '0.55'], tightCoupling: true, attitude: true, attitudeErrors: true, outageOutput: true, preset: 'vehicle-attitude',
   };
   const cmd = buildPostCommand(opts);
   // --navi776-tc after the preset would undo a part of it
   assert.equal(cmd.commandLine, 'gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --out rover_fused.pos '
-    + '--rtk-pos-out rover_fused_rtk.pos --lever-arm 0.31,0,0.55 --preset vehicle-attitude --attitude-csv rover_fused.att.csv --outage-output 0.2');
+    + '--rtk-pos-out rover_fused_rtk.pos --lever-arm 0.31,0,0.55 --preset vehicle-attitude --attitude-csv rover_fused.att.csv '
+    + '--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1 --outage-output 0.2');
   assert.ok(cmd.outputs.includes('rover_fused.att.csv'));
   const toml = exportOptionsToml(opts);
   assert.doesNotMatch(toml, /navi776_tc|attitude_csv/);
   const back = importOptionsToml(toml);
   assert.equal(back.fields.preset, 'vehicle-attitude');
   assert.equal(back.fields.outageOutput, true);
+  assert.equal(back.fields.attitudeErrors, true);
   assert.equal(back.extra, '');
+  // without a vehicle preset the yaw sigma needs its option too; without the CSV there is nothing to widen
+  const plain = { ...opts, preset: '' };
+  assert.match(buildPostCommand(plain).commandLine, /--attitude-yaw-sigma-scaling --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1/);
+  assert.equal(importOptionsToml(exportOptionsToml(plain)).fields.attitudeErrors, true);
+  assert.equal(importOptionsToml(exportOptionsToml(plain)).extra, '');
+  assert.doesNotMatch(buildPostCommand({ ...opts, attitude: false }).commandLine, /sigma/);
+  assert.doesNotMatch(buildPostCommand({ ...opts, attitudeErrors: false }).commandLine, /sigma/);
+  // another floor than the form's stays as it is
+  const other = importOptionsToml(toml.replace('[0.5, 0.5, 1]', '[0.2, 0.2, 0.4]'));
+  assert.equal(other.fields.attitudeErrors, false);
+  assert.match(other.extra, /--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0\.2,0\.2,0\.4/);
   // another interval than the form's stays as it is; the presets mean nothing to gnss solve
   assert.match(importOptionsToml('[gnss_fuse]\noutage_output = 0.5\n').extra, /--outage-output 0.5/);
   assert.match(importOptionsToml('[gnss_solve]\npreset = "vehicle-attitude"\n').extra, /--preset vehicle-attitude/);

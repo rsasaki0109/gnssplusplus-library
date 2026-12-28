@@ -100,6 +100,9 @@ public:
         // they removed says; GNSS errors that last for seconds make it larger.
         // Observes only: state and covariance stay as they are.
         bool yaw_sigma_scale_enable = false;
+        // The same for roll and pitch (tiltSigmaScale()): one factor, from the mean
+        // of the two ratios.
+        bool tilt_sigma_scale_enable = false;
 
         bool nhc_enable = false;  ///< off unless platform == vehicle (docs/design.md 3.8)
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
@@ -652,6 +655,8 @@ public:
      * corrections since the heading latch. 1 before it, or with
      * Config::yaw_sigma_scale_enable off. */
     double yawSigmaScale() const;
+    /** The same for the roll and pitch 1-sigma, with Config::tilt_sigma_scale_enable. */
+    double tiltSigmaScale() const;
     /** Heading of the IMU minus heading of the vehicle (rad, compass sense) and
      * its 1-sigma; 0 and the prior without Config::nhc_estimate_mounting_yaw. */
     double mountingYawRad() const { return mounting_yaw_rad_; }
@@ -850,14 +855,18 @@ private:
     double mounting_yaw_rad_ = 0.0;
     double mounting_variance_rad2_ = 0.0;
     Eigen::Matrix<double, 15, 1> mounting_cross_covariance_ = Eigen::Matrix<double, 15, 1>::Zero();
-    void updateYawSigmaScale(const GNSSTime& time);
-    void resetYawSigmaScale();
+    void updateSigmaScales(const GNSSTime& time);
+    void resetSigmaScales();
     bool yaw_block_started_ = false;
     GNSSTime yaw_block_start_;
     double yaw_block_correction_rad_ = 0.0;        // sum of the corrections in the block
     double yaw_block_variance_removed_rad2_ = 0.0;  // what the covariance expects of its square
     double yaw_scale_weighted_sum_ = 0.0;
     double yaw_scale_weight_ = 0.0;
+    Eigen::Vector2d tilt_block_correction_rad_ = Eigen::Vector2d::Zero();  // the same for roll and pitch
+    Eigen::Vector2d tilt_block_variance_removed_rad2_ = Eigen::Vector2d::Zero();
+    double tilt_scale_weighted_sum_ = 0.0;
+    double tilt_scale_weight_ = 0.0;
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
         int& consecutive_gate_rejections, bool consider_attitude_and_biases = false,

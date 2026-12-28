@@ -192,6 +192,7 @@
               <label data-show="ppp" data-show-corr="products madoca" class="check"><input type="checkbox" name="enableAr"> PPP ambiguity resolution</label>
               <label data-show="imu" class="check"><input type="checkbox" name="tightCoupling" checked> Tight coupling (<code>--navi776-tc</code>)</label>
               <label data-show="imu" class="check"><input type="checkbox" name="attitude" checked> Attitude CSV, to view in 3D (<code>--attitude-csv</code>)</label>
+              <label data-show="imu" class="check" title="--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1: the filter alone claims 0.03 deg where the angles are off by up to 1 deg. This widens the errors by what the corrections show and by 0.5, 0.5 and 1 deg (roll, pitch, heading) for a mounting angle nobody measured; the angles stay the same"><input type="checkbox" name="attitudeErrors"> Realistic attitude errors <span class="opt">IMU mounting not calibrated</span></label>
               <label data-show="imu" class="check" title="Also write what the IMU carries on where GNSS is missing for more than 1 s; the error grows with time"><input type="checkbox" name="outageOutput"> Write through GNSS outages (<code>--outage-output 0.2</code>)</label>
               <label data-show="rtk imu ppp" class="check"><input type="checkbox" name="kml" checked> Write KML</label>
               <label data-show="rtk" class="check"><input type="checkbox" name="verbose" checked> Progress (<code>--verbose</code>)</label>

@@ -337,7 +337,12 @@ export function drawChart(canvas, { series, start, end, time, clock, unit = '°'
   let [low, high] = [Infinity, -Infinity];
   const lines = series.map((s) => {
     const [from, to] = [lastAtOrBefore(s.t, start), lastAtOrBefore(s.t, end)];
-    for (let i = from; i <= to; i += 1) { low = Math.min(low, s.value[i]); high = Math.max(high, s.value[i]); }
+    for (let i = from; i <= to; i += 1) {
+      // room for the band, but a heading not known yet (180 deg) must not flatten the lines
+      const band = s.sigma && s.sigma[i] > 0 ? Math.min(s.sigma[i], 2) : 0;
+      low = Math.min(low, s.value[i] - band);
+      high = Math.max(high, s.value[i] + band);
+    }
     // long files: one point per half pixel is enough for the line, all points count for the axis
     const every = Math.max(1, Math.floor((to - from) / (2 * (box.right - box.left))));
     const spans = [];

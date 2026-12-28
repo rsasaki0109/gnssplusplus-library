@@ -614,15 +614,16 @@ TEST(FusionProcessorSyntheticTest, NhcFindsTheYawMountingAngle) {
     EXPECT_LT(on[2], 1.0);
 }
 
-TEST(FusionProcessorSyntheticTest, YawSigmaScaleGrowsWithLastingGnssErrorsOnly) {
+TEST(FusionProcessorSyntheticTest, SigmaScalesGrowWithLastingGnssErrorsOnly) {
     // Straight drive with an accelerating and braking speed; the GNSS velocity
     // error across the track is white, or is kept for 5 s at a time.
-    struct Result { double scale; Eigen::Matrix<double, 15, 15> covariance; double yaw_x; };
-    const auto drive = [](bool enable, int epochs_per_error) {
+    struct Result { double scale; double tilt; Eigen::Matrix<double, 15, 15> covariance; double yaw_x; };
+    const auto drive = [](bool yaw, bool tilt, int epochs_per_error) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
         config.lever_arm_body.setZero();
-        config.yaw_sigma_scale_enable = enable;
+        config.yaw_sigma_scale_enable = yaw;
+        config.tilt_sigma_scale_enable = tilt;
         LooseCouplingProcessor processor(config);
         EXPECT_EQ(processor.yawSigmaScale(), 1.0);
         std::mt19937 generator(7);
@@ -652,15 +653,24 @@ TEST(FusionProcessorSyntheticTest, YawSigmaScaleGrowsWithLastingGnssErrorsOnly) 
             processor.processGnssSolution(fix);
         }
         EXPECT_TRUE(processor.isHeadingAligned());
-        return Result{processor.yawSigmaScale(), processor.state().covariance,
+        return Result{processor.yawSigmaScale(), processor.tiltSigmaScale(), processor.state().covariance,
                       processor.state().nominal.attitude_body_to_enu.z()};
     };
-    const Result off = drive(false, 25);
-    const Result white = drive(true, 1);
-    const Result lasting = drive(true, 25);
+    const Result off = drive(false, false, 25);
+    const Result white = drive(true, true, 1);
+    const Result lasting = drive(true, true, 25);
     EXPECT_EQ(off.scale, 1.0);
+    EXPECT_EQ(off.tilt, 1.0);
     EXPECT_LT(white.scale, 1.5);
+    EXPECT_LT(white.tilt, 1.5);
     EXPECT_GT(lasting.scale, 2.0);
+    EXPECT_GT(lasting.tilt, 2.0);
+    const Result yaw_only = drive(true, false, 25);  // the two options do not touch each other
+    EXPECT_EQ(yaw_only.scale, lasting.scale);
+    EXPECT_EQ(yaw_only.tilt, 1.0);
+    const Result tilt_only = drive(false, true, 25);
+    EXPECT_EQ(tilt_only.scale, 1.0);
+    EXPECT_EQ(tilt_only.tilt, lasting.tilt);
     EXPECT_EQ(off.covariance, lasting.covariance);  // observes only
     EXPECT_EQ(off.yaw_x, lasting.yaw_x);
 }

@@ -518,6 +518,7 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::currentOutput() const 
         result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
             fusion_index::ATTITUDE, fusion_index::ATTITUDE);
         result.yaw_sigma_scale = output_source.yawSigmaScale();
+        result.tilt_sigma_scale = output_source.tiltSigmaScale();
         result.mounting_yaw_rad = output_source.mountingYawRad();
         result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
     }

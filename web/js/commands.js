@@ -37,6 +37,13 @@ export const RTK_PRESETS = ['survey', 'low-cost', 'moving-base', 'odaiba', 'urba
 // Presets of gnss fuse only; each stands for a whole set of options, tight coupling included.
 export const VEHICLE_PRESETS = ['vehicle-attitude', 'vehicle-attitude-outage'];
 export const OUTAGE_OUTPUT_S = '0.2';
+// Roll, pitch and yaw floor (deg) for an IMU whose mounting angle was never measured: docs/tilt_sigma_check.md
+export const MOUNTING_FLOOR_DEG = ['0.5', '0.5', '1'];
+/** Fuse options behind `attitudeErrors`: [flag, value or true]. The vehicle presets scale the yaw sigma already. */
+export const attitudeErrorFlags = (preset) => [
+  ...(VEHICLE_PRESETS.includes(preset) ? [] : [['--attitude-yaw-sigma-scaling', true]]),
+  ['--attitude-tilt-sigma-scaling', true], ['--attitude-sigma-floor-deg', MOUNTING_FLOOR_DEG],
+];
 export const RTK_IONO = ['auto', 'off', 'iflc', 'est'];
 export const IMU_FORMATS = ['ppc', 'rtklibexplorer-sf'];
 export const FGO_PRESETS = ['real-data-float', 'real-data-fixed', 'default'];
@@ -184,7 +191,7 @@ export function defaultPosName(rover, mode, corrections) {
  * opts: { mode, rover, base, nav, sp3, clk, out, elevationMask, maxEpochs,
  *         preset, iono, ratio, baseEcef: [x,y,z] | null, kml, verbose,
  *         ionoFree, enableAr, realtime, combined, imu, leverArm: [x,y,z] | null, tightCoupling,
- *         imuFormat, attitude, outageOutput, fgoPreset, corrections, l6e: [names], l6d: [names],
+ *         imuFormat, attitude, attitudeErrors, outageOutput, fgoPreset, corrections, l6e: [names], l6d: [names],
  *         clasL6, hasIdd, hasPages, hasPagesFormat, b2bLog, antex, dcb, extra, workspaceNames }
  */
 export function buildPostCommand(opts) {
@@ -284,6 +291,9 @@ export function buildPostCommand(opts) {
     if (opts.tightCoupling && !VEHICLE_PRESETS.includes(opts.preset)) cmd.flag('--navi776-tc');
     if (opts.preset) cmd.flag('--preset', opts.preset);
     if (opts.attitude) cmd.output('--attitude-csv', `${stem(out)}.att.csv`);
+    if (opts.attitude && opts.attitudeErrors) {
+      for (const [flag, value] of attitudeErrorFlags(opts.preset)) cmd.flag(flag, ...(value === true ? [] : [value.join(',')]));
+    }
     if (opts.outageOutput) cmd.flag('--outage-output', OUTAGE_OUTPUT_S);
     const ratio = finite(opts.ratio);
     if (ratio !== null) cmd.flag('--ratio', ratio);

@@ -257,6 +257,8 @@ public:
         Eigen::Matrix3d attitude_error_cov_rad2 = Eigen::Matrix3d::Zero();
         /// LooseCouplingProcessor::yawSigmaScale() of that filter; not applied above.
         double yaw_sigma_scale = 1.0;
+        /// Its tiltSigmaScale(); not applied above either.
+        double tilt_sigma_scale = 1.0;
         /// Its mountingYawRad() and mountingYawSigmaRad().
         double mounting_yaw_rad = 0.0;
         double mounting_yaw_sigma_rad = 0.0;

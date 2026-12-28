@@ -46,7 +46,7 @@ const I18N = {
     noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
     noOverlap: '姿勢と位置の時刻が重なっていません。同じ走行のファイルを選んでください。', failed: '読めませんでした: {msg}',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。数字とグラフだけを表示します。', gap: '記録の抜け',
-    caveat: '推定誤差は計算による見積もりで、ずっと同じだけずれる分は含みません。見本を基準の測定と比べた差は、左右 0.3°・前後 0.4°・向き 1.5° でほぼ一定でした。数字はセンサーの傾きで、3Dの車は取り付けの傾きとみられる一定の分を引いて描いています。道は車が通った跡をなめらかにして描いたもので、道幅、車線、車の形は実物と違います。',
+    caveat: '推定誤差は計算による見積もりです。見本では、測っていない取り付け角の分として左右・前後 0.5°、向き 1° を加えています。基準の測定と比べた差は、普通の走行の見本で左右 0.3°・前後 0.4°・向き 1.5° と、ほぼ一定でした。GNSS が切れた vehicle-attitude の車は、前後の傾きが最大 6° ずれ、推定誤差はそれより小さすぎます。数字はセンサーの傾きで、3Dの車は取り付けの傾きとみられる一定の分を引いて描いています。道は車が通った跡をなめらかにして描いたもので、道幅、車線、車の形は実物と違います。',
     credits: '見本: PPC-Dataset 東京 run1（MIT ライセンス、© 2025 Taro Suzuki）の一部を gnss fuse で解いた結果。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
@@ -77,7 +77,7 @@ const I18N = {
     noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
     noOverlap: 'The attitude and the positions do not overlap in time. Choose files of the same drive.', failed: 'Could not read the files: {msg}',
     noWebgl: 'This browser cannot draw in 3D (WebGL). Only the numbers and charts are shown.', gap: 'gap in the record',
-    caveat: 'The estimated error comes from the solver and leaves out constant offsets. Against the reference of the dataset the sample is off by 0.3° in roll, 0.4° in pitch and 1.5° in heading, nearly constant. The numbers are the tilt of the sensor; the 3D car is drawn without the constant part that looks like its mounting. The road is the smoothed path of the car; its width, its lanes and the shape of the car are not the real ones.',
+    caveat: 'The estimated error comes from the solver. In the samples it includes 0.5° in roll and pitch and 1° in heading for a mounting angle nobody measured. Against the reference of the dataset the ordinary drive is off by 0.3° in roll, 0.4° in pitch and 1.5° in heading, nearly constant. Without GNSS the pitch of vehicle-attitude is off by up to 6°, more than its estimated error allows for. The numbers are the tilt of the sensor; the 3D car is drawn without the constant part that looks like its mounting. The road is the smoothed path of the car; its width, its lanes and the shape of the car are not the real ones.',
     credits: 'Sample: part of PPC-Dataset Tokyo run1 (MIT licence, © 2025 Taro Suzuki), solved with gnss fuse. 3D drawing: three.js (MIT licence).',
   },
 };
