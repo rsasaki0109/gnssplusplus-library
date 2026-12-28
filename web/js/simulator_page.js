@@ -16,7 +16,7 @@ import { drawSkyMap, parseCityGrid, timeIndexForHour, toLatLon, toLocal } from '
 const I18N = {
   ja: {
     pageTitle: 'GPS 信号シミュレータ：道をなぞってデータを作る | libgnss++',
-    navSky: '衛星見え方マップ', navProp: '電波伝搬', navSpoof: 'スプーフィング', navLog: 'ログ診断', navGui: 'フル機能 GUI', navDocs: 'しくみ',
+    navSky: '衛星見え方マップ', navProp: '電波伝搬', navSpoof: 'スプーフィング', navLog: 'ログ診断', navAttitude: '車の姿勢3Dビューア', navGui: 'フル機能 GUI', navDocs: 'しくみ',
     title: 'GPS 信号シミュレータ：道をなぞってデータを作る',
     lead: '街を選んで地図の道をなぞると、そこを走る受信機に届く GPS 信号を作ります。ビルの遮蔽と反射入り。妨害電波やスプーフィングも足せます。受信機も SDR も要りません。計算はすべてこのブラウザの中です。',
     placeLabel: '場所', hourLabel: '現地時刻', speedLabel: '速さ', secondsLabel: '長さ', interferenceLabel: '妨害',
@@ -66,7 +66,7 @@ const I18N = {
   },
   en: {
     pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
-    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navGui: 'Full GUI', navDocs: 'How it works',
+    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navAttitude: 'Car attitude in 3D', navGui: 'Full GUI', navDocs: 'How it works',
     title: 'GPS signal simulator: draw a route, download the data',
     lead: 'Pick a city and tap along a street: this page makes the GPS signals that reach a receiver driving there, blocked and reflected by the buildings, with a jammer or a spoofer if you like. No receiver or SDR needed. Everything is computed in your browser.',
     placeLabel: 'Place', hourLabel: 'Local time', speedLabel: 'Speed', secondsLabel: 'Length', interferenceLabel: 'Interference',

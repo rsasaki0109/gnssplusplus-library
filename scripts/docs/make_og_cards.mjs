@@ -6,7 +6,7 @@
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
 //   node scripts/docs/make_og_cards.mjs site pages/img [name ...]
 //
-// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg and og-simulator.jpg; the pages' og:image tags
+// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg and og-attitude.jpg; the pages' og:image tags
 // point at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
@@ -89,6 +89,16 @@ const CARDS = [
     sub: '街の道をなぞるだけ。ビルの反射も妨害も入った信号データを、受信機なしで',
     en: 'Draw a route, download its GPS signals',
   },
+  {
+    name: 'attitude',
+    url: 'attitude.html#lang=ja&t=14',
+    ready: () => /^0:14/.test(document.querySelector('#clock').textContent),
+    shot: '#scene',
+    title: '車の姿勢を<br>3Dで見る',
+    sub: 'GNSS と慣性センサーから求めた傾きと向きを、東京の実走行で再生',
+    en: 'See how the car tilts and turns in 3D',
+    foot: 'ブラウザで動く',
+  },
 ];
 
 const browser = await chromium.launch();
@@ -125,7 +135,7 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
     .pics img:last-child { flex: 1 1 0; }
   </style></head><body>
     <div class="text"><div class="brand"><b>libgnss++</b> Web</div><h1>${card.title}</h1><p>${card.sub}</p>
-      <div class="foot">${card.en}<br><span>ブラウザで動く（WebAssembly）</span></div></div>
+      <div class="foot">${card.en}<br><span>${card.foot || 'ブラウザで動く（WebAssembly）'}</span></div></div>
     <div class="pics">${pictures}</div></body></html>`);
   await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
   const jpg = await page.screenshot({ type: 'jpeg', quality: 82, clip: { x: 0, y: 0, width: 1200, height: 630 } });

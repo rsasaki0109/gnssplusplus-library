@@ -50,11 +50,36 @@ Four standalone pages, made to be shared
   (`gnss_city_visibility --track-csv`, `gnss_signal_sim --track`,
   `gnss_signal_rx --reacquire` and `gnss_spp`)
   ([guide](signal_simulation.md#in-the-browser)).
+- [`attitude.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/attitude.html),
+  the attitude and positions of `gnss fuse` as a car driving along in 3D
+  ([below](#attitude-viewer)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
 
 ![Post-process: RTK + IMU on the bundled sample, with the run log and the outputs](web_app_post_process.png)
+
+## Attitude viewer
+
+`attitude.html` replays two files of [`gnss fuse`](attitude_ppc_validation.md):
+
+```bash
+gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 \
+  --preset vehicle-attitude --out fused.pos --attitude-csv attitude.csv
+```
+
+Drop both on the page: the car drives along the positions and shows roll, pitch and heading with
+their estimated errors. The attitude CSV alone works too; the car then moves on the spot. The page
+opens with 68 s of `gnss fuse` output for the PPC-Dataset (Tokyo run1, MIT licence). It needs no
+WebAssembly, and the files stay in the browser.
+
+- The numbers are the angles in the file, those of the sensor. The 3D car is drawn without the
+  constant roll and pitch left on the road (the middle over all moments above 18 km/h), which
+  looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.
+- The estimated errors are the sigmas of the filter. They leave out constant offsets: the sample
+  claims 0.02 to 0.14 degrees, and is 0.3 (roll), 0.4 (pitch) and 1.5 (heading) degrees off the
+  reference of the dataset.
+- The road is the driven path, smoothed over about 13 m; its width and lanes are made up.
 
 ## Quick tour
 

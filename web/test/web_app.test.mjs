@@ -38,6 +38,7 @@ import {
 } from '../js/skymap.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
+import { between, bodyAxes, buildDrive, isAttitudeCsv, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
@@ -1385,4 +1386,43 @@ test('route mode: densified routes, the track command and the run along it', () 
   assert.equal(r.stats.max, r.errors[0].horizontal);
   assert.equal(r.stats.over10, r.errors[0].horizontal > 10 ? 1 : 0);
   assert.equal(routeRun(track, 'E').errors[0], null); // no Galileo: no fix
+});
+
+test('attitude viewer: angles to axes', () => {
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} / ${b}`));
+  near(bodyAxes(0, 0, 90).forward, [1, 0, 0]); // heading east
+  near(bodyAxes(0, 0, 90).right, [0, -1, 0]);
+  assert.ok(bodyAxes(0, 5, 30).forward[2] > 0.08); // nose up
+  assert.ok(bodyAxes(5, 0, 30).right[2] < -0.08); // right side down
+  const { forward: f, right: r, up: u } = bodyAxes(7, -4, 211);
+  near([r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]], u); // up = right x forward
+  assert.deepEqual(between([0, 1, 3], 2), [1, 2, 0.5]);
+});
+
+test('attitude viewer: CSV without steps at north, gaps held', () => {
+  const head = 'gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg';
+  const csv = `${head}\n2324,100,0,0,179,1,1,2\n2324,101,1,2,-179,1,1,2\n2324,111,3,2,-170,1,1,2\n`;
+  assert.equal(isAttitudeCsv(csv), true);
+  assert.equal(isAttitudeCsv(SPP_POS), false);
+  const drive = buildDrive(parseAttitudeCsv('a.csv', csv), null);
+  assert.equal(drive.at(drive.start + 0.5).yaw, 180);
+  assert.equal(drive.at(drive.start + 0.5).speed, null);
+  assert.equal(drive.at(drive.start + 6).gap, true);
+  assert.equal(drive.at(drive.start + 6).roll, 1);
+  assert.throws(() => parseAttitudeCsv('a.csv', `${head}\n`), /no attitude epochs/);
+  assert.throws(() => buildDrive(parseAttitudeCsv('a.csv', csv), parseSolution('b.pos', SPP_POS)), /overlap/);
+});
+
+test('attitude viewer: the bundled drive', () => {
+  const file = (name) => fixture(`tests/fixtures/attitude_view/tokyo_run1.${name}`).toString();
+  const solution = parseSolution('tokyo_run1.pos', file('pos'));
+  const drive = buildDrive(parseAttitudeCsv('tokyo_run1.att.csv', file('att.csv')), solution);
+  assert.equal(drive.end - drive.start, 68);
+  assert.equal(drive.roads.length, 1);
+  assert.ok(Math.abs(drive.mount.pitch - 2.6) < 0.5 && Math.abs(drive.mount.roll + 0.6) < 0.3, JSON.stringify(drive.mount));
+  for (let s = 5; s < 68; s += 3) {
+    const [a, b] = [drive.at(drive.start + s - 0.5), drive.at(drive.start + s + 0.5)];
+    const course = Math.atan2(b.place[0] - a.place[0], b.place[1] - a.place[1]) * 180 / Math.PI;
+    if (a.speed > 10) assert.ok(Math.abs(((a.yaw + b.yaw) / 2 - course + 540) % 360 - 180) < 12, `heading and course at ${s} s`);
+  }
 });
