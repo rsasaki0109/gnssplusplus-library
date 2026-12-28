@@ -225,6 +225,7 @@ struct FuseOptions {
     bool output_latch_turn_covariance = false;
     double output_latch_course_sigma_deg = 0.0;
     double output_outage_return_s = 0.0;
+    double outage_output_s = 0.0;
     double output_reseed_settle_s = 0.0;
     bool output_rest_by_vibration = false;
     bool output_rest_overrides_speed = false;
@@ -711,6 +712,10 @@ void printAdvancedUsage(const char* program_name) {
         << "                                10 s give the course to this 1-sigma (above 0 to 30),\n"
         << "                                and leave out those that climb or sink too steeply.\n"
         << "                                The RTK stream is unchanged. Default: off\n"
+        << "  --outage-output <s>        Where nothing was written for more than 1 s (no GNSS, as\n"
+        << "                                in a tunnel), also write the position and attitude\n"
+        << "                                carried on by the IMU, every <s> (0.05 to 1) seconds.\n"
+        << "                                Needs --base. Default: off\n"
         << "  --output-outage-return <s>  After this long without a position (5 to 600), set\n"
         << "                                position and velocity of the independent output filter\n"
         << "                                to the new ones once three positions over 2 s agree\n"
@@ -1287,6 +1292,11 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_rest_overrides_speed = true;
         } else if (arg == "--output-gyro-noise-from-rest") {
             options.output_gyro_noise_from_rest = true;
+        } else if (arg == "--outage-output") {
+            options.outage_output_s = std::stod(requireValue(arg, i, argc, argv));
+            if (!(options.outage_output_s >= 0.05 && options.outage_output_s <= 1.0)) {
+                argumentError("--outage-output must be from 0.05 to 1 s", argv[0]);
+            }
         } else if (arg == "--output-outage-return") {
             options.output_outage_return_s = std::stod(requireValue(arg, i, argc, argv));
             if (!(options.output_outage_return_s >= 5.0 && options.output_outage_return_s <= 600.0)) {
@@ -1651,6 +1661,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             "--output-reseed-settle needs --rtk-reseed-after-spp-gate and the independent output filter "
             "(--independent-output-filter, or --navi776-tc with --base)",
             argv[0]);
+    }
+
+    if (options.outage_output_s > 0.0 && options.base_path.empty()) {
+        argumentError("--outage-output needs --base", argv[0]);
     }
 
     if (options.output_outage_return_s > 0.0 &&
@@ -2288,6 +2302,30 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     int skipped_rover_epochs = 0;
     SignalLabelCheck signal_labels;
 
+    using EpochOutput = libgnss::RtkImuFusionProcessor::EpochResult;
+    size_t outage_rows = 0;
+    std::vector<EpochOutput> carried;  // --outage-output: rows since the last one written
+    bool has_last_row = false;
+    libgnss::GNSSTime last_row_time;
+    libgnss::GNSSTime last_written_time;
+    const auto write_output = [&](const EpochOutput& row) {
+        fused_solution.addSolution(row.output);
+        attitude_writer.write(row.attitude_time, row.attitude_body_to_enu, row.attitude_error_cov_rad2,
+                              row.yaw_sigma_scale, row.mounting_yaw_rad, row.mounting_yaw_sigma_rad);
+    };
+    // Writes the carried rows if they fill a gap of more than 1 s up to `end`.
+    const auto close_gap = [&](const libgnss::GNSSTime& end) {
+        if (!carried.empty() && libgnss_apps::timeDiffSeconds(end, last_written_time) > 1.0 + 1e-3) {
+            for (const auto& row : carried) {
+                if (libgnss_apps::timeDiffSeconds(end, row.attitude_time) >= 0.5 * options.outage_output_s) {
+                    write_output(row);
+                    ++outage_rows;
+                }
+            }
+        }
+        carried.clear();
+    };
+
     while (rover_ok) {
         if (options.max_epochs > 0 && processed_epochs >= options.max_epochs) {
             break;
@@ -2347,6 +2385,14 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             transformImuSample(sample, options, axis_convention);
             rtk_imu.processImuSample(sample);
             ++imu_cursor;
+            if (options.outage_output_s > 0.0 && has_last_row &&
+                libgnss_apps::timeDiffSeconds(sample.time, last_row_time) >= options.outage_output_s - 1e-3) {
+                auto row = rtk_imu.currentOutput();
+                if (row.has_output) {
+                    last_row_time = sample.time;
+                    carried.push_back(std::move(row));
+                }
+            }
         }
 
         signal_labels.add(rover_obs, nav_data);
@@ -2368,10 +2414,10 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
         }
 
         if (epoch.has_output) {
-            fused_solution.addSolution(epoch.output);
-            attitude_writer.write(epoch.attitude_time, epoch.attitude_body_to_enu,
-                                  epoch.attitude_error_cov_rad2, epoch.yaw_sigma_scale,
-                                  epoch.mounting_yaw_rad, epoch.mounting_yaw_sigma_rad);
+            close_gap(epoch.attitude_time);
+            write_output(epoch);
+            last_row_time = last_written_time = epoch.attitude_time;
+            has_last_row = true;
         }
 
         if (options.verbose && (valid_solutions <= 5 || valid_solutions % 200 == 0)) {
@@ -2392,6 +2438,11 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             }
         }
         processed_epochs++;
+    }
+    if (!carried.empty()) {  // the drive ends without GNSS
+        libgnss::GNSSTime end = carried.back().attitude_time;
+        end.tow += options.outage_output_s;
+        close_gap(end);
     }
 
     if (!options.rtk_pos_out.empty() && !rtk_solution_log.writeToFile(options.rtk_pos_out)) {
@@ -2598,6 +2649,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
             std::cout << "Innovation-gated soft resets: " << counters.tight_dd_soft_resets << "\n";
         }
         std::cout << "Fused epochs written: " << fused_solution.size() << "\n";
+        if (options.outage_output_s > 0.0) {
+            std::cout << "Of these without GNSS, carried on by the IMU: " << outage_rows << "\n";
+        }
         std::cout << "Fusion initialized: " << (rtk_imu.fusion().isInitialized() ? "yes" : "no") << "\n";
         // isHeadingAligned() only means "a latch has happened at some point"
         // -- it used to print "yes" even on runs where the latch was badly

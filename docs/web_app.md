@@ -65,13 +65,22 @@ be repeated natively, for example on a larger dataset or in a script.
 
 ```bash
 gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 \
-  --preset vehicle-attitude --out fused.pos --attitude-csv attitude.csv
+  --preset vehicle-attitude --outage-output 0.2 --out fused.pos --attitude-csv attitude.csv
 ```
 
 Drop both on the page: the car drives along the positions and shows roll, pitch and heading with
 their estimated errors. The attitude CSV alone works too; the car then moves on the spot. The page
 opens with 68 s of `gnss fuse` output for the PPC-Dataset (Tokyo run1, MIT licence). It needs no
 WebAssembly, and the files stay in the browser.
+
+`--outage-output 0.2` also writes the time without GNSS, as in a tunnel; without it the car stands still there.
+
+*Lay another result over it* adds up to two more results of the same drive as see-through cars, with the
+distance and the angles between them and the white car. Dropping several pairs at once does the same,
+the first being the white car; files belong together by the start of their names.
+*Sample: 60 s without GNSS* shows it on another part of Tokyo run1: the white car had GNSS, the other two had
+no observations for 60 s. After 41 s `vehicle-attitude` is 158 m off and `vehicle-attitude-outage` 2.9 m.
+[That preset](attitude_ppc_validation.md) is experimental, and this is one outage chosen because the difference is large.
 
 - The numbers are the angles in the file, those of the sensor. The 3D car is drawn without the
   constant roll and pitch left on the road (the middle over all moments above 18 km/h), which

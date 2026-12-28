@@ -1,14 +1,19 @@
 // Attitude viewer page (attitude.html): the files of `gnss fuse` as a car
 // driving along. Files are read in this browser and never sent.
 
-import { buildDrive, isAttitudeCsv, parseAttitudeCsv } from './attitude_data.js';
-import { drawAngle, makeScene } from './attitudeview.js';
+import { buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from './attitude_data.js';
+import { COLORS, drawChart, makeScene } from './attitudeview.js';
 import { parseSolution } from './formats.js';
 import { formatGpst } from './geo.js';
 import { $, $$, currentLang, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
-const SAMPLE = ['tokyo_run1.att.csv', 'tokyo_run1.pos'];
+const SAMPLES = {
+  drive: [['tokyo_run1', 'sampleName']],
+  outage: [['outage_reference', 'sampleWhole'], ['outage_plain', 'samplePlain'], ['outage_preset', 'samplePreset']],
+};
 const ANGLES = ['roll', 'pitch', 'yaw'];
+const CHARTS = [...ANGLES, 'distance'];
+const MOST_OTHERS = COLORS.length - 1;
 
 const I18N = {
   ja: {
@@ -25,7 +30,11 @@ const I18N = {
     charts: '時間ごとの変化', chartHint: '帯は計算が見積もった誤差（1σ）で、小さいと線に隠れます。グラフに触れるとその時刻へ移ります。',
     openTitle: '自分の結果を開く', dropTitle: '2つのファイルをここに置く／タップして選ぶ',
     dropKinds: '姿勢の .csv と位置の .pos（位置はなくても可）', dropPrivate: 'ファイルはこのブラウザの中だけで読みます。外には送りません。',
-    makeTitle: 'ファイルの作り方', trySample: '見本を開く', savePng: '画像を保存',
+    makeTitle: 'ファイルの作り方', trySample: '見本：普通の走行', tryOutage: '見本：GNSS が60秒切れたとき',
+    addOther: '＋ 別の結果を重ねる（2つまで）', removeOthers: '重ねた結果を外す', fit: '重ねた車も入るように引く', full: '重ねられるのは2つまでです。',
+    result: '結果', distance: '位置のずれ', apartTitle: '白い車とのずれ', outside: '範囲外',
+    sampleWhole: 'GNSS あり', samplePlain: '途絶、vehicle-attitude', samplePreset: '途絶、vehicle-attitude-outage',
+    outageNote: 'この見本では、始まる15秒前から0:45まで、重ねた2台の計算に GNSS の観測を渡していません。', savePng: '画像を保存',
     showing: '{name}・{time}', sampleName: '見本：東京の走行', onSpot: '位置のファイルがないので、車はその場で動きます。',
     speedNow: '時速 {v} km', noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
     noOverlap: '姿勢と位置の時刻が重なっていません。同じ走行のファイルを選んでください。', failed: '読めませんでした: {msg}',
@@ -47,7 +56,11 @@ const I18N = {
     charts: 'Over time', chartHint: 'The band is the error estimated by the solver (1σ); a small one hides behind the line. Touch a chart to go to that moment.',
     openTitle: 'Open your own result', dropTitle: 'Drop both files here, or tap to choose',
     dropKinds: 'the attitude .csv and the position .pos (works without the positions)', dropPrivate: 'The files are read in this browser only. Nothing is sent.',
-    makeTitle: 'Making the files', trySample: 'Open the sample', savePng: 'Save image',
+    makeTitle: 'Making the files', trySample: 'Sample: an ordinary drive', tryOutage: 'Sample: 60 s without GNSS',
+    addOther: '+ Lay another result over it (up to 2)', removeOthers: 'Remove the other results', fit: 'Step back to show the other cars', full: 'At most two results can be laid over it.',
+    result: 'Result', distance: 'Position', apartTitle: 'Difference from the white car', outside: 'no data',
+    sampleWhole: 'with GNSS', samplePlain: 'outage, vehicle-attitude', samplePreset: 'outage, vehicle-attitude-outage',
+    outageNote: 'Here the two cars laid over got no GNSS observations from 15 s before the start until 0:45.', savePng: 'Save image',
     showing: '{name} · {time}', sampleName: 'Sample: a drive in Tokyo', onSpot: 'No position file, so the car moves on the spot.',
     speedNow: '{v} km/h', noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
     noOverlap: 'The attitude and the positions do not overlap in time. Choose files of the same drive.', failed: 'Could not read the files: {msg}',
@@ -62,7 +75,9 @@ const signed = (v) => `${v < -0.05 ? '−' : v > 0.05 ? '+' : ''}${Math.abs(v).t
 
 let scene = null;
 let drive = null;
-let label = '';
+let label = ''; // file name, or the key of a sample
+let others = []; // [{ drive, label, apart }] laid over it
+let note = '';
 let time = 0; // seconds after drive.start
 let playing = false;
 let stamp = 0;
@@ -88,7 +103,8 @@ function frame(now) {
   }
   stamp = now;
   const s = drive.at(drive.start + time);
-  if (scene) scene.draw(s, drive.calmYaw(drive.start + time));
+  const over = others.map((o) => (s.time >= o.drive.start && s.time <= o.drive.end ? o.drive.at(s.time) : null)).map((o) => (o && !o.gap ? o : null));
+  if (scene) scene.draw(s, drive.calmYaw(drive.start + time), over);
   $('#seek').value = String(time);
   $('#clock').textContent = `${clock(time)} / ${clock(length)}`;
   $('#speed-now').textContent = s.gap ? t('gap') : s.speed === null ? '' : t('speedNow', { v: s.speed.toFixed(0) });
@@ -97,10 +113,27 @@ function frame(now) {
     $(`#${key}`).textContent = s.gap ? '–' : key === 'yaw' ? `${(heading >= 359.95 ? 0 : heading).toFixed(1)}°` : signed(s[key]);
     const sigma = s[`${key}Sigma`];
     $(`#${key}-sigma`).textContent = Number.isFinite(sigma) ? t('sigma', { s: sigma.toFixed(sigma < 1 ? 2 : 1) }) : t('noSigma');
-    boxes[key] = drawAngle($(`#${key}-chart`), {
-      t: drive.attitude.t, value: drive.attitude[key], sigma: drive.attitude[`${key}Sigma`], start: drive.start, end: drive.end,
-      now: { time: s.time, value: s[key], gap: s.gap }, clock,
+    const series = [drive, ...others.map((o) => o.drive)].map((d, i) => {
+      const state = i ? over[i - 1] : s;
+      return { t: d.attitude.t, value: d.attitude[key], sigma: d.attitude[`${key}Sigma`], color: COLORS[i], now: state && !state.gap ? state[key] : null };
     });
+    boxes[key] = drawChart($(`#${key}-chart`), { series, start: drive.start, end: drive.end, time: s.time, clock });
+  }
+  others.forEach((o, i) => {
+    const d = difference(drive, o.drive, s.time);
+    const cells = $$(`#apart tr[data-other="${i}"] td`);
+    cells.forEach((cell, k) => {
+      const v = d && [d.distance, d.roll, d.pitch, d.yaw][k];
+      cell.textContent = d === null ? t('outside') : v === null ? '–' : k ? signed(v) : `${v.toFixed(v < 10 ? 1 : 0)} m`;
+    });
+  });
+  if (others.some((o) => o.apart)) {
+    const series = others.flatMap((o, i) => {
+      if (!o.apart) return [];
+      const d = difference(drive, o.drive, s.time);
+      return [{ ...o.apart, sigma: null, color: COLORS[i + 1], now: d && d.distance }];
+    });
+    boxes.distance = drawChart($('#distance-chart'), { series, start: drive.start, end: drive.end, time: s.time, clock, unit: ' m', floor: 0 });
   }
   if (playing) redraw();
 }
@@ -126,48 +159,126 @@ function say(key, vars = {}) {
   if (key) status.textContent = t(key, vars);
   else if (drive) {
     const when = formatGpst(drive.start, 0);
-    status.textContent = t('showing', { name: label || t('sampleName'), time: `${when} GPST` }) + (drive.solution ? '' : `  ${t('onSpot')}`);
+    status.textContent = t('showing', { name: nameOf(label), time: `${when} GPST` }) + (drive.solution ? '' : `  ${t('onSpot')}`) + (note ? `  ${t(note)}` : '');
   }
 }
 
-/** Show the attitude (and positions) among `files` ([{ name, text }]); keeps the old drive if they cannot be read. */
-function open(files, name) {
-  const attitudes = files.filter((f) => isAttitudeCsv(f.text));
-  if (!attitudes.length) { say('noAttitude'); return false; }
+const nameOf = (l) => (l.sample ? t(l.sample) : l.file);
+
+function build({ attitude, positions }, frame = null) {
+  const solution = positions && parseSolution(positions.name, positions.text);
+  return buildDrive(parseAttitudeCsv(attitude.name, attitude.text), solution, frame);
+}
+
+/** A result to lay over `base`; its distance from the base goes with it for the chart. */
+function buildOther(base, result, name) {
+  const other = build(result, base.frame);
+  if (other.end <= base.start || other.start >= base.end) throw new Error('times do not overlap');
+  // the headings of both on the same turn
+  const from = Math.max(base.start, other.start);
+  const turns = 360 * Math.round((base.at(from).yaw - other.at(from).yaw) / 360);
+  for (let i = 0; i < other.attitude.n; i += 1) other.attitude.yaw[i] += turns;
+  let apart = null;
+  if (base.solution && other.solution) {
+    const [t0, t1, n] = [from, Math.min(base.end, other.end), 1500];
+    const rows = Array.from({ length: n + 1 }, (_, i) => t0 + ((t1 - t0) * i) / n)
+      .map((at) => [at, difference(base, other, at)]).filter(([, d]) => d);
+    if (rows.length) apart = { t: Float64Array.from(rows, (r) => r[0]), value: Float64Array.from(rows, (r) => r[1].distance) };
+  }
+  return { drive: other, label: name, apart };
+}
+
+function report(error) {
+  if (/overlap/.test(error.message)) say('noOverlap'); else say('failed', { msg: error.message });
+}
+
+/** The table, legend and chart of the results laid over. */
+function showOthers() {
+  $('#compare').hidden = !others.length;
+  $('#distance-box').hidden = !others.some((o) => o.apart);
+  $('#fit-box').hidden = !others.length;
+  $('#remove-others').hidden = !others.length;
+  $('#names').replaceChildren(...(others.length ? [{ label }, ...others] : []).map((o, i) => {
+    const item = document.createElement('span');
+    const line = document.createElement('i');
+    line.style.background = COLORS[i];
+    item.append(line, nameOf(o.label));
+    return item;
+  }));
+  $('#apart tbody').replaceChildren(...others.map((o, i) => {
+    const row = document.createElement('tr');
+    row.dataset.other = String(i);
+    const head = document.createElement('th');
+    const dot = document.createElement('i');
+    dot.style.background = COLORS[i + 1];
+    head.append(dot, nameOf(o.label));
+    row.append(head, ...Array.from({ length: 4 }, () => document.createElement('td')));
+    return row;
+  }));
+  redraw();
+}
+
+/** Show results ([{ attitude, positions, name }]), the first as the white car; keeps the old ones if they cannot be read. */
+function open(results, about = '') {
+  if (!results.length) { say('noAttitude'); return false; }
   let next;
+  let over;
   try {
-    const other = files.find((f) => !isAttitudeCsv(f.text));
-    const solution = other ? parseSolution(other.name, other.text) : null;
-    next = buildDrive(parseAttitudeCsv(attitudes[0].name, attitudes[0].text), solution);
+    next = build(results[0]);
+    over = results.slice(1, 1 + MOST_OTHERS).map((r) => buildOther(next, r, r.name));
   } catch (error) {
-    if (/overlap/.test(error.message)) say('noOverlap'); else say('failed', { msg: error.message });
+    report(error);
     return false;
   }
   drive = next;
-  label = name;
+  others = over;
+  label = results[0].name;
+  note = about;
   time = 0;
   if (scene) scene.setDrive(drive);
   $('#seek').max = String(drive.end - drive.start);
-  say(null);
-  redraw();
+  if (results.length > 1 + MOST_OTHERS) say('full'); else say(null);
+  showOthers();
   return true;
 }
 
-async function openSample() {
+async function openSample(which) {
   try {
-    const files = await Promise.all(SAMPLE.map(async (name) => ({ name, text: await (await sample(name)).text() })));
-    return open(files, '');
+    const read = async (name) => ({ name, text: await (await sample(name)).text() });
+    return open(await Promise.all(SAMPLES[which].map(async ([file, key]) => {
+      const [attitude, positions] = await Promise.all([read(`${file}.att.csv`), read(`${file}.pos`)]);
+      return { attitude, positions, name: { sample: key } };
+    })), which === 'outage' ? 'outageNote' : '');
   } catch (error) {
     say('failed', { msg: error.message });
     return false;
   }
 }
 
+async function readResults(list) {
+  const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
+  return pairFiles(files).map((r) => ({ ...r, name: { file: r.attitude.name } }));
+}
+
 async function openFiles(list) {
   if (!list.length) return;
   setPlaying(false);
-  const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
-  if (open(files, files.find((f) => isAttitudeCsv(f.text))?.name)) setPlaying(true);
+  if (open(await readResults(list))) setPlaying(true);
+}
+
+async function addFiles(list) {
+  if (!list.length || !drive) return;
+  const results = await readResults(list);
+  if (!results.length) { say('noAttitude'); return; }
+  if (others.length + results.length > MOST_OTHERS) { say('full'); return; }
+  try {
+    others = [...others, ...results.map((r) => buildOther(drive, r, r.name))];
+  } catch (error) {
+    report(error);
+    return;
+  }
+  say(null);
+  showOthers();
 }
 
 // ---------------------------------------------------------------- controls
@@ -201,7 +312,7 @@ function wireScene(canvas) {
 }
 
 function wireCharts() {
-  for (const key of ANGLES) {
+  for (const key of CHARTS) {
     const chart = $(`#${key}-chart`);
     const go = (e) => {
       const box = boxes[key];
@@ -229,9 +340,12 @@ async function main() {
   $('#tilt').addEventListener('change', (e) => { if (scene) scene.setExaggeration(e.target.checked ? 5 : 1); redraw(); });
   for (const b of $$('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
   for (const b of $$('[data-lang]')) {
-    b.addEventListener('click', () => { setLanguage(b.dataset.lang); setPlaying(playing); say(...(problem || [null])); saveHash(); });
+    b.addEventListener('click', () => { setLanguage(b.dataset.lang); setPlaying(playing); say(...(problem || [null])); showOthers(); saveHash(); });
   }
-  $('#try').addEventListener('click', async () => { if (await openSample()) setPlaying(true); });
+  for (const b of $$('[data-sample]')) b.addEventListener('click', async () => { if (await openSample(b.dataset.sample)) setPlaying(true); });
+  $('#others').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+  $('#remove-others').addEventListener('click', () => { others = []; note = ''; say(null); showOthers(); });
+  $('#fit').addEventListener('change', (e) => { if (scene) scene.setFit(e.target.checked); redraw(); });
   $('#files').addEventListener('change', (e) => { openFiles(e.target.files); e.target.value = ''; });
   $('#save-png').addEventListener('click', () => downloadCanvas($('#scene'), 'attitude.png'));
   window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
@@ -239,7 +353,7 @@ async function main() {
   window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); openFiles(e.dataTransfer.files); });
   window.addEventListener('resize', redraw);
   setView('behind');
-  if (await openSample()) {
+  if (await openSample(hash.sample === 'outage' ? 'outage' : 'drive')) {
     if (hash.t) seek(Number(hash.t) || 0);
     else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(true);
   }

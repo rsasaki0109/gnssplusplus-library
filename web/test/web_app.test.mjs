@@ -38,7 +38,7 @@ import {
 } from '../js/skymap.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
-import { between, bodyAxes, buildDrive, isAttitudeCsv, parseAttitudeCsv } from '../js/attitude_data.js';
+import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
@@ -1425,4 +1425,28 @@ test('attitude viewer: the bundled drive', () => {
     const course = Math.atan2(b.place[0] - a.place[0], b.place[1] - a.place[1]) * 180 / Math.PI;
     if (a.speed > 10) assert.ok(Math.abs(((a.yaw + b.yaw) / 2 - course + 540) % 360 - 180) < 12, `heading and course at ${s} s`);
   }
+});
+
+test('attitude viewer: results laid over each other', () => {
+  const file = (name) => ({ name, text: fixture(`tests/fixtures/attitude_view/${name}`).toString() });
+  const names = ['outage_reference', 'outage_plain', 'outage_preset'];
+  // positions in another order than the attitudes: paired by name
+  const results = pairFiles([...names.map((n) => file(`${n}.att.csv`)), ...[...names].reverse().map((n) => file(`${n}.pos`))]);
+  assert.deepEqual(results.map((r) => r.positions.name), names.map((n) => `${n}.pos`));
+  assert.equal(pairFiles([file('outage_plain.att.csv')])[0].positions, null);
+  let frame = null;
+  const drives = results.map(({ attitude, positions }) => {
+    const d = buildDrive(parseAttitudeCsv(attitude.name, attitude.text), parseSolution(positions.name, positions.text), frame);
+    frame ||= d.frame;
+    return d;
+  });
+  const [base, plain, preset] = drives;
+  const late = base.start + 40; // 55 s into the outage
+  assert.ok(difference(base, plain, late).distance > 300);
+  assert.ok(difference(base, preset, late).distance < 8);
+  assert.ok(difference(base, plain, late).pitch > 3);
+  assert.equal(difference(base, base, late).distance, 0);
+  assert.equal(difference(base, plain, base.end + 1), null);
+  const place = base.at(late).place;
+  assert.ok(Math.abs(base.roadNear(place).height - place[2]) < 0.05);
 });

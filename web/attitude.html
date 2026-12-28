@@ -56,6 +56,7 @@
           <button type="button" class="btn" data-view="above" data-i18n="above"></button>
         </span>
         <label><input type="checkbox" id="tilt"> <span data-i18n="tilt"></span></label>
+        <label id="fit-box" hidden><input type="checkbox" id="fit" checked> <span data-i18n="fit"></span></label>
         <span class="note" data-i18n="hint"></span>
       </div>
       <div class="angles">
@@ -79,11 +80,23 @@
           </div>
       </div>
       <p class="note" id="speed-now"></p>
+      <div id="compare" hidden>
+        <h2 data-i18n="apartTitle"></h2>
+        <table class="checks" id="apart">
+          <thead><tr><th data-i18n="result"></th><th data-i18n="distance"></th><th data-i18n="roll"></th><th data-i18n="pitch"></th><th data-i18n="yaw"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
       <div class="status" id="status" role="status"></div>
     </section>
 
     <section class="card">
       <h2 data-i18n="charts">Over time</h2>
+      <div class="legend" id="names"></div>
+      <div id="distance-box" hidden>
+        <h3 data-i18n="distance"></h3>
+        <canvas class="angle-chart" id="distance-chart" aria-label="distance over time"></canvas>
+      </div>
       <h3 data-i18n="roll"></h3>
       <canvas class="angle-chart" id="roll-chart" aria-label="roll over time"></canvas>
       <h3 data-i18n="pitch"></h3>
@@ -99,12 +112,15 @@
         <span data-i18n="dropPrivate"></span>
       </label>
       <div class="share">
-        <button type="button" class="btn" id="try" data-i18n="trySample"></button>
+        <label class="btn" id="add"><input type="file" id="others" accept=".csv,.pos,.txt" multiple><span data-i18n="addOther"></span></label>
+        <button type="button" class="btn" id="remove-others" data-i18n="removeOthers" hidden></button>
+        <button type="button" class="btn" data-sample="drive" data-i18n="trySample"></button>
+        <button type="button" class="btn" data-sample="outage" data-i18n="tryOutage"></button>
         <button type="button" class="btn" id="save-png" data-i18n="savePng"></button>
       </div>
       <details>
         <summary data-i18n="makeTitle"></summary>
-        <pre class="cmdline">gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 --preset vehicle-attitude --out fused.pos --attitude-csv attitude.csv</pre>
+        <pre class="cmdline">gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 --preset vehicle-attitude --outage-output 0.2 --out fused.pos --attitude-csv attitude.csv</pre>
       </details>
     </section>
   </main>

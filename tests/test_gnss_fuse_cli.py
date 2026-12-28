@@ -555,6 +555,30 @@ class GnssFuseCliTest(unittest.TestCase):
             fuse("noise", "--output-gyro-noise-from-rest", "--rtk-pos-out", str(work / "noise.rtk"))
             self.assertEqual((work / "noise.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             self.assertIn("needs the independent output filter", self.run_fuse("--output-gyro-noise-from-rest").stderr)
+            # --outage-output writes only where epochs are missing: here none are.
+            fuse("carried", "--outage-output", "0.2", "--rtk-pos-out", str(work / "carried.rtk"))
+            for kind in ("rtk", "pos"):
+                self.assertEqual((work / f"carried.{kind}").read_bytes(), (work / f"plain.{kind}" if kind == "pos" else work / "again.rtk").read_bytes())
+            # The same drive with 6 s of rover epochs taken out.
+            text = (work / "rover.obs").read_text(encoding="ascii")
+            header, _, body = text.partition("END OF HEADER")
+            epochs = body.split("\n> ")
+            seconds = [float(e.split()[3]) * 3600 + float(e.split()[4]) * 60 + float(e.split()[5]) for e in epochs[1:]]
+            hole = (seconds[0] + 20.0, seconds[0] + 26.0)
+            kept = [e for e, t in zip(epochs[1:], seconds) if not hole[0] < t < hole[1]]
+            (work / "hole.obs").write_text(header + "END OF HEADER" + "\n> ".join([epochs[0], *kept]), encoding="ascii")
+            bare = fuse("bare", "--rover", str(work / "hole.obs"))
+            carried = fuse("filled", "--rover", str(work / "hole.obs"), "--outage-output", "0.2")
+            self.assertGreater(max(b[1] - a[1] for a, b in zip(bare, bare[1:])), 5.5)
+            self.assertLess(max(b[1] - a[1] for a, b in zip(carried, carried[1:])), 0.41)
+            self.assertGreater(min(b[1] - a[1] for a, b in zip(carried, carried[1:])), 0.05)
+            self.assertEqual([row for row in carried if row in bare], bare)
+            rows = {k: (work / f"{k}.pos").read_text(encoding="utf-8").splitlines() for k in ("bare", "filled")}
+            self.assertEqual(len(rows["filled"]) - len(rows["bare"]), len(carried) - len(bare))
+            self.assertLessEqual(set(rows["bare"]), set(rows["filled"]))
+            for bad in ("0", "0.04", "1.1", "nan"):
+                self.assertIn("must be from 0.05 to 1", self.run_fuse("--outage-output", bad).stderr)
+            self.assertIn("needs --base", self.run_fuse("--outage-output", "0.2").stderr)
             fuse("return", "--output-lateral-constraint", "--output-outage-return", "10", "--rtk-pos-out", str(work / "return.rtk"))
             self.assertEqual((work / "return.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             for bad in ("0", "4", "601", "nan"):
