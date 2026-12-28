@@ -832,6 +832,11 @@ positions unchanged); `gnss attitude-eval` suggests it as
 `suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
 than the observed error on the PPC runs (same page).
 
+`gnss fuse --attitude-tilt-sigma-scaling` (default off, not in a preset) scales the roll and pitch sigma columns the same way as the
+next option scales yaw: on six PPC runs the epochs within 3 sigma rose from 76-79 to 97-98 %, once the constant mounting
+offset is removed. Add `--attitude-sigma-floor-deg 0.5,0.5,1` to cover that offset for an IMU whose mounting was never calibrated
+([figures and limits](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)).
+
 `gnss fuse --attitude-yaw-sigma-scaling` (default off) multiplies the yaw sigma
 column by the factor (>= 1) by which the filter's yaw corrections exceed what its
 covariance expects of them. On 27 development runs outside Hong Kong the moving

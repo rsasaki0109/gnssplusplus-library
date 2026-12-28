@@ -649,7 +649,35 @@ Limits:
   sigma** (48 % without the option).
 - **Still too small on both UrbanNav Tokyo runs, and useless as a warning on two Hong
   Kong runs**, where the heading is tens of degrees wrong and the sigma 4-7 deg.
-- Yaw only; roll and pitch sigma are unchanged.
+- Yaw only; roll and pitch have [their own option](#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling).
+
+## Roll and pitch sigma (`gnss fuse --attitude-tilt-sigma-scaling`)
+
+With `--preset vehicle-attitude` the roll and pitch errors on the PPC runs are a constant offset of 0.2-0.8 deg and,
+once it is removed, 0.05-0.17 deg (68 %). The reported sigma is 0.03 deg. The option (default off, not in the
+preset) scales it as `--attitude-yaw-sigma-scaling` scales the yaw sigma, with the same constants and one factor for
+both angles. Angles, positions and the yaw sigma stay identical. Epochs within 1 / 2 / 3 sigma, offset of each run
+removed, median of the runs:
+
+| Runs | Roll without → with | Pitch without → with |
+| --- | --- | --- |
+| PPC (6, development) | 37/64/79 → 71/93/97 % | 35/60/76 → 68/90/98 % |
+| Others (58) | 72/93/98 → 81/96/99 % | 66/89/96 → 76/94/98 % |
+
+It [passed its check](tilt_sigma_check.md) on the others, which are not unseen data. Pitch still falls short of 90 %
+within 3 sigma on five of them.
+
+**The offset needs a floor.** It is the angle between the IMU and the reference (or the vehicle), which the filter
+cannot see. If it was never calibrated,
+
+```bash
+gnss fuse ... --preset vehicle-attitude --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1
+```
+
+allows for it: with nothing removed from the errors, at least 90 % of the epochs lie within 3 sigma in all three
+angles on all 64 runs. Without the two options this holds on none of the PPC runs and 43 % of the others. The floor comes
+from the two PPC cars and suits an IMU mounted square to the vehicle by eye; it is too wide for a calibrated mount,
+where `gnss attitude-eval` gives a better one, and too narrow for an IMU put in at an angle.
 
 ## Yaw mounting angle (`gnss fuse --output-mounting-yaw`)
 
