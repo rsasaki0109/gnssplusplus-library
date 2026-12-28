@@ -180,6 +180,16 @@ covers the 40 s RTCM3 excerpt and fills in the PPC Tokyo lever arm
 [RTK only vs RTK + GNSS/IMU on PPC](ppc_rtk_vs_gnss_imu_fusion.md) for the
 full-run comparison and its caveats.
 
+For the attitude of a road vehicle choose the preset `vehicle-attitude` (or the experimental
+`vehicle-attitude-outage`, see [Attitude on PPC](attitude_ppc_validation.md)); it brings its own tight-coupling
+settings, so that box is off then. *Attitude CSV* (on by default) writes `<solution>.att.csv`, and **View in 3D**
+next to it, or *3D* in Files, shows it with the solution in the [attitude viewer](#attitude-viewer) in a new tab.
+The files go from tab to tab, so keep the app's tab open. *Write through GNSS outages* (`--outage-output 0.2`) is ticked
+along with the vehicle presets: without those rows the car stands still in a tunnel; their error grows with time.
+A whole PPC drive runs in the tab: Tokyo run1 (40 min, 130 MB of files) took 80 s and run3 (51 min, 240 MB) 140 s,
+both at once in Chromium on a 4-core cloud machine. On run1 the positions agree with the native tool to 4 mm.
+A result opens where the car first moves with a known heading.
+
 **Kinematic FGO (batch, experimental)** runs `gnss fgo`: one factor graph
 over the whole span (or *Max epochs*) with code, TDCP and double-difference
 carrier factors, solved with the Eigen backend (the GTSAM backend and the

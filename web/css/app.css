@@ -232,6 +232,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
 .outputs li .name { font-weight: 600; }
 .outputs li .size { color: var(--muted); font-size: 0.75rem; }
 .outputs button, .outputs a { font: inherit; font-size: 0.8rem; color: var(--accent); background: none; border: none; cursor: pointer; padding: 0; text-decoration: underline; }
+.outputs .view-3d { color: #fff; background: var(--accent); border-radius: 6px; padding: 4px 12px; text-decoration: none; font-weight: 600; }
 .placeholder { color: var(--muted); font-size: 0.88rem; }
 
 /* Plot */
