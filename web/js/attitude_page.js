@@ -5,6 +5,7 @@ import { buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } fr
 import { COLORS, drawChart, makeScene } from './attitudeview.js';
 import { parseSolution } from './formats.js';
 import { formatGpst } from './geo.js';
+import { askApp } from './handoff.js';
 import { $, $$, currentLang, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
 const SAMPLES = {
@@ -26,17 +27,18 @@ const I18N = {
     tilt: '路面に対する傾きを5倍に強調', hint: 'ドラッグで回す・ホイールか2本指で拡大',
     roll: '左右の傾き', pitch: '前後の傾き', yaw: '向き',
     rollNote: '＋は右下がり', pitchNote: '＋は前上がり', yawNote: '北が0°、東が90°',
-    sigma: '推定誤差 ±{s}°', noSigma: '推定誤差の記録なし',
+    sigma: '推定誤差 ±{s}°', noSigma: '推定誤差の記録なし', yawUnknown: 'まだ分かっていません',
     charts: '時間ごとの変化', chartHint: '帯は計算が見積もった誤差（1σ）で、小さいと線に隠れます。グラフに触れるとその時刻へ移ります。',
     openTitle: '自分の結果を開く', dropTitle: '2つのファイルをここに置く／タップして選ぶ',
     dropKinds: '姿勢の .csv と位置の .pos（位置はなくても可）', dropPrivate: 'ファイルはこのブラウザの中だけで読みます。外には送りません。',
-    makeTitle: 'ファイルの作り方', trySample: '見本：普通の走行', tryOutage: '見本：GNSS が60秒切れたとき',
+    makeTitle: 'ファイルの作り方', makeHere: '観測データと IMU のファイルから、ブラウザだけで計算もできます。Post-process で「Kinematic RTK + IMU」とプリセット vehicle-attitude を選び、終わったら「View in 3D」を押します。', makeOpen: 'アプリで計算する', trySample: '見本：普通の走行', tryOutage: '見本：GNSS が60秒切れたとき',
     addOther: '＋ 別の結果を重ねる（2つまで）', removeOthers: '重ねた結果を外す', fit: '重ねた車も入るように引く', full: '重ねられるのは2つまでです。',
     result: '結果', distance: '位置のずれ', apartTitle: '白い車とのずれ', outside: '範囲外',
     sampleWhole: 'GNSS あり', samplePlain: '途絶、vehicle-attitude', samplePreset: '途絶、vehicle-attitude-outage',
     outageNote: 'この見本では、始まる15秒前から0:45まで、重ねた2台の計算に GNSS の観測を渡していません。', savePng: '画像を保存',
     showing: '{name}・{time}', sampleName: '見本：東京の走行', onSpot: '位置のファイルがないので、車はその場で動きます。',
-    speedNow: '時速 {v} km', noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
+    speedNow: '時速 {v} km', noApp: '{file} を計算したタブから受け取れませんでした。アプリのタブを開いたまま、もう一度「View in 3D」を押すか、ファイルをここに置いてください。',
+    noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
     noOverlap: '姿勢と位置の時刻が重なっていません。同じ走行のファイルを選んでください。', failed: '読めませんでした: {msg}',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。数字とグラフだけを表示します。', gap: '記録の抜け',
     caveat: '推定誤差は計算による見積もりで、ずっと同じだけずれる分は含みません。見本を基準の測定と比べた差は、左右 0.3°・前後 0.4°・向き 1.5° でほぼ一定でした。数字はセンサーの傾きで、3Dの車は取り付けの傾きとみられる一定の分を引いて描いています。道は車が通った跡をなめらかにして描いたもので、道幅、車線、車の形は実物と違います。',
@@ -52,17 +54,18 @@ const I18N = {
     tilt: 'Show tilt against the road 5 times larger', hint: 'drag to turn · wheel or two fingers to zoom',
     roll: 'Roll', pitch: 'Pitch', yaw: 'Heading',
     rollNote: '+ is right side down', pitchNote: '+ is nose up', yawNote: 'north 0°, east 90°',
-    sigma: 'estimated error ±{s}°', noSigma: 'no estimated error in the file',
+    sigma: 'estimated error ±{s}°', noSigma: 'no estimated error in the file', yawUnknown: 'not known yet',
     charts: 'Over time', chartHint: 'The band is the error estimated by the solver (1σ); a small one hides behind the line. Touch a chart to go to that moment.',
     openTitle: 'Open your own result', dropTitle: 'Drop both files here, or tap to choose',
     dropKinds: 'the attitude .csv and the position .pos (works without the positions)', dropPrivate: 'The files are read in this browser only. Nothing is sent.',
-    makeTitle: 'Making the files', trySample: 'Sample: an ordinary drive', tryOutage: 'Sample: 60 s without GNSS',
+    makeTitle: 'Making the files', makeHere: 'The app computes them from observation and IMU files in the browser: in Post-process choose "Kinematic RTK + IMU" and the preset vehicle-attitude, then press "View in 3D".', makeOpen: 'Compute in the app', trySample: 'Sample: an ordinary drive', tryOutage: 'Sample: 60 s without GNSS',
     addOther: '+ Lay another result over it (up to 2)', removeOthers: 'Remove the other results', fit: 'Step back to show the other cars', full: 'At most two results can be laid over it.',
     result: 'Result', distance: 'Position', apartTitle: 'Difference from the white car', outside: 'no data',
     sampleWhole: 'with GNSS', samplePlain: 'outage, vehicle-attitude', samplePreset: 'outage, vehicle-attitude-outage',
     outageNote: 'Here the two cars laid over got no GNSS observations from 15 s before the start until 0:45.', savePng: 'Save image',
     showing: '{name} · {time}', sampleName: 'Sample: a drive in Tokyo', onSpot: 'No position file, so the car moves on the spot.',
-    speedNow: '{v} km/h', noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
+    speedNow: '{v} km/h', noApp: '{file} did not arrive from the tab that made it. Keep the tab of the app open and press "View in 3D" again, or drop the files here.',
+    noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
     noOverlap: 'The attitude and the positions do not overlap in time. Choose files of the same drive.', failed: 'Could not read the files: {msg}',
     noWebgl: 'This browser cannot draw in 3D (WebGL). Only the numbers and charts are shown.', gap: 'gap in the record',
     caveat: 'The estimated error comes from the solver and leaves out constant offsets. Against the reference of the dataset the sample is off by 0.3° in roll, 0.4° in pitch and 1.5° in heading, nearly constant. The numbers are the tilt of the sensor; the 3D car is drawn without the constant part that looks like its mounting. The road is the smoothed path of the car; its width, its lanes and the shape of the car are not the real ones.',
@@ -110,9 +113,9 @@ function frame(now) {
   $('#speed-now').textContent = s.gap ? t('gap') : s.speed === null ? '' : t('speedNow', { v: s.speed.toFixed(0) });
   const heading = ((s.yaw % 360) + 360) % 360;
   for (const key of ANGLES) {
-    $(`#${key}`).textContent = s.gap ? '–' : key === 'yaw' ? `${(heading >= 359.95 ? 0 : heading).toFixed(1)}°` : signed(s[key]);
+    $(`#${key}`).textContent = s.gap || (key === 'yaw' && s.yawSigma > 45) ? '–' : key === 'yaw' ? `${(heading >= 359.95 ? 0 : heading).toFixed(1)}°` : signed(s[key]);
     const sigma = s[`${key}Sigma`];
-    $(`#${key}-sigma`).textContent = Number.isFinite(sigma) ? t('sigma', { s: sigma.toFixed(sigma < 1 ? 2 : 1) }) : t('noSigma');
+    $(`#${key}-sigma`).textContent = key === 'yaw' && sigma > 45 ? t('yawUnknown') : Number.isFinite(sigma) ? t('sigma', { s: sigma.toFixed(sigma < 1 ? 2 : 1) }) : t('noSigma');
     const series = [drive, ...others.map((o) => o.drive)].map((d, i) => {
       const state = i ? over[i - 1] : s;
       return { t: d.attitude.t, value: d.attitude[key], sigma: d.attitude[`${key}Sigma`], color: COLORS[i], now: state && !state.gap ? state[key] : null };
@@ -255,6 +258,19 @@ async function openSample(which) {
   }
 }
 
+/** Files of the user: a drive often begins parked, with the heading not known yet. */
+async function openOwn(list) {
+  if (!open(await readResults(list))) return false;
+  seek(drive.underway() - drive.start);
+  return true;
+}
+
+/** The result that the app's tab was asked to show. */
+async function openFromApp(name) {
+  const files = await askApp(name);
+  return Boolean(files) && openOwn(files.map((f) => new File([f.blob], f.name)));
+}
+
 async function readResults(list) {
   const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
   return pairFiles(files).map((r) => ({ ...r, name: { file: r.attitude.name } }));
@@ -263,7 +279,7 @@ async function readResults(list) {
 async function openFiles(list) {
   if (!list.length) return;
   setPlaying(false);
-  if (open(await readResults(list))) setPlaying(true);
+  if (await openOwn(list)) setPlaying(true);
 }
 
 async function addFiles(list) {
@@ -353,6 +369,11 @@ async function main() {
   window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); openFiles(e.dataTransfer.files); });
   window.addEventListener('resize', redraw);
   setView('behind');
+  if (hash.from === 'app' && hash.file) {
+    if (await openFromApp(hash.file)) setPlaying(true);
+    else if (!problem) say('noApp', { file: hash.file });
+    return;
+  }
   if (await openSample(hash.sample === 'outage' ? 'outage' : 'drive')) {
     if (hash.t) seek(Number(hash.t) || 0);
     else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(true);

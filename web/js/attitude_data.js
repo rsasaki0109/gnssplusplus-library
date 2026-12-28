@@ -187,6 +187,15 @@ export function buildDrive(attitude, solution, frame = null) {
     for (let k = -6; k <= 6; k += 1) sum += at(Math.min(end, Math.max(start, time + k * 0.25))).yaw;
     return sum / 13;
   };
+  /** First moment the car moves with a known heading, or the start. */
+  const underway = () => {
+    for (let i = 0; i < attitude.n; i += 1) {
+      const time = attitude.t[i];
+      if (time < start || time > end || attitude.yawSigma[i] > 10) continue;
+      if (!places || speedAt(time) > 5) return time;
+    }
+    return start;
+  };
   // How the sensor sits in the car: what is left of the tilt on the road, in the middle of all moments driven.
   let mount = null;
   const driven = [];
@@ -199,7 +208,7 @@ export function buildDrive(attitude, solution, frame = null) {
     mount = { roll: middle(driven.map((s) => s.roll)), pitch: middle(driven.map((s) => s.pitch - s.slope)) };
     if (Math.max(Math.abs(mount.roll), Math.abs(mount.pitch)) > 15) mount = null;
   }
-  return { attitude, solution, mount, frame: toEnu, roadNear, start, end, roads: lines, at, calmYaw };
+  return { attitude, solution, mount, frame: toEnu, roadNear, start, end, roads: lines, at, calmYaw, underway };
 }
 
 /** How far `other` is from `drive` at a time: metres on the map and degrees, or null where one has no answer. */

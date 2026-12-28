@@ -4,7 +4,7 @@
 // the tool's --no-* form, arrays only where the tool accepts them. Input and
 // output files are not written, as RTKPOST's options file omits them.
 
-import { IMU_FORMATS, MADOCA_AR, POST_MODES, RTK_IONO, RTK_PRESETS, splitArgs } from './commands.js';
+import { IMU_FORMATS, MADOCA_AR, POST_MODES, OUTAGE_OUTPUT_S, RTK_IONO, RTK_PRESETS, VEHICLE_PRESETS, splitArgs } from './commands.js';
 
 // GUI option -> CLI key per tool. Keys follow the CLI flag names.
 const SOLVE_KEYS = { preset: 'preset', iono: 'iono', ratio: 'ratio', elevationMask: 'elevation_mask_deg', maxEpochs: 'max_epochs' };
@@ -16,7 +16,7 @@ const DISPATCH = { gnss_solve: 'solve', gnss_ppp: 'ppp', gnss_fuse: 'fuse' };
 const NEGATIVE_FLAG = { enable_ar: 'no-ar', enable_wide_lane_ar: 'no-wide-lane-ar' };
 // Keys naming input/output files: skipped on export, matched to Files on import.
 const FILE_KEYS = ['rover', 'base', 'nav', 'obs', 'sp3', 'clk', 'imu', 'out', 'rtk_pos_out', 'data_dir', 'kml', 'antex', 'dcb',
-  'ssr_rtcm', 'has_pages', 'b2b'];
+  'ssr_rtcm', 'has_pages', 'b2b', 'attitude_csv'];
 // The MADOCA PPP-AR convergence settings the GUI adds (commands.js), as TOML.
 const MADOCA_CONVERGENCE = Object.fromEntries(
   Array.from({ length: MADOCA_AR.convergence.length / 2 }, (_, i) => [
@@ -25,10 +25,10 @@ const MADOCA_CONVERGENCE = Object.fromEntries(
 const NUMERIC_FIELDS = ['ratio', 'elevationMask', 'maxEpochs'];
 
 // Whether the form can hold this value (else it goes to Extra arguments).
-function fitsField(field, value) {
+function fitsField(field, value, isFuse = false) {
   if (typeof value === 'boolean' || Array.isArray(value)) return false;
   if (NUMERIC_FIELDS.includes(field)) return Number.isFinite(Number(value)) && String(value).trim() !== '';
-  if (field === 'preset') return RTK_PRESETS.includes(value);
+  if (field === 'preset') return RTK_PRESETS.includes(value) || (isFuse && VEHICLE_PRESETS.includes(value));
   if (field === 'iono') return RTK_IONO.includes(value);
   return true;
 }
@@ -76,7 +76,8 @@ export function exportOptionsToml(opts, commandHint = '') {
   if (mode.tool === 'gnss_fuse') {
     const arm = (opts.leverArm || []).map((v) => (hasValue(v) ? String(v) : '0'));
     if (arm.length === 3 && arm.some((v) => Number(v) !== 0)) entries.push(['lever_arm', arm]);
-    if (opts.tightCoupling) entries.push(['navi776_tc', true]);
+    if (opts.tightCoupling && !VEHICLE_PRESETS.includes(opts.preset)) entries.push(['navi776_tc', true]);
+    if (opts.outageOutput) entries.push(['outage_output', OUTAGE_OUTPUT_S]);
     if (opts.imuFormat && opts.imuFormat !== 'ppc') entries.push(['imu_format', opts.imuFormat]);
     for (const [field, key] of Object.entries(FUSE_KEYS)) {
       if (hasValue(opts[field])) entries.push([key, opts[field]]);
@@ -236,7 +237,7 @@ export function importOptionsToml(text) {
   if (isPpp) fields.pppCorr = 'products';
   // MADOCA PPP-AR convergence keys equal to the GUI's are implied by the mode.
   const madocaAr = isPpp && entries.some(([k, v]) => k === 'ar_method' && v === 'per-freq');
-  if (isFuse) Object.assign(fields, { tightCoupling: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
+  if (isFuse) Object.assign(fields, { tightCoupling: false, outageOutput: false, imuFormat: 'ppc', leverX: '', leverY: '', leverZ: '' });
   for (const [key, value] of entries) {
     if (FILE_KEYS.includes(key) && typeof value === 'string') {
       files[key === 'obs' ? 'rover' : key] = value.split(/[\\/]/).pop();
@@ -248,6 +249,8 @@ export function importOptionsToml(text) {
       else extra.push(...entryToArgs(key, value));
     } else if (isFuse && key === 'navi776_tc' && typeof value === 'boolean') {
       fields.tightCoupling = value;
+    } else if (isFuse && key === 'outage_output' && Number(value) === Number(OUTAGE_OUTPUT_S)) {
+      fields.outageOutput = true;
     } else if (isFuse && key === 'imu_format' && IMU_FORMATS.includes(value)) {
       fields.imuFormat = value;
     } else if (!isPpp && !isFuse && key === 'mode') {
@@ -257,7 +260,7 @@ export function importOptionsToml(text) {
       mode = value === true ? 'ppp-kinematic' : 'ppp-static';
     } else if (isPpp && key === 'static' && value === true) {
       mode = 'ppp-static';
-    } else if (key in keyToField && fitsField(keyToField[key], value)) {
+    } else if (key in keyToField && fitsField(keyToField[key], value, isFuse)) {
       fields[keyToField[key]] = String(value);
     } else if (!isPpp && key === 'base_ecef' && Array.isArray(value) && value.length === 3) {
       fields.basePos = 'ecef';

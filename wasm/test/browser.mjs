@@ -155,6 +155,36 @@ try {
     await page.dispatchEvent('#post-form select[name="imu"]', 'change');
   }, ['rover_fused.pos', 'rover_fused_rtk.pos', 'rover_fused.kml']);
   assert.equal(await page.inputValue('#post-form input[name="leverX"]'), '0.31', 'sample IMU lever arm');
+  // Vehicle preset, and its attitude in the 3D viewer: a new tab that asks this one for the files.
+  await post('RTK + IMU, vehicle-attitude', async () => {
+    await page.selectOption('#post-form select[name="preset"]', 'vehicle-attitude');
+    assert.match(await text('#tool-post [data-cmd]'), /--preset vehicle-attitude --attitude-csv rover_fused\.att\.csv --outage-output 0\.2/);
+    assert.doesNotMatch(await text('#tool-post [data-cmd]'), /navi776-tc/);
+  }, ['rover_fused.pos', 'rover_fused.att.csv']);
+  const [viewer] = await Promise.all([context.waitForEvent('page'), page.click('#tool-post [data-outputs] .view-3d')]);
+  viewer.on('pageerror', (e) => problems.push(`viewer: ${e.message}`));
+  viewer.on('console', (m) => { if (m.type() === 'error') problems.push(`viewer: ${m.text()}`); });
+  const shown = () => viewer.waitForFunction(() => document.querySelector('#status').textContent.includes('rover_fused.att.csv'));
+  await shown();
+  assert.ok(!(await viewer.getAttribute('#status', 'class') || '').includes('error'), await viewer.textContent('#status'));
+  assert.match(await viewer.textContent('#speed-now'), /\d/, 'positions came along');
+  await viewer.reload();
+  await shown();
+  log(`View in 3D: ${(await viewer.textContent('#status')).trim()}, ${await viewer.textContent('#clock')}`);
+  if (shotsDir) await viewer.screenshot({ path: join(shotsDir, 'web_app_view_in_3d.png') });
+  await viewer.close();
+  await page.selectOption('#post-form select[name="preset"]', '');
+  // Files picked one after another: rover and base end up in their own fields, in either order.
+  const obs = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n') });
+  for (const order of [['rover.obs', 'base.obs'], ['base.obs', 'rover.obs'], ['a.obs', 'b.obs']]) {
+    const fresh = await context.newPage();
+    await fresh.goto(base);
+    for (const name of order) await fresh.setInputFiles('#file-input', [obs(name)]);
+    await fresh.waitForFunction(() => document.querySelectorAll('#file-list li:not(.empty)').length === 2);
+    const chosen = await Promise.all(['rover', 'base'].map((n) => fresh.inputValue(`#post-form select[name="${n}"]`)));
+    assert.deepEqual(chosen, order[0] === 'a.obs' ? order : ['rover.obs', 'base.obs'], order.join(', '));
+    await fresh.close();
+  }
   await shot('web_app_post.png');
   await post('FGO real-data-float', async () => {
     await mode('fgo');
