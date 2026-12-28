@@ -683,6 +683,12 @@ reference is mounted at 3.0 deg itself). [The next option](#pitch-mounting-angle
 
 ## Pitch mounting angle (`gnss fuse --attitude-mounting-pitch`)
 
+<video src="../mounting_pitch.mp4" poster="../mounting_pitch.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="A model car drives off; the fan that shows the possible mounting angles of its sensor closes on 2.6 degrees"></video>
+
+[Film](mounting_pitch.mp4) (27 s, no sound): the solved PPC-Dataset Tokyo run1 (MIT licence, (c) 2025 Taro Suzuki). The numbers are those of the CSV, each step of the estimate
+spread over the following second; the mounting angle is drawn 5 times larger, and the car, the road and the place of the sensor are a model.
+Made with `scripts/promo/mounting_pitch/render.cjs`.
+
 A car follows the road, so on average its velocity lies along the body. What remains between the pitch of the IMU and the slope of
 the velocity is the mounting angle, plus the squat of the body, 0.15-0.4 deg per m/s2 of forward acceleration. The option (default off, not in a
 preset) estimates both from one-second means above 5 m/s and adds two columns to `--attitude-csv`, `mounting_pitch_deg` and

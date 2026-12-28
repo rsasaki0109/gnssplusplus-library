@@ -298,6 +298,8 @@ export function makeScene(canvas) {
 
   return {
     draw,
+    car, // things added to it move along (scripts/promo/mounting_pitch)
+    camera,
     setDrive(next) { drive = next; built = null; road.clear(); },
     setView(name) { const [az, el, dist] = VIEWS[name]; view = { az, el, dist }; },
     setFit(on) { fit = on; },
