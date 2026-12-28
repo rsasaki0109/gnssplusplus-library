@@ -162,6 +162,9 @@ struct FuseOptions {
     double tc_doppler_max_baseline_m = 0.0;
     double tc_velocity_check_mps = 0.0;
     bool rtk_doppler_slip_mean = false;
+    double phase_motion_slip_threshold = 0.0;    // same flags as `gnss solve`; 0 = off
+    double low_ratio_guard_threshold = 0.0;
+    int low_ratio_min_fixed_ambiguities = 0;
     bool rtk_reseed_after_spp_gate = false;
     // navi.776 C: constant GNSS-IMU time offset (s), applied to all IMU
     // timestamps right after load. Positive = IMU later.
@@ -846,6 +849,13 @@ void printAdvancedUsage(const char* program_name) {
         << "                                velocity when the RTK velocity state is further than\n"
         << "                                this from it. Requires --tc-closed-loop. 0 = off\n"
         << "                                (default)\n"
+        << "  --phase-motion-slip-threshold <m>\n"
+        << "                                Find cycle slips from all carrier phases together: a\n"
+        << "                                signal farther than this from the one displacement the\n"
+        << "                                others agree on has slipped (e.g. 0.05; default: 0, off)\n"
+        << "  --low-ratio-guard-threshold <ratio>, --low-ratio-min-fixed-ambiguities <n>\n"
+        << "                                Below this ratio a FIX needs n fixed ambiguities,\n"
+        << "                                as for `gnss solve` (default: 0, off)\n"
         << "  --rtk-doppler-slip-mean      Test for cycle slips with the mean Doppler of both\n"
         << "                                epochs at every interval. Default: only for epochs\n"
         << "                                more than 0.22 s apart\n"
@@ -1438,6 +1448,15 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.tc_doppler_max_baseline_m = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--tc-velocity-check") {
             options.tc_velocity_check_mps = libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--phase-motion-slip-threshold") {
+            options.phase_motion_slip_threshold =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--low-ratio-guard-threshold") {
+            options.low_ratio_guard_threshold =
+                libgnss_apps::optionDouble(arg, requireValue(arg, i, argc, argv));
+        } else if (arg == "--low-ratio-min-fixed-ambiguities") {
+            options.low_ratio_min_fixed_ambiguities =
+                libgnss_apps::optionInt(arg, requireValue(arg, i, argc, argv));
         } else if (arg == "--rtk-doppler-slip-mean") {
             options.rtk_doppler_slip_mean = true;
         } else if (arg == "--rtk-reseed-after-spp-gate") {
@@ -2104,6 +2123,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_config.doppler_row_sigma_mps = options.tc_doppler_sigma_mps;
     rtk_config.doppler_row_max_baseline_m = options.tc_doppler_max_baseline_m;
     rtk_config.doppler_slip_mean_doppler = options.rtk_doppler_slip_mean;
+    rtk_config.phase_motion_slip_threshold = options.phase_motion_slip_threshold;
+    rtk_config.low_ratio_guard_threshold = options.low_ratio_guard_threshold;
+    rtk_config.low_ratio_min_fixed_ambiguities = options.low_ratio_min_fixed_ambiguities;
     rtk_config.ins_prior_reseed_after_spp_gate = options.rtk_reseed_after_spp_gate;
     rtk_config.ins_time_update_position_q_floor_m2 = options.tc_ins_position_q_floor_m2;
     rtk_config.cp_pr_fixed_gate_threshold_m = options.tc_cp_pr_threshold_m;

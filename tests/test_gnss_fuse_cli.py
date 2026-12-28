@@ -463,6 +463,15 @@ class GnssFuseCliTest(unittest.TestCase):
             result = self.run_fuse("--rover", "r", "--nav", "n", "--imu", "i", "--base", "b", "--out", "o",
                                    "--tc-velocity-check", "2")
             self.assertIn("--tc-velocity-check requires --tc-closed-loop", result.stderr)
+            # The RTK options taken over from `gnss solve` reach the solver, and 0 is off.
+            for option, value in (("--phase-motion-slip-threshold", "0.05"),
+                                  ("--low-ratio-guard-threshold", "1e9")):
+                for given in ("0", value):
+                    extra = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk")]
+                    result = self.run_fuse("--rover", str(work / "rover.obs"), *extra, option, given,
+                                           "--low-ratio-min-fixed-ambiguities", "99")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((work / "x.rtk").read_bytes() == rtk["0"], given == "0", option)
             # The estimated error of the FLOAT positions reaches the output filter only.
             streams = []
             for extra in ((), ("--output-float-covariance",)):

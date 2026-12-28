@@ -1124,3 +1124,27 @@ On the 399 pseudo tunnels, windows above a limit (P95 of the 60 s after the tunn
   among the tunnels `HKHarshUrban1` 62 > 76 m and `20240719_data01` 5 > 13 m.
 - **Limits:** development data. The [holdout of the option](doppler_robust_holdout.md) is not decided. Both options are
   part of `--preset vehicle-attitude-outage` since 2026-12-26, as its [holdout rule](outage_preset_holdout.md#third-and-last-revision-2026-12-26) says.
+
+### The options of `--preset robot` in `gnss fuse`
+
+[`--preset robot`](rtk_robot_preset.md) of `gnss solve` has far fewer wrong FIX. Does that help the attitude? Its options on top of
+`--preset vehicle-attitude`, whole development drives (2026-12-28). Better / worse: changes above 10 % and 0.3 m, 0.3 deg or, for roll
+and pitch, 0.1 deg.
+
+| | drives | FIX share | position P95 | heading P95 | roll and pitch P95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--low-ratio-guard-threshold 1e9 --low-ratio-min-fixed-ambiguities 8` | 73 | 60.7 > 57.2 % | 10 / 3 | 3 / 1 | 1 / 2 |
+| `--phase-motion-slip-threshold 0.05` | 73 | 60.7 > 64.8 % | 13 / 7 | 2 / 4 | 0 / 0 |
+| both | 25 | 65.9 > 65.9 % | 6 / 4 | 2 / 1 | 1 / 0 |
+| `--doppler-time-update-sigma 0.2` | 25 | 65.9 > 62.7 % | 3 / 9 | 2 / 2 | 1 / 1 |
+| guard and `--rtk-snr-elevation-mask 8 --rtk-snr-elevation-mask-adaptive 50` | 24 | 66.8 > 61.8 % | 6 / 6 | 3 / 2 | 1 / 1 |
+
+- **No gain for the attitude:** most drives do not change, so no preset takes any of them.
+- **The slip test keeps wrong FIX as well.** The Doppler test often drops good ambiguities, and wrong ones with them. On `GICI_3.2`
+  RTK stayed 15 m off for two minutes with the new test, mostly with 8 or more fixed ambiguities, so the guard does not see it: position P95
+  0.9 > 15 m, with the guard too. Better: `MSF_20201029` 1.1 > 0.2 m.
+- **The guard** helps `nagoya_run3` (7.4 > 4.2 m) and `HKHarshUrban1` (399 > 191 m), but `Tunnel1` F9P, three minutes with a tunnel, went from 41 m to 2.5 km.
+- **With `--preset vehicle-attitude-outage`,** 13 of the harder drives: the guard has position P95 4 / 1 and heading 0 / 0, `Tunnel1` 59 > 62 m;
+  the slip test 4 / 4 and 1 / 1, `GICI_3.2` again 15 m.
+- `gnss fuse` takes the first two, off by default. The other two are left out.
+- **Limits:** development data; the values are those of `--preset robot`, chosen in part on PPC and Hong Kong, not tuned for `gnss fuse`.
