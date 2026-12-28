@@ -612,14 +612,14 @@ try {
   await page.waitForFunction(() => document.querySelector('#clock').textContent === '0:14 / 1:08');
   assert.equal(await text('#pitch'), '+6.6°');
   assert.equal(await page.isVisible('#scene'), true, 'the 3D view is drawn');
-  const seen = await page.$eval('#scene', (canvas) => { // the scene holds light and dark parts, not one colour
+  const shades = await page.$eval('#scene', (canvas) => { // the scene holds light and dark parts, not one colour
     const c = Object.assign(document.createElement('canvas'), { width: 40, height: 25 });
     c.getContext('2d').drawImage(canvas, 0, 0, 40, 25);
     const d = c.getContext('2d').getImageData(0, 0, 40, 25).data;
     const v = Array.from({ length: 1000 }, (_, i) => d[4 * i]);
     return [Math.min(...v), Math.max(...v)];
   });
-  assert.ok(seen[0] < 120 && seen[1] > 220, `3D view: ${seen}`);
+  assert.ok(shades[0] < 120 && shades[1] > 220, `3D view: ${shades}`);
   await shot('web_app_attitude.png');
   await page.click('[data-view="side"]');
   await page.click('#play');
