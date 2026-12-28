@@ -234,16 +234,19 @@ export function makeScene(canvas) {
     model.matrix.set(f.x, u.x, r.x, at.x, f.y, u.y, r.y, at.y + 0.02 + lift, f.z, u.z, r.z, at.z, 0, 0, 0, 1);
   }
 
-  /** Draw the moment `s` of drive.at(), with up to two others ([state or null, ...]); `calmYaw` turns the camera. */
-  function draw(s, calmYaw, over = []) {
-    const [width, height] = [canvas.clientWidth, canvas.clientHeight];
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
+  /** Draw the moment `s` of drive.at(), with up to two others ([state or null, ...]); `calmYaw` turns the camera. `film`: { size, top, right, bottom }, the pixels
+   *  to draw instead of the canvas' own and how many of them along the edges are written over. */
+  function draw(s, calmYaw, over = [], film = null) {
+    const [width, height] = film?.size || [canvas.clientWidth, canvas.clientHeight];
+    const ratio = film ? 1 : Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
       renderer.setPixelRatio(ratio);
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
+    const { top, right, bottom } = film || { top: 0, right: 0, bottom: 0 };
+    camera.setViewOffset(width, height, right / 2, (bottom - top) / 2, width, height); // the middle of what stays free
     if (drive) buildRoad(s.time);
     const at = enu(s.place);
     pose(car, s, at, s.slope ?? 0);
@@ -281,7 +284,8 @@ export function makeScene(canvas) {
     const a = (calmYaw + view.az + 35 * wide) * RAD;
     const e = (view.el + (Math.max(view.el, 38) - view.el) * wide) * RAD;
     // a tall picture needs a longer distance to hold the car
-    const d = Math.max(view.dist, 6 + apart * 1.55) * Math.max(1, 1.25 / camera.aspect);
+    const d = Math.max(view.dist, 6 + apart * 1.55) * Math.max(1, 1.25 / camera.aspect)
+      * (width > height ? 1 + wide * (height / (height - top - bottom) - 1) : 1);
     for (const l of links) l.scale.x = 0.006 * d;
     camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(d));
     camera.lookAt(look);

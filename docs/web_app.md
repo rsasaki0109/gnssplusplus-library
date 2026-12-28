@@ -82,6 +82,12 @@ the first being the white car; files belong together by the start of their names
 no observations for 60 s. After 41 s `vehicle-attitude` is 158 m off and `vehicle-attitude-outage` 2.9 m.
 [That preset](attitude_ppc_validation.md) is experimental, and this is one outage chosen because the difference is large.
 
+*Save video* makes an MP4 of 5 to 60 s from the moment shown, with the view, speed and language now chosen, the
+angles, and the differences of the results laid over; wide (1920x1080) or tall (1080x1920), 30 frames per second.
+Every frame is drawn and encoded in the browser (WebCodecs), nothing is uploaded; a slow computer takes longer, and the
+film stays smooth. The format is H.264, or VP9 where the browser has no H.264 encoder, which some apps
+cannot play. Without WebCodecs the button is not shown.
+
 - The numbers are the angles in the file, those of the sensor. The 3D car is drawn without the
   constant roll and pitch left on the road (the middle over all moments above 18 km/h), which
   looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.

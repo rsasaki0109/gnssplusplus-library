@@ -14,7 +14,7 @@
 // Playwright is resolved from $PLAYWRIGHT_PREFIX/node_modules when set (CI
 // installs it there), else from the usual module paths.
 import { strict as assert } from 'node:assert';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -667,6 +667,30 @@ try {
   await page.waitForFunction(() => /^158 m/.test(document.querySelector('#apart tr[data-other="0"] td').textContent));
   assert.match(await text('#apart tr[data-other="1"] td'), /^2\.\d m$/);
   await shot('web_app_attitude_compare.png');
+  // Save a film: 54 s of the drive at 20 times the speed are 2.7 s, cars laid over included.
+  await page.fill('#seek', '0');
+  await page.selectOption('#rate', '20');
+  await page.selectOption('#film-length', '5');
+  assert.ok(await page.isVisible('#film-save'), 'an encoder in this browser');
+  await page.click('#film-save');
+  await page.click('#film-stop');
+  await page.waitForFunction(() => !document.body.classList.contains('filming'));
+  const [film] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#film-save')]);
+  const filmBytes = readFileSync(await film.path());
+  if (shotsDir) writeFileSync(join(shotsDir, 'web_app_film.mp4'), filmBytes);
+  const played = await page.evaluate(async (data) => {
+    const video = document.createElement('video');
+    video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'video/mp4' }));
+    await new Promise((resolve, reject) => { video.onloadeddata = resolve; video.onerror = () => reject(new Error(video.error.message)); });
+    video.currentTime = 2.5;
+    await new Promise((resolve) => { video.onseeked = resolve; });
+    return [video.videoWidth, video.videoHeight, video.duration];
+  }, filmBytes.toString('base64'));
+  assert.deepEqual(played.slice(0, 2), [1920, 1080]);
+  assert.ok(Math.abs(played[2] - 2.7) < 0.05, `film of ${played[2]} s`);
+  log(`film: ${film.suggestedFilename()}, ${(filmBytes.length / 1e6).toFixed(1)} MB, ${await text('#film-note')}`);
+  await page.selectOption('#rate', '1');
+  await page.fill('#seek', '26');
   await page.click('#remove-others');
   assert.equal(await page.isVisible('#compare'), false);
   await page.setInputFiles('#others', [await attitudeFile('outage_plain.att.csv'), await attitudeFile('outage_plain.pos')]);

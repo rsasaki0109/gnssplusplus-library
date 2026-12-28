@@ -6,7 +6,8 @@ import { COLORS, drawChart, makeScene } from './attitudeview.js';
 import { parseSolution } from './formats.js';
 import { formatGpst } from './geo.js';
 import { askApp } from './handoff.js';
-import { $, $$, currentLang, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
+import { findEncoder, FPS, makeFilm, SHAPES, writeOnFilm, writtenOver } from './movie.js';
+import { $, $$, currentLang, download, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
 const SAMPLES = {
   drive: [['tokyo_run1', 'sampleName']],
@@ -36,6 +37,10 @@ const I18N = {
     result: '結果', distance: '位置のずれ', apartTitle: '白い車とのずれ', outside: '範囲外',
     sampleWhole: 'GNSS あり', samplePlain: '途絶、vehicle-attitude', samplePreset: '途絶、vehicle-attitude-outage',
     outageNote: 'この見本では、始まる15秒前から0:45まで、重ねた2台の計算に GNSS の観測を渡していません。', savePng: '画像を保存',
+    filmFrom: '今の位置から', filmSeconds: '{n}秒の動画', filmShape: '形', wide: '横長 16:9', tall: '縦長 9:16', filmSave: '動画を保存', filmStop: '中止',
+    filmAt: '作成中 {p}%', filmDone: '{name}（{s}秒、{mb} MB）を保存しました。', filmVp9: 'このブラウザでは H.264 を使えないため VP9 で作りました。再生できないアプリやSNSがあります。', filmFailed: '動画を作れませんでした: {msg}',
+    filmTilt: '傾きを5倍に強調', filmTime: '{r}倍速', filmSample: '計算結果: PPC-Dataset 東京 run1（© 2025 Taro Suzuki、MIT）を libgnss++ で解いたもの', filmOwn: 'libgnss++',
+    filmOutage: '重ねた2台は、0:45 まで GNSS の観測なしで計算',
     showing: '{name}・{time}', sampleName: '見本：東京の走行', onSpot: '位置のファイルがないので、車はその場で動きます。',
     speedNow: '時速 {v} km', noApp: '{file} を計算したタブから受け取れませんでした。アプリのタブを開いたまま、もう一度「View in 3D」を押すか、ファイルをここに置いてください。',
     noAttitude: '姿勢の CSV が必要です。gnss fuse に --attitude-csv を付けて作ってください。',
@@ -63,6 +68,10 @@ const I18N = {
     result: 'Result', distance: 'Position', apartTitle: 'Difference from the white car', outside: 'no data',
     sampleWhole: 'with GNSS', samplePlain: 'outage, vehicle-attitude', samplePreset: 'outage, vehicle-attitude-outage',
     outageNote: 'Here the two cars laid over got no GNSS observations from 15 s before the start until 0:45.', savePng: 'Save image',
+    filmFrom: 'From here,', filmSeconds: '{n} s of video', filmShape: 'Shape', wide: 'wide 16:9', tall: 'tall 9:16', filmSave: 'Save video', filmStop: 'Stop',
+    filmAt: 'Making it, {p}%', filmDone: 'Saved {name} ({s} s, {mb} MB).', filmVp9: 'This browser has no H.264 encoder, so the video is VP9: some apps and social networks cannot play it.', filmFailed: 'Could not make the video: {msg}',
+    filmTilt: 'tilt drawn 5 times larger', filmTime: '{r}× speed', filmSample: 'Data: PPC-Dataset Tokyo run1 (© 2025 Taro Suzuki, MIT), solved with libgnss++', filmOwn: 'libgnss++',
+    filmOutage: 'The two cars laid over had no GNSS observations until 0:45',
     showing: '{name} · {time}', sampleName: 'Sample: a drive in Tokyo', onSpot: 'No position file, so the car moves on the spot.',
     speedNow: '{v} km/h', noApp: '{file} did not arrive from the tab that made it. Keep the tab of the app open and press "View in 3D" again, or drop the files here.',
     noAttitude: 'An attitude CSV is needed. Run gnss fuse with --attitude-csv to make one.',
@@ -85,6 +94,7 @@ let time = 0; // seconds after drive.start
 let playing = false;
 let stamp = 0;
 let queued = false;
+let filming = null; // AbortController while a film is made
 let boxes = {};
 let problem = null; // [key, vars] of the message now shown
 
@@ -95,9 +105,26 @@ function redraw() {
   requestAnimationFrame(frame);
 }
 
+/** What the results laid over say at the moment `s`, null where they say nothing. */
+const statesOver = (s) => others.map((o) => (s.time >= o.drive.start && s.time <= o.drive.end ? o.drive.at(s.time) : null)).map((o) => (o && !o.gap ? o : null));
+
+/** An angle as written on the page and in films. */
+function angleText(s, key) {
+  if (s.gap || (key === 'yaw' && s.yawSigma > 45)) return '–';
+  if (key !== 'yaw') return signed(s[key]);
+  const heading = ((s.yaw % 360) + 360) % 360;
+  return `${(heading >= 359.95 ? 0 : heading).toFixed(1)}°`;
+}
+
+/** The difference of a result laid over: [distance, roll, pitch, yaw] as text. */
+function apartText(d) {
+  if (!d) return Array(4).fill(t('outside'));
+  return [d.distance, d.roll, d.pitch, d.yaw].map((v, k) => (v === null ? '–' : k ? signed(v) : `${v.toFixed(v < 10 ? 1 : 0)} m`));
+}
+
 function frame(now) {
   queued = false;
-  if (!drive) return;
+  if (!drive || filming) return;
   const length = drive.end - drive.start;
   if (playing) {
     // a tab in the background gets no frames: do not jump ahead afterwards
@@ -106,14 +133,13 @@ function frame(now) {
   }
   stamp = now;
   const s = drive.at(drive.start + time);
-  const over = others.map((o) => (s.time >= o.drive.start && s.time <= o.drive.end ? o.drive.at(s.time) : null)).map((o) => (o && !o.gap ? o : null));
+  const over = statesOver(s);
   if (scene) scene.draw(s, drive.calmYaw(drive.start + time), over);
   $('#seek').value = String(time);
   $('#clock').textContent = `${clock(time)} / ${clock(length)}`;
   $('#speed-now').textContent = s.gap ? t('gap') : s.speed === null ? '' : t('speedNow', { v: s.speed.toFixed(0) });
-  const heading = ((s.yaw % 360) + 360) % 360;
   for (const key of ANGLES) {
-    $(`#${key}`).textContent = s.gap || (key === 'yaw' && s.yawSigma > 45) ? '–' : key === 'yaw' ? `${(heading >= 359.95 ? 0 : heading).toFixed(1)}°` : signed(s[key]);
+    $(`#${key}`).textContent = angleText(s, key);
     const sigma = s[`${key}Sigma`];
     $(`#${key}-sigma`).textContent = key === 'yaw' && sigma > 45 ? t('yawUnknown') : Number.isFinite(sigma) ? t('sigma', { s: sigma.toFixed(sigma < 1 ? 2 : 1) }) : t('noSigma');
     const series = [drive, ...others.map((o) => o.drive)].map((d, i) => {
@@ -123,12 +149,8 @@ function frame(now) {
     boxes[key] = drawChart($(`#${key}-chart`), { series, start: drive.start, end: drive.end, time: s.time, clock });
   }
   others.forEach((o, i) => {
-    const d = difference(drive, o.drive, s.time);
-    const cells = $$(`#apart tr[data-other="${i}"] td`);
-    cells.forEach((cell, k) => {
-      const v = d && [d.distance, d.roll, d.pitch, d.yaw][k];
-      cell.textContent = d === null ? t('outside') : v === null ? '–' : k ? signed(v) : `${v.toFixed(v < 10 ? 1 : 0)} m`;
-    });
+    const cells = apartText(difference(drive, o.drive, s.time));
+    $$(`#apart tr[data-other="${i}"] td`).forEach((cell, k) => { cell.textContent = cells[k]; });
   });
   if (others.some((o) => o.apart)) {
     const series = others.flatMap((o, i) => {
@@ -152,6 +174,61 @@ function setPlaying(on) {
 function seek(to) {
   time = Math.min(drive.end - drive.start, Math.max(0, to));
   redraw();
+}
+
+// ---------------------------------------------------------------- films
+/** Save a film from the moment now shown, at the speed, view and language now chosen. */
+async function saveFilm() {
+  const config = await findEncoder(SHAPES[$('#film-shape').value]);
+  if (!config || !drive || filming) return;
+  setPlaying(false);
+  const rate = Number($('#rate').value);
+  const length = drive.end - drive.start;
+  const span = Math.min(length, Number($('#film-length').value) * rate);
+  const from = Math.min(time, length - span); // near the end: the last part of the drive
+  const frames = Math.max(1, Math.round((span / rate) * FPS));
+  const size = [config.width, config.height];
+  const told = $('#film-note');
+  const facts = [...(rate === 1 ? [] : [t('filmTime', { r: rate })]), ...($('#tilt').checked ? [t('filmTilt')] : [])];
+  const credit = t(label.sample ? 'filmSample' : 'filmOwn');
+  const busy = (on) => {
+    document.body.classList.toggle('filming', on);
+    $('#film-stop').hidden = !on;
+    for (const el of $$('main button, main input, main select, .lang button')) if (el.id !== 'film-stop') el.disabled = on;
+  };
+  const drawFrame = (ctx, i) => {
+    const s = drive.at(Math.min(drive.end, drive.start + from + (i / FPS) * rate));
+    const apart = others.length ? {
+      title: t('apartTitle'), heads: ['distance', ...ANGLES].map((key) => t(key)), note: note === 'outageNote' ? t('filmOutage') : '',
+      rows: others.map((o, k) => ({ color: COLORS[k + 1], name: nameOf(o.label), cells: apartText(difference(drive, o.drive, s.time)) })),
+    } : null;
+    scene.draw(s, drive.calmYaw(s.time), statesOver(s), { size, ...writtenOver(size, apart) });
+    ctx.drawImage($('#scene'), 0, 0);
+    writeOnFilm(ctx, {
+      angles: ANGLES.map((key) => ({ name: t(key), value: angleText(s, key) })),
+      facts: [clock(s.time - drive.start), ...(s.gap ? [t('gap')] : s.speed === null ? [] : [t('speedNow', { v: s.speed.toFixed(0) })]), ...facts],
+      apart,
+      credit,
+    });
+  };
+  filming = new AbortController();
+  busy(true);
+  try {
+    const film = await makeFilm({ config, frames, drawFrame, signal: filming.signal, onProgress: (p) => { told.textContent = t('filmAt', { p: Math.floor(p * 100) }); } });
+    const name = `attitude_${clock(from).replace(':', 'm')}s.mp4`;
+    download(name, film);
+    told.textContent = t('filmDone', { name, s: Math.round(frames / FPS), mb: (film.size / 1e6).toFixed(1) }) + (config.codec.startsWith('avc1') ? '' : ` ${t('filmVp9')}`);
+  } catch (error) {
+    told.textContent = filming.signal.aborted ? '' : t('filmFailed', { msg: error.message });
+  } finally {
+    filming = null;
+    busy(false);
+    redraw();
+  }
+}
+
+function nameFilmLengths() {
+  for (const o of $('#film-length').options) o.textContent = t('filmSeconds', { n: o.value });
 }
 
 // ---------------------------------------------------------------- files
@@ -277,7 +354,7 @@ async function readResults(list) {
 }
 
 async function openFiles(list) {
-  if (!list.length) return;
+  if (!list.length || filming) return;
   setPlaying(false);
   if (await openOwn(list)) setPlaying(true);
 }
@@ -351,12 +428,16 @@ async function main() {
     $('#no-webgl').hidden = false;
   }
   wireCharts();
+  nameFilmLengths();
+  $('#film-save').addEventListener('click', saveFilm);
+  $('#film-stop').addEventListener('click', () => filming?.abort());
+  if (scene) findEncoder().then((config) => { $('#film').hidden = !config; });
   $('#play').addEventListener('click', () => setPlaying(!playing));
   $('#seek').addEventListener('input', (e) => seek(Number(e.target.value)));
   $('#tilt').addEventListener('change', (e) => { if (scene) scene.setExaggeration(e.target.checked ? 5 : 1); redraw(); });
   for (const b of $$('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
   for (const b of $$('[data-lang]')) {
-    b.addEventListener('click', () => { setLanguage(b.dataset.lang); setPlaying(playing); say(...(problem || [null])); showOthers(); saveHash(); });
+    b.addEventListener('click', () => { setLanguage(b.dataset.lang); nameFilmLengths(); $('#film-note').textContent = ''; setPlaying(playing); say(...(problem || [null])); showOthers(); saveHash(); });
   }
   for (const b of $$('[data-sample]')) b.addEventListener('click', async () => { if (await openSample(b.dataset.sample)) setPlaying(true); });
   $('#others').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });

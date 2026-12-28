@@ -59,6 +59,15 @@
         <label id="fit-box" hidden><input type="checkbox" id="fit" checked> <span data-i18n="fit"></span></label>
         <span class="note" data-i18n="hint"></span>
       </div>
+      <div class="controls" id="film" hidden>
+        <label><span data-i18n="filmFrom"></span>
+          <select id="film-length"><option value="5"></option><option value="10" selected></option><option value="20"></option><option value="30"></option><option value="60"></option></select></label>
+        <label><span data-i18n="filmShape"></span>
+          <select id="film-shape"><option value="wide" data-i18n="wide"></option><option value="tall" data-i18n="tall"></option></select></label>
+        <button type="button" class="btn" id="film-save" data-i18n="filmSave"></button>
+        <button type="button" class="btn" id="film-stop" data-i18n="filmStop" hidden></button>
+        <span class="note" id="film-note" role="status"></span>
+      </div>
       <div class="angles">
           <div class="angle">
             <h2 data-i18n="roll"></h2>
