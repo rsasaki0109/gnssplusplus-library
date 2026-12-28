@@ -606,6 +606,32 @@ try {
   assert.doesNotMatch(await text('#verdict'), /city model/);
   assert.match(page.url(), /x=chirp&js=45/);
 
+  // Attitude viewer: the bundled drive plays, then files of the visitor's own.
+  await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));
+  await page.waitForFunction(() => document.querySelector('#clock').textContent === '0:14 / 1:08');
+  assert.equal(await text('#pitch'), '+6.6°');
+  assert.equal(await page.isVisible('#scene'), true, 'the 3D view is drawn');
+  const shades = await page.$eval('#scene', (canvas) => { // the scene holds light and dark parts, not one colour
+    const c = Object.assign(document.createElement('canvas'), { width: 40, height: 25 });
+    c.getContext('2d').drawImage(canvas, 0, 0, 40, 25);
+    const d = c.getContext('2d').getImageData(0, 0, 40, 25).data;
+    const v = Array.from({ length: 1000 }, (_, i) => d[4 * i]);
+    return [Math.min(...v), Math.max(...v)];
+  });
+  assert.ok(shades[0] < 120 && shades[1] > 220, `3D view: ${shades}`);
+  await shot('web_app_attitude.png');
+  await page.click('[data-view="side"]');
+  await page.click('#play');
+  await page.waitForFunction(() => !document.querySelector('#clock').textContent.startsWith('0:14'));
+  await page.click('#play');
+  const attitudeFile = async (name) => ({ name, mimeType: 'text/plain', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
+  await page.setInputFiles('#files', [await attitudeFile('tokyo_run1.pos')]);
+  await page.waitForFunction(() => /attitude CSV is needed/.test(document.querySelector('#status').textContent));
+  await page.setInputFiles('#files', [await attitudeFile('tokyo_run1.att.csv')]);
+  await page.waitForFunction(() => /^tokyo_run1.att.csv.*on the spot/.test(document.querySelector('#status').textContent));
+  log(`attitude viewer: ${await text('#status')}`);
+
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the
   // old docs addresses redirect to /docs/.

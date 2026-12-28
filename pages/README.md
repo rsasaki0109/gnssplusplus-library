@@ -13,7 +13,7 @@ screenshots of the demo pages (`web/sky.html`, `prop.html`, `spoof.html`,
 of the GUI, taken from the assembled site at 1280 px wide.
 
 `img/og-*.jpg` are the link preview cards (1200×630, Open Graph and X
-`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html` and this
+`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html`, `attitude.html` and this
 page name in `og:image`. Remake them after a visible change to a demo:
 
 ```bash
