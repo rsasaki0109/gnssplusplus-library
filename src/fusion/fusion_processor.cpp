@@ -239,6 +239,7 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
     resetSigmaScales();
     mounting_yaw_rad_ = 0.0;
+    mounting_pitch_ = MountingPitchEstimator();
     mounting_variance_rad2_ = std::pow(config_.nhc_mounting_yaw_sigma_rad, 2);
     mounting_cross_covariance_.setZero();
 }
@@ -1046,6 +1047,15 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         }
     }
     dd_transition_since_update_ = phi * dd_transition_since_update_;
+    if (config_.mounting_pitch_enable) {
+        constexpr int kYaw = fusion_index::ATTITUDE + 2, kUp = fusion_index::VELOCITY + 2;
+        constexpr double kMaxYawVariance = 100.0 * M_PI * M_PI / (180.0 * 180.0);
+        const Eigen::Quaterniond enu_to_body = state_.nominal.attitude_body_to_enu.conjugate();
+        mounting_pitch_.add(dt, enu_to_body * state_.nominal.velocity_enu,
+                            (enu_to_body * (state_.nominal.velocity_enu - velocity_before_enu)).x() / dt,
+                            std::sqrt(std::max(state_.covariance(kUp, kUp), 0.0)),
+                            heading_aligned_ && state_.covariance(kYaw, kYaw) < kMaxYawVariance);
+    }
 
     zupt_window_.push_back(sample_body_flu);
     if (config_.zupt_gnss_speed_max_age_s > 0.0 || config_.gyro_noise_from_rest) {

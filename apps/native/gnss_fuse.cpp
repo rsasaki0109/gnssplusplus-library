@@ -561,6 +561,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                                out the mounting angle. Default: off\n"
         << "  --attitude-tilt-sigma-scaling\n"
         << "                                The same for the roll and pitch sigma. Default: off\n"
+        << "  --attitude-mounting-pitch    Two more columns in --attitude-csv: the pitch of the IMU\n"
+        << "                                minus that of the vehicle, from the direction of travel\n"
+        << "                                above 5 m/s, and its 1-sigma. Pitch of the vehicle =\n"
+        << "                                pitch_deg - mounting_pitch_deg. The filter is unchanged.\n"
+        << "                                Road vehicles. Default: off\n"
         << "  --integrity-student-t-front-end\n"
         << "                                Enable code-only Student-t covariance\n"
         << "                                inflation before FLOAT updates; it has\n"
@@ -982,6 +987,13 @@ public:
     Eigen::Vector3d sigma_floor_deg = Eigen::Vector3d::Zero();
     /// --output-mounting-yaw: two more columns.
     bool write_mounting_yaw = false;
+    /// --attitude-mounting-pitch: two more columns after those.
+    bool write_mounting_pitch = false;
+
+    struct Mounting {
+        double yaw_rad = 0.0, yaw_sigma_rad = 0.0;
+        double pitch_rad = 0.0, pitch_sigma_rad = 0.0;
+    };
 
     bool open(const std::string& path) {
         if (path.empty()) {
@@ -992,7 +1004,8 @@ public:
             return false;
         }
         file_ << "gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg"
-              << (write_mounting_yaw ? ",mounting_yaw_deg,mounting_yaw_sigma_deg\n" : "\n");
+              << (write_mounting_yaw ? ",mounting_yaw_deg,mounting_yaw_sigma_deg" : "")
+              << (write_mounting_pitch ? ",mounting_pitch_deg,mounting_pitch_sigma_deg\n" : "\n");
         return true;
     }
 
@@ -1001,7 +1014,7 @@ public:
     void write(const libgnss::GNSSTime& time, const Eigen::Quaterniond& attitude_body_to_enu,
                const Eigen::Matrix3d& attitude_error_cov_rad2, double yaw_sigma_scale,
                double tilt_sigma_scale,
-               double mounting_yaw_rad = 0.0, double mounting_yaw_sigma_rad = 0.0) {
+               const Mounting& mounting) {
         if (!file_.is_open()) {
             return;
         }
@@ -1018,7 +1031,10 @@ public:
                                        sigma_floor_deg(k) * sigma_floor_deg(k));
         }
         if (write_mounting_yaw) {
-            file_ << "," << mounting_yaw_rad * 180.0 / M_PI << "," << mounting_yaw_sigma_rad * 180.0 / M_PI;
+            file_ << "," << mounting.yaw_rad * 180.0 / M_PI << "," << mounting.yaw_sigma_rad * 180.0 / M_PI;
+        }
+        if (write_mounting_pitch) {
+            file_ << "," << mounting.pitch_rad * 180.0 / M_PI << "," << mounting.pitch_sigma_rad * 180.0 / M_PI;
         }
         file_ << "\n";
     }
@@ -1026,6 +1042,11 @@ public:
 private:
     std::ofstream file_;
 };
+
+AttitudeCsvWriter::Mounting mountingOf(const libgnss::LooseCouplingProcessor& filter) {
+    return {filter.mountingYawRad(), filter.mountingYawSigmaRad(), filter.mountingPitch().angleRad(),
+            filter.mountingPitch().sigmaRad()};
+}
 
 [[noreturn]] void argumentError(const std::string& message, const char* program_name) {
     std::cerr << "Argument error: " << message << "\n\n";
@@ -1257,6 +1278,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.fusion_config.yaw_sigma_scale_enable = true;
         } else if (arg == "--attitude-tilt-sigma-scaling") {
             options.fusion_config.tilt_sigma_scale_enable = true;
+        } else if (arg == "--attitude-mounting-pitch") {
+            options.fusion_config.mounting_pitch_enable = true;
         } else if (arg == "--output-heading-hold") {
             options.output_heading_hold = true;
         } else if (arg == "--output-heading-hold-steady-rate") {
@@ -1879,6 +1902,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
     attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
+    attitude_writer.write_mounting_pitch = options.fusion_config.mounting_pitch_enable;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
         return 1;
@@ -1917,7 +1941,7 @@ int runSppFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
                                   fusion_processor.state().covariance.block<3, 3>(
                                       libgnss::fusion_index::ATTITUDE,
                                       libgnss::fusion_index::ATTITUDE),
-                                  fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale());
+                                  fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale(), mountingOf(fusion_processor));
         }
         ++processed_epochs;
     }
@@ -1977,6 +2001,7 @@ int runPositionSolutionFusion(
     libgnss::Solution fused_solution;
     AttitudeCsvWriter attitude_writer;
     attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
+    attitude_writer.write_mounting_pitch = options.fusion_config.mounting_pitch_enable;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: "
                   << options.attitude_csv_path << "\n";
@@ -2026,7 +2051,7 @@ int runPositionSolutionFusion(
                 fusion_processor.state().nominal.attitude_body_to_enu,
                 fusion_processor.state().covariance.block<3, 3>(
                     libgnss::fusion_index::ATTITUDE, libgnss::fusion_index::ATTITUDE),
-                fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale());
+                fusion_processor.yawSigmaScale(), fusion_processor.tiltSigmaScale(), mountingOf(fusion_processor));
         }
         ++processed_epochs;
     }
@@ -2272,6 +2297,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     libgnss::Solution rtk_solution_log;
     AttitudeCsvWriter attitude_writer;
     attitude_writer.sigma_floor_deg = options.attitude_sigma_floor_deg;
+    attitude_writer.write_mounting_pitch = options.fusion_config.mounting_pitch_enable;
     attitude_writer.write_mounting_yaw = options.output_mounting_yaw;
     if (!attitude_writer.open(options.attitude_csv_path)) {
         std::cerr << "Error: failed to open attitude CSV: " << options.attitude_csv_path << "\n";
@@ -2317,8 +2343,9 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     const auto write_output = [&](const EpochOutput& row) {
         fused_solution.addSolution(row.output);
         attitude_writer.write(row.attitude_time, row.attitude_body_to_enu, row.attitude_error_cov_rad2,
-                              row.yaw_sigma_scale, row.tilt_sigma_scale, row.mounting_yaw_rad,
-                              row.mounting_yaw_sigma_rad);
+                              row.yaw_sigma_scale, row.tilt_sigma_scale,
+                              {row.mounting_yaw_rad, row.mounting_yaw_sigma_rad, row.mounting_pitch_rad,
+                               row.mounting_pitch_sigma_rad});
     };
     // Writes the carried rows if they fill a gap of more than 1 s up to `end`.
     const auto close_gap = [&](const libgnss::GNSSTime& end) {

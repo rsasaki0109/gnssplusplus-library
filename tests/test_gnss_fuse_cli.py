@@ -622,6 +622,12 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual([row[:5] + row[7:] for row in level], [row[:5] + row[7:] for row in plain])
             self.assertTrue(all(s[k] >= p[k] for s, p in zip(level, plain) for k in (5, 6)))
             self.assertGreater(level[-1][5], plain[-1][5])
+            # The mounting pitch is two more columns.
+            pitched = fuse("pitched", "--attitude-mounting-pitch")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "pitched.pos").read_bytes())
+            self.assertEqual([row[:8] for row in pitched], plain)
+            self.assertEqual(pitched[0][8:], [0.0, 3.0])
+            self.assertLess(pitched[-1][9], 3.0)
             # The sideways constraint acts after the heading latch only, on the
             # output filter only (same RTK stream), and tightens the heading.
             fuse("rtk_plain", "--rtk-pos-out", str(work / "plain.rtk"))

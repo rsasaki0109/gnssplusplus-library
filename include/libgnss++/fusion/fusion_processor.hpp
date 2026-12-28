@@ -11,6 +11,7 @@
 #include <Eigen/Dense>
 
 #include <libgnss++/fusion/gyro_rest_noise.hpp>
+#include <libgnss++/fusion/mounting_pitch.hpp>
 #include <libgnss++/fusion/rest_vibration.hpp>
 #include <libgnss++/fusion/direction_evidence.hpp>
 #include <libgnss++/core/solution.hpp>
@@ -103,6 +104,10 @@ public:
         // The same for roll and pitch (tiltSigmaScale()): one factor, from the mean
         // of the two ratios.
         bool tilt_sigma_scale_enable = false;
+
+        // Estimate the pitch angle between IMU and vehicle from the direction of
+        // travel (mountingPitch()). Observes only. Road vehicles.
+        bool mounting_pitch_enable = false;
 
         bool nhc_enable = false;  ///< off unless platform == vehicle (docs/design.md 3.8)
         // Opt-in vehicle experiment: avoid applying body-velocity constraints
@@ -660,6 +665,8 @@ public:
     /** Heading of the IMU minus heading of the vehicle (rad, compass sense) and
      * its 1-sigma; 0 and the prior without Config::nhc_estimate_mounting_yaw. */
     double mountingYawRad() const { return mounting_yaw_rad_; }
+    /** Pitch of the IMU minus pitch of the vehicle, with Config::mounting_pitch_enable. */
+    const MountingPitchEstimator& mountingPitch() const { return mounting_pitch_; }
     double mountingYawSigmaRad() const { return std::sqrt(mounting_variance_rad2_); }
 
 private:
@@ -853,6 +860,7 @@ private:
     bool nhc_applied_ = false;
     GNSSTime nhc_last_update_;
     double mounting_yaw_rad_ = 0.0;
+    MountingPitchEstimator mounting_pitch_;
     double mounting_variance_rad2_ = 0.0;
     Eigen::Matrix<double, 15, 1> mounting_cross_covariance_ = Eigen::Matrix<double, 15, 1>::Zero();
     void updateSigmaScales(const GNSSTime& time);
