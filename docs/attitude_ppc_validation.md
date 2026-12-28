@@ -667,8 +667,8 @@ removed, median of the runs:
 It [passed its check](tilt_sigma_check.md) on the others, which are not unseen data. Pitch still falls short of 90 %
 within 3 sigma on five of them.
 
-**The offset needs a floor.** It is the angle between the IMU and the reference (or the vehicle), which the filter
-cannot see. If it was never calibrated,
+**The offset needs a floor.** It is the angle between the IMU and the reference, which the sigma of the filter
+leaves out. If it was never calibrated,
 
 ```bash
 gnss fuse ... --preset vehicle-attitude --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1
@@ -676,8 +676,24 @@ gnss fuse ... --preset vehicle-attitude --attitude-tilt-sigma-scaling --attitude
 
 allows for it: with nothing removed from the errors, at least 90 % of the epochs lie within 3 sigma in all three
 angles on all 64 runs. Without the two options this holds on none of the PPC runs and 43 % of the others. The floor comes
-from the two PPC cars and suits an IMU mounted square to the vehicle by eye; it is too wide for a calibrated mount,
-where `gnss attitude-eval` gives a better one, and too narrow for an IMU put in at an angle.
+from the two PPC cars. It is too wide for a calibrated mount, where `gnss attitude-eval` gives a better one.
+
+**It does not cover the angle between the IMU and the vehicle.** That is up to 3 deg in pitch on these inputs (2.6 deg on the PPC car in Tokyo, whose
+reference is mounted at 3.0 deg itself). [The next option](#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch) finds it.
+
+## Pitch mounting angle (`gnss fuse --attitude-mounting-pitch`)
+
+A car follows the road, so on average its velocity lies along the body. What remains between the pitch of the IMU and the slope of
+the velocity is the mounting angle, plus the squat of the body, 0.15-0.4 deg per m/s2 of forward acceleration. The option (default off, not in a
+preset) estimates both from one-second means above 5 m/s and adds two columns to `--attitude-csv`, `mounting_pitch_deg` and
+`mounting_pitch_sigma_deg`. Pitch of the vehicle = `pitch_deg - mounting_pitch_deg`. Nothing else changes.
+
+- **The angle repeats on the same car:** Tokyo 2.62 / 2.60 / 2.57 deg, Nagoya 1.37 / 1.23 / 1.52, UrbanNav Tokyo -0.59 / -0.64.
+- **Pitch of the vehicle on PPC:** RMS 2.04 → 0.12 deg (median of the six runs), once the reference is corrected by its own mounting angle.
+- **It [passed its check](mounting_pitch_check.md) on 48 other inputs:** the angle is within 0.015 deg (median) and 0.20 deg (worst) of
+  the one from the reference velocity.
+- **It takes minutes:** on Nagoya run2 the angle was 0.5 deg off after 2 minutes above 5 m/s and 0.2 after 5.
+- For road vehicles only. It says nothing about roll: a car does not show which way is level across the road.
 
 ## Yaw mounting angle (`gnss fuse --output-mounting-yaw`)
 

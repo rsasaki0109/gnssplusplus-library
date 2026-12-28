@@ -832,10 +832,15 @@ positions unchanged); `gnss attitude-eval` suggests it as
 `suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
 than the observed error on the PPC runs (same page).
 
-`gnss fuse --attitude-tilt-sigma-scaling` (default off, not in a preset) scales the roll and pitch sigma columns the same way as the
-next option scales yaw: on six PPC runs the epochs within 3 sigma rose from 76-79 to 97-98 %, once the constant mounting
-offset is removed. Add `--attitude-sigma-floor-deg 0.5,0.5,1` to cover that offset for an IMU whose mounting was never calibrated
+`gnss fuse --attitude-tilt-sigma-scaling` (default off, not in a preset) scales the roll and pitch sigma columns the same way as
+`--attitude-yaw-sigma-scaling` scales yaw: on six PPC runs the epochs within 3 sigma rose from 76-79 to 97-98 %, once the constant mounting
+offset is removed. Add `--attitude-sigma-floor-deg 0.5,0.5,1` to cover that offset (IMU against reference, not against the vehicle) if it was never calibrated
 ([figures and limits](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)).
+
+`gnss fuse --attitude-mounting-pitch` (default off, not in a preset, road vehicles) adds the columns `mounting_pitch_deg` and
+`mounting_pitch_sigma_deg`: the pitch of the IMU minus that of the vehicle, from the direction of travel above 5 m/s. Pitch of the
+vehicle = `pitch_deg - mounting_pitch_deg`. On 48 drives the angle was within 0.2 deg of the truth, on mounts of up to 3 deg
+([figures and limits](attitude_ppc_validation.md#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch)).
 
 `gnss fuse --attitude-yaw-sigma-scaling` (default off) multiplies the yaw sigma
 column by the factor (>= 1) by which the filter's yaw corrections exceed what its
