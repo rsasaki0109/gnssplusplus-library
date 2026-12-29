@@ -10,6 +10,7 @@
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
+#include <libgnss++/signal/beidou_b1c.hpp>
 #include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
@@ -111,6 +112,7 @@ TEST(SignalGpsL1Ca, QzssCodesMatchIsQzssPnt) {
     EXPECT_EQ(l1Prns(false, false).size(), 32u);
     EXPECT_EQ(l1Prns(true, false).size(), 32u + expected.size());
     EXPECT_EQ(l1Prns(false, true).size(), 32u + 36u);
+    EXPECT_EQ(l1Prns(false, false, true).size(), 32u + 32u);
     EXPECT_THROW(caCode(198), std::out_of_range);  // non-standard code
     EXPECT_THROW(caCode(202), std::out_of_range);
 }
@@ -223,6 +225,81 @@ TEST(SignalGalileoE1, InavPageCarriesTheTime) {
     EXPECT_FALSE(decodeInavPage(std::vector<float>(kInavSymbolsPerPage, 1.0f).data()).has_value());
 }
 
+TEST(SignalBeidouB1c, CodesMatchTheIcdTables) {
+    // BDS-SIS-ICD-B1C-1.0, Tables 5-2 to 5-4: the first and the last 24 chips.
+    const auto ends = [](const auto& code) {
+        unsigned first = 0;
+        unsigned last = 0;
+        for (std::size_t i = 0; i < 24; ++i) {
+            first = (first << 1) | (code[i] < 0 ? 1U : 0U);
+            last = (last << 1) | (code[code.size() - 24 + i] < 0 ? 1U : 0U);
+        }
+        return std::make_pair(first, last);
+    };
+    const auto pair = [](unsigned a, unsigned b) { return std::make_pair(a, b); };
+    EXPECT_EQ(ends(b1cDataCode(1)), pair(053773116, 042711657));
+    EXPECT_EQ(ends(b1cDataCode(19)), pair(014463723, 026526763));
+    EXPECT_EQ(ends(b1cDataCode(63)), pair(027571255, 047160627));
+    EXPECT_EQ(ends(b1cPilotCode(1)), pair(071676756, 013053205));
+    EXPECT_EQ(ends(b1cPilotCode(28)), pair(075123401, 040615033));
+    EXPECT_EQ(ends(b1cPilotCode(63)), pair(003210227, 056250500));
+    EXPECT_EQ(ends(b1cSecondaryCode(1)), pair(027516364, 067377026));
+    EXPECT_EQ(ends(b1cSecondaryCode(50)), pair(030472126, 075564321));
+    EXPECT_EQ(ends(b1cSecondaryCode(63)), pair(024724407, 027051216));
+    EXPECT_THROW(b1cDataCode(0), std::out_of_range);
+    EXPECT_THROW(b1cPilotCode(64), std::out_of_range);
+}
+
+TEST(SignalBeidouB1c, LdpcMatchesTheIcdExamples) {
+    // Annex of the ICD, "Encoding Examples": message and check symbols.
+    const std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> examples = {
+        {{10, 50, 19, 33, 10, 38, 16, 41, 44, 47, 28, 5, 14, 58, 9, 52, 34, 63, 5, 28, 6,
+         61, 0, 49, 52, 55, 5, 25, 16, 51, 27, 58, 11, 16, 9, 8, 55, 37, 35, 9, 54, 39,
+         22, 32, 25, 4, 15, 7, 11, 15, 26, 3, 57, 60, 31, 31, 21, 57, 23, 7, 49, 24, 15,
+         25, 6, 8, 60, 61, 36, 3, 15, 22, 52, 0, 2, 10, 41, 46, 41, 28, 35, 18, 47, 12,
+         43, 11, 23, 40, 49, 5, 59, 49, 31, 27, 28, 19, 32, 32, 52, 50},
+         {38, 0, 54, 28, 61, 41, 42, 39, 1, 61, 28, 37, 62, 44, 32, 0, 57, 20, 45, 50,
+         40, 4, 60, 48, 43, 5, 35, 55, 7, 40, 20, 51, 27, 0, 54, 14, 9, 63, 8, 20, 28,
+         23, 26, 15, 25, 35, 36, 15, 17, 37, 32, 27, 45, 50, 40, 12, 21, 56, 14, 45, 59,
+         26, 55, 55, 27, 42, 25, 27, 35, 43, 49, 41, 31, 34, 16, 23, 43, 61, 3, 22, 39,
+         56, 7, 37, 12, 59, 59, 55, 31, 18, 30, 32, 29, 27, 54, 60, 60, 13, 8, 47}},
+        {{10, 50, 19, 33, 10, 38, 16, 41, 44, 47, 28, 5, 14, 58, 9, 52, 34, 63, 5, 28, 6,
+         61, 0, 49, 52, 55, 5, 25, 16, 51, 27, 58, 11, 16, 9, 8, 55, 37, 35, 9, 54, 39,
+         22, 32},
+         {41, 40, 43, 29, 56, 32, 1, 15, 55, 21, 39, 12, 2, 41, 8, 38, 3, 40, 53, 54, 21,
+         8, 20, 30, 62, 41, 1, 1, 46, 32, 41, 53, 49, 31, 9, 3, 18, 27, 44, 23, 33, 1,
+         6, 5}}};
+    for (const auto& [message, checks] : examples) {
+        std::vector<uint8_t> expected = message;
+        expected.insert(expected.end(), checks.begin(), checks.end());
+        EXPECT_EQ(encodeB1cLdpc(message), expected);
+    }
+    EXPECT_THROW(encodeB1cLdpc(std::vector<uint8_t>(50)), std::invalid_argument);
+}
+
+TEST(SignalBeidouB1c, FrameCarriesTheTime) {
+    const auto soft = [](const B1cFrame& frame) {
+        std::vector<float> v;
+        for (uint8_t s : frame) {
+            v.push_back(s ? -1.0f : 1.0f);
+        }
+        return v;
+    };
+    // 604796 s of GPS time are 604782 s of BeiDou time; -4 s belongs to the week before.
+    for (const auto& [week, tow, got_week, got_tow] :
+         {std::make_tuple(2324, 187214.0, 2324, 187214.0), std::make_tuple(2324, 604796.0, 2324, 604796.0),
+          std::make_tuple(2324, -4.0, 2323, 604796.0), std::make_tuple(2324, 14.0, 2324, 14.0)}) {
+        const auto time = decodeB1cFrame(34, soft(b1cFrameSymbols(34, week, tow)).data());
+        ASSERT_TRUE(time.has_value()) << tow;
+        EXPECT_EQ(time->week, got_week);
+        EXPECT_EQ(time->tow, got_tow);
+    }
+    auto broken = soft(b1cFrameSymbols(34, 2324, 187214.0));
+    EXPECT_FALSE(decodeB1cFrame(33, broken.data()).has_value());  // another satellite's
+    broken[72] = -broken[72];  // the first bit of the week
+    EXPECT_FALSE(decodeB1cFrame(34, broken.data()).has_value());
+}
+
 TEST(SignalGpsL1Ca, SatelliteNamesAndPrns) {
     EXPECT_EQ(l1Satellite(5), SatelliteId(GNSSSystem::GPS, 5));
     EXPECT_EQ(l1Satellite(194), SatelliteId(GNSSSystem::QZSS, 2));
@@ -236,7 +313,10 @@ TEST(SignalGpsL1Ca, SatelliteNamesAndPrns) {
     EXPECT_EQ(l1SatelliteName(311), "E11");
     EXPECT_EQ(parseL1Prn("E11"), 311);
     EXPECT_EQ(parseL1Prn("311"), 311);
-    for (const char* bad : {"", "0", "33", "G", "G33", "J06", "198", "J10", "E00", "E37", "C05", "5x", "-5", "9999"}) {
+    EXPECT_EQ(l1Satellite(424), SatelliteId(GNSSSystem::BeiDou, 24));
+    EXPECT_EQ(l1SatelliteName(424), "C24");
+    EXPECT_EQ(parseL1Prn("C24"), 424);
+    for (const char* bad : {"", "0", "33", "G", "G33", "J06", "198", "J10", "E00", "E37", "C05", "C59", "C5", "5x", "-5", "9999"}) {
         EXPECT_EQ(parseL1Prn(bad), 0) << bad;
     }
 }
@@ -658,6 +738,88 @@ TEST(SignalSimulatorTest, GalileoTakesTheTimeFromGps) {
             }
         }
     }
+}
+
+TEST(SignalSimulatorTest, BeidouB1cTakesTheTimeFromGps) {
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig config;
+    config.start = GNSSTime(2324, 187205.3);
+    config.receiver_ecef = tokyoEcef();
+    config.duration_s = 2.2;
+    config.prns = {5, 421, 434, 439};
+    SignalSimulator sim(config, nav);
+    ASSERT_EQ(sim.satellites().size(), 4u);
+    std::map<int, double> true_cycles;  // at 1 s
+    for (const auto& m : sim.measure(1.0)) {
+        true_cycles[m.prn] = m.carrier_cycles;
+    }
+    SoftwareReceiverConfig rx;
+    rx.gps_week = 2324;
+    rx.capture_start_tow = config.start.tow;
+    rx.prns = {5, 419, 421, 434, 439};
+    rx.min_phase_lock = 0.6;
+    const SoftwareReceiver receiver(rx);
+    const auto channels = receiver.process(sim.generateAll());
+    ASSERT_EQ(channels.size(), 4u);  // not C19, which is not in view
+    for (const auto& ch : channels) {
+        EXPECT_TRUE(ch.frame_synced) << ch.prn;
+        EXPECT_NEAR(ch.cn0_dbhz, 43.5, 1.5) << ch.prn;
+    }
+    std::map<int, std::vector<double>> errors;
+    for (const auto& epoch : receiver.observations(channels, config.duration_s)) {
+        for (const auto& obs : epoch.observations) {
+            if (obs.satellite.system != GNSSSystem::BeiDou) {
+                continue;
+            }
+            EXPECT_EQ(obs.signal, SignalType::BDS_B1C);
+            EXPECT_EQ(obs.pseudorange_observation_type, "C1X");
+            const int prn = 400 + obs.satellite.prn;
+            errors[prn].push_back(obs.pseudorange - sim.truePseudorange(prn, epoch.time));
+            if (std::abs(epoch.time.tow - 187206.3) < 1e-6) {
+                // Whole cycles off: the phase is that of the data component.
+                const double off = obs.carrier_phase - true_cycles.at(prn);
+                EXPECT_NEAR(off - std::round(off), 0.0, 0.08) << prn;
+            }
+        }
+    }
+    ASSERT_EQ(errors.size(), 3u);
+    for (const auto& [prn, e] : errors) {
+        ASSERT_GT(e.size(), 10u);
+        double mean = 0.0;
+        double worst = 0.0;
+        for (double v : e) {
+            mean += v / static_cast<double>(e.size());
+            worst = std::max(worst, std::abs(v));
+        }
+        std::cout << l1SatelliteName(prn) << " mean " << mean << " m, worst " << worst << " m\n";
+        EXPECT_LT(std::abs(mean), 1.5) << prn;  // not on a side peak, 147 m away
+        EXPECT_LT(worst, 5.0) << prn;
+    }
+}
+
+TEST(SignalSimulatorTest, BeidouB1cAloneReadsItsTimeFromAWholeFrame) {
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) +
+                            "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig config;
+    config.start = GNSSTime(2324, 187213.2);  // the frame starts at 187214
+    config.receiver_ecef = tokyoEcef();
+    config.duration_s = 19.0;
+    config.prns = {434};
+    SignalSimulator sim(config, nav);
+    SoftwareReceiverConfig rx;
+    rx.gps_week = 2324;
+    rx.prns = config.prns;
+    const auto channels = SoftwareReceiver(rx).process(sim.generateAll());
+    ASSERT_EQ(channels.size(), 1u);
+    EXPECT_TRUE(channels[0].frame_synced);
+    EXPECT_EQ(channels[0].subframe_start_tow, 187214.0);
 }
 
 TEST(SignalSimulatorTest, OrbitsAreInTheSignal) {

@@ -149,6 +149,7 @@ set(GNSS_SOURCES
     src/core/types.cpp
     src/core/glonass_provenance.cpp
     src/models/city_model.cpp
+    src/signal/beidou_b1c.cpp
     src/signal/galileo_e1.cpp
     src/signal/gps_l1ca.cpp
     src/signal/l1_satellites.cpp

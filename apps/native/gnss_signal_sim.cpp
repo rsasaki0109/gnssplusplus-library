@@ -84,9 +84,11 @@ void printUsage(const char* program_name) {
         << "  --if <Hz>                        Intermediate frequency (default: 0)\n"
         << "  --cn0 <dB-Hz>                    C/N0 of every satellite (default: 45)\n"
         << "  --elevation-mask-deg <deg>       Skip satellites below this elevation (default: 10)\n"
-        << "  --prns <a,b,...>                 Only these satellites (5 or G05, J02, E11)\n"
+        << "  --prns <a,b,...>                 Only these satellites (5 or G05, J02, E11, C24)\n"
         << "  --qzss                           Add the QZSS satellites of the nav file (J01-J09)\n"
         << "  --galileo                        Add the Galileo satellites (E1-B/E1-C, BOC(1,1))\n"
+        << "  --beidou                         Add the BeiDou BDS-3 satellites (B1C, BOC(1,1); no orbit in\n"
+        << "                                   their messages)\n"
         << "  --no-ephemeris                   Send only the time in the navigation messages, not the\n"
         << "                                   clock, orbit and ionosphere of the nav file\n"
         << "  --bits <8|16>                    Sample format sc8 or sc16 (default: 8)\n"
@@ -143,7 +145,7 @@ std::vector<int> parsePrns(const std::string& arg, const std::string& value) {
         }
         const int prn = libgnss::signal::parseL1Prn(item);
         if (prn == 0) {
-            throw std::invalid_argument(arg + ": unknown satellite (G01-G32, J01-J09 without J06, E01-E36): " +
+            throw std::invalid_argument(arg + ": unknown satellite (G01-G32, J01-J09 without J06, E01-E36, C19-C50): " +
                                         item);
         }
         prns.push_back(prn);
@@ -247,17 +249,14 @@ bool writeObservations(const libgnss::signal::SignalSimulator& sim,
             const double noise = config.add_noise ? 1.0 : 0.0;
             const double carrier = std::sqrt(20.0 / cn0 * (1.0 + 500.0 / cn0)) / (2.0 * kPi);
             const libgnss::SatelliteId sat = libgnss::signal::l1Satellite(m.prn);
-            const bool galileo = sat.system == libgnss::GNSSSystem::Galileo;
-            libgnss::Observation obs(sat, galileo ? libgnss::SignalType::GAL_E1
-                                          : sat.system == libgnss::GNSSSystem::QZSS
-                                              ? libgnss::SignalType::QZS_L1CA
-                                              : libgnss::SignalType::GPS_L1CA);
+            const bool boc = libgnss::signal::isGalileoPrn(m.prn) || libgnss::signal::isBeidouPrn(m.prn);
+            libgnss::Observation obs(sat, libgnss::signal::l1SignalType(m.prn));
             obs.pseudorange = m.pseudorange_m + noise * kChipM * std::sqrt(0.5 / cn0) * gauss(rng);
             obs.has_pseudorange = true;
-            obs.pseudorange_observation_type = galileo ? "C1X" : "C1C";
+            obs.pseudorange_observation_type = boc ? "C1X" : "C1C";
             obs.carrier_phase = m.carrier_cycles + n + noise * carrier * gauss(rng);
             obs.has_carrier_phase = true;
-            obs.carrier_phase_observation_type = galileo ? "L1X" : "L1C";
+            obs.carrier_phase_observation_type = boc ? "L1X" : "L1C";
             // Phase difference over 20 ms, as gnss signal-rx.
             obs.doppler = m.doppler_hz + noise * std::sqrt(2.0) * carrier / 0.02 * gauss(rng);
             obs.has_doppler = true;
@@ -359,6 +358,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.sim.qzss = true;
         } else if (arg == "--galileo") {
             o.sim.galileo = true;
+        } else if (arg == "--beidou") {
+            o.sim.beidou = true;
         } else if (arg == "--no-ephemeris") {
             o.sim.send_ephemeris = false;
         } else if (arg == "--bits" && i + 1 < argc) {

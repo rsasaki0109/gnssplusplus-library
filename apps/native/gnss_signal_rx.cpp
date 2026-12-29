@@ -1,4 +1,4 @@
-// GPS / QZSS L1 C/A and Galileo E1 software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
+// GPS / QZSS L1 C/A, Galileo E1 and BeiDou B1C software receiver: sc8/sc16 I/Q capture -> RINEX 3 observations.
 #include "cli_numbers.hpp"
 
 #include <algorithm>
@@ -39,7 +39,7 @@ struct Options {
 void printUsage(const char* program_name) {
     std::cout
         << "Usage: " << program_name << " --iq <capture.bin> --gps-week <week> --obs-out <out.obs> [options]\n"
-        << "Acquires and tracks GPS L1 C/A (QZSS, Galileo E1 on request) in a complex baseband\n"
+        << "Acquires and tracks GPS L1 C/A (QZSS, Galileo E1, BeiDou B1C on request) in a complex baseband\n"
         << "capture, decodes the time of week and writes code, carrier, Doppler and C/N0. Solve\n"
         << "them with gnss spp and the broadcast nav of the same day, or that of --nav-out.\n"
         << "Options:\n"
@@ -53,9 +53,10 @@ void printUsage(const char* program_name) {
         << "  --min-phase-lock <0-1>           Drop observations whose carrier loop is not in lock and\n"
         << "                                   check the half cycle again after every loss (default: 0,\n"
         << "                                   off; 0.6 suits a moving or shadowed antenna)\n"
-        << "  --prns <a,b,...>                 Only search these satellites (5 or G05, J02, E11)\n"
+        << "  --prns <a,b,...>                 Only search these satellites (5 or G05, J02, E11, C24)\n"
         << "  --qzss                           Search the QZSS satellites too (J01-J09)\n"
         << "  --galileo                        Search the Galileo satellites too (E1-B/E1-C, slower)\n"
+        << "  --beidou                         Search the BeiDou BDS-3 satellites too (B1C, slower)\n"
         << "  --max-seconds <s>                Read at most this much of the capture\n"
         << "  --doppler-search-hz <Hz>         Acquisition Doppler range +/- (default: 5000)\n"
         << "  --acquisition-threshold <ratio>  Peak / second peak (default: 2.0)\n"
@@ -127,7 +128,7 @@ Options parseArguments(int argc, char* argv[]) {
                 if (!item.empty()) {
                     const int prn = libgnss::signal::parseL1Prn(item);
                     if (prn == 0) {
-                        argumentError("--prns: unknown satellite (G01-G32, J01-J09 without J06, E01-E36): " + item,
+                        argumentError("--prns: unknown satellite (G01-G32, J01-J09 without J06, E01-E36, C19-C50): " + item,
                                       argv[0]);
                     }
                     o.rx.prns.push_back(prn);
@@ -139,6 +140,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.rx.qzss = true;
         } else if (arg == "--galileo") {
             o.rx.galileo = true;
+        } else if (arg == "--beidou") {
+            o.rx.beidou = true;
         } else if (arg == "--reacquire") {
             o.rx.reacquire = true;
         } else if (arg == "--notch") {
