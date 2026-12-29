@@ -220,6 +220,10 @@ public:
         /// seen so far (AdaptiveCn0Reference). No satellite is dropped from a
         /// band until it holds 200 samples. 0 (default) keeps the fixed curve.
         double snr_elevation_mask_adaptive_percentile = 0.0;
+        /// Subtract from the loss of each satellite what the least weakened
+        /// tenth of them has lost too: interference weakens all signals, a
+        /// reflection only some.
+        bool snr_elevation_mask_common_drop = false;
 
         /// Carrier-propagated position prior for NLOS canyons (opt-in). In a
         /// kinematic run the position is re-seeded from SPP every epoch, which
@@ -239,6 +243,9 @@ public:
         /// Doppler velocities at both ends of the interval. This is the velocity
         /// sigma per axis (m/s) of that step; 0 = off, bit-identical.
         double doppler_time_update_sigma_mps = 0.0;
+        /// Go on with the last velocity for up to this long while the Doppler
+        /// gives none, instead of restarting the position from SPP. 0 = off.
+        double doppler_time_update_max_coast_s = 0.0;
 
         /// Road-surface height prior (road_height_map.hpp). Before the float
         /// update of an epoch with satellite data, one scalar Kalman update
@@ -359,6 +366,22 @@ public:
         /// same correction of the float position before it makes a FIX. A set
         /// that resolves for a moment is often a wrong one.
         double left_out_satellites_confirm_s = 3.0;
+        /// The low-count rescue also takes 4 fixed ambiguities, one more than the
+        /// position needs, from this ratio. 0 = off.
+        double low_count_rescue_four_ratio_threshold = 0.0;
+        /// max_consecutive_nonfix_for_reset waits for an epoch with this many
+        /// satellites: a restart with fewer loses the position it carried.
+        int min_satellites_for_nonfix_reset = 0;
+        /// Difference QZSS satellites with the GPS ones, whose signals they
+        /// share, and choose the reference satellite for each band apart. Off,
+        /// each constellation needs its own reference, and a reference without
+        /// a band takes that band from all of them.
+        bool share_reference_satellites = false;
+        /// Leave a carrier phase out of the update of the epoch when it is
+        /// farther than this from its prediction, or ten times as far while its
+        /// ambiguity is new. A phase left out twice in a row starts a new
+        /// ambiguity. 0 = off, bit-identical.
+        double max_phase_innovation_m = 0.0;
         bool enable_code_slip_detection = true;
         double code_slip_threshold = 5.0;
         bool use_dynamic_slip_threshold_floor = true;
@@ -1630,6 +1653,8 @@ private:
     Vector3d time_update_velocity_ecef_ = Vector3d::Zero();
     GNSSTime time_update_velocity_time_;
     bool has_time_update_velocity_ = false;
+    double time_update_coast_s_ = 0.0;
+    int epoch_satellites_ = 0;  // with rover and base data, not masked
     Vector3d doppler_continuity_position_ecef_ = Vector3d::Zero();
     GNSSTime doppler_continuity_time_;
     GNSSTime doppler_continuity_anchor_time_;
@@ -1848,6 +1873,12 @@ private:
     // Ambiguities updateBias re-initializes at the next epoch: the misfits of a
     // hold that exceeded the NIS limit.
     std::set<std::pair<SatelliteId, int>> hold_misfit_resets_;
+    /// RTKConfig::max_phase_innovation_m: removes the rows too far from their
+    /// prediction. The first pass over an epoch decides, later ones follow it.
+    void gatePhaseInnovations(std::vector<rtk_measurement::MeasurementBlock>& blocks,
+                              bool first_pass);
+    std::map<int, int> phase_innovation_rejects_;  // in a row, by adaptive_key
+    std::set<int> innovation_rejected_phases_;     // adaptive_key
     int holdEligibleFixCount() const {
         return std::max(consecutive_fix_count_, nis_suspended_hold_run_);
     }

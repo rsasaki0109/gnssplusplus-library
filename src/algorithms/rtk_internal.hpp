@@ -113,7 +113,9 @@ inline bool isSecondaryRTKSignal(GNSSSystem system, SignalType signal) {
 
 // Phase 18 Step 3: L5-class signal slot, distinct from L2 secondary.
 inline bool isL5RTKSignal(GNSSSystem system, SignalType signal) {
-    return signal_policy::isL5Signal(system, signal);
+    // BeiDou B3I takes this slot too: most stations send it, few send B2a.
+    return signal_policy::isL5Signal(system, signal) ||
+           (system == GNSSSystem::BeiDou && signal == SignalType::BDS_B3I);
 }
 
 inline int signalSelectionPriority(GNSSSystem system, SignalType signal, bool primary) {

@@ -171,6 +171,8 @@ void RTKProcessor::reset() {
     hold_phase_fit_epochs_ = 0;
     hold_misfit_epochs_.clear();
     hold_misfit_resets_.clear();
+    phase_innovation_rejects_.clear();
+    innovation_rejected_phases_.clear();
     consecutive_float_count_ = 0;
     consecutive_nonfix_count_ = 0;
     consecutive_high_float_residual_count_ = 0;
@@ -615,6 +617,7 @@ std::vector<RTKProcessor::DoubleDifference> RTKProcessor::formDoubleDifferences(
 
         const auto& ref_sd = ref_it->second;
         const auto& sd = sat_it->second;
+        if (pair.freq > 1) continue;  // the measurement holds L1 and L2 only
         const bool use_l1 = pair.freq == 0;
         if ((use_l1 && (!ref_sd.has_l1 || !sd.has_l1)) ||
             (!use_l1 && (!ref_sd.has_l2 || !sd.has_l2))) {

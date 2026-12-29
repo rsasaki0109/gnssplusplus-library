@@ -309,6 +309,7 @@ void RTKProcessor::recordFloatEpoch(
     consecutive_nonfix_count_++;
     if (rtk_config_.max_consecutive_nonfix_for_reset <= 0 ||
         consecutive_nonfix_count_ < rtk_config_.max_consecutive_nonfix_for_reset ||
+        epoch_satellites_ < rtk_config_.min_satellites_for_nonfix_reset ||
         rtk_config_.ar_policy == RTKConfig::ARPolicy::DEMO5_CONTINUOUS) {
         return;
     }
@@ -330,6 +331,7 @@ void RTKProcessor::recordFallbackEpoch(
     consecutive_nonfix_count_++;
     if (rtk_config_.max_consecutive_nonfix_for_reset <= 0 ||
         consecutive_nonfix_count_ < rtk_config_.max_consecutive_nonfix_for_reset ||
+        epoch_satellites_ < rtk_config_.min_satellites_for_nonfix_reset ||
         rtk_config_.ar_policy == RTKConfig::ARPolicy::DEMO5_CONTINUOUS) {
         return;
     }
@@ -339,14 +341,33 @@ void RTKProcessor::recordFallbackEpoch(
 bool RTKProcessor::applyDopplerTimeUpdate(const ObservationData& rover_obs,
                                           const NavigationData& nav) {
     constexpr double kMaxGapS = 2.1;
+    constexpr double kCoastAccelerationMps2 = 1.0;
     const bool had_velocity = has_time_update_velocity_;
     const Vector3d previous_velocity = time_update_velocity_ecef_;
     const double dt = had_velocity ? rover_obs.time - time_update_velocity_time_ : 0.0;
     has_time_update_velocity_ = false;
     if (filter_state_.state.size() < BASE_STATES) return false;
+    // No velocity from this epoch: go on with the last one, less and less sure of it.
+    const auto coast = [&]() {
+        if (!(rtk_config_.doppler_time_update_max_coast_s > 0.0) || !had_velocity ||
+            !std::isfinite(dt) || dt == 0.0 || std::abs(dt) > kMaxGapS) {
+            return false;
+        }
+        const double age = time_update_coast_s_ + std::abs(dt);
+        if (age > rtk_config_.doppler_time_update_max_coast_s) return false;
+        time_update_coast_s_ = age;
+        time_update_velocity_time_ = rover_obs.time;
+        has_time_update_velocity_ = true;
+        const double sigma = std::hypot(rtk_config_.doppler_time_update_sigma_mps,
+                                        kCoastAccelerationMps2 * age) * dt;
+        return rtk_ins_time_update::apply(filter_state_.state, filter_state_.covariance,
+                                          previous_velocity * dt,
+                                          sigma * sigma * Matrix3d::Identity(), 0.0);
+    };
     const auto velocity = spp_velocity::solveRobustVelocityFromObservations(
         rover_obs, nav, base_position_ + filter_state_.state.head<3>());
-    if (!velocity.ok || !velocity.velocity_ecef.allFinite()) return false;
+    if (!velocity.ok || !velocity.velocity_ecef.allFinite()) return coast();
+    time_update_coast_s_ = 0.0;
     time_update_velocity_ecef_ = velocity.velocity_ecef;
     time_update_velocity_time_ = rover_obs.time;
     has_time_update_velocity_ = true;

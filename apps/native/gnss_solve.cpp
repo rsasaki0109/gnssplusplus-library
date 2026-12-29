@@ -167,6 +167,7 @@ struct SolveConfig {
     double hold_fix_new_pair_tolerance_cycles = 0.0;
     int hold_fix_misfit_reset_epochs = 0;
     double hold_fix_max_update_nis_per_observation = 0.0;
+    bool hold_fix_max_update_nis_per_observation_set = false;
     bool hold_fix_update_nis_keeps_hold_run = false;
     int hold_fix_update_nis_min_epochs = 1;
     double hold_fix_update_nis_max_phase_fit = 0.0;
@@ -191,6 +192,16 @@ struct SolveConfig {
     bool doppler_time_update_sigma_mps_set = false;
     double phase_motion_slip_threshold = 0.0;
     bool phase_motion_slip_threshold_set = false;
+    double doppler_time_update_max_coast_s = 0.0;
+    bool doppler_time_update_max_coast_s_set = false;
+    double max_phase_innovation_m = 0.0;
+    bool max_phase_innovation_m_set = false;
+    bool snr_elevation_mask_common_drop = false;
+    bool share_reference_satellites = false;
+    double low_count_rescue_four_ratio = 0.0;
+    bool low_count_rescue_four_ratio_set = false;
+    int min_satellites_for_nonfix_reset = 0;
+    bool min_satellites_for_nonfix_reset_set = false;
     int max_left_out_satellites_for_ar = 0;
     int min_lock_count_for_ar = 5;
     bool min_lock_count_for_ar_set = false;
@@ -208,6 +219,7 @@ struct SolveConfig {
     bool carrier_phase_sigma_set = false;
     bool enable_glonass = true;
     bool enable_beidou = true;
+    bool enable_l5_set = false;
     bool enable_l5 = false;  // Phase 18 Step 3: opt-in L5 measurement collection
     GlonassARChoice glonass_ar = GlonassARChoice::OFF;
     double glonass_icb_l1_m_per_mhz = 0.0;
@@ -1493,6 +1505,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                             expected C/N0 per constellation and 10-deg elevation\n"
         << "                             band as this percentile of past rover C/N0 instead of\n"
         << "                             the fixed F9P curve (default: 0, fixed curve)\n"
+        << "  --rtk-snr-elevation-mask-common-drop\n"
+        << "                             With --rtk-snr-elevation-mask: do not count the loss\n"
+        << "                             that all satellites share (interference on L1)\n"
         << "  --rtk-canyon-carrier-prior Kinematic RTK: while the code of a satellite above 45 deg\n"
         << "                             disagrees (>3 m) with the position advanced from the\n"
         << "                             previous posterior by a validated time-differenced\n"
@@ -1505,6 +1520,18 @@ void printAdvancedUsage(const char* program_name) {
         << "                             epoch with the mean Doppler velocity of both epochs and\n"
         << "                             this sigma, instead of re-seeding it from SPP\n"
         << "                             (e.g. 0.2; default: 0, off)\n"
+        << "  --doppler-time-update-coast <s>\n"
+        << "                             With --doppler-time-update-sigma: go on with the last\n"
+        << "                             velocity for up to s seconds while the Doppler gives\n"
+        << "                             none (e.g. 10; default: 0, re-seed from SPP)\n"
+        << "  --max-phase-innovation <m> Leave out a carrier phase farther than this from its\n"
+        << "                             prediction (10 times as far while its ambiguity is\n"
+        << "                             new); twice in a row restarts its ambiguity\n"
+        << "                             (e.g. 1; default: 0, off)\n"
+        << "  --share-reference-satellites\n"
+        << "                             Difference QZSS satellites with the GPS ones and choose\n"
+        << "                             the reference satellite for each band apart, which\n"
+        << "                             leaves more double differences when satellites are few\n"
         << "  --phase-motion-slip-threshold <m>\n"
         << "                             Find slips from all carrier phases together: a signal\n"
         << "                             farther than this from the one displacement that the\n"
@@ -1529,6 +1556,8 @@ void printAdvancedUsage(const char* program_name) {
         << "                             Non-FIX epochs before adaptive slip thresholds activate (default: 3)\n"
         << "  --adaptive-dynamic-slip-hold-epochs <n>\n"
         << "                             Epochs to keep adaptive slip thresholds after activation (default: 10)\n"
+        << "  --enable-l5 / --no-l5      Use the third band too (L5, E5a, BeiDou B2a or B3I;\n"
+        << "                             default: off)\n"
         << "  --no-glonass               Disable GLONASS in RTK carrier processing\n"
         << "  --no-beidou                Disable BeiDou in RTK carrier processing\n"
         << "  --glonass-ar <off|on|autocal> GLONASS ambiguity resolution mode (default: off)\n"
@@ -1862,6 +1891,9 @@ void printAdvancedUsage(const char* program_name) {
         << "                             strong LAMBDA ratio (default: 0, disabled)\n"
         << "  --low-count-rescue-min-fixed <n>\n"
         << "                             Minimum integers for rescue (default: 4)\n"
+        << "  --low-count-rescue-four-ratio <ratio>\n"
+        << "                             Rescue 4 integers too, from this ratio\n"
+        << "                             (e.g. 20; default: 0, disabled)\n"
         << "  --low-count-rescue-max-history-speed <m/s>\n"
         << "                             Maximum implied speed from previous FIX\n"
         << "                             (default: 0, disabled)\n"
@@ -1871,6 +1903,9 @@ void printAdvancedUsage(const char* program_name) {
         << "  --max-consec-nonfix-reset <n>\n"
         << "                             Reset ambiguity state after n consecutive non-FIX epochs\n"
         << "                             including FLOAT/SPP/no-solution (default: 0, disabled)\n"
+        << "  --nonfix-reset-min-sats <n>\n"
+        << "                             --max-consec-nonfix-reset waits for an epoch with n\n"
+        << "                             usable satellites (default: 0)\n"
         << "  --no-nonfix-drift-guard   Disable low-speed non-FIX segment drift rejection\n"
         << "  --nonfix-drift-max-anchor-gap <s>\n"
         << "                             Max FIX-to-FIX gap for non-FIX drift guard (default: 120)\n"
@@ -2089,13 +2124,14 @@ void applyRTKTuningPreset(SolveConfig& config) {
             }
             [[fallthrough]];
         case RTKTuningPreset::ROBOT:
-            // low-cost profile for a rover between buildings at about 1 Hz
+            // low-cost profile for a rover between buildings
             // (docs/rtk_robot_preset.md): slips are found from all carrier
             // phases together, the position is carried over with the Doppler
-            // velocity, reflected signals much weaker than their elevation
-            // explains are left out, a satellite that keeps the others from
-            // resolving is left out too, and a FIX needs 8 fixed ambiguities,
-            // or 6 with a high ratio.
+            // velocity, also while there is none, reflected signals much
+            // weaker than their elevation explains are left out, a satellite
+            // that keeps the others from resolving is left out too, all three
+            // bands and QZSS with GPS make up for the satellites lost, and a
+            // FIX needs 8 fixed ambiguities, or fewer with a high ratio.
             if (config.preset == RTKTuningPreset::ROBOT) {
                 if (!config.phase_motion_slip_threshold_set) config.phase_motion_slip_threshold = 0.05;
                 if (!config.doppler_time_update_sigma_mps_set) config.doppler_time_update_sigma_mps = 0.2;
@@ -2107,12 +2143,30 @@ void applyRTKTuningPreset(SolveConfig& config) {
                 if (!config.min_lock_count_for_ar_set) config.min_lock_count_for_ar = 3;
                 if (!config.low_count_rescue_ratio_threshold_set) config.low_count_rescue_ratio_threshold = 5.0;
                 if (!config.low_count_rescue_min_fixed_ambiguities_set) {
-                    config.low_count_rescue_min_fixed_ambiguities = 6;
+                    config.low_count_rescue_min_fixed_ambiguities = 5;
                 }
                 if (!config.low_count_rescue_max_history_speed_mps_set) {
                     config.low_count_rescue_max_history_speed_mps = 30.0;
                 }
-                if (!config.snr_elevation_mask_margin_dbhz_set) config.snr_elevation_mask_margin_dbhz = 8.0;
+                if (!config.snr_elevation_mask_margin_dbhz_set) config.snr_elevation_mask_margin_dbhz = 10.0;
+                config.snr_elevation_mask_common_drop = true;
+                config.share_reference_satellites = true;
+                if (!config.enable_l5_set) config.enable_l5 = true;
+                if (!config.doppler_time_update_max_coast_s_set) config.doppler_time_update_max_coast_s = 10.0;
+                if (!config.max_phase_innovation_m_set) config.max_phase_innovation_m = 1.0;
+                if (!config.low_count_rescue_four_ratio_set) config.low_count_rescue_four_ratio = 20.0;
+                if (!config.min_satellites_for_nonfix_reset_set) config.min_satellites_for_nonfix_reset = 10;
+                if (!config.hold_fix_max_update_nis_per_observation_set) {
+                    config.hold_fix_max_update_nis_per_observation = 5.0;
+                }
+                if (!config.process_noise_ambiguity_set) {
+                    config.process_noise_ambiguity = 1e-5;
+                    config.process_noise_ambiguity_set = true;
+                }
+                // Without low-cost's reset after a large prefit residual: it
+                // starts the position from SPP, and the coasted one is better.
+                config.max_float_prefit_residual_rms_m_set = true;
+                config.max_float_prefit_residual_max_m_set = true;
                 // Learned, not the fixed F9P curve: another receiver reports
                 // other C/N0 levels and would lose its good signals.
                 if (!config.snr_elevation_mask_adaptive_percentile_set) {
@@ -2653,6 +2707,7 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         }
         if (arg == "--hold-fix-max-update-nis-per-obs" && i + 1 < argc) {
             config.hold_fix_max_update_nis_per_observation = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.hold_fix_max_update_nis_per_observation_set = true;
             continue;
         }
         if (arg == "--hold-fix-update-nis-keeps-hold-run") {
@@ -2810,6 +2865,22 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         } else if (arg == "--phase-motion-slip-threshold" && i + 1 < argc) {
             config.phase_motion_slip_threshold = libgnss_apps::optionDouble(arg, argv[++i]);
             config.phase_motion_slip_threshold_set = true;
+        } else if (arg == "--doppler-time-update-coast" && i + 1 < argc) {
+            config.doppler_time_update_max_coast_s = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.doppler_time_update_max_coast_s_set = true;
+        } else if (arg == "--max-phase-innovation" && i + 1 < argc) {
+            config.max_phase_innovation_m = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.max_phase_innovation_m_set = true;
+        } else if (arg == "--rtk-snr-elevation-mask-common-drop") {
+            config.snr_elevation_mask_common_drop = true;
+        } else if (arg == "--share-reference-satellites") {
+            config.share_reference_satellites = true;
+        } else if (arg == "--low-count-rescue-four-ratio" && i + 1 < argc) {
+            config.low_count_rescue_four_ratio = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.low_count_rescue_four_ratio_set = true;
+        } else if (arg == "--nonfix-reset-min-sats" && i + 1 < argc) {
+            config.min_satellites_for_nonfix_reset = libgnss_apps::optionInt(arg, argv[++i]);
+            config.min_satellites_for_nonfix_reset_set = true;
         } else if (arg == "--ar-leave-out-sats" && i + 1 < argc) {
             config.max_left_out_satellites_for_ar = libgnss_apps::optionInt(arg, argv[++i]);
             config.max_left_out_satellites_for_ar_set = true;
@@ -2843,6 +2914,10 @@ SolveConfig parseArguments(int argc, char* argv[]) {
             // and the L2 slot only carries true L2 signals. Step 4+ will add filter
             // measurement updates / cycle slip handling for L5.
             config.enable_l5 = true;
+            config.enable_l5_set = true;
+        } else if (arg == "--no-l5") {
+            config.enable_l5 = false;
+            config.enable_l5_set = true;
         } else if (arg == "--glonass-ar" && i + 1 < argc) {
             config.glonass_ar = parseGlonassARChoice(argv[++i], argv[0]);
         } else if (arg == "--glonass-icb-l1" && i + 1 < argc) {
@@ -3255,6 +3330,18 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (!(config.phase_motion_slip_threshold >= 0.0)) {
         argumentError("--phase-motion-slip-threshold must be >= 0", argv[0]);
+    }
+    if (!(config.doppler_time_update_max_coast_s >= 0.0)) {
+        argumentError("--doppler-time-update-coast must be >= 0", argv[0]);
+    }
+    if (!(config.max_phase_innovation_m >= 0.0)) {
+        argumentError("--max-phase-innovation must be >= 0", argv[0]);
+    }
+    if (!(config.low_count_rescue_four_ratio >= 0.0)) {
+        argumentError("--low-count-rescue-four-ratio must be >= 0", argv[0]);
+    }
+    if (config.min_satellites_for_nonfix_reset < 0) {
+        argumentError("--nonfix-reset-min-sats must be >= 0", argv[0]);
     }
     if (config.max_left_out_satellites_for_ar < 0) {
         argumentError("--ar-leave-out-sats must be >= 0", argv[0]);
@@ -3890,6 +3977,12 @@ int main(int argc, char* argv[]) {
         rtk_config.doppler_time_update_sigma_mps = config.doppler_time_update_sigma_mps;
         rtk_config.phase_motion_slip_threshold = config.phase_motion_slip_threshold;
         rtk_config.min_lock_count = config.min_lock_count_for_ar;
+        rtk_config.doppler_time_update_max_coast_s = config.doppler_time_update_max_coast_s;
+        rtk_config.max_phase_innovation_m = config.max_phase_innovation_m;
+        rtk_config.snr_elevation_mask_common_drop = config.snr_elevation_mask_common_drop;
+        rtk_config.share_reference_satellites = config.share_reference_satellites;
+        rtk_config.low_count_rescue_four_ratio_threshold = config.low_count_rescue_four_ratio;
+        rtk_config.min_satellites_for_nonfix_reset = config.min_satellites_for_nonfix_reset;
         rtk_config.max_left_out_satellites_for_ar = config.max_left_out_satellites_for_ar;
         rtk_config.cycle_slip_threshold = config.cycle_slip_threshold;
         rtk_config.doppler_slip_threshold = config.doppler_slip_threshold;
@@ -4180,6 +4273,9 @@ int main(int argc, char* argv[]) {
         libgnss::io::RINEXReader rover_reader;
         libgnss::io::RINEXReader base_reader;
         libgnss::io::RINEXReader nav_reader;
+        // The reader keeps two carrier bands per satellite unless told otherwise.
+        rover_reader.setPreserveAdditionalFrequencyBands(config.enable_l5);
+        base_reader.setPreserveAdditionalFrequencyBands(config.enable_l5);
 
         const auto input_failed = [](const std::string& input_error) {
             if (input_error.empty()) {

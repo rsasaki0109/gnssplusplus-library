@@ -104,6 +104,7 @@ std::map<SatelliteId, RTKProcessor::SatelliteData> RTKProcessor::collectSatellit
         }
         if (count > 0) rover_clk_bias = sum_residual / count;
     }
+    std::map<SatelliteId, double> cn0_deficits;  // snr_elevation_mask_common_drop
     for (const auto& [sat, rover_l1_candidates] : rover_l1) {
         auto b_it = base_l1.find(sat);
         if (b_it == base_l1.end()) continue;
@@ -155,7 +156,11 @@ std::map<SatelliteId, RTKProcessor::SatelliteData> RTKProcessor::collectSatellit
             } else {
                 expected_cn0 = rtk_cn0_mask::expectedCn0DbHz(sat.system, sd.elevation);
             }
-            if (rtk_cn0_mask::rejectsAgainst(expected_cn0, r_obs->snr,
+            if (rtk_config_.snr_elevation_mask_common_drop) {
+                if (std::isfinite(expected_cn0) && std::isfinite(r_obs->snr) && r_obs->snr > 0.0) {
+                    cn0_deficits[sat] = expected_cn0 - r_obs->snr;
+                }
+            } else if (rtk_cn0_mask::rejectsAgainst(expected_cn0, r_obs->snr,
                                              rtk_config_.snr_elevation_mask_margin_dbhz)) {
                 continue;
             }
@@ -227,6 +232,15 @@ std::map<SatelliteId, RTKProcessor::SatelliteData> RTKProcessor::collectSatellit
             }
         }
         result[sat] = sd;
+    }
+    if (!cn0_deficits.empty()) {
+        std::vector<double> sorted;
+        for (const auto& [sat, deficit] : cn0_deficits) sorted.push_back(deficit);
+        std::sort(sorted.begin(), sorted.end());
+        const double common = std::max(0.0, sorted[sorted.size() / 10]);
+        for (const auto& [sat, deficit] : cn0_deficits) {
+            if (deficit - common > rtk_config_.snr_elevation_mask_margin_dbhz) result.erase(sat);
+        }
     }
     return result;
 }
@@ -463,12 +477,22 @@ std::vector<RTKProcessor::DDPair> RTKProcessor::buildDoubleDifferencePairs(
             const auto forced_it = cmc_aware_ref_by_system_.find(system);
             if (forced_it != cmc_aware_ref_by_system_.end()) forced_ref = &forced_it->second;
         }
-        const auto system_pairs = rtk_selection::buildDoubleDifferencePairsForSystem(
-            snapshot,
-            system,
-            min_lock_count,
-            requiresMatchedCarrierWavelength(rtk_config_, system),
-            forced_ref);
+        std::vector<rtk_selection::SelectionPair> system_pairs;
+        if (rtk_config_.share_reference_satellites) {
+            for (int freq = 0; freq < 3; ++freq) {
+                const auto pairs = rtk_selection::buildSharedReferencePairs(
+                    snapshot, system, freq, min_lock_count,
+                    requiresMatchedCarrierWavelength(rtk_config_, system));
+                system_pairs.insert(system_pairs.end(), pairs.begin(), pairs.end());
+            }
+        } else {
+            system_pairs = rtk_selection::buildDoubleDifferencePairsForSystem(
+                snapshot,
+                system,
+                min_lock_count,
+                requiresMatchedCarrierWavelength(rtk_config_, system),
+                forced_ref);
+        }
         for (const auto& pair : system_pairs) {
             const auto& indices = (pair.freq == 0) ? filter_state_.n1_indices :
                                   (pair.freq == 1) ? filter_state_.n2_indices :

@@ -434,6 +434,115 @@ TEST(RtkDopplerTimeUpdate, FloatFollowsTheRoverAndAveragesTheCode) {
     EXPECT_LE(carried.mean_error_m, 1.1 * seeded.mean_error_m);
 }
 
+// The options of `gnss solve --preset robot` that keep the filter on its own
+// prediction, on a rover standing at kRover.
+struct StandingScene {
+    RTKProcessor::RTKConfig config;
+    int epochs = 40;
+    int first_disturbed = 20;
+    double code_error_m = 0.0;     // from first_disturbed on, by satellite
+    bool drop_doppler = false;     // from first_disturbed on
+    bool slip_all = false;         // at first_disturbed
+    double phase_jump_cycles = 0;  // one satellite, at first_disturbed
+    double cn0_drop_dbhz = 0.0;    // all satellites, from first_disturbed on
+    double cn0_drop_one_dbhz = 0;  // one more satellite, from first_disturbed on
+
+    StandingScene() {
+        config.position_mode = RTKProcessor::RTKConfig::PositionMode::KINEMATIC;
+        config.elevation_mask = 5.0 * M_PI / 180.0;
+        config.ratio_threshold = 1.0e9;
+        config.ambiguity_ratio_threshold = 1.0e9;
+        config.outlier_threshold = 30.0;  // as gnss_solve
+        config.doppler_time_update_sigma_mps = 0.2;
+    }
+
+    struct Result {
+        double max_error_m = 0.0;  // from first_disturbed on
+        double last_error_m = 0.0;
+        int satellites = 0;        // last epoch
+        int visible_satellites = 0;
+    };
+
+    Result run() const {
+        const auto nav = constellation();
+        const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
+        RTKProcessor processor(config);
+        ProcessorConfig processor_config;
+        processor_config.elevation_mask = 5.0;
+        EXPECT_TRUE(processor.initialize(processor_config));
+        processor.setBasePosition(kBase);
+        Result result;
+        result.visible_satellites = static_cast<int>(prns.size());
+        for (int epoch = 0; epoch < epochs; ++epoch) {
+            const double t = epoch;
+            const bool disturbed = epoch >= first_disturbed;
+            auto rover = observations(nav, epochTime(t), kRover, 30.0, prns, 0.0, true);
+            const auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0, true);
+            rover.receiver_position = kRover;
+            for (auto& obs : rover.observations) {
+                const uint8_t prn = obs.satellite.prn;
+                obs.snr = 50.0;
+                if (!disturbed) continue;
+                obs.pseudorange += code_error_m * std::sin(1.7 * prn);
+                obs.snr -= cn0_drop_dbhz + (prn == prns[2] ? cn0_drop_one_dbhz : 0.0);
+                if (prn == prns[2]) obs.carrier_phase += phase_jump_cycles;
+                if (drop_doppler) obs.has_doppler = false;
+                if (slip_all && epoch == first_disturbed) obs.lli = 1;
+            }
+            const auto solution = processor.processRTKEpoch(rover, base, nav);
+            if (disturbed) {
+                result.last_error_m = (solution.position_ecef - kRover).norm();
+                result.max_error_m = std::max(result.max_error_m, result.last_error_m);
+                result.satellites = solution.num_satellites;
+            }
+        }
+        return result;
+    }
+};
+
+TEST(RtkDopplerTimeUpdate, CoastsWithTheLastVelocityWhileThereIsNone) {
+    EXPECT_EQ(RTKProcessor::RTKConfig().doppler_time_update_max_coast_s, 0.0);
+    StandingScene scene;
+    scene.epochs = scene.first_disturbed + 1;
+    scene.drop_doppler = true;
+    scene.slip_all = true;  // so that only the previous position is good
+    scene.code_error_m = 3.0;
+    const auto seeded = scene.run();
+    scene.config.doppler_time_update_max_coast_s = 10.0;
+    const auto coasted = scene.run();
+    EXPECT_GT(seeded.last_error_m, 5.0);
+    EXPECT_LT(coasted.last_error_m, 0.7 * seeded.last_error_m);
+}
+
+TEST(RtkPhaseInnovationGate, RestartsTheAmbiguityOfAPhaseThatJumpedUnnoticed) {
+    EXPECT_EQ(RTKProcessor::RTKConfig().max_phase_innovation_m, 0.0);
+    StandingScene scene;
+    scene.config.enable_cycle_slip_detection = false;
+    scene.config.enable_doppler_slip_detection = false;
+    scene.config.enable_code_slip_detection = false;
+    scene.phase_jump_cycles = 100.0;  // 19 m: below the outlier threshold
+    const auto off = scene.run();
+    scene.config.max_phase_innovation_m = 1.0;
+    const auto on = scene.run();
+    EXPECT_GT(off.max_error_m, 1.0);
+    EXPECT_LT(on.max_error_m, 0.5);
+}
+
+TEST(RtkCn0MaskCommonDrop, KeepsSatellitesThatAllLostTheSame) {
+    EXPECT_FALSE(RTKProcessor::RTKConfig().snr_elevation_mask_common_drop);
+    StandingScene scene;
+    scene.config.snr_elevation_mask_margin_dbhz = 10.0;
+    scene.cn0_drop_dbhz = 15.0;
+    const auto off = scene.run();
+    scene.config.snr_elevation_mask_common_drop = true;
+    const auto on = scene.run();
+    EXPECT_LT(off.satellites, on.satellites);
+    EXPECT_EQ(on.satellites, on.visible_satellites);
+    // One that lost much more than the others is still left out.
+    scene.cn0_drop_one_dbhz = 15.0;
+    EXPECT_EQ(scene.run().satellites, on.visible_satellites - 1);
+}
+
 // RTKConfig::max_left_out_satellites_for_ar: one satellite whose phase is a
 // constant part of a cycle off, by its rank in elevation (0 = highest, the
 // reference satellite), or none.

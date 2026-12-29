@@ -90,15 +90,32 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
             rtk_config_.nlos_two_tier_sigma_inflation);
     };
 
+    // One reference satellite for all bands of a constellation, or with
+    // share_reference_satellites one for each band (only_freq).
+    std::vector<std::pair<GNSSSystem, int>> reference_groups;
     for (GNSSSystem system : kRTKSupportedSystems) {
         if (!isEnabledRTKSystem(rtk_config_, system)) continue;
+        if (rtk_config_.share_reference_satellites) {
+            for (int freq = 0; freq < 3; ++freq) reference_groups.emplace_back(system, freq);
+        } else {
+            reference_groups.emplace_back(system, -1);
+        }
+    }
+    for (const auto& [system, only_freq] : reference_groups) {
         SatelliteId ref_sat;
         const SatelliteId* forced_ref = nullptr;
         if (rtk_config_.cmc_aware_reference_selection) {
             const auto forced_it = cmc_aware_ref_by_system_.find(system);
             if (forced_it != cmc_aware_ref_by_system_.end()) forced_ref = &forced_it->second;
         }
-        if (forced_ref != nullptr) {
+        std::vector<rtk_selection::SelectionPair> system_pairs;
+        if (only_freq >= 0) {
+            system_pairs = rtk_selection::buildSharedReferencePairs(
+                selection_snapshot, system, only_freq, 0,
+                requiresMatchedCarrierWavelength(rtk_config_, system));
+            if (system_pairs.empty()) continue;
+            ref_sat = system_pairs.front().ref_sat;
+        } else if (forced_ref != nullptr) {
             ref_sat = *forced_ref;
         } else if (!rtk_selection::selectSystemReferenceSatellite(selection_snapshot, system, 0,
                                                                     ref_sat)) {
@@ -108,12 +125,14 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
         auto ref_it = sat_data.find(ref_sat);
         if (ref_it == sat_data.end()) continue;
         const auto& ref_sd = ref_it->second;
-        const auto system_pairs = rtk_selection::buildDoubleDifferencePairsForSystem(
-            selection_snapshot,
-            system,
-            0,
-            requiresMatchedCarrierWavelength(rtk_config_, system),
-            forced_ref);
+        if (only_freq < 0) {
+            system_pairs = rtk_selection::buildDoubleDifferencePairsForSystem(
+                selection_snapshot,
+                system,
+                0,
+                requiresMatchedCarrierWavelength(rtk_config_, system),
+                forced_ref);
+        }
         const double rr_ref = geodist_range(ref_sd.sat_pos, rover_pos) +
                               tropModel(rover_pos, ref_sd.elevation);
         const double br_ref = geodist_range(ref_sd.sat_pos_base, base_position_) +
@@ -407,9 +426,9 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
             }
         };
 
-        append_frequency_blocks(0);
-        append_frequency_blocks(1);
-        if (rtk_config_.enable_l5) {
+        if (only_freq < 0 || only_freq == 0) append_frequency_blocks(0);
+        if (only_freq < 0 || only_freq == 1) append_frequency_blocks(1);
+        if (rtk_config_.enable_l5 && (only_freq < 0 || only_freq == 2)) {
             append_frequency_blocks(2);  // Phase 18 Step 4: L5 phase + code DD measurement rows
         }
     }
@@ -417,10 +436,60 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
     return blocks;
 }
 
+namespace {
+
+// A new ambiguity starts from the code and is as far off as the code is, so its
+// phase may be this many times farther from the prediction than another one.
+constexpr double kNewAmbiguityFactor = 10.0;
+
+bool hasNewAmbiguity(const rtk_measurement::MeasurementRow& row, const MatrixXd& covariance) {
+    // Just below the initial variance in getOrCreateN1Index().
+    constexpr double kNewAmbiguityVariance = 899.0;
+    return std::any_of(row.state_coefficients.begin(), row.state_coefficients.end(),
+                       [&](const auto& coefficient) {
+                           return covariance(coefficient.state_index, coefficient.state_index) >=
+                                  kNewAmbiguityVariance;
+                       });
+}
+
+}  // namespace
+
+void RTKProcessor::gatePhaseInnovations(std::vector<rtk_measurement::MeasurementBlock>& blocks,
+                                        bool first_pass) {
+    if (first_pass) innovation_rejected_phases_.clear();
+    const double limit = rtk_config_.max_phase_innovation_m;
+    for (auto& block : blocks) {
+        if (block.kind != rtk_measurement::MeasurementKind::PHASE) continue;
+        std::vector<rtk_measurement::MeasurementRow> kept;
+        kept.reserve(block.rows.size());
+        for (auto& row : block.rows) {
+            const int key = row.adaptive_key;
+            if (first_pass) {
+                const double row_limit = hasNewAmbiguity(row, filter_state_.covariance)
+                                             ? kNewAmbiguityFactor * limit
+                                             : limit;
+                const bool rejected = std::abs(row.residual) > row_limit;
+                if (rejected) innovation_rejected_phases_.insert(key);
+                int& in_a_row = phase_innovation_rejects_[key];
+                in_a_row = rejected ? in_a_row + 1 : 0;
+                if (in_a_row >= 2) {
+                    in_a_row = 0;
+                    hold_misfit_resets_.insert({satelliteFromSlot(key % MAXSAT), key / MAXSAT});
+                }
+            }
+            if (innovation_rejected_phases_.count(key) == 0) kept.push_back(std::move(row));
+        }
+        block.rows = std::move(kept);
+    }
+}
+
 bool RTKProcessor::updateFilter(const std::map<SatelliteId, SatelliteData>& sat_data) {
     if (sat_data.size() < 4) return false;
 
     auto blocks = buildMeasurementBlocks(sat_data);
+    if (rtk_config_.max_phase_innovation_m > 0.0) {
+        gatePhaseInnovations(blocks, !has_iterated_update_prior_);
+    }
     const auto measurement_diagnostics = rtk_measurement::summarizeMeasurementBlocks(blocks);
     auto measurement_system = rtk_measurement::assembleMeasurementSystem(
         blocks, filter_state_.state.size());
@@ -446,6 +515,23 @@ bool RTKProcessor::updateFilter(const std::map<SatelliteId, SatelliteData>& sat_
         debug_telemetry_.doppler_row_residual_rms_mps = std::sqrt(
             doppler_residual_sum_sq /
             static_cast<double>(measurement_diagnostics.doppler_observation_count));
+    }
+    if (rtk_config_.max_phase_innovation_m > 0.0) {
+        // gatePhaseInnovations() let these phases pass: the update has to use them,
+        // or their ambiguity stays where the code put it.
+        measurement_system.row_outlier_thresholds.resize(
+            static_cast<size_t>(measurement_system.residuals.size()), 0.0);
+        size_t row_index = 0;
+        for (const auto& block : blocks) {
+            for (const auto& row : block.rows) {
+                if (block.kind == rtk_measurement::MeasurementKind::PHASE &&
+                    hasNewAmbiguity(row, filter_state_.covariance)) {
+                    measurement_system.row_outlier_thresholds[row_index] =
+                        kNewAmbiguityFactor * rtk_config_.max_phase_innovation_m;
+                }
+                ++row_index;
+            }
+        }
     }
     std::vector<bool> force_active;
     if (rtk_config_.enable_velocity_states &&
