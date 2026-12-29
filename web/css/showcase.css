@@ -34,12 +34,12 @@ a { color: #7dd3fc; }
 }
 .top .brand { color: var(--muted); text-decoration: none; font-weight: 600; }
 .top .brand b { color: var(--ink); }
-.top nav { margin-left: auto; display: flex; gap: 12px; align-items: center; font-size: 14px; }
+.top nav { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; align-items: center; font-size: 14px; }
 .top nav a, .lang { white-space: nowrap; }
 @media (max-width: 640px) {
   /* Phones: the links get their own rows under the name, each link on one line. */
   .top { padding: 10px 14px 2px; gap: 6px 12px; }
-  .top nav { margin-left: 0; width: 100%; flex-wrap: wrap; gap: 6px 14px; }
+  .top nav { margin-left: 0; width: 100%; justify-content: flex-start; gap: 6px 14px; }
   .clock { font-size: 26px; }
   .hero { padding: 6px 14px 10px; }
   .stage { padding: 10px 10px 18px; gap: 12px; }
@@ -224,3 +224,11 @@ body.daylight {
 .sliders { display: grid; grid-template-columns: auto 1fr 5.2em; gap: 8px 12px; align-items: center; font-size: 14px; }
 .sliders input { width: 100%; min-width: 0; accent-color: #14685f; }
 .sliders output { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* drone.html */
+.drone #places input { width: 100%; min-width: 0; box-sizing: border-box; }
+.drone #places th:first-child, .drone #places td:first-child { width: 40%; overflow-wrap: anywhere; font-size: 13px; }
+.drone #places input, .drone #rest { font: inherit; font-size: 14px; padding: 4px 6px; border: 1px solid #c9c3b6; border-radius: 6px; background: #fff; color: var(--ink); }
+.drone #rest { width: 5em; }
+.drone #places input:invalid { border-color: var(--bad); }
+.drone details { margin-top: 10px; }

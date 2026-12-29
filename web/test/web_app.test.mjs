@@ -42,6 +42,8 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
+import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, parseFlight } from '../js/flight_data.js';
+import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv, rtkStats } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
@@ -1584,4 +1586,36 @@ test('antennas page: the attitudes that fit', () => {
   }
   assert.ok(run(R, [0, 1], 0.0025).length > 50, 'two satellites leave a curve of attitudes');
   assert.deepEqual(run(R, [0], 0.0025), []);
+});
+
+test('drone page: the command of gnss multi-antenna', () => {
+  const cmd = buildMultiAntennaCommand({ ...DRONE_SAMPLE, imu: 'drone_imu.csv', rest: '1.5' });
+  assert.equal(cmd.commandLine, 'gnss multi-antenna --nav signal_sim.nav --obs drone_ant1.obs --antenna 0.2,0.2,0 --obs drone_ant2.obs --antenna 0.2,-0.2,0'
+    + ' --obs drone_ant3.obs --antenna -0.2,-0.2,0 --obs drone_ant4.obs --antenna -0.2,0.2,0 --imu drone_imu.csv --rest 1.5 --out attitude.csv');
+  assert.deepEqual(cmd.outputs, ['attitude.csv']);
+  const two = DRONE_SAMPLE.antennas.slice(0, 2);
+  assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: two }), /three antennas/);
+  assert.equal(buildMultiAntennaCommand({ nav: 'n', antennas: two, imu: 'i.csv' }).args.filter((a) => a === '--antenna').length, 2);
+  const twice = [...two, { obs: two[0].obs, place: [0, 0, 0] }];
+  assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: twice }), /same observation file/);
+  assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0.2, 0.2, 0] }] }), /same place/);
+  assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0, '', 0] }] }), /three numbers/);
+});
+
+test('drone page: reading the result and scoring it', () => {
+  const head = 'tow,roll_deg,pitch_deg,heading_deg,roll_sigma_deg,pitch_sigma_deg,heading_sigma_deg,fixed,satellites,margin\n';
+  const flight = parseFlight('a.csv', `${head}10,1,2,359,0.1,0.2,0.3,1,8,99\n10.1,3,2,1,0.1,0.2,0.3,1,7,99\n10.2,3,2,2,0.1,0.2,0.3,0,7,99\n12,3,2,2,0.1,0.2,0.3,1,7,99\n`);
+  assert.deepEqual([...flight.heading], [359, 361, 362, 362]);
+  const mid = attitudeAt(flight, 10.05);
+  assert.ok(Math.abs(mid.roll - 2) < 1e-6 && Math.min(mid.heading, 360 - mid.heading) < 1e-6);
+  assert.equal(attitudeAt(flight, 11), null); // nothing between two epochs 1.8 s apart
+  assert.equal(attitudeAt(flight, 9.5), null);
+  assert.equal(attitudeAt(flight, 12.03).satellites, 7);
+  assert.throws(() => parseFlight('b.csv', 'gps_week,tow,roll_deg\n'), /not an attitude CSV/);
+  const truth = parseFlight('truth.csv', readFileSync(new URL('../../tests/fixtures/multi_antenna_flight/truth.csv', import.meta.url), 'utf8'));
+  assert.equal(truth.n, 401);
+  assert.equal(attitudeErrors(truth, truth).max, 0);
+  const off = { ...truth, heading: truth.heading.map((h) => h + 2) };
+  const errors = attitudeErrors(off, truth);
+  assert.ok(Math.abs(errors.p95 - 2) < 1e-6 && errors.t[0] === truth.t[0] + 5);
 });

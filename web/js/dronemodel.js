@@ -73,6 +73,26 @@ export function makeDrone(places, colors) {
   return { group: drone, rotors };
 }
 
+/** Antennas a quadcopter could carry: one in each corner around the middle, level, at most 60 cm out. */
+export const isQuad = (places) => places.length === 4 && new Set(places.map(([x, y]) => `${x > 0}${y > 0}`)).size === 4
+  && places.every(([x, y, z]) => Math.min(Math.abs(x), Math.abs(y)) >= 0.07 && Math.hypot(x, y) <= 0.6 && Math.abs(z) < 0.05);
+
+/** Any other set of antennas: a plain frame from its middle to every antenna, with an arrow to the front. Same result as makeDrone. */
+export function makeRig(places, colors) {
+  const rig = new THREE.Group(); rig.matrixAutoUpdate = false;
+  const hubs = places.map((p) => [p[0], p[2], -p[1]]); const mid = [0, 1, 2].map((k) => hubs.reduce((sum, h) => sum + h[k] / hubs.length, 0));
+  const k = Math.max(0.2, ...hubs.map((h) => Math.hypot(h[0], h[2]))) / 0.283; // sizes as on the drone, grown with the frame
+  const white = gloss(0xfbfaf6, 0.35), dark = gloss(0x2e3134, 0.45), metal = gloss(0xb9bec2, 0.3), accent = gloss(0xc2491d, 0.4);
+  const centre = [mid[0], mid[1] - 0.03 * k, mid[2]];
+  part(blob(0.06 * k, 0.018 * k, 0.045 * k), white, rig, centre); part(blob(0.02 * k, 0.012 * k, 0.03 * k), accent, rig, [centre[0] + 0.055 * k, centre[1], centre[2]]);
+  hubs.forEach(([x, y, z], i) => {
+    tube(centre, [x, y - 0.03 * k, z], 0.009 * k, dark, rig); tube([x, y - 0.034 * k, z], [x, y - 0.006 * k, z], 0.007 * k, metal, rig);
+    part(new THREE.CylinderGeometry(0.036 * k, 0.036 * k, 0.004 * k, 48), metal, rig, [x, y - 0.01 * k, z]); part(new THREE.CylinderGeometry(0.0285 * k, 0.0305 * k, 0.007 * k, 48), gloss(colors[i % colors.length], 0.35), rig, [x, y - 0.0045 * k, z]);
+    const dome = part(new THREE.SphereGeometry(0.028 * k, 40, 20, 0, 2 * Math.PI, 0, Math.PI / 2), white, rig, [x, y - 0.001 * k, z]); dome.scale.set(1, 0.55, 1);
+  });
+  return { group: rig, rotors: [] };
+}
+
 /** Put the drone at `at` (x east, y up, z south) with the row-major rotation R from forward-left-up to east-north-up. */
 export function placeDrone(drone, R, at) {
   drone.matrix.set(R[0], R[2], -R[1], at.x, R[6], R[8], -R[7], at.y, -R[3], -R[5], R[4], at.z, 0, 0, 0, 1); drone.matrixWorldNeedsUpdate = true;
