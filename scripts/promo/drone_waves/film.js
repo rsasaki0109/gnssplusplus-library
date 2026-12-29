@@ -1,6 +1,7 @@
 // Film of `gnss multi-antenna`: a simulated drone, the waves of the satellites at true scale and the attitude found from their phases.
 // x = east, y = up, z = south, metres. The flight, the signals and the results come from drone.json; the village is made up.
 import * as THREE from '/web/vendor/three/three.min.js';
+import { buildVillage, geometry, makeDrone, placeDrone, rnd } from '/web/js/dronemodel.js';
 
 const D = await (await fetch('/data/drone.json')).json();
 const FPS = 30, LAMBDA = 0.190293672798, HOLD = D.cand.t; // the moment the film stops the time
@@ -34,66 +35,10 @@ const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.05, 500);
 scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 1.7));
 const sun = new THREE.DirectionalLight(0xffeccf, 2.4); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 5, far: 190 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.012; scene.add(sun, sun.target);
-const mat = (c, more = {}) => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide, ...more });
-const gloss = (c, r = 0.4, more = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: r, clearcoat: 0.5, clearcoatRoughness: 0.3, ...more });
-const geometry = (pos, col, alpha) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (col) g.setAttribute('color', new THREE.Float32BufferAttribute(col, alpha ? 4 : 3)); return g; };
-let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-/** Copies of one shape as a single mesh: list of [place, size, colour, turn about up]. */
-function many(shape, list, cast = true) {
-  const g0 = shape.index ? shape.toNonIndexed() : shape; const [q, m] = [g0.attributes.position, g0.attributes.normal]; const [pos, nor, col] = [[], [], []];
-  for (const [p, k, c, a = 0] of list) {
-    const rgb = new THREE.Color(c), [C, S] = [Math.cos(a), Math.sin(a)];
-    for (let i = 0; i < q.count; i += 1) {
-      const [x, z] = [q.getX(i) * k[0], q.getZ(i) * k[2]], u = [m.getX(i) / k[0], m.getY(i) / k[1], m.getZ(i) / k[2]], l = Math.hypot(...u);
-      pos.push(x * C + z * S + p[0], q.getY(i) * k[1] + p[1], -x * S + z * C + p[2]); nor.push((u[0] * C + u[2] * S) / l, u[1] / l, (-u[0] * S + u[2] * C) / l); col.push(rgb.r, rgb.g, rgb.b);
-    }
-  }
-  const g = geometry(pos, col); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  const x = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true })); x.castShadow = cast; x.receiveShadow = true; scene.add(x); return x;
-}
-{
-  const river = (x) => 34 + 7 * Math.sin(x / 26) + 3 * Math.sin(x / 11 + 1), lane = (z) => -6 + 5 * Math.sin(z / 31); // z of the river, x of the road
-  const earth = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), mat(0xd9dcc4)); earth.rotation.x = -Math.PI / 2; earth.receiveShadow = true; scene.add(earth);
-  const ribbon = (fn, half, y, color, from, to, along) => { const pos = []; for (let s = from; s < to; s += 2) { const [a, b] = [fn(s), fn(s + 2)]; const P = (q, v) => (along ? [q, y, v] : [v, y, q]); pos.push(...P(s, a - half), ...P(s, a + half), ...P(s + 2, b - half), ...P(s + 2, b - half), ...P(s, a + half), ...P(s + 2, b + half)); } const g = geometry(pos); g.computeVertexNormals(); const m = new THREE.Mesh(g, mat(color)); m.receiveShadow = true; scene.add(m); };
-  ribbon(river, 7.2, 0.03, 0xf0eadb, -300, 300, true); ribbon(river, 5.8, 0.06, 0x9fc4cb, -300, 300, true);
-  ribbon(lane, 2.4, 0.09, 0xf5f1e8, -300, 300, false); ribbon(lane, 1.7, 0.12, 0xb4b2ac, -300, 300, false); ribbon((x) => 8 + 3 * Math.sin(x / 40), 1.3, 0.1, 0xc9c4b8, -300, 300, true);
-  const cube = new THREE.BoxGeometry(1, 1, 1); const roof = geometry([[-1, 0, 1], [1, 0, 1], [1, 1, 0], [-1, 0, 1], [1, 1, 0], [-1, 1, 0], [1, 0, -1], [-1, 0, -1], [-1, 1, 0], [1, 0, -1], [-1, 1, 0], [1, 1, 0], [1, 0, 1], [1, 0, -1], [1, 1, 0], [-1, 0, -1], [-1, 0, 1], [-1, 1, 0]].flat()); roof.computeVertexNormals();
-  const [walls, roofs, wins, trunks, crowns, fields, rows] = [[], [], [], [], [], [], []];
-  const free = (x, z, r) => Math.abs(z - river(x)) > 7 + r && Math.abs(x - lane(z)) > 2.6 + r && Math.abs(z - 8 - 3 * Math.sin(x / 40)) > 1.6 + r;
-  const taken = []; const clear = (x, z, r) => free(x, z, r) && taken.every(([a, b, c]) => Math.hypot(a - x, b - z) > c + r);
-  for (let i = 0; i < 2600 && walls.length < 330; i += 1) {
-    const [x, z] = [mix(-150, 130, rnd()), mix(-120, 170, rnd())], [w, d, h] = [5 + 4 * rnd(), 4.5 + 2.5 * rnd(), 2.8 + 2.6 * rnd()], a = 0.25 * Math.sin(x / 40) + (rnd() < 0.4 ? Math.PI / 2 : 0); if (!clear(x, z, 4.6)) continue; taken.push([x, z, 4.6]);
-    walls.push([[x, h / 2, z], [w, h, d], ['#fbf8f1', '#f4eee2', '#efe6d6'][Math.floor(3 * rnd())], a]); roofs.push([[x, h, z], [w / 2 + 0.35, 1.5 + rnd(), d / 2 + 0.45], ['#c9785a', '#b9674c', '#d08b68', '#7f8b93', '#a3563f'][Math.floor(5 * rnd())], a]);
-    for (const side of [-1, 1]) for (let q = -w / 2 + 1.2; q < w / 2 - 0.6; q += 1.7) { const [C, S] = [Math.cos(a), Math.sin(a)], zz = side * d / 2; wins.push([[x + q * C + zz * S, h * 0.55, z - q * S + zz * C], [0.8, 1, 0.08], '#8fa6ad', a]); }
-  }
-  for (let i = 0; i < 60; i += 1) { const [x, z, a] = [mix(-190, 190, rnd()), mix(-170, 210, rnd()), 0.2 * rnd()], w = 10 + 9 * rnd(); if (!clear(x, z, w * 0.62)) continue; taken.push([x, z, w * 0.62]); fields.push([[x, 0.03, z], [w, 0.05, w * 0.75], ['#c9d3a2', '#e3d6a4', '#b9c98f'][i % 3], a]); for (let k = -0.45; k < 0.46; k += 0.1) rows.push([[x + Math.sin(a) * k * w * 0.75, 0.1, z + Math.cos(a) * k * w * 0.75], [w * 0.94, 0.14, 0.28], ['#aebb82', '#cfbf85', '#9db172'][i % 3], a]); }
-  for (let i = 0; i < 3600 && crowns.length < 950; i += 1) { const [x, z] = [mix(-190, 190, rnd()), mix(-170, 210, rnd())], r = 0.9 + 1.3 * rnd(); if (!clear(x, z, r * 0.6)) continue; trunks.push([[x, 0.8, z], [0.13, 1.6, 0.13], '#9b8468']); crowns.push([[x, 1.2 + r, z], [r, r * 1.15, r], ['#93ab78', '#a5bb88', '#84a06f', '#b7c593'][i % 4]]); }
-  many(cube, walls); many(roof, roofs); many(cube, wins, false); many(cube, fields, false); many(cube, rows, false); many(new THREE.CylinderGeometry(1, 1, 1, 7), trunks); many(new THREE.SphereGeometry(1, 14, 10), crowns);
-}
+buildVillage(scene);
 
-// ---------------------------------------------------------------- drone
-const drone = new THREE.Group(); drone.matrixAutoUpdate = false; scene.add(drone); const props = []; const rings = [];
-const part = (g, m, to = drone, p = [0, 0, 0], cast = true) => { const x = new THREE.Mesh(g, m); x.position.set(...p); x.castShadow = cast; x.receiveShadow = true; to.add(x); return x; };
-const tube = (a, b, r, m, to = drone, r1 = r) => { const [p, q] = [new THREE.Vector3(...a), new THREE.Vector3(...b)], d = q.clone().sub(p); const x = part(new THREE.CylinderGeometry(r1, r, d.length(), 24), m, to); x.position.copy(p).addScaledVector(d, 0.5); x.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return x; };
-const blob = (sx, sy, sz, power = 0.6) => { const g = new THREE.SphereGeometry(1, 56, 36), p = g.attributes.position; for (let i = 0; i < p.count; i += 1) { const c = (v) => Math.sign(v) * Math.abs(v) ** power; p.setXYZ(i, sx * c(p.getX(i)), sy * c(p.getY(i)), sz * c(p.getZ(i))); } g.computeVertexNormals(); return g; };
-const HUBS = D.places.map((p) => [p[0], p[2], -p[1]]);
-{
-  const white = gloss(0xfbfaf6, 0.35), dark = gloss(0x2e3134, 0.45), metal = gloss(0xb9bec2, 0.3), glass = gloss(0x15181c, 0.12), accent = gloss(0xc2491d, 0.4);
-  part(blob(0.125, 0.032, 0.066), white, drone, [0, -0.032, 0]); part(blob(0.108, 0.014, 0.055), dark, drone, [-0.004, -0.066, 0]); part(blob(0.05, 0.012, 0.036), dark, drone, [-0.03, -0.002, 0]);
-  part(blob(0.012, 0.006, 0.05, 0.8), accent, drone, [0.1, -0.012, 0]); // bow
-  part(blob(0.024, 0.021, 0.024, 0.8), dark, drone, [0.112, -0.078, 0]); const lens = tube([0.128, -0.08, 0], [0.142, -0.081, 0], 0.013, glass); lens.castShadow = false; tube([0.09, -0.055, 0], [0.108, -0.066, 0], 0.007, metal);
-  HUBS.forEach((h, i) => {
-    const [x, , z] = h; tube([x * 0.28, -0.036, z * 0.2], [x, -0.036, z], 0.0125, dark, drone, 0.0095); tube([x * 0.78, -0.036, z * 0.76], [x * 0.84, -0.036, z * 0.83], 0.0118, h[0] > 0 ? accent : white);
-    tube([x, -0.05, z], [x, -0.022, z], 0.021, dark); tube([x, -0.068, z], [x, -0.05, z], 0.017, metal); // motor under the arm, rotor below it
-    const rotor = new THREE.Group(); rotor.position.set(x, -0.074, z); drone.add(rotor); tube([0, -0.006, 0], [0, 0.004, 0], 0.011, dark, rotor);
-    for (const s of [1, -1]) { const pos = []; const n = 14; const P = (k, e) => { const r = 0.008 + 0.112 * k / n, w = 0.0135 * Math.sin(Math.PI * Math.min(1, 0.16 + 0.8 * k / n)) + 0.002, a = (0.5 - 0.36 * k / n); return [s * r, e * w * Math.sin(a) * (i % 2 ? 1 : -1), s * e * w * Math.cos(a)]; }; for (let k = 0; k < n; k += 1) pos.push(...P(k, -1), ...P(k + 1, -1), ...P(k, 1), ...P(k, 1), ...P(k + 1, -1), ...P(k + 1, 1)); const g = geometry(pos); g.computeVertexNormals(); part(g, mat(0x3b3f43), rotor); }
-    props.push(rotor);
-    // antenna: mast, ground plane, dome; its phase centre is at the given place
-    tube([x, -0.03, z], [x, -0.012, z], 0.006, metal); part(new THREE.CylinderGeometry(0.036, 0.036, 0.004, 48), metal, drone, [x, -0.01, z]); part(new THREE.CylinderGeometry(0.0285, 0.0305, 0.007, 48), gloss(CAPS[i], 0.35), drone, [x, -0.0045, z]);
-    const dome = part(new THREE.SphereGeometry(0.028, 40, 20, 0, 2 * Math.PI, 0, Math.PI / 2), white, drone, [x, -0.001, z]); dome.scale.set(1, 0.55, 1);
-  });
-  for (const s of [-1, 1]) { for (const e of [-1, 1]) tube([e * 0.06, -0.07, s * 0.045], [e * 0.085, -0.15, s * 0.1], 0.0045, dark); tube([-0.12, -0.15, s * 0.1], [0.12, -0.15, s * 0.1], 0.006, dark); }
-}
+// ---------------------------------------------------------------- drone, waves, candidates
+const { group: drone, rotors: props } = makeDrone(D.places, CAPS); scene.add(drone);
 const bright = (more = {}) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, ...more });
 const layer = (material, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.frustumCulled = false; m.renderOrder = order; scene.add(m); return m; };
 const waves = layer(bright(), 2), ghosts = layer(bright({ depthWrite: true }), 1), frameMesh = layer(bright({ depthTest: false }), 4);
@@ -134,7 +79,7 @@ const ONE = 'G20'; // the satellite whose waves are shown alone
 const waveShift = (f) => (f < 4.4 ? 0.9 * f : 0.9 * 4.4 + 0.07 * (f - 4.4) + (f > 17.2 ? 0.83 * (f - 17.2) : 0)); // slowed down
 function shoot(f, W, H, pad) {
   const t = when(f), R = row('rot', t), E = row('est', t), at = enu(row('pos', t)); at.y += HIGH; const seen = state(t);
-  drone.matrix.set(R[0], R[2], -R[1], at.x, R[6], R[8], -R[7], at.y, -R[3], -R[5], R[4], at.z, 0, 0, 0, 1); drone.matrixWorldNeedsUpdate = true;
+  placeDrone(drone, R, at);
   props.forEach((p, i) => { p.rotation.y = (i % 2 ? -1 : 1) * (t * 170 + i); });
   const c = camAt(f), [a, e] = [c[1] * Math.PI / 180, c[2] * Math.PI / 180]; const look = at.clone().add(new THREE.Vector3(0, c[4], 0));
   camera.aspect = W / H; camera.setViewOffset(W, H, 0, (pad[1] - pad[0]) / 2, W, H); camera.updateProjectionMatrix();
@@ -175,21 +120,21 @@ const card = (x, y, w, h, r = 22) => { ctx.save(); ctx.shadowColor = 'rgba(60,50
 const TEXT = {
   ja: {
     captions: [['衛星の電波だけで、ドローンの傾きがわかる', 'アンテナ4つ。磁気センサーもジャイロも使わない'], ['時間を止めると、電波は19 cmごとの波', '波の間隔も機体も実寸の比率'], ['傾いていると、波の届き方が4つでずれる', 'ただし分かるのは、波1つの中の位置だけ'],
-      ['ずれに合う姿勢は、はじめは何百通りもある', ''], ['衛星を増やすと、合わない姿勢が消えていく', ''], ['残るのは、1つ', '緑の枠が、計算した姿勢'], ['これを毎秒10回、飛びながら', '緑の枠が計算、機体が正解'], ['大きく傾いても、姿勢を見失わない', '']],
+      ['衛星2機では、ずれに合う姿勢は無数にある', ''], ['衛星を増やすと、合わない姿勢が消えていく', ''], ['残るのは、1つ', '緑の枠が、計算した姿勢'], ['これを毎秒10回、飛びながら', '緑の枠が計算、機体が正解'], ['大きく傾いても、姿勢を見失わない', '']],
     phase: ['各アンテナに届いた波の位置', '1周 = 波1つ = 19 cm'], antenna: (n) => `アンテナ${n}`, late: (v) => (v < 0.5 ? '最初に届く' : `${v.toFixed(0)} cm 遅れ`),
-    fits: 'ずれに合う姿勢の数', sats: (n) => `衛星 ${n}機`, off: '正解とのずれ', tilt: '機体の傾き', computed: '計算', truth: '正解', all: ['4つ全部で受信', '一部のアンテナだけ', '受信なし'],
+    fits: 'ずれに合う姿勢の数', endless: '無数', sats: (n) => `衛星 ${n}機`, off: '正解とのずれ', tilt: '機体の傾き', computed: '計算', truth: '正解', all: ['4つ全部で受信', '一部のアンテナだけ', '受信なし'],
     end: '40秒の飛行で、正解とのずれ（95%がこの値以内）', only: 'アンテナ4つだけ', imu: 'ジャイロと加速度計も使うと', slow: 'スロー再生', stop: '時間停止',
     foot: ['飛行も電波もシミュレーション（実機ではない）。GPS L1の電波を波形から作り、ソフトウェア受信機で受けて、libgnss++ の gnss multi-antenna で計算',
-      '波の速さは大幅に遅く描画。姿勢の数は、位相のずれが8 mm（RMS）以内で互いに4°以上離れたものを、裏返しを除いて数えた。村は模型'],
+      '波の速さは大幅に遅く描画。姿勢の数は、位相のずれが8 mm（RMS）以内に収まる答えを、裏返しを除いて数えた。村は模型'],
   },
   en: {
     captions: [['A drone finds its tilt from satellite signals alone', 'Four antennas. No compass, no gyro'], ['Stop the time: the signal is a wave every 19 cm', 'Wave spacing and drone are to the same scale'], ['Tilted, the antennas get the wave one by one', 'But only the position within one wave is known'],
-      ['At first, hundreds of attitudes fit', ''], ['Each added satellite rules out more of them', ''], ['One is left', 'Green frame: the computed attitude'], ['Ten times a second, in flight', 'Green frame: computed. Drone: truth'], ['It holds the attitude in steep turns', '']],
+      ['With two satellites, endless attitudes fit', ''], ['Each added satellite rules out more of them', ''], ['One is left', 'Green frame: the computed attitude'], ['Ten times a second, in flight', 'Green frame: computed. Drone: truth'], ['It holds the attitude in steep turns', '']],
     phase: ['Wave at each antenna', 'One turn = one wave = 19 cm'], antenna: (n) => `Antenna ${n}`, late: (v) => (v < 0.5 ? 'first' : `${v.toFixed(0)} cm later`),
-    fits: 'Attitudes that fit', sats: (n) => `${n} satellites`, off: 'Error', tilt: 'Tilt of the drone', computed: 'solved', truth: 'truth', all: ['on all four antennas', 'on some antennas', 'not received'],
+    fits: 'Attitudes that fit', endless: '∞', sats: (n) => `${n} satellites`, off: 'Error', tilt: 'Tilt of the drone', computed: 'solved', truth: 'truth', all: ['on all four antennas', 'on some antennas', 'not received'],
     end: 'Error over the 40 s flight (95 % of the time within)', only: 'Four antennas only', imu: 'With gyro and accelerometer', slow: 'Slow motion', stop: 'Time stopped',
     foot: ['Flight and signals are simulated, no real drone. GPS L1 made as raw samples, tracked by a software receiver and solved with gnss multi-antenna of libgnss++',
-      'Waves drawn far slower than real. Attitudes counted: phases within 8 mm RMS, over 4° from each other, not upside down. The village is made up'],
+      'Waves drawn far slower than real. Attitudes counted: least-squares answers within 8 mm RMS, not upside down. The village is made up'],
   },
 }[new URLSearchParams(window.location.search).get('lang') || 'ja'];
 const CAPTIONS = [[0, 4.4], [4.4, 7.2], [7.2, 10.2], [10.2, 12.4], [12.4, 15.1], [15.1, 17.4], [17.4, 22], [22, 99]].map((c, i) => [...c, ...TEXT.captions[i]]);
@@ -234,7 +179,7 @@ export function frame(i, W = 1920, H = 1080) {
   const count = ease((f - 10.2) / 0.5) * (1 - ease((f - 16.9) / 0.3));
   if (count > 0) {
     ctx.globalAlpha = count; write(TEXT.fits, cx + 44, cy + 92, 34, { bold: true });
-    STAGES.forEach(([b, k], j) => { const v = ease((f - b) / 0.4); if (!v) return; ctx.globalAlpha = count * v; const now = j === STAGES.length - 1 || f < STAGES[j + 1][0]; const x = cx + 620 + 330 * j; write(String(j ? stageSets[j].length : Math.round(stageSets[j].length * ease((f - b) / 1.1))), x, cy + 128, 112, { bold: true, align: 'center', color: now ? TEAL : '#a9aaa7' }); write(TEXT.sats(k), x, cy + 186, 32, { align: 'center', color: now ? INK : SOFT }); if (j) write('→', x - 165, cy + 112, 52, { align: 'center', color: '#a9aaa7' }); });
+    STAGES.forEach(([b, k], j) => { const v = ease((f - b) / 0.4); if (!v) return; ctx.globalAlpha = count * v; const now = j === STAGES.length - 1 || f < STAGES[j + 1][0]; const x = cx + 620 + 330 * j; write(j ? String(stageSets[j].length) : TEXT.endless, x, cy + 128, 112, { bold: true, align: 'center', color: now ? TEAL : '#a9aaa7' }); write(TEXT.sats(k), x, cy + 186, 32, { align: 'center', color: now ? INK : SOFT }); if (j) write('→', x - 165, cy + 112, 52, { align: 'center', color: '#a9aaa7' }); });
   }
   if (live > 0 && stats < 1) {
     ctx.globalAlpha = live * (1 - stats); const now = D.obs_t.filter((q) => q <= t + 1e-6).at(-1); const [A, B] = [row('est', now), row('rot', now)];

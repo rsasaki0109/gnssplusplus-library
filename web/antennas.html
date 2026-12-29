@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How a drone finds its tilt from satellite waves | libgnss++</title>
+  <meta name="description" content="Tilt a drone with four GNSS antennas, choose its satellites, and see which attitudes fit the waves that reach the antennas. Computed in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="衛星の電波でドローンの傾きを当てる | libgnss++">
+  <meta property="og:description" content="アンテナ4つのドローンを傾けて、衛星を選ぶ。届いた波のずれに合う姿勢は何通り？ ブラウザの中で計算します。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html">
+  <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-antennas.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/antennas_page.js"></script>
+</head>
+<body class="daylight antennas">
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS visibility map</a>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="logcheck.html" data-i18n="navLog">Check your log</a>
+      <a href="simulator.html" data-i18n="navSim">Signal simulator</a>
+      <a href="attitude.html" data-i18n="navAttitude">Car attitude in 3D</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/multi_antenna_attitude/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">How a drone finds its tilt from satellite waves</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <canvas class="scene" id="scene" aria-label="3D view of the drone and the waves"></canvas>
+      <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
+      <div class="controls">
+        <button type="button" class="btn primary" id="sway" aria-pressed="false"></button>
+        <button type="button" class="btn" id="waves"></button>
+        <label><span data-i18n="big"></span> <select id="wave"></select></label>
+        <span class="note" data-i18n="hint"></span>
+      </div>
+      <h2 id="dials-title" data-i18n="dials"></h2>
+      <canvas id="dials" aria-label="position of the wave at each antenna"></canvas>
+      <p class="note" data-i18n="dialsNote"></p>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="fitsTitle"></h2>
+      <div class="big" id="verdict" role="status"></div>
+      <p class="note" id="detail"></p>
+      <ol class="narrow" id="narrow"></ol>
+
+      <h2 data-i18n="satellites"></h2>
+      <div class="chips" id="chips"></div>
+      <div class="controls">
+        <button type="button" class="btn" id="fewer" data-i18n="fewer"></button>
+        <button type="button" class="btn" id="more" data-i18n="more"></button>
+      </div>
+
+      <h2 data-i18n="attitude"></h2>
+      <div class="sliders">
+        <label for="roll" data-i18n="roll"></label><input type="range" id="roll" min="-60" max="60" step="1"><output id="roll-now"></output>
+        <label for="pitch" data-i18n="pitch"></label><input type="range" id="pitch" min="-60" max="60" step="1"><output id="pitch-now"></output>
+        <label for="heading" data-i18n="heading"></label><input type="range" id="heading" min="0" max="359" step="1"><output id="heading-now"></output>
+      </div>
+      <h2 data-i18n="antennas"></h2>
+      <div class="sliders">
+        <label for="side" data-i18n="side"></label><input type="range" id="side" min="20" max="60" step="5"><output id="side-now"></output>
+        <label for="sigma" data-i18n="sigma"></label><input type="range" id="sigma" min="0" max="10" step="0.5"><output id="sigma-now"></output>
+      </div>
+      <div class="controls">
+        <button type="button" class="btn" id="redraw" data-i18n="redraw"></button>
+        <button type="button" class="btn" id="reset" data-i18n="reset"></button>
+      </div>
+      <div class="share">
+        <button type="button" class="btn" id="save-png" data-i18n="savePng"></button>
+        <button type="button" class="btn" id="copy-link" data-i18n="copyLink"></button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="method"></p>
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

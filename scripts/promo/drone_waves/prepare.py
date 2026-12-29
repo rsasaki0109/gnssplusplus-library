@@ -2,8 +2,9 @@
 """Make drone.json for film.js: python3 prepare.py --radio FLIGHT --nav-obs vis.csv --hold 14 --output DIR/drone.json
 
 FLIGHT is a simulated flight as for ../render_drone_attitude.py, --nav-obs the CSV of `gnss visibility`.
-At --hold seconds this also counts the attitudes that fit the measured double differences of the first 2, 3, ... satellites:
-RMS below --fit-mm, more than 4 degrees from each other, not upside down.  The count is made here, not by `gnss multi-antenna`.
+At --hold seconds this also finds the attitudes that fit the measured double differences of the first 2, 3, ... satellites:
+least-squares answers with RMS below --fit-mm, more than 4 degrees from each other, not upside down.  With two satellites they
+form unbroken curves and the list only samples them.  The count is made here, not by `gnss multi-antenna`; antennas.html counts the same way.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ def candidates(flight: rda.Flight, hold: float, fit_mm: float) -> dict:
     for n in range(2, len(names) + 1):
         sats = names[1:n]
         rot = starts[np.argsort((misfit(starts, sats) ** 2).mean(1))[:REFINED]]
-        for _ in range(12):
+        for _ in range(25):
             r = misfit(rot, sats)
             slope = np.stack([(misfit(turns(np.tile(1e-4 * axis, (len(rot), 1))) @ rot, sats) - r) / 1e-4 for axis in np.eye(3)], 2)
             normal = np.einsum("nmi,nmj->nij", slope, slope) + np.eye(3)
@@ -65,7 +66,7 @@ def candidates(flight: rda.Flight, hold: float, fit_mm: float) -> dict:
             size = np.linalg.norm(step, axis=1, keepdims=True)
             rot = turns(step * np.minimum(1, 0.1 / np.maximum(size, 1e-9))) @ rot
         rms = np.sqrt((misfit(rot, sats) ** 2).mean(1))
-        good = (rms < fit_mm) & (rot[:, 2, 2] > 0)
+        good = (rms < fit_mm) & (rot[:, 2, 2] > 0) & ((size[:, 0] < 1e-4) | (n == 2))  # still sliding is not an answer
         rot = rot[good][np.argsort(rms[good])]
         kept = []
         while len(rot):
@@ -73,7 +74,7 @@ def candidates(flight: rda.Flight, hold: float, fit_mm: float) -> dict:
             angle = np.degrees(np.arccos(np.clip((np.einsum("nij,ij->n", rot, rot[0]) - 1) / 2, -1, 1)))
             rot = rot[angle > APART_DEG]
         found[n] = [k.round(4).tolist() for k in kept]
-        print(n, "satellites:", len(kept), "attitudes")
+        print(n, "satellites:", len(kept), "samples of the curves" if n == 2 else "attitudes")
     return {"t": t, "names": names, "cand": found}
 
 

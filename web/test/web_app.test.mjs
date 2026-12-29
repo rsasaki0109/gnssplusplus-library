@@ -41,6 +41,7 @@ import { clock } from '../js/logcheckview.js';
 import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
+import * as search from '../js/attitude_search.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv, rtkStats } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
@@ -1553,4 +1554,34 @@ test('films: MP4 index, frames coded out of order, room for the cars', () => {
   const apart = { rows: [1, 2], note: '' };
   assert.equal(writtenOver([1920, 1080], null).right, 0);
   assert.ok(writtenOver([1920, 1080], apart).right > 600 && writtenOver([1080, 1920], apart).top > 200);
+});
+
+test('antennas page: rotation and lost satellites', () => {
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-12, `${a} against ${b}`));
+  near(search.apply(search.rotation(0, 0, 90), [1, 0, 0]), [1, 0, 0]); // heading 90: nose to the east
+  near(search.apply(search.rotation(0, 0, 0), [0, 1, 0]), [-1, 0, 0]); // left is west
+  assert.ok(search.apply(search.rotation(20, 0, 0), [0, -1, 0])[2] < -0.3, '+ roll: right side down');
+  assert.ok(search.apply(search.rotation(0, 20, 0), [1, 0, 0])[2] > 0.3, '+ pitch: nose up');
+  assert.ok(Math.abs(search.angleBetween(search.rotation(0, 0, 10), search.rotation(0, 0, 10.01)) - 0.01) < 1e-6);
+  const up = search.rotation(0, 0, 0); const east = search.rotation(-60, 0, 0); // tilted with the left side, west, down
+  assert.equal(search.SATELLITES.filter((s) => search.received(up, s.dir)).length, 10);
+  assert.ok(search.SATELLITES.filter((s) => search.received(east, s.dir)).length < 10);
+});
+
+test('antennas page: the attitudes that fit', () => {
+  const places = search.square(0.4);
+  const run = (R, sats, sigma, draw = 1, opts = {}) => search.search(search.measure(R, places, sats, search.errorDraw(draw), sigma), sats, places, search.tolerance(sigma), opts).fits;
+  const R = search.rotation(-35, 15, 300); // where the page opens
+  assert.deepEqual([3, 4, 5].map((n) => run(R, [0, 1, 2, 3, 4].slice(0, n), 0.0025).length), [8, 2, 1]);
+  assert.ok(search.angleBetween(run(R, [0, 1, 2, 3, 4], 0.0025)[0].R, R) < 3);
+  assert.ok(search.angleBetween(run(R, [0, 1, 2, 3, 4], 0)[0].R, R) < 1e-3, 'without errors the answer is the attitude itself');
+  // the number does not depend on how many beginnings are refined, and every fit is one
+  for (const n of [3, 4]) {
+    const sats = [0, 1, 2, 3].slice(0, n);
+    const [some, all] = [run(R, sats, 0.0025), run(R, sats, 0.0025, 1, { refine: 30000 })];
+    assert.equal(some.length, all.length);
+    for (const f of some) { assert.ok(f.rms < search.tolerance(0.0025) && f.R[8] > 0); assert.ok(all.some((g) => search.angleBetween(f.R, g.R) < 0.01)); }
+  }
+  assert.ok(run(R, [0, 1], 0.0025).length > 50, 'two satellites leave a curve of attitudes');
+  assert.deepEqual(run(R, [0], 0.0025), []);
 });
