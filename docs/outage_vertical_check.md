@@ -1,7 +1,9 @@
 # Check of `--output-outage-vertical`
 
-**First check (2026-12-29): *outage* passes, *standard* fails.** The height error falls by 53 to 82 % on both, but with *standard* the horizontal position
-gets worse by 8 % in outages of 180 s; the limit is 5 %. [Figures](#result).
+**Result (2026-12-29): the option as it is now passes with both presets.** While GNSS is missing the height error falls by 53 to 82 %, and the horizontal
+position and the pitch stay as they are. [Figures](#second-result).
+
+The first form of the option had failed with *standard* ([first result](#result)), because it made the horizontal position worse, and was then changed.
 
 The rule below was pushed after the six PPC-Dataset runs were scored, and before the option was run on any other drive.
 
@@ -119,3 +121,21 @@ For the new form, on the other 24 drives. The outages, the score and the [rule](
 pushed before the new form was run on any of them. The first form was judged on them, so they are not new data.
 
 Drives: `20240709_data01_100c`, `20240712_data00_100c`, `20240715_data01_100c`, `20240718_data00_100c`, `20240718_data02_100c`, `20240719_data01_100c`, `Data02_20220309_rove_isa100c`, `Data04_20220315_rove_fsas`, `Data11_20221230_rove03_stim300`, `Data13_20211118_rove_isa100c`, `Data15_20200922_rove_fsas`, `Data17_20200617_rove_hg4930`, `Data19_20201214_rove_hg4930`, `GICI_1.1`, `GICI_2.1`, `GICI_3.1`, `GICI_3.3`, `GICI_4.2`, `GICI_5.1`, `HKDeepUrban1`, `HKMediumUrban1`, `MSF_20201027_campus02`, `MSF_20211012`, `Odaiba_trimble`.
+
+### Second result
+
+Run once. Outages count on 16 to 19 of the 24 drives. Medians over the outages that count:
+
+| Preset, outage | Outages, drives | Height RMS | Ratio | Better / worse | Horizontal ratio | Better / worse | Pitch ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standard, 60 s | 132, 19 | 1.01 -> 0.45 m | 0.42 | 103 / 20 | 0.98 | 4 / 2 | 1.00 |
+| standard, 180 s | 84, 16 | 6.04 -> 0.93 m | 0.18 | 76 / 7 | 0.99 | 3 / 3 | 1.00 |
+| outage, 60 s | 195, 19 | 0.72 -> 0.33 m | 0.47 | 149 / 27 | 1.00 | 4 / 5 | 1.00 |
+| outage, 180 s | 139, 18 | 2.94 -> 0.64 m | 0.22 | 125 / 11 | 0.99 | 2 / 3 | 1.00 |
+
+Height p95 of the uncut drives: ratio 0.905 (*standard*) and 0.943 (*outage*), 5 better and none worse each. **Both pass.**
+
+- **These 24 drives are the milder half.** The first form passes on them too: its horizontal ratio with *standard* at 180 s is 1.05 here, just within the limit,
+  against 1.10 on the other half. So this check shows that the new form is good, not that the old one was bad; that is shown by the half on which the new form was chosen.
+- **What it does confirm** is that the horizontal position is now left alone: 13 better and 13 worse outages over the four rows, against 113 and 129 with the first form.
+- **The height can still get worse.** In one outage of 180 s with *standard* it went from 0.8 to 7.1 m, the largest increase. The largest errors fell from 68 to 14 m.
