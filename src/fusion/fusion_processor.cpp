@@ -63,6 +63,11 @@ constexpr double kFreshVelocityAgeS = 1.0;  // Config::gross_position_keeps_velo
 constexpr int kOutageReanchorFixes = 3;  // Config::fixed_reanchor_after_outage_s
 // Config::velocity_sigma_from_imu: twice the scatter over the window.
 constexpr double kVelocityScatterWindowS = 5.0;
+// Config::nhc_vertical_in_outage
+constexpr double kGnssMissingAfterS = 2.0;
+constexpr double kMaxOutagePitchSigmaRad = 0.3 * M_PI / 180.0;
+constexpr double kOutagePitchErrorRad = 1.0 * M_PI / 180.0;
+constexpr double kOutageVerticalSigmaMps = 0.3;
 constexpr double kVelocityScatterMinSpanS = 3.0;
 constexpr std::size_t kVelocityScatterMinEpochs = 5;
 constexpr double kVelocityScatterFactor = 2.0;
@@ -1047,12 +1052,14 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         }
     }
     dd_transition_since_update_ = phi * dd_transition_since_update_;
-    if (config_.mounting_pitch_enable) {
+    const double forward_accel_mps2 =
+        (state_.nominal.attitude_body_to_enu.conjugate() * (state_.nominal.velocity_enu - velocity_before_enu)).x() / dt;
+    if (config_.mounting_pitch_enable &&
+        (!config_.nhc_vertical_in_outage || gnssVelocityIsRecent(sample_body_flu.time))) {
         constexpr int kYaw = fusion_index::ATTITUDE + 2, kUp = fusion_index::VELOCITY + 2;
         constexpr double kMaxYawVariance = 100.0 * M_PI * M_PI / (180.0 * 180.0);
         const Eigen::Quaterniond enu_to_body = state_.nominal.attitude_body_to_enu.conjugate();
-        mounting_pitch_.add(dt, enu_to_body * state_.nominal.velocity_enu,
-                            (enu_to_body * (state_.nominal.velocity_enu - velocity_before_enu)).x() / dt,
+        mounting_pitch_.add(dt, enu_to_body * state_.nominal.velocity_enu, forward_accel_mps2,
                             std::sqrt(std::max(state_.covariance(kUp, kUp), 0.0)),
                             heading_aligned_ && state_.covariance(kYaw, kYaw) < kMaxYawVariance);
     }
@@ -1124,7 +1131,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         nhcTiltConverged() && nhcIntervalElapsed(sample_body_flu.time)) {
         nhc_applied_ = true;
         nhc_last_update_ = sample_body_flu.time;
-        const auto system =
+        auto system =
             config_.nhc_estimate_mounting_yaw
                 ? fusion_measurement::buildNhcUpdateWithMountingYaw(
                       state_, config_.lever_arm_body, angular_rate_body, mounting_yaw_rad_,
@@ -1132,6 +1139,14 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
                 : fusion_measurement::buildNhcUpdate(state_, config_.lever_arm_body, angular_rate_body,
                                                      config_.nhc_sigma_lateral_mps,
                                                      config_.nhc_sigma_vertical_mps);
+        if (config_.nhc_vertical_in_outage && gnssIsMissing(sample_body_flu.time) &&
+            mounting_pitch_.sigmaRad() < kMaxOutagePitchSigmaRad) {
+            // Roads and the body's motion on its springs, and an error of the angle.
+            const double sigma =
+                std::hypot(kOutageVerticalSigmaMps, kOutagePitchErrorRad * state_.nominal.velocity_enu.norm());
+            fusion_measurement::setNhcVerticalAlongTravel(
+                state_, mounting_pitch_.angleToTravelRad(std::clamp(forward_accel_mps2, -4.0, 4.0)), sigma, system);
+        }
         int unused_rejections = 0;  // NHC is always ungated (max_nis=0.0), never rejected.
         // A gross position corrects the velocity but not the attitude. The
         // constraint would turn the attitude to that velocity all the same.
@@ -1141,6 +1156,15 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
             dopplerIsOld(state_.nominal.time);
         applyUpdateAndInject(system, 0.0, unused_rejections, velocity_is_doubtful);
     }
+}
+
+bool LooseCouplingProcessor::gnssVelocityIsRecent(const GNSSTime& time) const {
+    return has_gnss_velocity_ && time - last_gnss_velocity_time_ <= kGnssMissingAfterS;
+}
+
+bool LooseCouplingProcessor::gnssIsMissing(const GNSSTime& time) const {
+    return !gnssVelocityIsRecent(time) &&
+           !(have_last_position_ && time - last_position_time_ <= kGnssMissingAfterS);
 }
 
 bool LooseCouplingProcessor::nhcTiltConverged() const {

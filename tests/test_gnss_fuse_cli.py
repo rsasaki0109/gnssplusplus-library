@@ -651,6 +651,12 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertEqual([row[:8] for row in mounted[:latch]], plain[:latch])
             self.assertEqual(mounted[0][8:], [0.0, 3.0])
             self.assertLess(mounted[-1][9], 3.0)
+            # The fixture never goes 5 m/s, so the direction of travel stays unknown and nothing changes.
+            self.assertEqual(fuse("vertical", "--output-lateral-constraint", "--output-outage-vertical"),
+                             fuse("sideways", "--output-lateral-constraint"))
+            result = self.run_fuse("--output-outage-vertical")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--output-outage-vertical needs", result.stderr)
             result = self.run_fuse("--output-mounting-yaw")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("--output-mounting-yaw needs", result.stderr)

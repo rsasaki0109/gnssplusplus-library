@@ -49,6 +49,8 @@ public:
     }
 
     double angleRad() const { return state_(0); }
+    /** Pitch of the IMU minus slope of the velocity at this forward acceleration, squat included. */
+    double angleToTravelRad(double forward_accel_mps2) const { return state_(0) + state_(1) * forward_accel_mps2; }
     double sigmaRad() const { return std::sqrt(std::max(covariance_(0, 0), 0.0)); }
 
 private:

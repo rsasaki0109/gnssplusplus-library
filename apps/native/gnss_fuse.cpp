@@ -216,6 +216,7 @@ struct FuseOptions {
     bool output_heading_hold = false;
     bool output_heading_hold_steady_rate = false;
     bool output_mounting_yaw = false;
+    bool output_outage_vertical = false;
     bool output_doppler_label_check = false;
     bool output_doppler_robust = false;
     bool output_latch_tilt_limit = false;
@@ -661,6 +662,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                                between IMU and vehicle, which the constraint otherwise\n"
         << "                                takes for 0. The heading is then that of the IMU; the\n"
         << "                                run summary gives the angle. Default: off\n"
+        << "  --output-outage-vertical     With --output-lateral-constraint, road vehicles: while GNSS\n"
+        << "                                is missing the independent output filter also takes zero\n"
+        << "                                velocity across the direction of travel, against drift\n"
+        << "                                in height. Needs some minutes of driving above 5 m/s\n"
+        << "                                before. The RTK stream is unchanged. Default: off\n"
         << "  --output-prelatch-guard      Until the heading latch, and while Doppler velocities do\n"
         << "                                not keep coming, the independent output filter takes its\n"
         << "                                velocity from the RTK positions, keeps it through gaps,\n"
@@ -1287,6 +1293,8 @@ FuseOptions parseArguments(int argc, char* argv[]) {
             options.output_heading_hold_steady_rate = true;
         } else if (arg == "--output-mounting-yaw") {
             options.output_mounting_yaw = true;
+        } else if (arg == "--output-outage-vertical") {
+            options.output_outage_vertical = true;
         } else if (arg == "--output-prelatch-guard") {
             options.output_prelatch_guard = true;
         } else if (arg == "--output-heading-from-positions") {
@@ -1621,6 +1629,10 @@ FuseOptions parseArguments(int argc, char* argv[]) {
 
     if (options.output_mounting_yaw && !options.output_lateral_constraint) {
         argumentError("--output-mounting-yaw needs --output-lateral-constraint", argv[0]);
+    }
+
+    if (options.output_outage_vertical && !options.output_lateral_constraint) {
+        argumentError("--output-outage-vertical needs --output-lateral-constraint", argv[0]);
     }
 
     if (options.output_float_covariance && !options.independent_output_filter) {
@@ -2248,6 +2260,7 @@ int runRtkFusion(const FuseOptions& options, libgnss::ImuSeries& imu_series,
     rtk_imu_config.output_filter_heading_hold = options.output_heading_hold;
     rtk_imu_config.output_filter_heading_hold_steady_rate = options.output_heading_hold_steady_rate;
     rtk_imu_config.output_filter_mounting_yaw = options.output_mounting_yaw;
+    rtk_imu_config.output_filter_outage_vertical = options.output_outage_vertical;
     rtk_imu_config.output_filter_prelatch_guard = options.output_prelatch_guard;
     rtk_imu_config.tc_velocity_check_mps = options.tc_velocity_check_mps;
     rtk_imu_config.output_filter_heading_from_positions = options.output_heading_from_positions;

@@ -136,6 +136,10 @@ public:
         bool nhc_estimate_mounting_yaw = false;
         double nhc_mounting_yaw_sigma_rad = 3.0 * 3.14159265358979323846 / 180.0;
         double nhc_sigma_vertical_mps = 0.2;
+        // While GNSS is missing, replace the vertical half of the NHC by zero
+        // velocity across the direction of travel, found by mounting_pitch_enable
+        // (required). That estimate then learns only while GNSS velocities come.
+        bool nhc_vertical_in_outage = false;
 
         // Alignment.
         double align_static_window_s = 2.0;
@@ -861,6 +865,9 @@ private:
     GNSSTime nhc_last_update_;
     double mounting_yaw_rad_ = 0.0;
     MountingPitchEstimator mounting_pitch_;
+    /// Neither a GNSS velocity nor a position for a while (Config::nhc_vertical_in_outage).
+    bool gnssIsMissing(const GNSSTime& time) const;
+    bool gnssVelocityIsRecent(const GNSSTime& time) const;
     double mounting_variance_rad2_ = 0.0;
     Eigen::Matrix<double, 15, 1> mounting_cross_covariance_ = Eigen::Matrix<double, 15, 1>::Zero();
     void updateSigmaScales(const GNSSTime& time);

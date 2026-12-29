@@ -83,5 +83,12 @@ FusionMeasurementSystem buildNhcUpdateWithMountingYaw(const FusionState& state,
                                                       double mounting_yaw_rad, double sigma_lateral_mps,
                                                       double sigma_vertical_mps);
 
+/**
+ * @brief Replaces the vertical row of either NHC update by zero velocity of the
+ * IMU across the direction of travel, which lies pitch_rad below body +X.
+ */
+void setNhcVerticalAlongTravel(const FusionState& state, double pitch_rad, double sigma_mps,
+                               FusionMeasurementSystem& system);
+
 }  // namespace fusion_measurement
 }  // namespace libgnss
