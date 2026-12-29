@@ -53,11 +53,26 @@ Four standalone pages, made to be shared
 - [`attitude.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/attitude.html),
   the attitude and positions of `gnss fuse` as a car driving along in 3D
   ([below](#attitude-viewer)).
+- [`antennas.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html),
+  a drone with four antennas to tilt: the waves of its satellites at true spacing and the attitudes that
+  fit them ([below](#attitudes-that-fit)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
 
 ![Post-process: RTK + IMU on the bundled sample, with the run log and the outputs](web_app_post_process.png)
+
+## Attitudes that fit
+
+`antennas.html` shows why [`gnss multi-antenna`](multi_antenna_attitude.md) can tell the attitude of a drone from carrier
+phases. Set tilt, heading, antenna spacing and phase error, and choose the satellites: the page draws every attitude that
+fits the phases over the drone, and one green frame once a single one is left. Opened as it is, eight attitudes fit with
+three satellites, two with four, one with five. With two satellites they form unbroken curves, shown as ∞.
+
+It is a small simulation of its own in JavaScript (`web/js/attitude_search.js`), not the solver: no reflections, no
+receiver, and a satellite less than 10° above the plane of the antennas counts as lost. The count is of least-squares
+answers with residuals within 3.3 times the phase error (at least 4 mm RMS), upside-down ones left out. The settings are
+kept in the link.
 
 ## Attitude viewer
 

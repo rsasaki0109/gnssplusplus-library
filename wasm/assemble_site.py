@@ -10,7 +10,7 @@ Layout of --out:
     wasm/build-info.json       version / commit shown in the status bar
     samples/                   demo inputs copied from tracked fixtures
     licenses/                  terms of the data inside the wasm tools
-    vendor/three/              three.js with its licence (attitude.html)
+    vendor/three/              three.js with its licence (attitude.html, antennas.html)
 
 The result needs no server-side support: any static host (GitHub Pages,
 ``python3 -m http.server``) can serve it.

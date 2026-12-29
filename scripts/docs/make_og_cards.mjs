@@ -6,7 +6,7 @@
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
 //   node scripts/docs/make_og_cards.mjs site pages/img [name ...]
 //
-// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg and og-attitude.jpg; the pages' og:image tags
+// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg, og-attitude.jpg and og-antennas.jpg; the pages' og:image tags
 // point at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
@@ -98,6 +98,16 @@ const CARDS = [
     sub: 'GNSS と慣性センサーから求めた傾きと向きを、東京の実走行で再生',
     en: 'See how the car tilts and turns in 3D',
     foot: 'ブラウザで動く',
+  },
+  {
+    name: 'antennas',
+    url: 'antennas.html#lang=ja',
+    ready: () => /通り/.test(document.querySelector('#verdict').textContent),
+    shot: '#scene',
+    title: '衛星の電波で<br>ドローンの傾きを<br>当てる',
+    sub: 'アンテナ4つに届く波のずれ。それに合う姿勢は、何通りある？',
+    en: 'How a drone finds its tilt from satellite waves',
+    foot: 'ブラウザで動く（シミュレーション）',
   },
 ];
 

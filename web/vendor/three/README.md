@@ -1,7 +1,7 @@
-# three.js for `attitude.html`
+# three.js for `attitude.html` and `antennas.html`
 
 `three.min.js`: the parts of [three.js](https://github.com/mrdoob/three.js) 0.188.0 (npm package `three`, MIT, see `LICENSE`)
-that `web/js/attitudeview.js` uses, bundled without other changes:
+that `web/js/attitudeview.js`, `droneview.js` and `dronemodel.js` use, bundled without other changes:
 
 ```bash
 npm install --ignore-scripts three@0.188.0 esbuild@0.28.2

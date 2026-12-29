@@ -639,6 +639,28 @@ try {
   assert.doesNotMatch(await text('#verdict'), /city model/);
   assert.match(page.url(), /x=chirp&js=45/);
 
+  // Attitudes that fit the waves of a tilted drone: fewer with every satellite, one in the end; a lost satellite cannot be chosen.
+  await page.goto(`${base}antennas.html#lang=en`, { waitUntil: 'networkidle' });
+  const fitsNow = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#verdict').textContent), re);
+  await fitsNow('^8 attitudes');
+  assert.equal(await page.isVisible('#scene'), true, 'the drone is drawn');
+  await page.click('#more');
+  await fitsNow('^2 attitudes');
+  await page.click('#more');
+  await fitsNow('^One is left$');
+  assert.match(await text('#detail'), /^2\.1° from the truth$/);
+  await page.waitForFunction(() => document.querySelector('#narrow').textContent === '∞2 satellites83 satellites24 satellites15 satellites');
+  assert.match(page.url(), /sats=G11%2CG20%2CG06%2CG05%2CG13/);
+  assert.equal(await page.locator('#chips button:disabled').count(), 2);
+  await shot('web_app_antennas.png');
+  await page.click('#sway');
+  await page.waitForTimeout(1500);
+  await page.click('#sway');
+  await fitsNow('^One is left$');
+  await page.click('[data-lang="ja"]');
+  await fitsNow('^1つに決まった$');
+  log('drone attitudes page: ok');
+
   // Attitude viewer: the bundled drive plays, then files of the visitor's own.
   await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));
