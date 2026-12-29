@@ -56,6 +56,26 @@ class SignalSimTrackTest(unittest.TestCase):
         self.assertEqual((self.dir / "iq.bin").stat().st_size, 2 * 512000)
         self.assertEqual(len(self.truth()), 3)
 
+    def test_computed_observations(self):
+        def rinex(name):
+            lines = (self.dir / name).read_text().splitlines()
+            end = next(i for i, line in enumerate(lines) if "END OF HEADER" in line)
+            return lines[:end], lines[end + 1:]
+
+        flags = ["--track-speed", 10, "--track-height", 40, "--duration", 3,
+                 "--obs-interval", 0.5, "--obs-out", self.dir / "d.obs", "--quiet"]
+        r = self.sim(ROUTE, *flags, "--obs-bands", "L1,L2,L5", "--obs-runs", 2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        header, first = rinex("d_1.obs")
+        self.assertTrue(any(line.startswith("G   12 C1C L1C D1C S1C C2L") for line in header), header)
+        self.assertNotEqual(first, rinex("d_2.obs")[1])
+        self.assertFalse((self.dir / "d.obs").exists())
+        # One band is the same whatever the others.
+        r = self.sim(ROUTE, *flags, "--obs-bands", "L1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([line[:67].rstrip() for line in first],
+                         [line.rstrip() for line in rinex("d.obs")[1]])
+
     def test_errors(self):
         (self.dir / "motion.csv").write_text("0,-3957163,3310186,3737911\n")
         timed = "0,35.68,139.76,40\n1,35.6801,139.76,40\n"
@@ -64,6 +84,10 @@ class SignalSimTrackTest(unittest.TestCase):
             (timed, ["--receiver-llh", 35, 139, 0], "--track replaces"),
             (timed, ["--motion", self.dir / "motion.csv"], "--track replaces"),
             (timed, ["--obs-out", self.dir / "x.obs", "--jam", "cw"], "no jammer"),
+            (timed, ["--obs-bands", "L1"], "--obs-bands needs --obs-out"),
+            (timed, ["--obs-out", self.dir / "x.obs", "--obs-bands", "L2,L5"], "needs L1"),
+            (timed, ["--obs-out", self.dir / "x.obs", "--obs-bands", "L1,L3"], "takes L1, L2 and L5"),
+            (timed, ["--obs-out", self.dir / "x.obs", "--obs-runs", 2], "--obs-runs needs --obs-bands"),
             (timed, ["--track-height", 5], "--track-speed"),
             (timed, ["--urban-canyon", 0, 10, 20], "--city-model"),
             (timed, ["--track-speed", 0], "must be positive"),

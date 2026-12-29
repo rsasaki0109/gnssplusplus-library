@@ -246,6 +246,7 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
     Delays d;
     d.code_s = (range + iono + tropo) / c - sat_clock + ch.extra_delay_s;
     d.phase_s = (range - iono + tropo) / c - sat_clock + ch.extra_delay_s;
+    d.tgd_s = tgd;
     d.azimuth = geom.azimuth;
     d.elevation = geom.elevation;
     return d;
@@ -327,6 +328,19 @@ std::vector<SignalSimulator::Path> SignalSimulator::paths(const Channel& ch, dou
             path.gain *= std::pow(10.0, -config_.antenna_edge_loss_db * (1.0 - cos_angle) / 20.0);
         }
     }
+    return out;
+}
+
+SignalSimulator::Propagation SignalSimulator::propagation(std::size_t channel, double t) const {
+    const Channel& ch = channels_.at(channel);
+    const Delays d = delays(ch, config_.start + t);
+    Propagation out;
+    out.prn = ch.prn;
+    out.cn0_dbhz = 10.0 * std::log10(ch.amplitude * ch.amplitude * config_.sample_rate_hz / 2.0);
+    out.delay_s = 0.5 * (d.code_s + d.phase_s) - d.tgd_s;
+    out.iono_s = 0.5 * (d.code_s - d.phase_s);
+    out.group_delay_s = d.tgd_s;
+    out.paths = paths(ch, d.azimuth, d.elevation, t);
     return out;
 }
 

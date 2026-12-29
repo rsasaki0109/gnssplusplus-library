@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -21,6 +22,7 @@
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
+#include <libgnss++/signal/receiver_model.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 
 namespace {
@@ -33,6 +35,8 @@ struct Options {
     std::string summary_json_path;
     std::string obs_path;
     double obs_interval_s = 0.1;
+    std::vector<libgnss::signal::ReceiverBand> obs_bands;  ///< empty: measure() on L1
+    int obs_runs = 1;
     libgnss::signal::SignalSimulatorConfig sim;
     std::string track_path;
     double track_speed_mps = 0.0;  ///< > 0: the track is a route without times
@@ -73,6 +77,13 @@ void printUsage(const char* program_name) {
         << "                                   noise from the C/N0, instead of or besides the samples\n"
         << "                                   (thousands of times faster than --out and signal-rx)\n"
         << "  --obs-interval <s>               Interval of --obs-out (default: 0.1)\n"
+        << "  --obs-bands <L1[,L2][,L5]>       With --obs-out: run the tracking loops of a receiver on\n"
+        << "                                   computed correlator outputs, so that echoes, loss of lock\n"
+        << "                                   and re-acquisition show, in these bands (L2: L2C, E5b,\n"
+        << "                                   B3I; L5: L5, E5a, B2a). As gnss signal-rx --reacquire\n"
+        << "                                   would receive --out, but in a second and on more bands\n"
+        << "  --obs-runs <n>                   With --obs-bands: n files <--obs-out>_1, _2, ... (before the\n"
+        << "                                   extension), whose noise seeds count up from --seed\n"
         << "  --track <csv>                    Moving receiver: time[s],lat[deg],lon[deg],height[m]\n"
         << "                                   per line, joined by a smooth curve\n"
         << "  --track-speed <m/s>              The --track lines are lat,lon[,height] without times:\n"
@@ -203,13 +214,8 @@ void loadMotion(const std::string& path, libgnss::signal::SignalSimulatorConfig&
     }
 }
 
-/// `--obs-out`: what a receiver would measure, with thermal noise from the
-/// C/N0 (20 Hz carrier loop, 1 Hz code loop, 1 chip between early and late).
-bool writeObservations(const libgnss::signal::SignalSimulator& sim,
-                       const libgnss::signal::SignalSimulatorConfig& config, double interval_s,
-                       const std::string& path, std::size_t* epochs) {
-    constexpr double kChipM = 293.05;
-    constexpr double kLostDbHz = 28.0;
+libgnss::io::RINEXReader::RINEXHeader observationHeader(const libgnss::signal::SignalSimulator& sim,
+                                                        double interval_s) {
     libgnss::io::RINEXReader::RINEXHeader header;
     header.version = 3.04;
     header.file_type = libgnss::io::RINEXReader::FileType::OBSERVATION;
@@ -225,8 +231,43 @@ bool writeObservations(const libgnss::signal::SignalSimulator& sim,
     header.receiver_type = "LIBGNSS++ SIM";
     header.antenna_type = "UNKNOWN";
     header.interval = interval_s;
+    return header;
+}
+
+/// `--obs-out` with `--obs-bands`.
+bool writeModelledObservations(const libgnss::signal::SignalSimulator& sim, const Options& o,
+                               std::size_t* epochs) {
+    libgnss::signal::ReceiverModelConfig config;
+    config.bands = o.obs_bands;
+    config.interval_s = o.obs_interval_s;
+    const auto runs = libgnss::signal::modelReceiverRuns(sim, config, o.obs_runs);
+    for (std::size_t run = 0; run < runs.size(); ++run) {
+        std::filesystem::path path(o.obs_path);
+        if (o.obs_runs > 1) {
+            path.replace_filename(path.stem().string() + "_" + std::to_string(run + 1) + path.extension().string());
+        }
+        libgnss::io::RINEXWriter writer;
+        if (!writer.createObservationFile(path.string(), observationHeader(sim, o.obs_interval_s))) {
+            return false;
+        }
+        for (const auto& epoch : runs[run]) {
+            writer.writeObservationEpoch(epoch);
+        }
+        writer.close();
+        *epochs = std::max(*epochs, runs[run].size());
+    }
+    return true;
+}
+
+/// `--obs-out`: what a receiver would measure, with thermal noise from the
+/// C/N0 (20 Hz carrier loop, 1 Hz code loop, 1 chip between early and late).
+bool writeObservations(const libgnss::signal::SignalSimulator& sim,
+                       const libgnss::signal::SignalSimulatorConfig& config, double interval_s,
+                       const std::string& path, std::size_t* epochs) {
+    constexpr double kChipM = 293.05;
+    constexpr double kLostDbHz = 28.0;
     libgnss::io::RINEXWriter writer;
-    if (!writer.createObservationFile(path, header)) {
+    if (!writer.createObservationFile(path, observationHeader(sim, interval_s))) {
         return false;
     }
     std::mt19937 rng(config.noise_seed);
@@ -323,6 +364,26 @@ Options parseArguments(int argc, char* argv[]) {
             o.obs_path = argv[++i];
         } else if (arg == "--obs-interval" && i + 1 < argc) {
             o.obs_interval_s = libgnss_apps::optionDouble(arg, argv[++i]);
+        } else if (arg == "--obs-bands" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                if (item != "L1" && item != "L2" && item != "L5") {
+                    argumentError("--obs-bands takes L1, L2 and L5", argv[0]);
+                }
+                o.obs_bands.push_back(item == "L1"   ? libgnss::signal::ReceiverBand::L1
+                                      : item == "L2" ? libgnss::signal::ReceiverBand::L2
+                                                     : libgnss::signal::ReceiverBand::L5);
+            }
+            if (std::find(o.obs_bands.begin(), o.obs_bands.end(), libgnss::signal::ReceiverBand::L1) ==
+                o.obs_bands.end()) {
+                argumentError("--obs-bands needs L1, which the other bands start from", argv[0]);
+            }
+        } else if (arg == "--obs-runs" && i + 1 < argc) {
+            o.obs_runs = libgnss_apps::optionInt(arg, argv[++i]);
+            if (o.obs_runs < 1 || o.obs_runs > 100) {
+                argumentError("--obs-runs must be in [1, 100]", argv[0]);
+            }
         } else if (arg == "--track" && i + 1 < argc) {
             o.track_path = argv[++i];
         } else if (arg == "--track-speed" && i + 1 < argc) {
@@ -474,6 +535,12 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (o.out_path.empty() && o.obs_path.empty()) {
         argumentError("--out or --obs-out is required", argv[0]);
+    }
+    if (!o.obs_bands.empty() && o.obs_path.empty()) {
+        argumentError("--obs-bands needs --obs-out", argv[0]);
+    }
+    if (o.obs_runs > 1 && o.obs_bands.empty()) {
+        argumentError("--obs-runs needs --obs-bands", argv[0]);
     }
     if (o.obs_interval_s <= 0.0) {
         argumentError("--obs-interval must be positive", argv[0]);
@@ -651,7 +718,9 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         std::size_t epochs = 0;
-        if (!o.obs_path.empty() && !writeObservations(sim, o.sim, o.obs_interval_s, o.obs_path, &epochs)) {
+        if (!o.obs_path.empty() &&
+            !(o.obs_bands.empty() ? writeObservations(sim, o.sim, o.obs_interval_s, o.obs_path, &epochs)
+                                  : writeModelledObservations(sim, o, &epochs))) {
             std::cerr << "Error: cannot write " << o.obs_path << "\n";
             return 1;
         }

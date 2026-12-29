@@ -106,7 +106,7 @@ const TEXT = {
     simRtkTag: '渋谷で RTK を試すと…',
     simRtkCap: '<b class="c">フィックスしやすい</b>場所と<br>しない場所が分かる',
     simRtkKey: ['しやすい', '時々', '間違い', 'しない'],
-    simRtkNote: '1 周波の RTK を 8 回試した割合（基地局は 1 km 先）',
+    simRtkNote: '1〜3 周波の RTK を 16 回ずつ試した平均（基地局は 1 km 先）',
     simSdrTag: '別の受信ソフト GNSS-SDR に渡すと…',
     simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
     simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
@@ -157,7 +157,7 @@ const TEXT = {
     simRtkTag: 'Now try RTK, in Shibuya…',
     simRtkCap: 'See where it is <b class="c">likely to fix</b><br>and where it is not',
     simRtkKey: ['likely', 'now and then', 'wrong', 'no fix'],
-    simRtkNote: 'Single-frequency RTK, share of 8 runs, base station 1 km away',
+    simRtkNote: 'RTK on 1, 2 and 3 bands, mean of 16 runs, base station 1 km away',
     simSdrTag: 'Feed it to another receiver: GNSS-SDR',
     simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
     simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
@@ -504,7 +504,7 @@ const scenes = {
     // The map enlarged around the drive, and a key to the RTK colours.
     await page.evaluate(async ({ note, key }) => {
       const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
-      const { RTK_COLORS } = await import(new URL('js/simulatorview.js', location.href));
+      const { rtkColor } = await import(new URL('js/simulatorview.js', location.href));
       const { lat, lon, route } = SKY_SPOTS.shibuya;
       const style = document.createElement('style');
       style.textContent = '#verdict{font-size:0!important} #verdict small{display:none} #verdict small:last-child{display:block;font-size:12.8px;margin:0} #promo-frame #map{width:1000px!important;height:1000px!important}'
@@ -517,7 +517,7 @@ const scenes = {
       frame.append(map);
       const row = document.createElement('div');
       row.id = 'promo-key';
-      row.innerHTML = ['often', 'some', 'wrong', 'none'].map((k, i) => `<span><i style="background:${RTK_COLORS[k]}"></i>${key[i]}</span>`).join('');
+      row.innerHTML = [[1, 0], [0.3, 0], [0, 1], [0, 0]].map(([share, wrong], i) => `<span><i style="background:${rtkColor({ share, wrong })}"></i>${key[i]}</span>`).join('');
       frame.after(row);
       window.dispatchEvent(new Event('resize'));
       const scale = map.clientWidth / 520; // the map is 520 m wide, north up
