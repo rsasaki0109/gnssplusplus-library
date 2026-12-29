@@ -39,7 +39,8 @@ struct DecodedNavigation {
 
 /// Decode the navigation messages of all frame-synced channels. `gps_week`
 /// resolves the week number of LNAV (10 bits). A satellite needs 18 to 36 s
-/// (Galileo up to 32 s) of unbroken lock.
+/// (Galileo up to 32 s) of unbroken lock. BeiDou is left out: the simulated
+/// B1C carries no orbit.
 DecodedNavigation decodeNavigation(const std::vector<ChannelResult>& channels, int gps_week);
 
 }  // namespace signal

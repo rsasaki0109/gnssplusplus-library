@@ -780,6 +780,7 @@ export function buildSimulatorCommands(opts) {
   if (!opts.openSky) sim.input('--city-model', spot.file);
   if (opts.qzss) sim.flag('--qzss');
   if (opts.galileo) sim.flag('--galileo');
+  if (opts.beidou) sim.flag('--beidou');
   if (interference === 'spoof') {
     sim.flag('--spoof-offset', 0, 300, 0, '--spoof-cn0', 55);
   } else if (interference) {
@@ -791,11 +792,13 @@ export function buildSimulatorCommands(opts) {
 
   const rx = new Command('gnss_signal_rx');
   rx.input('--iq', 'sim.bin').flag('--gps-week', week, '--reacquire');
-  // J06: no usable C/A code.
-  const prns = (opts.prns || []).map(String).filter((v) => (opts.qzss ? v !== 'J06' : v[0] !== 'J') && (opts.galileo || v[0] !== 'E'));
-  if (prns.some((v) => !/^(G?(0?[1-9]|[12]\d|3[0-2])|J0[1-9]|E(0[1-9]|[12]\d|3[0-6]))$/.test(v))) throw new Error(`unknown PRN in ${prns}`);
+  // J06: no usable C/A code. BeiDou: only the BDS-3 MEO and IGSO satellites send B1C.
+  const b1c = /^C(19|[2-4]\d|50)$/;
+  const prns = (opts.prns || []).map(String).filter((v) => (opts.qzss ? v !== 'J06' : v[0] !== 'J') && (opts.galileo || v[0] !== 'E')
+    && (v[0] !== 'C' || (opts.beidou && b1c.test(v))));
+  if (prns.some((v) => !b1c.test(v) && !/^(G?(0?[1-9]|[12]\d|3[0-2])|J0[1-9]|E(0[1-9]|[12]\d|3[0-6]))$/.test(v))) throw new Error(`unknown PRN in ${prns}`);
   if (prns.length) rx.flag('--prns', prns.join(','));
-  else rx.flag(...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []));
+  else rx.flag(...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []), ...(opts.beidou ? ['--beidou'] : []));
   rx.output('--obs-out', 'sim.obs').flag('--interval', 0.5, '--quiet');
 
   const spp = new Command('gnss_spp');
@@ -806,7 +809,7 @@ export function buildSimulatorCommands(opts) {
   const map = new Command('gnss_spp');
   map.input('--obs', 'sim.obs').input('--nav', nav).output('--out', 'sim_map.pos').flag('--elevation-mask-deg', 5, '--joint-fde', 4);
   map.input('--city-model', spot.file).flag(spot.lat, spot.lon, round(points[0][2], 2)).flag('--city-filter', '--city-terrain', 1.5);
-  if (opts.qzss || opts.galileo) map.flag('--city-multi-gnss');
+  if (opts.qzss || opts.galileo || opts.beidou) map.flag('--city-multi-gnss');
   return {
     csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(),
   };
@@ -836,7 +839,7 @@ export function sigmfMeta({ description, utc }) {
 export const SIM_ORBIT_SECONDS = 36;
 
 /// Configuration for GNSS-SDR (gnss-sdr.org), an independent open-source
-/// receiver, that positions with the samples alone. It has no QZSS.
+/// receiver, that positions with the samples alone. It has no QZSS and no B1C.
 export function gnssSdrConfig({ fileName, galileo }) {
   const entries = [
     ['GNSS-SDR.internal_fs_sps', SIM_SAMPLE_RATE_HZ],

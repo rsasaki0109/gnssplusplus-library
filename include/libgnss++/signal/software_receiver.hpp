@@ -12,7 +12,7 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS (and QZSS) L1 C/A and Galileo E1 software receiver (CPU, post-processing).
+/// GPS (and QZSS) L1 C/A, Galileo E1 and BeiDou B1C software receiver (CPU, post-processing).
 ///
 /// acquire(): FFT circular code correlation over a Doppler grid, noncoherent
 /// over `acquisition_ms` code periods. track(): early/prompt/late DLL with
@@ -27,6 +27,11 @@ namespace signal {
 /// E1-C in each millisecond, with the sign that makes the sum larger, so that
 /// everything after the correlators is the same as for C/A. The I/NAV pages
 /// (Viterbi, CRC) give the time of week. Observations are C1X, L1X, D1X, S1X.
+///
+/// BeiDou B1C: searched and tracked in the same way, with the first 6 ms of the
+/// 10 ms codes in the search. The 18 s secondary code of the pilot gives the
+/// time modulo 18 s after 0.64 s; the rest comes from any other satellite, or
+/// from a whole B-CNAV1 frame. C1X, L1X, D1X, S1X.
 struct SoftwareReceiverConfig {
     double sample_rate_hz = 2.048e6;
     double if_hz = 0.0;
@@ -40,7 +45,7 @@ struct SoftwareReceiverConfig {
     double dll_bandwidth_hz = 1.0;
     double pll_bandwidth_hz = 20.0;
     double early_late_spacing_chips = 0.5;
-    /// Galileo E1: inside the narrower BOC(1,1) peak.
+    /// Galileo E1 and BeiDou B1C: inside the narrower BOC(1,1) peak.
     double e1_early_late_spacing_chips = 0.2;
     double observation_interval_s = 0.1;
     /// Drop observations where the carrier loop is not in lock: below this
@@ -57,10 +62,11 @@ struct SoftwareReceiverConfig {
     /// the SPP clock bias absorbs the offset.
     std::optional<double> capture_start_tow;
     /// Only these satellites, by the numbers of l1Prns() (empty: search GPS
-    /// 1-32, with `qzss` and `galileo` those of the others too).
+    /// 1-32, with `qzss`, `galileo` and `beidou` those of the others too).
     std::vector<int> prns;
     bool qzss = false;
     bool galileo = false;
+    bool beidou = false;
     /// For a moving receiver, or signals that come and go: a channel ends when
     /// its signal is lost, and every second the PRNs without a channel are
     /// searched again. Each stretch of lock is one ChannelResult, and S1C
@@ -101,6 +107,7 @@ struct TrackingEpoch {
     double carrier_hz = 0.0;     ///< NCO frequency (IF + Doppler)
     float prompt_i = 0.0f;
     float prompt_q = 0.0f;
+    float data_i = 0.0f;         ///< BeiDou: the data component alone (the prompt is the pilot)
 };
 
 struct ChannelResult {
@@ -118,10 +125,11 @@ struct ChannelResult {
     bool tow_propagated = false;
     bool inverted = false;        ///< Costas half-cycle: prompt I sign vs data
     double cn0_dbhz = 0.0;
-    /// Galileo without a frame sync: a page starts at epoch
-    /// `subframe_start_ms`, at this time of week modulo 6 s.
-    int page_tow_mod6 = -1;
-    std::vector<int8_t> bits;     ///< +1/-1 data bits (Galileo: I/NAV symbols) from bit_edge_ms
+    /// Without a frame sync: the time of week at epoch `subframe_start_ms`
+    /// modulo `partial_tow_modulus` (Galileo 6 s, BeiDou 18 s); -1 if unknown.
+    double partial_tow = -1.0;
+    double partial_tow_modulus = 0.0;
+    std::vector<int8_t> bits;     ///< +1/-1 data bits (Galileo, BeiDou: symbols) from bit_edge_ms
 };
 
 class SoftwareReceiver {
@@ -149,12 +157,12 @@ private:
     std::vector<AcquisitionResult> acquireAround(const std::vector<std::complex<float>>& samples,
                                                  const std::vector<int>& prns, double centre_hz,
                                                  double search_hz) const;
-    /// The same for Galileo E1.
-    std::vector<AcquisitionResult> acquireGalileo(const std::vector<std::complex<float>>& samples,
-                                                  const std::vector<int>& prns, double centre_hz,
-                                                  double search_hz) const;
-    /// Move an E1 code phase to the main peak of the BOC(1,1) correlation.
-    void refineGalileo(const std::vector<std::complex<float>>& samples, AcquisitionResult& acq) const;
+    /// The same for Galileo E1 or BeiDou B1C, one of them at a time.
+    std::vector<AcquisitionResult> acquireBoc(const std::vector<std::complex<float>>& samples,
+                                              const std::vector<int>& prns, double centre_hz,
+                                              double search_hz) const;
+    /// Move their code phase to the main peak of the BOC(1,1) correlation.
+    void refineBoc(const std::vector<std::complex<float>>& samples, AcquisitionResult& acq) const;
     /// Track from sample `start`, which `acquisition` counts its code phase from.
     ChannelResult trackFrom(const std::vector<std::complex<float>>& samples,
                             const AcquisitionResult& acquisition, std::size_t start) const;
@@ -163,8 +171,9 @@ private:
     void synchronise(ChannelResult& channel) const;
     std::vector<int8_t> polarity(const ChannelResult& channel) const;
     void synchroniseGalileo(ChannelResult& channel) const;
-    /// Galileo channels whose pages did not carry the time take it from any
-    /// other satellite: their pages tell it modulo 6 s.
+    void synchroniseBeidou(ChannelResult& channel) const;
+    /// Channels that know the time only modulo some seconds take the rest from
+    /// any other satellite.
     static void shareTime(std::vector<ChannelResult>& channels);
 
     SoftwareReceiverConfig config_;

@@ -1,6 +1,7 @@
 #include <libgnss++/signal/software_receiver.hpp>
 
 #include <libgnss++/core/constants.hpp>
+#include <libgnss++/signal/beidou_b1c.hpp>
 #include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
@@ -8,10 +9,12 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace libgnss {
 namespace signal {
@@ -151,6 +154,43 @@ void assessPeak(const SoftwareReceiverConfig& config, const std::vector<float>& 
     result.code_phase_samples = shift + std::clamp(delta, -0.5, 0.5);
 }
 
+/// A signal of a data and a pilot component on BOC(1,1) sub-carriers.
+struct BocSignal {
+    const int8_t* data_code = nullptr;  ///< null: not such a signal (C/A)
+    const int8_t* pilot_code = nullptr;
+    int code_length = kCaCodeLength;
+    /// The data component turned by this is in phase with the pilot, or against
+    /// it, and has the weight that gives the best sum.
+    std::complex<double> align{1.0, 0.0};
+
+    std::size_t codePeriodMs() const { return static_cast<std::size_t>(code_length / kCaCodeLength); }
+};
+
+BocSignal bocSignal(int prn) {
+    BocSignal s;
+    if (isGalileoPrn(prn)) {
+        const int svid = l1Satellite(prn).prn;
+        s.data_code = e1bCode(svid).data();
+        s.pilot_code = e1cCode(svid).data();
+        s.code_length = kE1CodeLength;
+    } else if (isBeidouPrn(prn)) {
+        const int number = l1Satellite(prn).prn;
+        s.data_code = b1cDataCode(number).data();
+        s.pilot_code = b1cPilotCode(number).data();
+        s.code_length = kB1cCodeLength;
+        s.align = {0.0, std::sqrt(11.0 / 29.0)};
+    }
+    return s;
+}
+
+/// Samples of B1C that a search uses, in ms: hops of a code period, and 16 ms
+/// for the last one. With 8 of them the search is about as sensitive as for C/A.
+constexpr int kB1cFftMs = 16;
+constexpr int kB1cReplicaMs = 6;
+std::size_t b1cSearchPeriods(const SoftwareReceiverConfig& config) {
+    return static_cast<std::size_t>(std::max(1, config.acquisition_ms * 2 / 5));
+}
+
 /// Circular correlation by FFT. The spectra stay in bit-reversed order, which
 /// a product of two does not mind. Real and imaginary parts are apart and the
 /// twiddles of each stage in a row, so that the compiler can vectorise it.
@@ -174,23 +214,20 @@ public:
 
     void forward(Buffer& x) const {
         const std::size_t n = x.re.size();
-        for (std::size_t half = n / 2; half > 0; half /= 2) {
-            const float* c = &cos_[half];
-            const float* s = &sin_[half];
+        std::size_t half = n / 2;
+        for (; half > 1; half /= 4) {
+            const std::size_t quarter = half / 2;
             for (std::size_t i = 0; i < n; i += 2 * half) {
-                float* ar = &x.re[i];
-                float* ai = &x.im[i];
-                float* br = ar + half;
-                float* bi = ai + half;
-                for (std::size_t k = 0; k < half; ++k) {
-                    const float dr = ar[k] - br[k];
-                    const float di = ai[k] - bi[k];
-                    ar[k] += br[k];
-                    ai[k] += bi[k];
-                    br[k] = dr * c[k] + di * s[k];
-                    bi[k] = di * c[k] - dr * s[k];
-                }
+                forwardPair(&x.re[i], &x.im[i], quarter);
             }
+        }
+        for (std::size_t i = 0; half == 1 && i < n; i += 2) {
+            const float dr = x.re[i] - x.re[i + 1];
+            const float di = x.im[i] - x.im[i + 1];
+            x.re[i] += x.re[i + 1];
+            x.im[i] += x.im[i + 1];
+            x.re[i + 1] = dr;
+            x.im[i + 1] = di;
         }
     }
 
@@ -201,27 +238,87 @@ public:
             out.re[k] = spectrum.re[k] * code.re[k] + spectrum.im[k] * code.im[k];
             out.im[k] = spectrum.im[k] * code.re[k] - spectrum.re[k] * code.im[k];
         }
-        for (std::size_t half = 1; half < n; half *= 2) {
+        std::size_t half = 1;
+        for (; 2 * half < n; half *= 4) {
+            for (std::size_t i = 0; i < n; i += 4 * half) {
+                inversePair(&out.re[i], &out.im[i], half);
+            }
+        }
+        if (half < n) {
             const float* c = &cos_[half];
             const float* s = &sin_[half];
-            for (std::size_t i = 0; i < n; i += 2 * half) {
-                float* ar = &out.re[i];
-                float* ai = &out.im[i];
-                float* br = ar + half;
-                float* bi = ai + half;
-                for (std::size_t k = 0; k < half; ++k) {
-                    const float tr = br[k] * c[k] - bi[k] * s[k];
-                    const float ti = bi[k] * c[k] + br[k] * s[k];
-                    br[k] = ar[k] - tr;
-                    bi[k] = ai[k] - ti;
-                    ar[k] += tr;
-                    ai[k] += ti;
-                }
+            float* ar = out.re.data();
+            float* ai = out.im.data();
+            float* br = ar + half;
+            float* bi = ai + half;
+            for (std::size_t k = 0; k < half; ++k) {
+                const float tr = br[k] * c[k] - bi[k] * s[k];
+                const float ti = bi[k] * c[k] + br[k] * s[k];
+                br[k] = ar[k] - tr;
+                bi[k] = ai[k] - ti;
+                ar[k] += tr;
+                ai[k] += ti;
             }
         }
     }
 
 private:
+    /// Two stages in one pass over 4 q values, which reads the memory half as often.
+    void forwardPair(float* re, float* im, std::size_t q) const {
+        const float* c1 = &cos_[2 * q];
+        const float* s1 = &sin_[2 * q];
+        const float* c2 = &cos_[q];
+        const float* s2 = &sin_[q];
+        for (std::size_t k = 0; k < q; ++k) {
+            const float ar = re[k], ai = im[k], br = re[k + q], bi = im[k + q];
+            const float cr = re[k + 2 * q], ci = im[k + 2 * q];
+            const float dr = re[k + 3 * q], di = im[k + 3 * q];
+            const float ur = ar + cr, ui = ai + ci, vr = br + dr, vi = bi + di;
+            const float pr = ar - cr, pi = ai - ci, qr = br - dr, qi = bi - di;
+            const float wr = pr * c1[k] + pi * s1[k];
+            const float wi = pi * c1[k] - pr * s1[k];
+            const float zr = qr * c1[k + q] + qi * s1[k + q];
+            const float zi = qi * c1[k + q] - qr * s1[k + q];
+            re[k] = ur + vr;
+            im[k] = ui + vi;
+            re[k + q] = (ur - vr) * c2[k] + (ui - vi) * s2[k];
+            im[k + q] = (ui - vi) * c2[k] - (ur - vr) * s2[k];
+            re[k + 2 * q] = wr + zr;
+            im[k + 2 * q] = wi + zi;
+            re[k + 3 * q] = (wr - zr) * c2[k] + (wi - zi) * s2[k];
+            im[k + 3 * q] = (wi - zi) * c2[k] - (wr - zr) * s2[k];
+        }
+    }
+
+    void inversePair(float* re, float* im, std::size_t q) const {
+        const float* c1 = &cos_[q];
+        const float* s1 = &sin_[q];
+        const float* c2 = &cos_[2 * q];
+        const float* s2 = &sin_[2 * q];
+        for (std::size_t k = 0; k < q; ++k) {
+            const float br = re[k + q], bi = im[k + q], dr = re[k + 3 * q], di = im[k + 3 * q];
+            const float tr = br * c1[k] - bi * s1[k];
+            const float ti = bi * c1[k] + br * s1[k];
+            const float wr = dr * c1[k] - di * s1[k];
+            const float wi = di * c1[k] + dr * s1[k];
+            const float ar = re[k] + tr, ai = im[k] + ti, er = re[k] - tr, ei = im[k] - ti;
+            const float cr = re[k + 2 * q] + wr, ci = im[k + 2 * q] + wi;
+            const float fr = re[k + 2 * q] - wr, fi = im[k + 2 * q] - wi;
+            const float pr = cr * c2[k] - ci * s2[k];
+            const float pi = ci * c2[k] + cr * s2[k];
+            const float qr = fr * c2[k + q] - fi * s2[k + q];
+            const float qi = fi * c2[k + q] + fr * s2[k + q];
+            re[k] = ar + pr;
+            im[k] = ai + pi;
+            re[k + 2 * q] = ar - pr;
+            im[k + 2 * q] = ai - pi;
+            re[k + q] = er + qr;
+            im[k + q] = ei + qi;
+            re[k + 3 * q] = er - qr;
+            im[k + 3 * q] = ei - qi;
+        }
+    }
+
     std::vector<float> cos_;
     std::vector<float> sin_;
 };
@@ -247,19 +344,25 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquire(
 std::vector<AcquisitionResult> SoftwareReceiver::acquireAround(
     const std::vector<std::complex<float>>& samples, const std::vector<int>& prns,
     double centre_hz, double search_hz) const {
-    std::vector<int> galileo;
-    std::copy_if(prns.begin(), prns.end(), std::back_inserter(galileo), isGalileoPrn);
-    if (!galileo.empty()) {
-        std::vector<int> ca;
-        std::copy_if(prns.begin(), prns.end(), std::back_inserter(ca),
-                     [](int prn) { return !isGalileoPrn(prn); });
-        const auto ca_results = acquireAround(samples, ca, centre_hz, search_hz);
-        const auto galileo_results = acquireGalileo(samples, galileo, centre_hz, search_hz);
+    const auto isBoc = [](int prn) { return isGalileoPrn(prn) || isBeidouPrn(prn); };
+    if (std::any_of(prns.begin(), prns.end(), isBoc)) {
+        const auto pick = [&prns](auto wanted) {
+            std::vector<int> some;
+            std::copy_if(prns.begin(), prns.end(), std::back_inserter(some), wanted);
+            return some;
+        };
+        std::map<int, AcquisitionResult> found;
+        for (const auto& group :
+             {acquireAround(samples, pick([&](int prn) { return !isBoc(prn); }), centre_hz, search_hz),
+              acquireBoc(samples, pick(isGalileoPrn), centre_hz, search_hz),
+              acquireBoc(samples, pick(isBeidouPrn), centre_hz, search_hz)}) {
+            for (const auto& result : group) {
+                found[result.prn] = result;
+            }
+        }
         std::vector<AcquisitionResult> merged;
-        auto next_ca = ca_results.begin();
-        auto next_galileo = galileo_results.begin();
         for (int prn : prns) {
-            merged.push_back(isGalileoPrn(prn) ? *next_galileo++ : *next_ca++);
+            merged.push_back(found.at(prn));
         }
         return merged;
     }
@@ -360,7 +463,7 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquireAround(
     return results;
 }
 
-std::vector<AcquisitionResult> SoftwareReceiver::acquireGalileo(
+std::vector<AcquisitionResult> SoftwareReceiver::acquireBoc(
     const std::vector<std::complex<float>>& samples, const std::vector<int>& prns,
     double centre_hz, double search_hz) const {
     std::vector<AcquisitionResult> results(prns.size());
@@ -368,61 +471,85 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquireGalileo(
         results[i].prn = prns[i];
     }
     const double fs = config_.sample_rate_hz;
-    const std::size_t un = 4 * static_cast<std::size_t>(samplesPerCodePeriod(fs));
+    if (prns.empty()) {
+        return results;
+    }
+    // Galileo: circular correlation over the code period of 4 ms. The 10 ms of
+    // BeiDou are no power of two: there the first 6 ms of the code slide over
+    // 16 ms of samples, which holds one such stretch whole for every code phase,
+    // with no change of a symbol inside it.
+    const bool beidou = isBeidouPrn(prns.front());
+    const std::size_t ms = static_cast<std::size_t>(samplesPerCodePeriod(fs));
+    const std::size_t un = (beidou ? kB1cFftMs : 4) * ms;
+    const std::size_t replica = (beidou ? kB1cReplicaMs : 4) * ms;
+    const std::size_t phases = (beidou ? 10 : 4) * ms;  // samples per code period
     if (!isPowerOfTwo(un)) {
         throw std::invalid_argument(
             "software receiver: samples per millisecond must be a power of two (e.g. 2.048, "
             "4.096 MHz)");
     }
-    const std::size_t periods = static_cast<std::size_t>(std::max(1, config_.acquisition_ms / 4));
-    if (samples.size() < un * periods) {
+    const std::size_t periods = beidou ? b1cSearchPeriods(config_)
+                                       : static_cast<std::size_t>(std::max(1, config_.acquisition_ms / 4));
+    if (samples.size() < phases * (periods - 1) + un) {
         return results;
     }
 
-    // Spectra of E1-B and E1-C, each on a sine and a cosine
+    // Spectra of the data and the pilot code, each on a sine and a cosine
     // sub-carrier (a quarter of a chip apart).
-    constexpr std::size_t kReplicas = 4;
+    // For BeiDou only the pilot, with 29/40 of the power, and both sub-carriers in
+    // one complex replica: the signal is in phase on them, so that the power is the
+    // same sum. That takes a quarter of the time, some of which goes into more
+    // periods.
+    const std::size_t replicas = beidou ? 1 : 4;
     const Correlator correlator(un);
-    std::vector<std::array<Correlator::Buffer, kReplicas>> code_fft(prns.size());
+    std::vector<std::vector<Correlator::Buffer>> code_fft(prns.size());
     for (std::size_t i = 0; i < prns.size(); ++i) {
-        const int svid = l1Satellite(prns[i]).prn;
-        for (std::size_t r = 0; r < kReplicas; ++r) {
-            const auto& code = r < 2 ? e1bCode(svid) : e1cCode(svid);
-            auto& cf = code_fft[i][r];
-            cf = Correlator::Buffer(un);
-            for (std::size_t k = 0; k < un; ++k) {
+        const BocSignal signal = bocSignal(prns[i]);
+        for (std::size_t r = 0; r < replicas; ++r) {
+            const int8_t* code = r < 2 && !beidou ? signal.data_code : signal.pilot_code;
+            Correlator::Buffer cf(un);
+            for (std::size_t k = 0; k < replica; ++k) {
                 const double phase = std::fmod(static_cast<double>(k) * kCaChipRateHz / fs,
-                                               static_cast<double>(kE1CodeLength));
+                                               static_cast<double>(signal.code_length));
                 const double sub = e1Subcarrier(phase + (r % 2 == 0 ? 0.0 : 0.25));
                 cf.re[k] = static_cast<float>(code[static_cast<std::size_t>(phase)] * sub);
+                if (beidou) {
+                    cf.im[k] = static_cast<float>(code[static_cast<std::size_t>(phase)] *
+                                                  e1Subcarrier(phase + 0.25));
+                }
             }
             correlator.forward(cf);
+            code_fft[i].push_back(std::move(cf));
         }
     }
 
-    // Four times the coherent time of C/A takes a finer Doppler grid.
-    const double step_hz = config_.doppler_step_hz / 2.0;
+    // Four or six times the coherent time of C/A takes a finer Doppler grid.
+    const double step_hz = config_.doppler_step_hz / (beidou ? 3.0 : 2.0);
     const int bins = static_cast<int>(std::floor(search_hz / step_hz));
-    std::vector<std::vector<float>> power(prns.size(), std::vector<float>(un));
+    std::vector<std::vector<float>> power(prns.size(), std::vector<float>(phases));
     std::vector<std::vector<float>> best_power(prns.size());
-    std::vector<std::vector<float>> max_power(prns.size(), std::vector<float>(un, 0.0f));
-    std::vector<std::vector<int>> max_bin(prns.size(), std::vector<int>(un, 0));
+    std::vector<std::vector<float>> max_power(prns.size(), std::vector<float>(phases, 0.0f));
+    std::vector<std::vector<int>> max_bin(prns.size(), std::vector<int>(phases, 0));
     std::vector<float> best(prns.size(), -1.0f);
     std::vector<int> best_shift(prns.size(), 0);
     Correlator::Buffer spectrum(un);
     Correlator::Buffer corr(un);
-    for (int b = -bins; b <= bins; ++b) {
-        const double doppler = centre_hz + b * step_hz;
+    // Per satellite, the Doppler bins to search.
+    const std::size_t bin_count = static_cast<std::size_t>(2 * bins + 1);
+    std::vector<std::vector<bool>> wanted(prns.size(), std::vector<bool>(bin_count, true));
+    // The power of bin `bin` over the first `count` code periods.
+    const auto correlateBin = [&](std::size_t bin, std::size_t count) {
+        const double doppler = centre_hz + (static_cast<int>(bin) - bins) * step_hz;
         const double dph = kTwoPi * (config_.if_hz + doppler) / fs;
         const std::complex<double> step(std::cos(-dph), std::sin(-dph));
         for (auto& p : power) {
             std::fill(p.begin(), p.end(), 0.0f);
         }
-        for (std::size_t m = 0; m < periods; ++m) {
+        for (std::size_t m = 0; m < count; ++m) {
             double re = 1.0;  // the phase of a period does not matter
             double im = 0.0;
             for (std::size_t k = 0; k < un; ++k) {
-                const std::complex<double> x(samples[m * un + k]);
+                const std::complex<double> x(samples[m * phases + k]);
                 spectrum.re[k] = static_cast<float>(x.real() * re - x.imag() * im);
                 spectrum.im[k] = static_cast<float>(x.real() * im + x.imag() * re);
                 const double next = re * step.real() - im * step.imag();
@@ -431,17 +558,51 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquireGalileo(
             }
             correlator.forward(spectrum);
             for (std::size_t i = 0; i < prns.size(); ++i) {
+                if (!wanted[i][bin]) {
+                    continue;
+                }
                 for (const auto& cf : code_fft[i]) {
                     correlator.correlate(spectrum, cf, corr);
                     std::vector<float>& sum = power[i];
-                    for (std::size_t k = 0; k < un; ++k) {
+                    for (std::size_t k = 0; k < phases; ++k) {
                         sum[k] += corr.re[k] * corr.re[k] + corr.im[k] * corr.im[k];
                     }
                 }
             }
         }
+    };
+    // BeiDou: three code periods show which bins are worth all of them.
+    constexpr std::size_t kFirstPeriods = 3;
+    constexpr std::size_t kBinsKept = 20;
+    if (beidou && periods > kFirstPeriods && bin_count > kBinsKept) {
+        std::vector<std::vector<float>> peak(prns.size(), std::vector<float>(bin_count));
+        for (std::size_t bin = 0; bin < bin_count; ++bin) {
+            correlateBin(bin, kFirstPeriods);
+            for (std::size_t i = 0; i < prns.size(); ++i) {
+                peak[i][bin] = *std::max_element(power[i].begin(), power[i].end());
+            }
+        }
         for (std::size_t i = 0; i < prns.size(); ++i) {
-            for (std::size_t k = 0; k < un; ++k) {
+            std::vector<float> sorted = peak[i];
+            std::nth_element(sorted.begin(), sorted.begin() + (kBinsKept - 1), sorted.end(),
+                             std::greater<float>());
+            for (std::size_t bin = 0; bin < bin_count; ++bin) {
+                wanted[i][bin] = peak[i][bin] >= sorted[kBinsKept - 1];
+            }
+        }
+    }
+    for (std::size_t bin = 0; bin < bin_count; ++bin) {
+        if (std::none_of(wanted.begin(), wanted.end(),
+                         [bin](const std::vector<bool>& w) { return w[bin]; })) {
+            continue;
+        }
+        correlateBin(bin, periods);
+        for (std::size_t i = 0; i < prns.size(); ++i) {
+            if (!wanted[i][bin]) {
+                continue;
+            }
+            const int b = static_cast<int>(bin) - bins;
+            for (std::size_t k = 0; k < phases; ++k) {
                 if (power[i][k] > max_power[i][k]) {
                     max_power[i][k] = power[i][k];
                     max_bin[i][k] = b;
@@ -451,7 +612,7 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquireGalileo(
             if (*it > best[i]) {
                 best[i] = *it;
                 best_shift[i] = static_cast<int>(it - power[i].begin());
-                results[i].doppler_hz = doppler;
+                results[i].doppler_hz = centre_hz + b * step_hz;
                 best_power[i] = power[i];
             }
         }
@@ -460,18 +621,18 @@ std::vector<AcquisitionResult> SoftwareReceiver::acquireGalileo(
         assessPeak(config_, best_power[i], max_power[i], max_bin[i], best_shift[i], centre_hz,
                    step_hz, results[i]);
         if (results[i].detected) {
-            refineGalileo(samples, results[i]);
+            refineBoc(samples, results[i]);
         }
     }
     return results;
 }
 
-void SoftwareReceiver::refineGalileo(const std::vector<std::complex<float>>& samples,
-                                     AcquisitionResult& acq) const {
+void SoftwareReceiver::refineBoc(const std::vector<std::complex<float>>& samples,
+                                 AcquisitionResult& acq) const {
     const double fs = config_.sample_rate_hz;
-    const int svid = l1Satellite(acq.prn).prn;
-    const auto& data_code = e1bCode(svid);
-    const auto& pilot_code = e1cCode(svid);
+    const BocSignal signal = bocSignal(acq.prn);
+    const int periods =
+        std::max(1, config_.acquisition_ms / static_cast<int>(signal.codePeriodMs()));
     const double chips_per_sample =
         kCaChipRateHz * (1.0 + acq.doppler_hz / constants::GPS_L1_FREQ) / fs;
     const double dph = kTwoPi * (config_.if_hz + acq.doppler_hz) / fs;
@@ -483,23 +644,23 @@ void SoftwareReceiver::refineGalileo(const std::vector<std::complex<float>>& sam
     for (int d = -kSteps; d <= kSteps; ++d) {
         const double start = acq.code_phase_samples + d * kStepChips / chips_per_sample;
         double power = 0.0;
-        for (int m = 0; m < std::max(1, config_.acquisition_ms / 4); ++m) {
-            const double epoch = start + m * kE1CodeLength / chips_per_sample;
+        for (int m = 0; m < periods; ++m) {
+            const double epoch = start + m * signal.code_length / chips_per_sample;
             const std::size_t first = static_cast<std::size_t>(std::max(0.0, std::ceil(epoch)));
             const std::size_t last = std::min(
                 samples.size(),
-                static_cast<std::size_t>(std::max(0.0, std::ceil(epoch + kE1CodeLength / chips_per_sample))));
+                static_cast<std::size_t>(std::max(0.0, std::ceil(epoch + signal.code_length / chips_per_sample))));
             std::complex<double> data(0.0, 0.0);
             std::complex<double> pilot(0.0, 0.0);
             std::complex<double> rot(1.0, 0.0);
             const std::complex<double> step(std::cos(-dph), std::sin(-dph));
             for (std::size_t k = first; k < last; ++k) {
                 const double phase = std::clamp((static_cast<double>(k) - epoch) * chips_per_sample,
-                                                0.0, kE1CodeLength - 1e-6);
+                                                0.0, signal.code_length - 1e-6);
                 const std::complex<double> v =
                     std::complex<double>(samples[k]) * rot * e1Subcarrier(phase);
-                data += v * static_cast<double>(data_code[static_cast<std::size_t>(phase)]);
-                pilot += v * static_cast<double>(pilot_code[static_cast<std::size_t>(phase)]);
+                data += v * static_cast<double>(signal.data_code[static_cast<std::size_t>(phase)]);
+                pilot += v * static_cast<double>(signal.pilot_code[static_cast<std::size_t>(phase)]);
                 rot *= step;
             }
             power += std::norm(data) + std::norm(pilot);
@@ -509,7 +670,7 @@ void SoftwareReceiver::refineGalileo(const std::vector<std::complex<float>>& sam
             best_phase = start;
         }
     }
-    const double period = kE1CodeLength / chips_per_sample;
+    const double period = signal.code_length / chips_per_sample;
     acq.code_phase_samples = best_phase < 0.0 ? best_phase + period : best_phase;
 }
 
@@ -528,15 +689,14 @@ ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>
     }
     const double fs = config_.sample_rate_hz;
     const double f_l1 = constants::GPS_L1_FREQ;
-    // Galileo: the 4092-chip codes in four parts of a C/A code period each.
-    const bool galileo = isGalileoPrn(acq.prn);
+    // Galileo and BeiDou: their longer codes in parts of a C/A code period each.
+    const BocSignal signal = bocSignal(acq.prn);
+    const bool boc = signal.data_code != nullptr;
+    const bool beidou = isBeidouPrn(acq.prn);
     static const std::array<int8_t, kCaCodeLength> no_code{};
-    const auto& code = galileo ? no_code : caCode(acq.prn);
-    const int svid = galileo ? l1Satellite(acq.prn).prn : 1;
-    const auto& data_code = e1bCode(svid);
-    const auto& pilot_code = e1cCode(svid);
+    const auto& code = boc ? no_code : caCode(acq.prn);
     const double spacing =
-        galileo ? config_.e1_early_late_spacing_chips : config_.early_late_spacing_chips;
+        boc ? config_.e1_early_late_spacing_chips : config_.early_late_spacing_chips;
 
     // Carrier-aided first-order DLL (gain 4 Bn): wide while the FLL pulls
     // in, then the configured bandwidth.
@@ -590,10 +750,12 @@ ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>
             }
             return static_cast<double>(code[static_cast<std::size_t>(idx)]);
         };
-        if (galileo) {
-            const double part = static_cast<double>(out.epochs.size() % 4) * kCaCodeLength;
-            double b_re[3] = {}, b_im[3] = {};  // early, prompt, late of E1-B
-            double c_re[3] = {}, c_im[3] = {};  // of E1-C
+        if (boc) {
+            const double length = signal.code_length;
+            const double part =
+                static_cast<double>(out.epochs.size() % signal.codePeriodMs()) * kCaCodeLength;
+            double b_re[3] = {}, b_im[3] = {};  // early, prompt, late of the data
+            double c_re[3] = {}, c_im[3] = {};  // of the pilot
             double re = rot.real();
             double im = rot.imag();
             for (std::size_t i = 0; i < blk; ++i) {
@@ -604,12 +766,12 @@ ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>
                 const double phase = part + rem_code + static_cast<double>(i) * code_step;
                 for (int t = 0; t < 3; ++t) {
                     double at = phase + (1 - t) * spacing;
-                    at += at < 0.0 ? kE1CodeLength : 0.0;
-                    at -= at >= kE1CodeLength ? kE1CodeLength : 0.0;
+                    at += at < 0.0 ? length : 0.0;
+                    at -= at >= length ? length : 0.0;
                     const std::size_t chip = static_cast<std::size_t>(at);
                     const double sub = e1Subcarrier(at);
-                    const double data = sub * data_code[chip];
-                    const double pilot = sub * pilot_code[chip];
+                    const double data = sub * signal.data_code[chip];
+                    const double pilot = sub * signal.pilot_code[chip];
                     b_re[t] += s_re * data;
                     b_im[t] += s_im * data;
                     c_re[t] += s_re * pilot;
@@ -621,13 +783,23 @@ ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>
             }
             const std::complex<double> b[3] = {{b_re[0], b_im[0]}, {b_re[1], b_im[1]}, {b_re[2], b_im[2]}};
             const std::complex<double> c[3] = {{c_re[0], c_im[0]}, {c_re[1], c_im[1]}, {c_re[2], c_im[2]}};
-            // The sum keeps the sign of the E1-B data.
-            const double sign = std::norm(b[1] + c[1]) > std::norm(b[1] - c[1]) ? 1.0 : -1.0;
-            e = b[0] + sign * c[0];
-            p = b[1] + sign * c[1];
-            l = b[2] + sign * c[2];
+            if (beidou) {
+                // The sum keeps the sign of the pilot, which has more power.
+                const std::complex<double> data = signal.align * b[1];
+                const double sign = std::norm(c[1] + data) > std::norm(c[1] - data) ? 1.0 : -1.0;
+                e = c[0] + sign * signal.align * b[0];
+                p = c[1] + sign * data;
+                l = c[2] + sign * signal.align * b[2];
+                ep.data_i = static_cast<float>(data.real());
+            } else {
+                // The sum keeps the sign of the E1-B data.
+                const double sign = std::norm(b[1] + c[1]) > std::norm(b[1] - c[1]) ? 1.0 : -1.0;
+                e = b[0] + sign * c[0];
+                p = b[1] + sign * c[1];
+                l = b[2] + sign * c[2];
+            }
         }
-        for (std::size_t i = 0; !galileo && i < blk; ++i) {
+        for (std::size_t i = 0; !boc && i < blk; ++i) {
             const std::complex<double> s = std::complex<double>(samples[block_start + i]) * rot;
             const double phase = rem_code + static_cast<double>(i) * code_step;
             e += s * chip_at(phase + spacing);
@@ -679,7 +851,7 @@ ChannelResult SoftwareReceiver::trackFrom(const std::vector<std::complex<float>>
         const double ea = std::abs(e);
         const double la = std::abs(l);
         // The BOC(1,1) peak falls three times as steeply as the C/A one.
-        const double slope = galileo ? (1.0 - 3.0 * spacing) / 3.0 : 1.0 - spacing;
+        const double slope = boc ? (1.0 - 3.0 * spacing) / 3.0 : 1.0 - spacing;
         const double code_err = (ea + la) > 0.0 ? (ea - la) / (ea + la) * slope : 0.0;
         code_nco = dll_gain * code_err;
 
@@ -704,6 +876,10 @@ void SoftwareReceiver::synchronise(ChannelResult& ch) const {
 
     if (isGalileoPrn(ch.prn)) {
         synchroniseGalileo(ch);
+        return;
+    }
+    if (isBeidouPrn(ch.prn)) {
+        synchroniseBeidou(ch);
         return;
     }
 
@@ -824,6 +1000,41 @@ std::vector<int8_t> SoftwareReceiver::polarity(const ChannelResult& ch) const {
         }
         return out;
     }
+    if (isBeidouPrn(ch.prn)) {
+        // Every stretch from the secondary code of the pilot in it.
+        constexpr std::size_t kSymbolMs = 10;
+        constexpr int kMinSymbols = 20;
+        const auto& secondary = b1cSecondaryCode(l1Satellite(ch.prn).prn);
+        // Symbols since the start of a frame, at epoch 0.
+        const double start_tow =
+            ch.subframe_start_tow - kGpsMinusBdtS - ch.subframe_start_ms * kCodeEpochS + 604800.0;
+        const long long at_start = std::llround(start_tow / kB1cCodePeriodS);
+        for (std::size_t a = 0; a < ep.size();) {
+            std::size_t b = a;
+            while (b < ep.size() && locked[b]) {
+                ++b;
+            }
+            int count = 0;
+            int sum = 0;
+            for (std::size_t m = (a + kSymbolMs - 1) / kSymbolMs * kSymbolMs; m + kSymbolMs <= b;
+                 m += kSymbolMs) {
+                double prompt = 0.0;
+                for (std::size_t k = 0; k < kSymbolMs; ++k) {
+                    prompt += ep[m + k].prompt_i;
+                }
+                const long long symbol = at_start + static_cast<long long>(m / kSymbolMs);
+                const int chip = secondary[static_cast<std::size_t>(symbol % kB1cFrameSymbols)];
+                sum += prompt >= 0.0 ? chip : -chip;
+                ++count;
+            }
+            if (count >= kMinSymbols && 10 * std::abs(sum) >= 6 * count) {
+                std::fill(out.begin() + static_cast<std::ptrdiff_t>(a),
+                          out.begin() + static_cast<std::ptrdiff_t>(b), static_cast<int8_t>(sum < 0 ? -1 : 1));
+            }
+            a = b + 1;
+        }
+        return out;
+    }
     for (std::size_t a = 0; a < ep.size();) {
         if (!locked[a]) {
             ++a;
@@ -883,14 +1094,83 @@ void SoftwareReceiver::synchroniseGalileo(ChannelResult& ch) const {
         if (!page) {
             continue;
         }
-        if (page->tow >= 0 || (ch.page_tow_mod6 < 0 && page->tow_mod6 >= 0)) {
+        if (page->tow >= 0 || (ch.partial_tow < 0.0 && page->tow_mod6 >= 0)) {
             ch.subframe_start_ms = static_cast<int>(edge + 4 * j);
             ch.inverted = page->inverted;
-            ch.page_tow_mod6 = page->tow_mod6;
+            ch.partial_tow = page->tow_mod6;
+            ch.partial_tow_modulus = 6.0;
         }
         if (page->tow >= 0) {
             ch.frame_synced = true;
             ch.subframe_start_tow = page->tow;
+            return;
+        }
+    }
+}
+
+void SoftwareReceiver::synchroniseBeidou(ChannelResult& ch) const {
+    // As for Galileo, the code tells where the symbols are.
+    constexpr std::size_t kSymbolMs = 10;
+    constexpr std::size_t kWindow = 64;  // symbols
+    constexpr int kAgree = 52;           // of them, less those that do not
+    const auto& ep = ch.epochs;
+    const std::size_t edge = (settledEpochs(config_) + kSymbolMs - 1) / kSymbolMs * kSymbolMs;
+    std::vector<float> data;
+    std::vector<int8_t> pilot;
+    for (std::size_t m = edge; m + kSymbolMs <= ep.size(); m += kSymbolMs) {
+        float data_sum = 0.0f;
+        float pilot_sum = 0.0f;
+        for (std::size_t k = 0; k < kSymbolMs; ++k) {
+            data_sum += ep[m + k].data_i;
+            pilot_sum += ep[m + k].prompt_i;
+        }
+        data.push_back(data_sum);
+        pilot.push_back(pilot_sum >= 0.0f ? 1 : -1);
+    }
+    ch.bit_synced = true;
+    ch.bit_edge_ms = static_cast<int>(edge);
+    ch.bits.clear();
+    for (float v : data) {
+        ch.bits.push_back(v >= 0.0f ? 1 : -1);
+    }
+    // The pilot's secondary code takes 18 s, so that any stretch of it tells the
+    // time modulo 18 s, and the polarity.
+    const int prn = l1Satellite(ch.prn).prn;
+    const auto& secondary = b1cSecondaryCode(prn);
+    for (std::size_t j = 0; j + kWindow <= pilot.size() && ch.partial_tow < 0.0; j += kWindow / 2) {
+        for (std::size_t first = 0; first < secondary.size(); ++first) {
+            int sum = 0;
+            for (std::size_t i = 0; i < kWindow; ++i) {
+                sum += pilot[j + i] * secondary[(first + i) % secondary.size()];
+            }
+            if (std::abs(sum) >= kAgree) {
+                ch.subframe_start_ms = static_cast<int>(edge + kSymbolMs * j);
+                ch.inverted = sum < 0;
+                ch.partial_tow = std::fmod(kGpsMinusBdtS + static_cast<double>(first) * kB1cCodePeriodS,
+                                           kB1cFramePeriodS);
+                ch.partial_tow_modulus = kB1cFramePeriodS;
+                break;
+            }
+        }
+    }
+    if (ch.partial_tow < 0.0) {
+        return;
+    }
+    // A whole frame tells the hour too.
+    const int into_frame = static_cast<int>(std::lround(
+        std::fmod(ch.partial_tow - kGpsMinusBdtS + kB1cFramePeriodS, kB1cFramePeriodS) / kB1cCodePeriodS));
+    const int symbol = (ch.subframe_start_ms - ch.bit_edge_ms) / static_cast<int>(kSymbolMs);
+    int start = (symbol - into_frame) % kB1cFrameSymbols;
+    start += start < 0 ? kB1cFrameSymbols : 0;
+    for (; start + kB1cFrameSymbols <= static_cast<int>(data.size()); start += kB1cFrameSymbols) {
+        std::vector<float> soft(data.begin() + start, data.begin() + start + kB1cFrameSymbols);
+        if (ch.inverted) {
+            std::transform(soft.begin(), soft.end(), soft.begin(), [](float v) { return -v; });
+        }
+        if (const auto time = decodeB1cFrame(prn, soft.data())) {
+            ch.frame_synced = true;
+            ch.subframe_start_ms = ch.bit_edge_ms + start * static_cast<int>(kSymbolMs);
+            ch.subframe_start_tow = time->tow;
             return;
         }
     }
@@ -908,11 +1188,12 @@ void SoftwareReceiver::shareTime(std::vector<ChannelResult>& channels) {
     };
     const double offset = synced->subframe_start_tow - epochSeconds(*synced);
     for (ChannelResult& ch : channels) {
-        if (ch.frame_synced || ch.page_tow_mod6 < 0) {
+        if (ch.frame_synced || ch.partial_tow < 0.0) {
             continue;
         }
         const double about = offset + epochSeconds(ch);
-        double tow = ch.page_tow_mod6 + 6.0 * std::round((about - ch.page_tow_mod6) / 6.0);
+        const double modulus = ch.partial_tow_modulus;
+        double tow = ch.partial_tow + modulus * std::round((about - ch.partial_tow) / modulus);
         if (std::abs(tow - about) > 0.5) {
             continue;
         }
@@ -925,7 +1206,7 @@ std::vector<ChannelResult> SoftwareReceiver::process(
     const std::vector<std::complex<float>>& samples) const {
     std::vector<int> prns = config_.prns;
     if (prns.empty()) {
-        prns = l1Prns(config_.qzss, config_.galileo);
+        prns = l1Prns(config_.qzss, config_.galileo, config_.beidou);
     }
     if (config_.reacquire) {
         return processReacquiring(samples, prns);
@@ -948,7 +1229,10 @@ std::vector<ChannelResult> SoftwareReceiver::processReacquiring(
     // One code period more than the correlations use.
     const std::size_t search_length =
         static_cast<std::size_t>(samplesPerCodePeriod(fs)) *
-        static_cast<std::size_t>(config_.acquisition_ms + 1);
+        std::max(static_cast<std::size_t>(config_.acquisition_ms + 1),
+                 std::any_of(prns.begin(), prns.end(), isBeidouPrn)
+                     ? 10 * (b1cSearchPeriods(config_) - 1) + kB1cFftMs
+                     : std::size_t{0});
     const std::size_t settle = settledEpochs(config_);
 
     std::vector<ChannelResult> results;
@@ -1135,7 +1419,8 @@ std::vector<ObservationData> SoftwareReceiver::observations(
                 const double span = ep.code_epoch_s - old.code_epoch_s;
                 doppler = (ep.carrier_cycles - old.carrier_cycles) / span - config_.if_hz;
             }
-            double phase = config_.if_hz * t - nco + (sign < 0 ? 0.5 : 0.0);
+            double phase = config_.if_hz * t - nco + (sign < 0 ? 0.5 : 0.0) +
+                           (isBeidouPrn(ch.prn) ? 0.25 : 0.0);  // tracked on the pilot, a quarter ahead
             const double pr = dt * constants::SPEED_OF_LIGHT;
             if (std::isnan(phase_offset[u])) {
                 phase_offset[u] = std::round(pr / lambda - phase);
@@ -1143,16 +1428,14 @@ std::vector<ObservationData> SoftwareReceiver::observations(
             phase += phase_offset[u];
 
             const SatelliteId sat = l1Satellite(ch.prn);
-            const bool galileo = sat.system == GNSSSystem::Galileo;
-            Observation obs(sat, galileo                            ? SignalType::GAL_E1
-                                 : sat.system == GNSSSystem::QZSS ? SignalType::QZS_L1CA
-                                                                    : SignalType::GPS_L1CA);
+            const bool boc = isGalileoPrn(ch.prn) || isBeidouPrn(ch.prn);
+            Observation obs(sat, l1SignalType(ch.prn));
             obs.pseudorange = pr;
             obs.has_pseudorange = true;
-            obs.pseudorange_observation_type = galileo ? "C1X" : "C1C";
+            obs.pseudorange_observation_type = boc ? "C1X" : "C1C";
             obs.carrier_phase = phase;
             obs.has_carrier_phase = !ch.tow_propagated;
-            obs.carrier_phase_observation_type = galileo ? "L1X" : "L1C";
+            obs.carrier_phase_observation_type = boc ? "L1X" : "L1C";
             obs.doppler = doppler;
             obs.has_doppler = true;
             obs.snr = config_.reacquire

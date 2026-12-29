@@ -16,11 +16,11 @@
 namespace libgnss {
 namespace signal {
 
-/// GPS (and QZSS) L1 C/A and Galileo E1 baseband I/Q generator (CPU).
+/// GPS (and QZSS) L1 C/A, Galileo E1 and BeiDou B1C baseband I/Q generator (CPU).
 ///
 /// Every satellite in `nav` that has a valid GPS ephemeris (with `qzss` also
-/// the QZSS ones, whose L1 C/A has the same structure, with `galileo` the
-/// Galileo ones, see below) and is above the
+/// the QZSS ones, whose L1 C/A has the same structure, with `galileo` and
+/// `beidou` those, see below) and is above the
 /// elevation mask at `start` is synthesised: C/A code, 50 bit/s LNAV
 /// (time, clock, orbit and ionosphere, see nav_message.hpp), carrier with
 /// Doppler, broadcast satellite clock (with TGD, as an L1-only receiver sees
@@ -35,6 +35,11 @@ namespace signal {
 /// a BOC(1,1) sub-carrier. The BOC(6,1) part of the real CBOC signal (1/11 of
 /// the power, 6 MHz off the carrier) is left out, and all of `cn0_dbhz` is in
 /// what is sent.
+///
+/// BeiDou: B1C of the BDS-3 MEO and IGSO satellites. The data component with
+/// B-CNAV1 frames, which carry the time only (see b1cFrameSymbols()), and in
+/// quadrature the pilot with its secondary code, 11 to 29 in power, both on a
+/// BOC(1,1) sub-carrier. The BOC(6,1) part of the pilot is left out.
 ///
 /// Urban propagation (optional): an `UrbanCanyon` blocks line of sight behind
 /// building walls and adds the specular reflection off the far wall, so a
@@ -131,10 +136,11 @@ struct SignalSimulatorConfig {
     bool add_noise = true;
     uint32_t noise_seed = 1;
     /// Only these satellites, by the numbers of l1Prns() (empty: every visible
-    /// GPS satellite, with `qzss` and `galileo` those of the others too).
+    /// GPS satellite, with `qzss`, `galileo` and `beidou` those of the others too).
     std::vector<int> prns;
     bool qzss = false;
     bool galileo = false;
+    bool beidou = false;
     /// Send clock, orbit and ionosphere in the navigation messages (see
     /// nav_message.hpp), so that a receiver needs no other source. Without it
     /// they carry only the time.
