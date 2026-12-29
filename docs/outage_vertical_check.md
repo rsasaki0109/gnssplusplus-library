@@ -5,6 +5,13 @@ position and the pitch stay as they are. [Figures](#second-result).
 
 The first form of the option had failed with *standard* ([first result](#result)), because it made the horizontal position worse, and was then changed.
 
+<video src="../outage_height.mp4" poster="../outage_height.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="Two model cars on a road cut open: while satellites are missing one sinks 8.8 m into the earth, the other stays within 1.7 m of the road"></video>
+
+[Film](outage_height.mp4) (32 s, no sound): the PPC-Dataset Tokyo run1 (MIT licence, (c) 2025 Taro Suzuki) with `vehicle-attitude-outage` and an artificial outage of 180 s.
+The height errors are those of the results, to scale. Both cars are drawn at the true horizontal position, where the results are up to 11 m off; the road is drawn straight, and
+the town, the piers and the earth are a model. The example was picked because the effect is large; the figures of the check are below.
+Made with `scripts/promo/outage_height/`.
+
 The rule below was pushed after the six PPC-Dataset runs were scored, and before the option was run on any other drive.
 
 **What the option does.** While GNSS is missing (neither a position nor a Doppler velocity for 2 s) the independent output filter takes the

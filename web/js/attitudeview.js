@@ -62,7 +62,7 @@ const ROOF = [[-1.95, 0], [-1.55, 0.24], [-1.05, 0.44], [-0.5, 0.5], [0, 0.485],
 export const COLORS = ['#26282b', '#c2491d', '#00897b'];
 
 /** A car 4.4 m long: x forward, y up, z right, the road at y = 0. */
-function makeCar(color = 0xfafafa, opacity = 1) {
+export function makeCar(color = 0xfafafa, opacity = 1) {
   const car = new THREE.Group();
   const ring = 48;
   const steps = 48;
