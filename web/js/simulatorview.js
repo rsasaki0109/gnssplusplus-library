@@ -1,5 +1,6 @@
 // Numbers and drawings of simulator.html: the true track against the fixes.
 
+import { Q } from './formats.js';
 import { ecefToLlh, gpsSeconds } from './geo.js';
 import { toLocal } from './skymap.js';
 
@@ -27,15 +28,35 @@ export function compareTracks(truth, solution, start, grid) {
     const [lat, lon] = ecefToLlh(solution.x[i], solution.y[i], solution.z[i]);
     const [e, n] = toLocal(grid, lat, lon);
     const p = truth[Math.max(0, Math.min(truth.length - 1, Math.round(s * 10)))];
-    fixes.push({ s, e, n, error: Math.hypot(e - p.e, n - p.n) });
+    fixes.push({ s, e, n, error: Math.hypot(e - p.e, n - p.n), q: solution.q?.[i] });
   }
   if (!fixes.length) return { fixes, stats: null };
   const errors = fixes.map((f) => f.error);
   return { fixes, stats: { n: fixes.length, mean: errors.reduce((a, b) => a + b, 0) / fixes.length, max: Math.max(...errors) } };
 }
 
-/** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. */
-export function drawErrorChart(canvas, fixes, { duration, at = null, map = null }) {
+/** An ambiguity-fixed position further off than this is a wrong fix. A right one is within centimetres. */
+export const WRONG_FIX_M = 0.3;
+
+/**
+ * RTK positions (compareTracks) sorted into right fixes, wrong fixes and the
+ * rest (float or code only), out of all the epochs of the drive.
+ */
+export function rtkStats(fixes, epochs) {
+  const kind = (f) => (f.q !== Q.FIX ? 'float' : f.error > WRONG_FIX_M ? 'wrong' : 'fix');
+  const cells = fixes.map((f) => ({ ...f, kind: kind(f) }));
+  const count = (k) => cells.filter((c) => c.kind === k).length;
+  const right = cells.filter((c) => c.kind === 'fix');
+  return {
+    cells, epochs, fix: right.length, wrong: count('wrong'), float: count('float'),
+    mean: right.length ? right.reduce((sum, c) => sum + c.error, 0) / right.length : null,
+  };
+}
+
+export const RTK_COLORS = { fix: '#38bdf8', wrong: '#ef4444', float: '#64748b' };
+
+/** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. rtk: rtkStats(), a strip above the time axis. */
+export function drawErrorChart(canvas, fixes, { duration, at = null, map = null, rtk = null }) {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 400;
   const height = canvas.clientHeight || 220;
@@ -45,7 +66,7 @@ export function drawErrorChart(canvas, fixes, { duration, at = null, map = null 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0b1020';
   ctx.fillRect(0, 0, width, height);
-  const [left, right, top, bottom] = [46, 10, 14, height - 24];
+  const [left, right, top, bottom] = [46, 10, 14, height - (rtk ? 44 : 24)];
   const worst = Math.max(...fixes.map((f) => f.error));
   const tick = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((v) => worst / v <= 4) || worst / 4;
   const max = Math.max(tick, Math.ceil(worst / tick) * tick);
@@ -78,8 +99,20 @@ export function drawErrorChart(canvas, fixes, { duration, at = null, map = null 
     ctx.stroke();
     ctx.lineWidth = 1;
   }
+  if (rtk) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'right';
+    ctx.fillText('RTK', left - 6, bottom + 17);
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(left, bottom + 7, width - left - right, 12);
+    for (const c of rtk.cells) {
+      ctx.fillStyle = RTK_COLORS[c.kind];
+      ctx.fillRect(px(c.s) - bar / 2, bottom + 7, bar, 12);
+    }
+    ctx.textAlign = 'left';
+  }
   if (at !== null) {
     ctx.strokeStyle = '#f8fafc';
-    ctx.beginPath(); ctx.moveTo(px(at), top); ctx.lineTo(px(at), bottom); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px(at), top); ctx.lineTo(px(at), rtk ? bottom + 19 : bottom); ctx.stroke();
   }
 }

@@ -3,14 +3,14 @@
 
 import {
   buildCityTrackCommand, buildCityVisibilityCommand, buildSimulatorCommands, gnssSdrConfig, sigmfMeta, SIM_INTERFERENCE, SIM_MAX_SECONDS, SIM_ORBIT_SECONDS,
-  SKY_NAV, SKY_SPOTS,
+  SIM_INTERVAL_S, SKY_NAV, SKY_SPOTS,
 } from './commands.js';
 import { parseSolution } from './formats.js';
 import {
   $, $$, copyLink, currentLang, downloadCanvas, engineAvailable, postIntent, readHash, run, sample, setLanguage, setupLanguage,
   shareCard, t, text, writeHash,
 } from './showcase.js';
-import { compareTracks, drawErrorChart, parseTruthCsv } from './simulatorview.js';
+import { compareTracks, drawErrorChart, parseTruthCsv, RTK_COLORS, rtkStats } from './simulatorview.js';
 import { drawSkyMap, LOS_CLASSES, losRange, parseCityGrid, timeIndexForHour, toLatLon, toLocal } from './skymap.js';
 
 const I18N = {
@@ -28,25 +28,29 @@ const I18N = {
     routeLength: '経路 {len} m、走行 {s} 秒ぶん',
     routeOne: '次の点をタップしてください',
     routeShort: '経路 {len} m：この速さでは短すぎます。点を足してください',
-    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keyMap: '3D 都市モデルで補正した位置', keySky: '地面の色：ビルに遮られず見える衛星の数（GPS 以外も含む）',
+    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keyMap: '3D 都市モデルで補正した位置', keyRtk: 'RTK フィックス', keyWrong: '間違ったフィックス', keySky: '地面の色：ビルに遮られず見える衛星の数（GPS 以外も含む）',
     run: 'データを作る', running: '計算中…',
     stepRoute: '1. 経路の高さと、見える衛星を調べる',
     stepSim: '2. GPS L1 の信号（I/Q）を作る',
     stepRx: '3. ソフトウェア受信機で受信（RINEX）',
     stepSpp: '4. 測位して、正解と比べる',
     stepMap: '5. 3D 都市モデルで反射を補正して、もう一度測位',
+    stepRtk: '6. 基地局の信号も作って、RTK を試す',
     loading: '{place} の建物を読み込み中…', ready: '「データを作る」を押すと、30 秒〜1 分ほどでできます', done: '{s} 秒でできました',
     failed: 'エラー: {msg}', noEngine: 'WebAssembly の計算エンジンが見つかりません',
     indoor: '経路が建物の中を通っています。道の上をなぞり直してください',
     vOk: '水平誤差は平均 {mean} m、最大 {max} m', vOkSub: '{s} 秒の走行で {n} 回測位（衛星 {sats} 機ぶんの信号）',
     vMap: '3D 都市モデルで補正すると、平均 {mean} m、最大 {max} m',
+    vRtk: 'RTK：{all} 回のうち {fix} 回フィックス（誤差は平均 {cm} cm）', vRtkNone: 'RTK：{all} 回のうち一度も正しくフィックスしませんでした', vRtkWrong: '間違ったフィックスが {wrong} 回',
     vNone: '測位できませんでした', vNoneSky: '見えている衛星が足りません。時刻か経路を変えてみてください。データはそのまま使えます。',
     vNoneJam: 'ジャマーが衛星の信号をかき消しました。妨害を受けたデータとして使えます。',
     vSpoof: '受信機は本当の位置から平均 {mean} m 離れた場所にいると思い込みました', vSpoofSub: 'スプーファーの偽の位置は、出発点の北 300 m です',
     chartTitle: '水平位置の誤差',
     mapNote: '補正には、信号を作ったのと同じ都市モデルを使っています。実際の街には、モデルにない建物や車もあるため、ここまでよくはなりません。',
+    rtkNote: '帯の色：水色 = フィックス、赤 = 間違ったフィックス（30 cm 以上のずれ）、灰色 = まだフィックスしていない。1 周波の RTK で、基地局は出発点の北 1 km、空の開けた場所に置いています。衛星が多いほどフィックスしやすいので、Galileo などを足すのがおすすめです。雑音しだいで回数は変わるので、目安として見てください。別の受信機や 2 周波の RTK では結果が変わります。',
     filesTitle: 'ダウンロード',
     fIq: 'I/Q データ（SigMF、8 bit、2.048 MHz）', fMeta: 'I/Q の説明ファイル（SigMF）', fSdr: 'GNSS-SDR の設定ファイル', fObs: '観測データ（RINEX 3）', fNav: '衛星の軌道（RINEX NAV）',
+    fBase: '基地局の観測データ（RINEX 3）', fRtk: 'RTK の測位結果（.pos）',
     fTruth: '正解の軌跡（CSV、0.1 秒ごと）', fPos: '測位結果（.pos）', fMap: '3D 都市モデルで補正した測位結果（.pos）', fJson: '衛星ごとの条件（JSON）', fRoute: '経路（CSV、コマンドの入力）',
     filesNote: 'I/Q データは、同じ名前の 2 ファイルを同じフォルダに置くと、inspectrum など SigMF 対応のソフトで開けます。符号付き 8 bit の I/Q がそのまま並んだファイルです。衛星の軌道も信号に入っていて、「ビルなし」で 36 秒以上のデータなら、オープンソースの GNSS-SDR でも I/Q だけで測位できます（設定ファイルも付きます）。ビル街では軌道を受け取る前に信号が途切れ、位置が出ないことがあります。',
     savePng: '画像を保存', copyLink: 'リンクをコピー', copied: 'コピーしました', post: 'X に投稿',
@@ -62,7 +66,7 @@ const I18N = {
     postText: '{place}の道をなぞって、GPS の信号データ（I/Q）をブラウザで作った。{result}。ビルの反射も妨害も足せて無料 #GNSS #SDR',
     postMean: '走った結果の測位誤差は平均 {mean} m',
     sigmf: 'Simulated {signals}, not a recording',
-    openLabel: 'ビルなし（開けた空）', qzssLabel: 'みちびき（QZSS）も入れる', galileoLabel: 'Galileo も入れる（時間は約 2 倍）', beidouLabel: 'BeiDou も入れる（時間は約 3 倍）',
+    openLabel: 'ビルなし（開けた空）', qzssLabel: 'みちびき（QZSS）も入れる', galileoLabel: 'Galileo も入れる（時間は約 2 倍）', beidouLabel: 'BeiDou も入れる（時間は約 3 倍）', rtkLabel: 'RTK も試す（基地局は 1 km 先）', cardRtk: 'RTK：{all} 回のうち {fix} 回フィックス',
   },
   en: {
     pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
@@ -78,25 +82,29 @@ const I18N = {
     routeLength: 'Route: {len} m, {s} s of driving',
     routeOne: 'Tap the next point',
     routeShort: 'Route: {len} m, too short at this speed. Add a point',
-    keyTruth: 'true track', keyFix: 'where the receiver says it is', keyMap: 'corrected with the 3D city model', keySky: 'Ground colour: satellites in view past the buildings (not only GPS)',
+    keyTruth: 'true track', keyFix: 'where the receiver says it is', keyMap: 'corrected with the 3D city model', keyRtk: 'RTK fix', keyWrong: 'wrong RTK fix', keySky: 'Ground colour: satellites in view past the buildings (not only GPS)',
     run: 'Make the data', running: 'Computing…',
     stepRoute: '1. Heights along the route, satellites in the sky',
     stepSim: '2. Simulate the GPS L1 signal (I/Q)',
     stepRx: '3. Software receiver (RINEX)',
     stepSpp: '4. Position, compared with the truth',
     stepMap: '5. Position again, corrected with the 3D city model',
+    stepRtk: '6. Signals of a base station too, then RTK',
     loading: 'Loading the buildings of {place}…', ready: 'Press "Make the data": it takes about 30 s to 1 min', done: 'Done in {s} s',
     failed: 'Error: {msg}', noEngine: 'The WebAssembly engine is missing',
     indoor: 'The route goes through a building. Draw it along the street',
     vOk: 'Off by {mean} m on average, {max} m at worst', vOkSub: '{n} fixes in a {s} s drive (signals of {sats} satellites)',
     vMap: 'Corrected with the 3D city model: {mean} m on average, {max} m at worst',
+    vRtk: 'RTK: {fix} of {all} epochs fixed, {cm} cm off on average', vRtkNone: 'RTK: no right fix in {all} epochs', vRtkWrong: 'wrong fixes: {wrong}',
     vNone: 'No position', vNoneSky: 'Too few satellites in view. Try another time or route. The data are fine to use.',
     vNoneJam: 'The jammer drowned the satellites. Use it as jammed data.',
     vSpoof: 'The receiver believes it is {mean} m away from where it is', vSpoofSub: 'The spoofer\'s fake position is 300 m north of the start',
     chartTitle: 'Position error (horizontal)',
     mapNote: 'The correction uses the very city model that made the signals. In a real street, with buildings and vehicles no model has, it helps less.',
+    rtkNote: 'The strip: light blue = fixed, red = wrong fix (30 cm or more off), grey = not fixed. This is single-frequency RTK with a base station 1 km north of the start, under an open sky. More satellites make a fix more likely, so add Galileo or the others. The count changes with the noise: take it as a guide. Another receiver, or RTK on two frequencies, gives other results.',
     filesTitle: 'Download',
     fIq: 'I/Q samples (SigMF, 8 bit, 2.048 MHz)', fMeta: 'Description of the I/Q (SigMF)', fSdr: 'Configuration for GNSS-SDR', fObs: 'Observations (RINEX 3)', fNav: 'Satellite orbits (RINEX NAV)',
+    fBase: 'Observations of the base station (RINEX 3)', fRtk: 'RTK positions (.pos)',
     fTruth: 'True track (CSV, every 0.1 s)', fPos: 'Positions (.pos)', fMap: 'Positions corrected with the 3D city model (.pos)', fJson: 'Conditions per satellite (JSON)', fRoute: 'Route (CSV, input of the command)',
     filesNote: 'Keep the two I/Q files, which share a name, in one folder: software that reads SigMF, such as inspectrum, opens them. The samples are plain interleaved signed 8-bit I/Q. They carry the satellite orbits too: with "No buildings" and 36 s or more, the open-source GNSS-SDR can position with the I/Q alone (its configuration is included). Between buildings the signals can break off before the orbits are received.',
     savePng: 'Save image', copyLink: 'Copy link', copied: 'Copied', post: 'Post on X',
@@ -112,19 +120,19 @@ const I18N = {
     postText: 'I drew a route through {place} and made its GPS signal data (I/Q) in the browser. {result}. Building reflections and jamming included, free #GNSS #SDR',
     postMean: 'The fix is off by {mean} m on average',
     sigmf: 'Simulated {signals}, not a recording',
-    openLabel: 'No buildings (open sky)', qzssLabel: 'Add QZSS (Michibiki)', galileoLabel: 'Add Galileo (takes about twice as long)', beidouLabel: 'Add BeiDou (takes about three times as long)',
+    openLabel: 'No buildings (open sky)', qzssLabel: 'Add QZSS (Michibiki)', galileoLabel: 'Add Galileo (takes about twice as long)', beidouLabel: 'Add BeiDou (takes about three times as long)', rtkLabel: 'Try RTK too (base station 1 km away)', cardRtk: 'RTK: {fix} of {all} epochs fixed',
   },
 };
 
 const SPEEDS = [5, 15, 36, 60];
 const SECONDS = [10, 20, 30, 45];
-const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, galileo: false, beidou: false, open: false, route: null };
+const state = { spot: 'marunouchi', hour: 13, speed: 36, seconds: 20, interference: '', jam: 25, qzss: false, galileo: false, beidou: false, rtk: false, open: false, route: null };
 const files = new Map(); // inputs of the tools
 const grids = new Map();
 let grid = null;
 let mapTransform = null;
 let busy = false;
-let result = null; // { duration, start, truth, fixes, stats, map: { fixes, stats } | null, sats, commands, outputs: [{ label, name, blob }] }
+let result = null; // { duration, start, truth, fixes, stats, map: { fixes, stats } | null, rtk: rtkStats() | null, sats, commands, outputs: [{ label, name, blob }] }
 let at = 0; // index into result.truth
 let timer = null;
 let message = null; // [key, vars, error] shown in #status
@@ -154,7 +162,7 @@ function saveState() {
   writeHash({
     spot: state.spot, h: state.hour, v: state.speed, s: state.seconds, x: state.interference,
     js: state.interference && state.interference !== 'spoof' ? state.jam : '',
-    q: state.qzss ? 1 : '', e: state.galileo ? 1 : '', c: state.beidou ? 1 : '', o: state.open ? 1 : '',
+    q: state.qzss ? 1 : '', e: state.galileo ? 1 : '', c: state.beidou ? 1 : '', k: state.rtk ? 1 : '', o: state.open ? 1 : '',
     r: state.route ? state.route.map((p) => p.map((x) => x.toFixed(6)).join(',')).join(';') : '',
     lang: currentLang(),
   });
@@ -210,6 +218,7 @@ function drawMap() {
   line(truth.map((p) => [p.e, p.n]), '#22c55e', 4);
   for (const f of fixes) dot([f.e, f.n], 'rgba(250,204,21,0.75)', 3);
   for (const f of map?.fixes || []) dot([f.e, f.n], 'rgba(244,114,182,0.85)', 2.5);
+  for (const c of result.rtk?.cells || []) if (c.kind !== 'float') dot([c.e, c.n], RTK_COLORS[c.kind], 2.5);
   const now = truth[at];
   const near = (f) => Math.abs(f.s - now.s) <= 0.3;
   const fix = fixes.find(near);
@@ -235,6 +244,9 @@ function drawPanel() {
   $('#run').textContent = t(busy ? 'running' : 'run');
   $('#jam-box').hidden = !state.interference || state.interference === 'spoof';
   $('#jam-out').textContent = state.jam;
+  $('#rtk-box').hidden = state.interference === 'spoof';
+  $('#steps [data-step="rtk"]').hidden = !state.rtk || state.interference === 'spoof';
+  for (const el of $$('[data-rtk]')) el.hidden = !result?.rtk;
   $('#result').hidden = !result;
   $('#playbar').hidden = !result;
   if (!result) return;
@@ -260,9 +272,17 @@ function drawPanel() {
     line.textContent = t('vMap', { mean: fmt(aided.mean), max: fmt(aided.max) });
     verdict.append(line);
   }
+  if (result.rtk) {
+    const { fix, wrong, mean, epochs } = result.rtk;
+    const line = document.createElement('small');
+    line.style.cssText = `color:${RTK_COLORS.fix};font-weight:700`;
+    line.textContent = [t(fix ? 'vRtk' : 'vRtkNone', { fix, all: epochs, cm: mean === null ? '' : Math.max(1, Math.round(mean * 100)) }),
+      ...(wrong ? [t('vRtkWrong', { wrong })] : [])].join(currentLang() === 'ja' ? '、' : ', ');
+    verdict.append(line);
+  }
   for (const el of $$('[data-map]')) el.hidden = !result.map?.stats;
   $('#chart-box').hidden = !stats;
-  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s, map: shownMap()?.fixes });
+  if (stats) drawErrorChart($('#chart'), result.fixes, { duration: result.duration, at: result.truth[at].s, map: shownMap()?.fixes, rtk: result.rtk });
 }
 
 function drawFiles() {
@@ -383,9 +403,15 @@ async function make() {
     const start = { week: time.week, tow: time.tow - 0.5 };
     const cmds = buildSimulatorCommands({
       spot: state.spot, points: track.points.map((p) => [p.lat, p.lon, p.antenna_up_m]), ...start, prns,
-      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss, galileo: state.galileo, beidou: state.beidou, openSky: state.open,
+      speed: state.speed / 3.6, seconds: state.seconds, interference: state.interference, jamJs: state.jam, qzss: state.qzss, galileo: state.galileo, beidou: state.beidou, openSky: state.open, rtk: state.rtk,
     });
     files.set(cmds.csvName, new Blob([cmds.csv]));
+    // The base station has its own workers, so it adds little time.
+    const baseRun = cmds.rtk && (async () => {
+      const baseSim = await run(cmds.rtk.sim, files);
+      return (await run(cmds.rtk.rx, new Map([['base.bin', new Blob([baseSim.outputs.get('base.bin')])]]))).outputs.get('base.obs');
+    })();
+    baseRun?.catch(() => {}); // awaited below, unless the run fails first
     const sim = await steps('sim', cmds.sim);
     const iq = new Blob([sim.outputs.get('sim.bin')], { type: 'application/octet-stream' });
     files.set('sim.bin', iq);
@@ -402,9 +428,22 @@ async function make() {
     // Without a fix the filter would start from the place's own coordinates.
     const mapRun = pos && cmds.map ? await steps('map', cmds.map, { okCodes: [0, 1] }) : null;
     const mapPos = mapRun?.exitCode === 0 ? mapRun.outputs.get('sim_map.pos') : null;
+    let baseObs = null;
+    let rtkPos = null;
+    if (cmds.rtk) {
+      step('rtk', 'running');
+      baseObs = new Blob([await baseRun]);
+      if (rx.exitCode === 0) {
+        files.set('base.obs', baseObs);
+        const solved = await steps('rtk', cmds.rtk.solve, { okCodes: [0, 1] });
+        rtkPos = solved.exitCode === 0 ? solved.outputs.get('sim_rtk.pos') : null;
+      }
+      step('rtk', 'done');
+    }
     const truth = parseTruthCsv(text(sim.outputs.get('sim_truth.csv')), grid);
     const { fixes, stats } = compareTracks(truth, pos && parseSolution('sim.pos', text(pos)), start, grid);
     const map = mapPos ? compareTracks(truth, parseSolution('sim_map.pos', text(mapPos)), start, grid) : null;
+    const rtk = cmds.rtk ? rtkStats(compareTracks(truth, rtkPos && parseSolution('sim_rtk.pos', text(rtkPos)), start, grid).fixes, Math.round(cmds.duration / SIM_INTERVAL_S)) : null;
     const name = `gnss-sim-${state.spot}-${String(state.hour).padStart(2, '0')}h${state.qzss ? '-qzss' : ''}${state.galileo ? '-galileo' : ''}${state.beidou ? '-beidou' : ''}${state.open ? '-open' : ''}${state.interference ? `-${state.interference}` : ''}`;
     const utc = new Date(Date.parse(time.utc) - 500).toISOString();
     const meta = sigmfMeta({ description: `${t('sigmf', { signals: signals() })}: ${spot.en}, ${state.speed} km/h, seed 1. ${cmds.sim.commandLine}`, utc });
@@ -414,8 +453,9 @@ async function make() {
       fixes,
       stats,
       map,
+      rtk,
       sats: JSON.parse(text(sim.outputs.get('sim_summary.json'))).satellites.length,
-      commands: [cmds.sim, cmds.rx, cmds.spp, ...(mapPos ? [cmds.map] : [])].map((c) => c.commandLine).join('\n'),
+      commands: [cmds.sim, cmds.rx, cmds.spp, ...(mapPos ? [cmds.map] : []), ...(cmds.rtk ? [cmds.rtk.sim, cmds.rtk.rx, cmds.rtk.solve] : [])].map((c) => c.commandLine).join('\n'),
       outputs: [
         { label: 'fIq', name: `${name}.sigmf-data`, blob: iq },
         { label: 'fMeta', name: `${name}.sigmf-meta`, blob: new Blob([`${JSON.stringify(meta, null, 2)}\n`]) },
@@ -426,6 +466,8 @@ async function make() {
         { label: 'fNav', name: SKY_NAV, blob: files.get(SKY_NAV) },
         ...(pos ? [{ label: 'fPos', name: `${name}.pos`, blob: new Blob([pos]) }] : []),
         ...(mapPos ? [{ label: 'fMap', name: `${name}-map.pos`, blob: new Blob([mapPos]) }] : []),
+        ...(baseObs ? [{ label: 'fBase', name: `${name}-base.obs`, blob: baseObs }] : []),
+        ...(rtkPos ? [{ label: 'fRtk', name: `${name}-rtk.pos`, blob: new Blob([rtkPos]) }] : []),
         { label: 'fJson', name: `${name}.json`, blob: new Blob([sim.outputs.get('sim_summary.json')]) },
         { label: 'fRoute', name: cmds.csvName, blob: new Blob([cmds.csv]) },
       ],
@@ -455,6 +497,7 @@ function card() {
     lines: [
       stats ? t('cardLine', { mean: fmt(stats.mean), max: fmt(stats.max) }) : t('cardNone'),
       ...(shownMap() ? [t('cardMap', { mean: fmt(result.map.stats.mean), max: fmt(result.map.stats.max) })] : []),
+      ...(result.rtk ? [t('cardRtk', { fix: result.rtk.fix, all: result.rtk.epochs })] : []),
     ],
     credits: t(SKY_SPOTS[state.spot].source === 'osm' ? 'cardOsm' : 'cardPlateau'),
     accent: '#22c55e',
@@ -476,6 +519,7 @@ if (/^\d+$/.test(hash.js || '')) state.jam = Math.min(50, Math.max(10, Number(ha
 state.qzss = hash.q === '1';
 state.galileo = hash.e === '1';
 state.beidou = hash.c === '1';
+state.rtk = hash.k === '1';
 state.open = hash.o === '1';
 if (hash.r) {
   const route = hash.r.split(';').map((p) => p.split(',').map(Number));
@@ -495,7 +539,7 @@ for (const [key, type] of Object.entries(controls)) {
     if (key === 'spot') loadPlace();
   });
 }
-for (const key of ['qzss', 'galileo', 'beidou', 'open']) {
+for (const key of ['qzss', 'galileo', 'beidou', 'rtk', 'open']) {
   $(`#${key}`).checked = state[key];
   $(`#${key}`).onchange = () => { state[key] = $(`#${key}`).checked; changed(); };
 }

@@ -62,6 +62,7 @@
         <label><input type="checkbox" id="qzss"> <span data-i18n="qzssLabel">Add QZSS (Michibiki)</span></label>
         <label><input type="checkbox" id="galileo"> <span data-i18n="galileoLabel">Add Galileo (takes about twice as long)</span></label>
         <label><input type="checkbox" id="beidou"> <span data-i18n="beidouLabel">Add BeiDou</span></label>
+        <label id="rtk-box"><input type="checkbox" id="rtk"> <span data-i18n="rtkLabel">Try RTK too (base station 1 km away)</span></label>
         <label id="jam-box" hidden><span data-i18n="jamLabel">Jammer strength</span>
           <input type="range" id="jam" min="10" max="50" step="5"> <output id="jam-out"></output> dB</label>
       </form>
@@ -76,6 +77,8 @@
         <span><i style="background:#22c55e;border-radius:50%"></i><span data-i18n="keyTruth">true track</span></span>
         <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where the receiver says it is</span></span>
         <label data-map hidden><input type="checkbox" id="show-map" checked><i style="background:#f472b6;border-radius:50%"></i><span data-i18n="keyMap"></span></label>
+        <span data-rtk hidden><i style="background:#38bdf8;border-radius:50%"></i><span data-i18n="keyRtk"></span></span>
+        <span data-rtk hidden><i style="background:#ef4444;border-radius:50%"></i><span data-i18n="keyWrong"></span></span>
       </div>
       <div class="skykey" id="sky-key">
         <span data-i18n="keySky"></span>
@@ -96,6 +99,7 @@
         <li data-step="rx" data-i18n="stepRx"></li>
         <li data-step="spp" data-i18n="stepSpp"></li>
         <li data-step="map" data-i18n="stepMap"></li>
+        <li data-step="rtk" data-i18n="stepRtk" hidden></li>
       </ol>
       <div class="status" id="status" role="status"></div>
       <div id="result" hidden>
@@ -104,6 +108,7 @@
           <h2 data-i18n="chartTitle">Position error (horizontal)</h2>
           <canvas class="chart" id="chart" aria-label="position error over time"></canvas>
           <p class="note" data-map data-i18n="mapNote" hidden></p>
+          <p class="note" data-rtk data-i18n="rtkNote" hidden></p>
         </div>
         <h2 style="margin-top:14px" data-i18n="filesTitle">Download</h2>
         <table class="checks" id="files"></table>

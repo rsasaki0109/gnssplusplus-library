@@ -42,7 +42,7 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
-import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
+import { compareTracks, parseTruthCsv, rtkStats } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
@@ -1247,6 +1247,18 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   const open = buildSimulatorCommands({ ...opts, openSky: true });
   assert.doesNotMatch(open.sim.commandLine, /city-model/);
   assert.equal(open.map, null);
+  // RTK: a base station 1 km north, always under an open sky; not with a spoofer.
+  assert.equal(cmds.rtk, null);
+  const { rtk } = buildSimulatorCommands({ ...opts, prns: ['G05', 'E11'], galileo: true, rtk: true, interference: 'cw' });
+  assert.equal(rtk.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out base.bin --receiver-llh 35.6907871 139.762637 71 --duration 20 '
+    + '--gps-week 2324 --tow 187217.5 --cn0 50 --seed 1001 --galileo --quiet');
+  assert.equal(rtk.rx.commandLine, 'gnss signal-rx --iq base.bin --gps-week 2324 --reacquire --prns G05,E11 --obs-out base.obs --interval 0.5 --quiet');
+  assert.match(rtk.solve.commandLine, /^gnss solve --rover sim.obs --base base.obs --nav sky_2024205.nav --out sim_rtk.pos --no-kml --mode kinematic --preset robot --elevation-mask-deg 10 --base-ecef -39589\d\d\.\d+ 33500\d\d\.\d+ 37004\d\d\.\d+$/);
+  assert.equal(buildSimulatorCommands({ ...opts, rtk: true, interference: 'spoof' }).rtk, null);
+  const sorted = rtkStats([{ s: 1, error: 0.02, q: Q.FIX }, { s: 1.5, error: 0.04, q: Q.FIX }, { s: 2, error: 1.2, q: Q.FIX }, { s: 2.5, error: 0.1, q: Q.FLOAT }], 40);
+  assert.deepEqual(sorted.cells.map((c) => c.kind), ['fix', 'fix', 'wrong', 'float']);
+  assert.ok(sorted.epochs === 40 && sorted.fix === 2 && sorted.wrong === 1 && Math.abs(sorted.mean - 0.03) < 1e-9, JSON.stringify(sorted));
+  assert.equal(rtkStats([], 40).mean, null);
   const sdr = gnssSdrConfig({ fileName: 'a.sigmf-data', galileo: true });
   assert.match(sdr, /^SignalSource.filename=a.sigmf-data$/m);
   assert.match(sdr, /^SignalSource.sampling_frequency=2048000$/m);
