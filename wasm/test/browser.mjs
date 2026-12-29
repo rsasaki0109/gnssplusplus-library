@@ -682,6 +682,13 @@ try {
   await page.click('[data-imu="1"]');
   await solvedNow('^Within 1\\.1° for 95%');
   assert.match(page.url(), /imu=1/);
+  await page.click('[data-sample="turn"]'); // the real recording has no truth
+  await solvedNow('^A turn of about 90° comes out as 89\\.6°$');
+  assert.match(await text('#detail'), /^Attitude at 77 of 81 epochs/);
+  assert.match(await text('#source'), /Kapralov.*CC BY 4\.0/);
+  assert.equal(await page.isVisible('#error-box'), false);
+  assert.match(page.url(), /data=turn/);
+  await shot('web_app_drone_turn.png');
   const droneFile = async (name) => ({ name, mimeType: 'text/plain', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
   const droneFiles = await Promise.all(['drone_ant1.obs', 'drone_ant2.obs', 'drone_ant3.obs', 'signal_sim.nav'].map(droneFile));
   await page.setInputFiles('#files', droneFiles.slice(0, 3));

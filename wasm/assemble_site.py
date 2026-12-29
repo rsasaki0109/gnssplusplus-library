@@ -10,7 +10,7 @@ Layout of --out:
     wasm/build-info.json       version / commit shown in the status bar
     samples/                   demo inputs copied from tracked fixtures
     licenses/                  terms of the data inside the wasm tools
-    vendor/three/              three.js with its licence (attitude.html, antennas.html)
+    vendor/three/              three.js with its licence (attitude.html, antennas.html, drone.html)
 
 The result needs no server-side support: any static host (GitHub Pages,
 ``python3 -m http.server``) can serve it.
@@ -54,6 +54,8 @@ SAMPLES = {
     "outage_preset.pos": "tests/fixtures/attitude_view/outage_preset.pos",
     **{f"drone_{name}": f"tests/fixtures/multi_antenna_flight/{name}"
        for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "imu.csv", "truth.csv")},
+    **{f"turntable_{name}": f"tests/fixtures/multi_antenna_turntable/{name}"
+       for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "ant5.obs", "igs.nav")},
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -87,6 +89,12 @@ the Canyon and Spoofing demos simulate signals from
 
 drone_*: a simulated 40 s flight of a drone with four GPS antennas and an IMU
 (tests/fixtures/multi_antenna_flight/README.md); no real drone.
+
+turntable_*: 40 s of a real recording of five antennas on a turning platform, from
+the supplement of F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761,
+doi:10.3390/s25216761, CC BY 4.0, changed: cut, thinned out, GPS and Galileo
+L1/E1 only; ephemerides from the IGS
+(tests/fixtures/multi_antenna_turntable/README.md).
 
 sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
 (thinned; tests/fixtures/sky_forecast/README.md), the satellites of the

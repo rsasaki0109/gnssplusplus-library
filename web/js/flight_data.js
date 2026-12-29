@@ -1,15 +1,22 @@
-// Data of drone.html: the CSV of `gnss multi-antenna` and, for the sample, the attitude of the simulation. No drawing here.
+// Data of drone.html: the samples, the CSV of `gnss multi-antenna` and, for the simulated flight, its true attitude. No drawing here.
 import { between } from './attitude_data.js';
 import { angleBetween, rotation } from './attitude_search.js';
 
 /** Epochs farther apart than this (s) have an attitude missing between them. */
 export const GAP_S = 0.35;
 const SIDE = 0.2;
-/** The sample: tests/fixtures/multi_antenna_flight, as samples/drone_*. */
+/** The simulated flight: tests/fixtures/multi_antenna_flight, as samples/drone_*. */
 export const DRONE_SAMPLE = Object.freeze({
   nav: 'signal_sim.nav',
   antennas: [[SIDE, SIDE, 0], [SIDE, -SIDE, 0], [-SIDE, -SIDE, 0], [-SIDE, SIDE, 0]].map((place, i) => ({ obs: `drone_ant${i + 1}.obs`, place })),
 });
+/** The real recording: tests/fixtures/multi_antenna_turntable, as samples/turntable_*. */
+export const TURN_SAMPLE = Object.freeze({
+  nav: 'turntable_igs.nav',
+  antennas: [[0, 0, 0], [0.8754, 0, 0.004], [0.8777, -0.315, 0.0023], [0.0007, -0.315, 0.0063], [0.2892, -0.157, 0.0985]].map((place, i) => ({ obs: `turntable_ant${i + 1}.obs`, place })),
+});
+/** The platform stands still for this long (s) at both ends of the real recording. */
+export const STILL_S = 8;
 
 /**
  * Columns tow, roll_deg, pitch_deg, heading_deg and, where the file has them, their sigmas, `fixed` and `satellites`.
@@ -30,6 +37,20 @@ export function parseFlight(name, text) {
     name, n: rows.length, t: column(0), roll: column(1), pitch: column(2), heading: column(3), rollSigma: column(4), pitchSigma: column(5), headingSigma: column(6),
     fixed: column(7), satellites: column(8), step: steps.length ? steps[steps.length >> 1] : 1,
   };
+}
+
+/** 'nav', 'obs', 'imu' or null, from the first lines of a file. */
+export function kindOf(head) {
+  const first = head.split(/\r?\n/)[0];
+  if (/RINEX VERSION/.test(first)) { const type = first[20]; if (type === 'O') return 'obs'; return /[NGHLEJCP]/.test(type) ? 'nav' : null; }
+  return /acc/i.test(first) && /(ang|gyr)/i.test(first) && first.includes(',') ? 'imu' : null;
+}
+
+export const median = (a) => { const s = Array.from(a).filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+/** Change of heading (deg, + is clockwise) from the first to the last `span` seconds, medians of both. */
+export function headingChange(flight, span = STILL_S) {
+  const [first, last] = [flight.t[0] + span, flight.t[flight.n - 1] - span]; const of = (test) => median(flight.heading.filter((_, i) => test(flight.t[i])));
+  return of((t) => t >= last) - of((t) => t <= first);
 }
 
 const turned = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;

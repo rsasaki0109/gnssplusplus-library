@@ -29,7 +29,7 @@ import {
   buildMultiAntennaCommand, buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
   spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
-import { DRONE_SAMPLE, errorSummary as attitudeErrors, parseFlight } from '../../web/js/flight_data.js';
+import { DRONE_SAMPLE, errorSummary as attitudeErrors, parseFlight, headingChange, TURN_SAMPLE } from '../../web/js/flight_data.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
 import { compareTracks, parseTruthCsv } from '../../web/js/simulatorview.js';
@@ -53,6 +53,8 @@ const FIXTURES = {
   'sky_2024205.nav': 'tests/fixtures/sky_forecast/brdc_2024205_thin.nav',
   ...Object.fromEntries(['ant1.obs', 'ant2.obs', 'ant3.obs', 'ant4.obs', 'imu.csv', 'truth.csv']
     .map((name) => [`drone_${name}`, `tests/fixtures/multi_antenna_flight/${name}`])),
+  ...Object.fromEntries(['ant1.obs', 'ant2.obs', 'ant3.obs', 'ant4.obs', 'ant5.obs', 'igs.nav']
+    .map((name) => [`turntable_${name}`, `tests/fixtures/multi_antenna_turntable/${name}`])),
   'city_marunouchi.gml': 'tests/fixtures/plateau/marunouchi_lod1.gml',
   'city_midtown.gml': 'tests/fixtures/osm/midtown_lod1.gml',
 };
@@ -524,6 +526,12 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     assert.equal(flight.n, epochs);
     assert.ok(Math.abs(errors.p95 - p95) < 0.02, `drone attitude: p95 ${errors.p95}, native ${p95}`);
   }
+  // Five real antennas on a platform turned by about 90 degrees (native: 77 epochs, 89.60 degrees).
+  await run(buildMultiAntennaCommand({ ...TURN_SAMPLE, out: 'turntable_attitude.csv' }));
+  const platform = parseFlight('turntable_attitude.csv', text('turntable_attitude.csv'));
+  log(`Real platform: ${platform.n} epochs, turned by ${headingChange(platform).toFixed(1)} degrees`);
+  assert.equal(platform.n, 77);
+  assert.ok(Math.abs(headingChange(platform) - 89.6) < 0.05, `platform turned by ${headingChange(platform)}`);
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

@@ -21,7 +21,7 @@ const I18N = {
   ja: {
     pageTitle: '車の姿勢を3Dで見る | libgnss++',
     navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック',
-    navSim: '信号シミュレータ', navAntennas: 'ドローンの傾き当て', navGui: 'フル機能GUI', navDocs: '使い方',
+    navSim: '信号シミュレータ', navAntennas: 'ドローンの傾き当て', navDrone: 'ドローンの姿勢計算', navGui: 'フル機能GUI', navDocs: '使い方',
     title: '車の姿勢を3Dで見る',
     lead: 'GNSS と慣性センサーから求めた車の傾きと向きを、走りながら確かめられます。',
     play: '▶ 再生', pause: '❚❚ 停止', speed: '速さ', view: '視点', behind: '後ろ', side: '横', front: '前', above: '上',
@@ -53,7 +53,7 @@ const I18N = {
   en: {
     pageTitle: 'See how the car tilts and turns in 3D | libgnss++',
     navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log',
-    navSim: 'Signal simulator', navAntennas: 'Drone attitude from waves', navGui: 'Full GUI', navDocs: 'How to use it',
+    navSim: 'Signal simulator', navAntennas: 'Drone attitude from waves', navDrone: 'Drone attitude solver', navGui: 'Full GUI', navDocs: 'How to use it',
     title: 'See how the car tilts and turns in 3D',
     lead: 'Replay a drive with the tilt and heading worked out from GNSS and an inertial sensor.',
     play: '▶ Play', pause: '❚❚ Pause', speed: 'Speed', view: 'View', behind: 'Behind', side: 'Side', front: 'Front', above: 'Above',

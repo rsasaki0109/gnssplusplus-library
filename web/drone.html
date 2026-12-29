@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Attitude of a drone from its antennas | libgnss++</title>
-  <meta name="description" content="Compute roll, pitch and heading of a drone from the GNSS observations of several antennas, in your browser. Opens with a simulated flight; use your own RINEX files.">
+  <meta name="description" content="Compute roll, pitch and heading of a drone from the GNSS observations of several antennas, in your browser. With a simulated flight and a real recording; use your own RINEX files.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="アンテナのデータからドローンの姿勢を計算する | libgnss++">
   <meta property="og:description" content="アンテナ3つ以上の観測データ（RINEX）から、傾きと向きをブラウザの中で計算して3Dで再生します。">
@@ -41,6 +41,10 @@
 
   <main class="stage">
     <section class="card">
+      <div class="controls" id="samples" role="group">
+        <button type="button" class="btn" data-sample="flight" data-i18n="dataFlight"></button>
+        <button type="button" class="btn" data-sample="turn" data-i18n="dataTurn"></button>
+      </div>
       <canvas class="scene" id="scene" aria-label="3D view of the drone"></canvas>
       <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
       <div class="timebar">
@@ -115,7 +119,8 @@
   </main>
 
   <footer class="note">
-    <p data-i18n="caveat"></p>
+    <p id="caveat"></p>
+    <p id="source" hidden><span data-i18n="source"></span><a href="https://doi.org/10.3390/s25216761" target="_blank" rel="noreferrer">F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a><span data-i18n="changed"></span></p>
     <p data-i18n="need"></p>
     <p data-i18n="credits"></p>
   </footer>

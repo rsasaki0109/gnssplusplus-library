@@ -42,7 +42,7 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
-import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, parseFlight } from '../js/flight_data.js';
+import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv, rtkStats } from '../js/simulatorview.js';
@@ -1618,4 +1618,16 @@ test('drone page: reading the result and scoring it', () => {
   const off = { ...truth, heading: truth.heading.map((h) => h + 2) };
   const errors = attitudeErrors(off, truth);
   assert.ok(Math.abs(errors.p95 - 2) < 1e-6 && errors.t[0] === truth.t[0] + 5);
+});
+
+test('drone page: kinds of files and the change of heading', () => {
+  const line = (type) => `     3.04           ${type}                   M                   RINEX VERSION / TYPE\n`;
+  assert.equal(kindOf(line('OBSERVATION DATA')), 'obs');
+  assert.equal(kindOf(line('NAVIGATION DATA')), 'nav');
+  assert.equal(kindOf('tow,acc_x,acc_y,acc_z,gyr_x,gyr_y,gyr_z\n1,2'), 'imu');
+  assert.equal(kindOf(readFileSync(new URL('../../tests/fixtures/multi_antenna_flight/imu.csv', import.meta.url), 'utf8').slice(0, 2000)), 'imu');
+  assert.equal(kindOf(readFileSync(new URL('../../tests/fixtures/multi_antenna_turntable/igs.nav', import.meta.url), 'utf8').slice(0, 2000)), 'nav');
+  assert.equal(kindOf('hello'), null);
+  const rows = Array.from({ length: 41 }, (_, i) => `${i},0,0,${(300 + (i < 10 ? 0 : i > 30 ? 90 : (i - 10) * 4.5)) % 360}`);
+  assert.equal(headingChange(parseFlight('a.csv', `tow,roll_deg,pitch_deg,heading_deg\n${rows.join('\n')}\n`)), 90);
 });

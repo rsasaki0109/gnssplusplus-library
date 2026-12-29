@@ -57,6 +57,9 @@ Four standalone pages, made to be shared
 - [`antennas.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html),
   a drone with four antennas to tilt: the waves of its satellites at true spacing and the attitudes that
   fit them ([below](#attitudes-that-fit)).
+- [`drone.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html),
+  `gnss multi-antenna` on a simulated flight, a real recording or your own RINEX files, replayed in 3D
+  ([below](#attitude-from-several-antennas)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
@@ -74,6 +77,20 @@ It is a small simulation of its own in JavaScript (`web/js/attitude_search.js`),
 receiver, and a satellite less than 10° above the plane of the antennas counts as lost. The count is of least-squares
 answers with residuals within 3.3 times the phase error (at least 4 mm RMS), upside-down ones left out. The settings are
 kept in the link.
+
+## Attitude from several antennas
+
+`drone.html` runs [`gnss multi-antenna`](multi_antenna_attitude.md) itself, compiled to WebAssembly, and replays roll,
+pitch and heading in 3D. It has two samples:
+
+- **a simulated flight** of 40 s with four antennas (`tests/fixtures/multi_antenna_flight`): 95 % of the epochs are within
+  2.2° of the true attitude, with the simulated IMU within 1.1°;
+- **a real recording** of 40 s (`tests/fixtures/multi_antenna_turntable`, Kapralov and Kozlov, CC BY 4.0): five antennas on
+  a platform turned by about 90°. The heading changes by 89.6°; how exactly the platform turned is not known. It has no true attitude, so the page states no error.
+
+For your own data, drop one RINEX observation file per antenna, a navigation file and, if there is one, an IMU CSV, and
+enter where each antenna is on the vehicle. The files stay in the browser. Three antennas are enough without IMU, two
+with. More antennas take longer: on the machine used here 396 epochs of four took 3 s, 81 epochs of five 5 s.
 
 ## Attitude viewer
 

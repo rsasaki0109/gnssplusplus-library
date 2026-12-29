@@ -19,7 +19,9 @@ standard deviations, and whether the carrier phase was used at that epoch.
 [Film](drone_waves.mp4) (33 s, no sound): the simulated flight with tilts to 54° [below](#simulating-the-radio-signals),
 solved by the four antennas without IMU. Wave spacing and drone are to the same scale, the waves are far slower than real and the village is a model.
 The number of attitudes that fit was counted for the film, it is not an output of the command. Made with `scripts/promo/drone_waves/`.
-[Try it yourself](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html): tilt the drone and choose the satellites.
+[Try it yourself](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html): tilt the drone and choose the satellites, or
+[compute an attitude in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html) from this flight, a
+piece of the real recording or your own files.
 
 **The flights on this page are simulated.** No public recording of a drone with
 several raw GNSS antennas and an independent attitude was found. The method
