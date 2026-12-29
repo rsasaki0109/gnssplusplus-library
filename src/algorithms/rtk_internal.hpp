@@ -196,6 +196,14 @@ inline double ionoFrequencyScale(int freq, double l1_frequency_hz, double curren
     return ratio * ratio;
 }
 
+/// Ratio threshold of RTKConfig::enable_satellite_count_ratio_threshold.
+inline double satelliteCountRatioThreshold(int satellite_count) {
+    if (satellite_count >= 20) return 1.5;
+    if (satellite_count >= 15) return 2.0;
+    if (satellite_count >= 10) return 2.5;
+    return 3.0;
+}
+
 inline double distanceToNearestInteger(double value) {
     return std::abs(value - std::round(value));
 }

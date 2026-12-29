@@ -348,6 +348,17 @@ public:
         /// up or braking fits a displacement, so it flags nothing. An epoch
         /// without a fit keeps the Doppler test. 0 = off, bit-identical.
         double phase_motion_slip_threshold = 0.0;
+
+        /// When the integers of all satellites together fail the ratio test,
+        /// solve again without one satellite at a time (every frequency of
+        /// it, reference satellites included), up to this many satellites in
+        /// all. One satellite with a biased phase is enough to keep the whole
+        /// set from resolving. 0 = off, bit-identical.
+        int max_left_out_satellites_for_ar = 0;
+        /// Seconds for which solving without satellites must keep giving the
+        /// same correction of the float position before it makes a FIX. A set
+        /// that resolves for a moment is often a wrong one.
+        double left_out_satellites_confirm_s = 3.0;
         bool enable_code_slip_detection = true;
         double code_slip_threshold = 5.0;
         bool use_dynamic_slip_threshold_floor = true;
@@ -2315,6 +2326,14 @@ private:
      */
     bool resolveAmbiguities();
     bool resolveAmbiguities(std::vector<DDPair> dd_pairs);
+    /// RTKConfig::max_left_out_satellites_for_ar, after resolveAmbiguities()
+    /// failed with these pairs.
+    bool resolveWithoutBiasedSatellites(std::vector<DDPair> dd_pairs);
+    // Fixed minus float position with satellites left out, and since when it
+    // has stayed the same.
+    Vector3d left_out_correction_ = Vector3d::Zero();
+    GNSSTime left_out_since_;
+    GNSSTime left_out_last_;
 
     /// MW wide-lane + narrow-lane integer recovery used by
     /// resolveAmbiguities() when LAMBDA fails (long-baseline / IFLC mode).

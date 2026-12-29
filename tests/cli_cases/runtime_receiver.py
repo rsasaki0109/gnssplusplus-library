@@ -985,6 +985,8 @@ class RuntimeReceiverCases:
                 "--max-consec-nonfix-reset", "60", "--low-ratio-guard-threshold", "1e9",
                 "--low-ratio-min-fixed-ambiguities", "8", "--rtk-snr-elevation-mask", "8",
                 "--rtk-snr-elevation-mask-adaptive", "50",
+                "--ar-leave-out-sats", "3", "--min-ar-lock-epochs", "3", "--low-count-rescue-ratio", "5",
+                "--low-count-rescue-min-fixed", "6", "--low-count-rescue-max-history-speed", "30",
             )
             _, low_cost_rows = solve("low_cost", "--preset", "low-cost")
 
