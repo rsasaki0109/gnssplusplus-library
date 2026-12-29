@@ -719,6 +719,12 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
             debug_telemetry_.ambiguity_reset_l5_count = ambiguity_reset_count;
         }
 
+        // Satellites differenced with each other move by one common offset.
+        const auto reference_system = [&](GNSSSystem system) {
+            return rtk_config_.share_reference_satellites
+                       ? rtk_selection::sharedReferenceSystem(system)
+                       : system;
+        };
         for (GNSSSystem system : kRTKSupportedSystems) {
             if (!isEnabledRTKSystem(rtk_config_, system)) continue;
             std::map<SatelliteId, double> bias;
@@ -726,7 +732,7 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
             int offset_count = 0;
 
             for (const auto& [sat, sd] : sat_data) {
-                if (sat.system != system) continue;
+                if (reference_system(sat.system) != system) continue;
                 if (!has_freq_signal(sd, freq)) continue;
                 const double wavelength = freq_wavelength(sd, freq);
                 if (wavelength <= 0.0) continue;
@@ -744,7 +750,7 @@ void RTKProcessor::updateBias(const std::map<SatelliteId, SatelliteData>& sat_da
             if (offset_count > 0) {
                 double avg_offset = offset / offset_count;
                 for (auto& [sat, idx] : indices) {
-                    if (sat.system == system && filter_state_.state(idx) != 0.0) {
+                    if (reference_system(sat.system) == system && filter_state_.state(idx) != 0.0) {
                         filter_state_.state(idx) += avg_offset;
                     }
                 }

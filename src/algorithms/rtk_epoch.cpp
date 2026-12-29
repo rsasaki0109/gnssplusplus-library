@@ -114,6 +114,7 @@ PositionSolution RTKProcessor::processRTKEpoch(const ObservationData& rover_obs,
 PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& rover_obs,
     const ObservationData& base_obs, const NavigationData& nav) {
     debug_telemetry_ = EpochDebugTelemetry{};
+    epoch_satellites_ = 0;
     epoch_spp_valid_ = false;
     current_spp_solution_ = PositionSolution{};
     has_first_pass_covariance_ = false;
@@ -261,6 +262,7 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - collect_started)
                 .count();
+        epoch_satellites_ = static_cast<int>(sat_data.size());
         if (sat_data.size() < 4) {
             return fallback_spp();
         }

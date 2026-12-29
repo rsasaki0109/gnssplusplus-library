@@ -61,5 +61,21 @@ inline std::vector<SelectionPair> buildDoubleDifferencePairsForSystem(
         satellites, system, min_lock_count, require_matched_carrier_wavelength, nullptr);
 }
 
+/// The constellation whose satellites `system` is differenced with when GPS and
+/// QZSS share a reference satellite: both send the same signals.
+inline GNSSSystem sharedReferenceSystem(GNSSSystem system) {
+    return system == GNSSSystem::QZSS ? GNSSSystem::GPS : system;
+}
+
+/// Double-difference pairs of one frequency slot (0 = L1, 1 = L2, 2 = L5) for
+/// the satellites with sharedReferenceSystem() == `system`, against the highest
+/// of them that has an ambiguity on that slot. Empty with fewer than two.
+std::vector<SelectionPair> buildSharedReferencePairs(
+    const std::vector<SatelliteSelectionData>& satellites,
+    GNSSSystem system,
+    int freq,
+    int min_lock_count,
+    bool require_matched_carrier_wavelength);
+
 }  // namespace rtk_selection
 }  // namespace libgnss

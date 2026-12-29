@@ -269,9 +269,14 @@ bool RTKProcessor::validateFixedSolution(const std::map<SatelliteId, SatelliteDa
              std::isfinite(history_jump))
                 ? history_jump / history_dt
                 : std::numeric_limits<double>::infinity();
-        low_count_rescue_pass =
+        const bool enough_fixed =
             last_num_fixed_ambiguities_ >=
-                rtk_config_.low_count_rescue_min_fixed_ambiguities &&
+                rtk_config_.low_count_rescue_min_fixed_ambiguities ||
+            (rtk_config_.low_count_rescue_four_ratio_threshold > 0.0 &&
+             last_num_fixed_ambiguities_ == 4 &&
+             last_ar_ratio_ >= rtk_config_.low_count_rescue_four_ratio_threshold);
+        low_count_rescue_pass =
+            enough_fixed &&
             last_ar_ratio_ >= rtk_config_.low_count_rescue_ratio_threshold &&
             history_speed <= rtk_config_.low_count_rescue_max_history_speed_mps;
         debug_telemetry_.low_count_rescue_passed = low_count_rescue_pass;
@@ -599,6 +604,7 @@ bool RTKProcessor::validateFixedSolution(const std::map<SatelliteId, SatelliteDa
             const auto& ref_sd = ref_it->second;
             const auto& sd = sat_it->second;
             const bool use_l1 = pair.freq == 0;
+            if (pair.freq > 1) continue;  // L1 and L2 only
             if ((use_l1 && (!ref_sd.has_l1 || !sd.has_l1)) ||
                 (!use_l1 && (!ref_sd.has_l2 || !sd.has_l2))) {
                 continue;

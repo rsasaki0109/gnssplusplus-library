@@ -148,5 +148,45 @@ std::vector<SelectionPair> buildDoubleDifferencePairsForSystem(
     return pairs;
 }
 
+std::vector<SelectionPair> buildSharedReferencePairs(
+    const std::vector<SatelliteSelectionData>& satellites,
+    GNSSSystem system,
+    int freq,
+    int min_lock_count,
+    bool require_matched_carrier_wavelength) {
+    const auto wavelength = [freq](const SatelliteSelectionData& satellite) {
+        return freq == 0 ? satellite.l1_wavelength
+                         : freq == 1 ? satellite.l2_wavelength : satellite.l5_wavelength;
+    };
+    std::vector<const SatelliteSelectionData*> usable;
+    const SatelliteSelectionData* reference = nullptr;
+    for (const auto& satellite : satellites) {
+        const bool active = freq == 0   ? satellite.has_l1 && satellite.n1_active
+                            : freq == 1 ? satellite.has_l2 && satellite.n2_active
+                                        : satellite.has_l5 && satellite.n5_active;
+        const int lock_count = freq == 0   ? satellite.lock_count_l1
+                               : freq == 1 ? satellite.lock_count_l2
+                                           : satellite.lock_count_l5;
+        if (sharedReferenceSystem(satellite.satellite.system) != system || !active ||
+            (min_lock_count > 0 && lock_count < min_lock_count)) {
+            continue;
+        }
+        usable.push_back(&satellite);
+        if (reference == nullptr || satellite.elevation > reference->elevation) {
+            reference = &satellite;
+        }
+    }
+    std::vector<SelectionPair> pairs;
+    for (const auto* satellite : usable) {
+        if (satellite == reference ||
+            (require_matched_carrier_wavelength &&
+             std::abs(wavelength(*satellite) - wavelength(*reference)) > 1e-6)) {
+            continue;
+        }
+        pairs.push_back({reference->satellite, satellite->satellite, freq});
+    }
+    return pairs;
+}
+
 }  // namespace rtk_selection
 }  // namespace libgnss

@@ -22,6 +22,12 @@ bool sourcePathExists(const std::string& relative_path) {
 }
 }  // namespace
 
+TEST(RTKSignalSlotTest, BeiDouB3iTakesTheThirdBand) {
+    EXPECT_TRUE(rtk_internal::isL5RTKSignal(GNSSSystem::BeiDou, SignalType::BDS_B3I));
+    EXPECT_TRUE(rtk_internal::isL5RTKSignal(GNSSSystem::GPS, SignalType::GPS_L5));
+    EXPECT_FALSE(rtk_internal::isL5RTKSignal(GNSSSystem::BeiDou, SignalType::BDS_B2I));
+}
+
 TEST(RTKConfigDefaultsTest, LowCountRescueIsDisabled) {
     const RTKProcessor::RTKConfig config;
     EXPECT_DOUBLE_EQ(config.low_count_rescue_ratio_threshold, 0.0);

@@ -983,10 +983,15 @@ class RuntimeReceiverCases:
                 "robot_flags", "--preset", "low-cost", "--phase-motion-slip-threshold", "0.05",
                 "--doppler-time-update-sigma", "0.2", "--ratio", "sat-count",
                 "--max-consec-nonfix-reset", "60", "--low-ratio-guard-threshold", "1e9",
-                "--low-ratio-min-fixed-ambiguities", "8", "--rtk-snr-elevation-mask", "8",
-                "--rtk-snr-elevation-mask-adaptive", "50",
+                "--low-ratio-min-fixed-ambiguities", "8", "--rtk-snr-elevation-mask", "10",
+                "--rtk-snr-elevation-mask-adaptive", "50", "--rtk-snr-elevation-mask-common-drop",
+                "--enable-l5", "--share-reference-satellites", "--doppler-time-update-coast", "10",
+                "--max-phase-innovation", "1", "--process-noise-ambiguity", "1e-5",
+                "--nonfix-reset-min-sats", "10", "--hold-fix-max-update-nis-per-obs", "5",
+                "--low-count-rescue-four-ratio", "20",
+                "--max-float-prefit-rms", "0", "--max-float-prefit-max", "0",
                 "--ar-leave-out-sats", "3", "--min-ar-lock-epochs", "3", "--low-count-rescue-ratio", "5",
-                "--low-count-rescue-min-fixed", "6", "--low-count-rescue-max-history-speed", "30",
+                "--low-count-rescue-min-fixed", "5", "--low-count-rescue-max-history-speed", "30",
             )
             _, low_cost_rows = solve("low_cost", "--preset", "low-cost")
 

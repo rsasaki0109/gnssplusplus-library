@@ -129,3 +129,25 @@ TEST(RTKSelectionTest, ForcedRefSatFallsBackWhenIneligible) {
     ASSERT_FALSE(pairs2.empty());
     EXPECT_EQ(pairs2[0].ref_sat.prn, 1);
 }
+
+TEST(RTKSelectionTest, SharedReferencePairsJoinQzssWithGpsForEachBand) {
+    std::vector<rtk_selection::SatelliteSelectionData> satellites = {
+        makeSatellite(GNSSSystem::QZSS, 2, 1.4, true, false),  // highest, L1 only
+        makeSatellite(GNSSSystem::GPS, 1, 0.9, true, true),
+        makeSatellite(GNSSSystem::GPS, 3, 0.7, true, true, 0.19, 0.24, true, true, 2, 10),
+        makeSatellite(GNSSSystem::Galileo, 5, 1.0, true, true),
+    };
+    const auto l1 = rtk_selection::buildSharedReferencePairs(satellites, GNSSSystem::GPS, 0, 5, true);
+    ASSERT_EQ(l1.size(), 1U);  // GPS 3 is not locked long enough on L1
+    EXPECT_EQ(l1[0].ref_sat, SatelliteId(GNSSSystem::QZSS, 2));
+    EXPECT_EQ(l1[0].sat, SatelliteId(GNSSSystem::GPS, 1));
+    // The highest satellite has no L2: another one is the reference there.
+    const auto l2 = rtk_selection::buildSharedReferencePairs(satellites, GNSSSystem::GPS, 1, 5, true);
+    ASSERT_EQ(l2.size(), 1U);
+    EXPECT_EQ(l2[0].ref_sat, SatelliteId(GNSSSystem::GPS, 1));
+    EXPECT_EQ(l2[0].freq, 1);
+    // Nothing on L5, nothing under QZSS itself, no pair of one satellite.
+    EXPECT_TRUE(rtk_selection::buildSharedReferencePairs(satellites, GNSSSystem::GPS, 2, 0, true).empty());
+    EXPECT_TRUE(rtk_selection::buildSharedReferencePairs(satellites, GNSSSystem::QZSS, 0, 0, true).empty());
+    EXPECT_TRUE(rtk_selection::buildSharedReferencePairs(satellites, GNSSSystem::Galileo, 0, 0, true).empty());
+}
