@@ -39,21 +39,32 @@ export function compareTracks(truth, solution, start, grid) {
 export const WRONG_FIX_M = 0.3;
 
 /**
- * RTK positions (compareTracks) sorted into right fixes, wrong fixes and the
- * rest (float or code only), out of all the epochs of the drive.
+ * How often RTK fixes along the drive. runs: the positions (compareTracks) of
+ * runs that started 0, 1, 2... epochs late. An epoch is 'often' when half the
+ * runs under way have a right fix there, 'some' when any has, 'wrong' when wrong
+ * fixes outnumber the right ones, else 'none'.
  */
-export function rtkStats(fixes, epochs) {
-  const kind = (f) => (f.q !== Q.FIX ? 'float' : f.error > WRONG_FIX_M ? 'wrong' : 'fix');
-  const cells = fixes.map((f) => ({ ...f, kind: kind(f) }));
-  const count = (k) => cells.filter((c) => c.kind === k).length;
-  const right = cells.filter((c) => c.kind === 'fix');
-  return {
-    cells, epochs, fix: right.length, wrong: count('wrong'), float: count('float'),
-    mean: right.length ? right.reduce((sum, c) => sum + c.error, 0) / right.length : null,
-  };
+export function rtkStats(runs, epochs, interval) {
+  const cells = [];
+  let [sum, rights, wrongs] = [0, 0, 0];
+  for (let k = 1; k <= epochs; k += 1) {
+    const s = k * interval;
+    const here = runs.flatMap((fixes) => fixes.filter((f) => f.q === Q.FIX && Math.abs(f.s - s) < interval / 2));
+    const right = here.filter((f) => f.error <= WRONG_FIX_M);
+    const wrong = here.length - right.length;
+    sum += right.reduce((a, f) => a + f.error, 0);
+    rights += right.length;
+    wrongs += wrong;
+    const share = right.length / runs.filter((_, late) => late < k).length;
+    const kind = wrong > right.length ? 'wrong' : share >= 0.5 ? 'often' : share > 0 ? 'some' : 'none';
+    const shown = (kind === 'wrong' ? here.find((f) => f.error > WRONG_FIX_M) : right[0]) || {};
+    cells.push({ s, kind, share, e: shown.e, n: shown.n });
+  }
+  const part = (kind) => cells.filter((c) => c.kind === kind).length / epochs;
+  return { cells, often: part('often'), some: part('some'), wrong: rights + wrongs ? wrongs / (rights + wrongs) : 0, mean: rights ? sum / rights : null };
 }
 
-export const RTK_COLORS = { fix: '#38bdf8', wrong: '#ef4444', float: '#64748b' };
+export const RTK_COLORS = { often: '#38bdf8', some: '#1e6a94', wrong: '#ef4444', none: '#334155' };
 
 /** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. rtk: rtkStats(), a strip above the time axis. */
 export function drawErrorChart(canvas, fixes, { duration, at = null, map = null, rtk = null }) {

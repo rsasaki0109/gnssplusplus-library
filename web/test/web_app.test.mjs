@@ -1253,12 +1253,16 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.equal(rtk.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out base.bin --receiver-llh 35.6907871 139.762637 71 --duration 20 '
     + '--gps-week 2324 --tow 187217.5 --cn0 50 --seed 1001 --galileo --quiet');
   assert.equal(rtk.rx.commandLine, 'gnss signal-rx --iq base.bin --gps-week 2324 --reacquire --prns G05,E11 --obs-out base.obs --interval 0.5 --quiet');
-  assert.match(rtk.solve.commandLine, /^gnss solve --rover sim.obs --base base.obs --nav sky_2024205.nav --out sim_rtk.pos --no-kml --mode kinematic --preset robot --elevation-mask-deg 10 --base-ecef -39589\d\d\.\d+ 33500\d\d\.\d+ 37004\d\d\.\d+$/);
+  assert.equal(rtk.solves.length, 8);
+  assert.match(rtk.solves[7].commandLine, /--out sim_rtk7.pos .* --skip-epochs 7$/);
+  assert.match(rtk.solves[0].commandLine, /^gnss solve --rover sim.obs --base base.obs --nav sky_2024205.nav --out sim_rtk.pos --no-kml --mode kinematic --preset robot --elevation-mask-deg 10 --base-ecef -39589\d\d\.\d+ 33500\d\d\.\d+ 37004\d\d\.\d+$/);
   assert.equal(buildSimulatorCommands({ ...opts, rtk: true, interference: 'spoof' }).rtk, null);
-  const sorted = rtkStats([{ s: 1, error: 0.02, q: Q.FIX }, { s: 1.5, error: 0.04, q: Q.FIX }, { s: 2, error: 1.2, q: Q.FIX }, { s: 2.5, error: 0.1, q: Q.FLOAT }], 40);
-  assert.deepEqual(sorted.cells.map((c) => c.kind), ['fix', 'fix', 'wrong', 'float']);
-  assert.ok(sorted.epochs === 40 && sorted.fix === 2 && sorted.wrong === 1 && Math.abs(sorted.mean - 0.03) < 1e-9, JSON.stringify(sorted));
-  assert.equal(rtkStats([], 40).mean, null);
+  // Three runs over 2.5 s, started 0, 1 and 2 epochs late.
+  const fix = (t, error, q = Q.FIX) => ({ s: t, error, q, e: t, n: 0 });
+  const tries = rtkStats([[fix(0.5, 0.02), fix(1, 0.1, Q.FLOAT), fix(1.5, 0.02)], [fix(1.5, 0.04), fix(2, 0.02)], [fix(1.5, 1.2), fix(2.5, 0.9)]], 5, 0.5);
+  assert.deepEqual(tries.cells.map((c) => c.kind), ['often', 'none', 'often', 'some', 'wrong']);
+  assert.ok(tries.often === 0.4 && tries.some === 0.2 && Math.abs(tries.wrong - 2 / 6) < 1e-9 && Math.abs(tries.mean - 0.025) < 1e-9, JSON.stringify(tries));
+  assert.equal(rtkStats([[], []], 5, 0.5).mean, null);
   const sdr = gnssSdrConfig({ fileName: 'a.sigmf-data', galileo: true });
   assert.match(sdr, /^SignalSource.filename=a.sigmf-data$/m);
   assert.match(sdr, /^SignalSource.sampling_frequency=2048000$/m);

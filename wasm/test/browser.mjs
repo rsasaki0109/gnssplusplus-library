@@ -635,8 +635,8 @@ try {
   await page.click('#run');
   await made('RTK: ');
   log(`simulator page, RTK: ${await text('#status')} · ${await text('#verdict')}`);
-  const [, rtkFixes, rtkCm] = (await text('#verdict')).match(/RTK: (\d+) of 20 epochs fixed, (\d+) cm off/).map(Number);
-  assert.ok(rtkFixes >= 10 && rtkCm <= 5, `${rtkFixes} fixes, ${rtkCm} cm`);
+  const [, rtkFixes, rtkCm] = (await text('#verdict')).match(/RTK: likely to fix on (\d+)% of the drive, .*\((\d+) cm off/).map(Number);
+  assert.ok(rtkFixes >= 60 && rtkCm <= 5, `${rtkFixes}% of the drive, ${rtkCm} cm`);
   assert.match(await text('#cmdline'), /gnss solve --rover sim.obs --base base.obs/);
   assert.equal(await page.isVisible('#files button[data-file$="-base.obs"]'), true);
   await shot('web_app_simulator_rtk.png');
