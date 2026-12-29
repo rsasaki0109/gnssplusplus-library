@@ -87,14 +87,14 @@ function show(t,o={}){const high=o.high??0,p=walk(t),z=p[2]+.12;lit.opacity=high
  for(const[k,c]of[['true',-1],['bad',DEMO],['ours',ROBOT]]){const e=c<0?[0,0]:err(t,c);PIN[k].visible=!o.far&&(k!=='ours'||!!o.ours);PIN[k].position.set(p[0]+e[0],p[1]+e[1],z)}
  const e=err(t,DEMO);o.far?gap():gap([p[0],p[1],z],[p[0]+e[0],p[1]+e[1],z]);const v={...NEAR,...o.view};orbit(o.at??HOME,o.z??z+.2,v.tilt,v.az,v.dist,v.y);R.render(sc,cam)}
 const span=(c,s)=>`<span class="${c}">${s}</span>`,m2=v=>v.toFixed(2),worst=len(HOLD,DEMO),own=len(HOLD,ROBOT),cm=v=>Math.round(100*v);
-const W=D.totals.slice(0,3).map(q=>q.wrong),lo=Math.min(...W),hi=Math.max(...W),us=D.totals[ROBOT],SG=D.signals,far=SG.map(q=>q[2]),shut=SG.map(q=>q[3]);
+const rate=q=>Math.round(100*q.share),us=D.totals[ROBOT],SG=D.signals,far=SG.map(q=>q[2]),shut=SG.map(q=>q[3]);
 $('h0').innerHTML=tx(`「FIX」なのに、<br>${span('w big',m2(worst)+' m')}<br>ズレている。`,`RTK says FIX.<br>It is ${span('w','off by')}<br>${span('w big',m2(worst)+' m')}`);
 $('two').innerHTML=`<div>RTKLIB demo5<b class="w">${m2(worst)} m</b>FIX</div><div>libgnss++<b class="m">${m2(own)} m</b>FIX</div>`;
 $('h1').innerHTML=tx(`香港を、ロボットが<br>${span('y','62 分走った記録。')}`,`A robot drove Hong<br>Kong for ${span('y','62 minutes.')}`);
 $('h2').innerHTML=tx(`「FIX」と出たまま、<br>${span('w','位置がズレていく。')}`,`It keeps saying FIX<br>${span('w','while it drifts away.')}`);
 $('h3').innerHTML=tx(`同じ記録、同じ数秒を<br>${span('m','libgnss++ で。')}`,`Same log, same time,<br>${span('m','with libgnss++.')}`);
 $('h4').innerHTML=tx(`衛星を 1 機ずつ疑わず、<br>${span('m','全部まとめて照合。')}`,`Do not judge satellites<br>alone. ${span('m','Check them all<br>against one motion.')}`);
-$('h5').innerHTML=tx(`50 cm 超ズレた FIX、<br>${span('m',`62 分で ${us.wrong} 回。`)}`,`FIXes off by &gt; 50 cm<br>in 62 min: ${span('m',us.wrong+'.')}`);
+$('h5').innerHTML=tx(`${span('m',`FIX 率 ${rate(us)}%。`)}<br>50 cm 超のズレ、${span('m',us.wrong+' 回。')}`,`${span('m',`FIX ${rate(us)}%`)} of the time.<br>Off by &gt; 50 cm: ${span('m',us.wrong+'.')}`);
 $('h6').innerHTML=tx(`ロボットに、<br>${span('m','間違った位置を<br>信じさせない。')}`,`Don’t let a robot<br>trust ${span('m','a wrong<br>position.')}`);$('btn').textContent=tx('オープンソース libgnss++','Open source: libgnss++');
 function panel(t,ours){const row=(n,c,k)=>`<div class="row"><span class="${k}">${n}</span><i class="${fix(t,c)?'':'no'}">${fix(t,c)?'FIX':'FLOAT'}</i><b class="${k}">${m2(len(t,c))}<small> m</small></b></div>`;
  $('rows').innerHTML=row('RTKLIB demo5',DEMO,'w')+(ours?row('libgnss++',ROBOT,'m'):`<div class="row g" style="grid-template-columns:1fr">${tx('↑ 本当の位置からのズレ','↑ distance from the true position')}</div>`);
@@ -108,8 +108,8 @@ function bars(k){const w=900/SG.length,Y=v=>650-v*480,g=ease(k/.7),h=ease((k-2.2
  s+=`<path d="M50 650H950" stroke="#5b7fc4" stroke-width="3"/><text x="50" y="700" font-size="34" fill="#c9d4ea">${tx(`同じ 1 秒の ${SG.length} 信号`,`${SG.length} signals in the same second`)}</text>`;
  s+=`<text x="50" y="784" font-size="62" font-weight="900" fill="${h>.5?OURS:'#ffe04d'}">${h>.5?tx(`最大 ${cm(Math.max(...shut))} cm。スリップなし。`,`Max ${cm(Math.max(...shut))} cm. No slips.`):tx(`${cm(Math.min(...far))}〜${cm(Math.max(...far))} cm。全部スリップ扱い。`,`${cm(Math.min(...far))}–${cm(Math.max(...far))} cm. All flagged.`)}</text>`;$('bars').innerHTML=s+'</svg>'}
 function table(k){const order=[ROBOT,2,0,1],name={[ROBOT]:['libgnss++','--preset robot'],2:['demo5',tx('f9p 用設定','f9p config')],0:['demo5',tx('septentrio 用設定','septentrio config')],1:['demo5',tx('trimble 用設定','trimble config')]};
- let s=`<svg width="1000" height="850" style="font-family:inherit;font-weight:900"><text x="720" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('50 cm 超ズレた FIX','FIX off &gt; 50 cm')}</text><text x="950" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('FIX 率','FIX rate')}</text>`;
- order.forEach((c,i)=>{const q=D.totals[c],y=100+i*186,a=ease((k-.15*i)/.35),col=c===ROBOT?OURS:'#ffffff',num=c===ROBOT?OURS:BAD;s+=`<g opacity="${a}">${c===ROBOT?`<rect x="20" y="${y}" width="960" height="170" rx="20" fill="#0f3a36"/>`:`<path d="M40 ${y}H960" stroke="#46598a" stroke-width="2"/>`}<text x="50" y="${y+80}" font-size="54" fill="${col}">${name[c][0]}</text><text x="50" y="${y+132}" font-size="34" fill="#c9d4ea" font-weight="700">${name[c][1]}</text><text x="720" y="${y+126}" text-anchor="end" font-size="120" fill="${num}">${q.wrong}</text><text x="950" y="${y+118}" text-anchor="end" font-size="66" fill="${col}">${Math.round(100*q.share)}%</text></g>`});$('table').innerHTML=s+'</svg>'}
+ let s=`<svg width="1000" height="850" style="font-family:inherit;font-weight:900"><text x="640" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('FIX 率','FIX rate')}</text><text x="950" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('50 cm 超のズレ','Off &gt; 50 cm')}</text>`;
+ order.forEach((c,i)=>{const q=D.totals[c],y=100+i*186,a=ease((k-.15*i)/.35),col=c===ROBOT?OURS:'#ffffff',num=c===ROBOT?OURS:BAD;s+=`<g opacity="${a}">${c===ROBOT?`<rect x="20" y="${y}" width="960" height="170" rx="20" fill="#0f3a36"/>`:`<path d="M40 ${y}H960" stroke="#46598a" stroke-width="2"/>`}<text x="50" y="${y+80}" font-size="54" fill="${col}">${name[c][0]}</text><text x="50" y="${y+132}" font-size="34" fill="#c9d4ea" font-weight="700">${name[c][1]}</text><text x="680" y="${y+120}" text-anchor="end" font-size="104" fill="${col}">${rate(q)}%</text><text x="950" y="${y+120}" text-anchor="end" font-size="80" fill="${num}">${q.wrong}</text></g>`});$('table').innerHTML=s+'</svg>'}
 
 const seg={p1:[0,3],a:[3,9.4],o:[9.4,14],w:[14,19.4],q:[19.4,24.2],f:[24.2,27]},COVER=1;window.DURATION=27+COVER;
 const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f)),IDS=['p1','a','o','w','q','f','lp','wp','qp','full'];
@@ -129,7 +129,7 @@ window.renderAt=t=>{
  $('foot').innerHTML=(t<seg.p1[1]?tx('航空写真に、62 分の実際の走行位置を重ねたもの','Where the robot really drove, on an aerial photo')
   :t<seg.w[0]?tx('白 = 本当の位置、マスは 1 m。1 秒ごとの答えを線でつないで表示。demo5 は trimble 用設定','White: true position. 1 m grid. One answer per second, joined. demo5: trimble config')
   :t<seg.q[0]?tx('以前の libgnss++ は、1 機ずつの検査でこの 1 秒を全部誤判定していた（demo5 の方法とは別）','Older libgnss++ checked one by one and got this second wrong (demo5 differs)')
-  :t<seg.f[0]?tx('FIX 率は demo5 が上の場合もある。この記録も調整に使用。別の記録では 0 でない','demo5 can FIX more often. This log was used for tuning; other logs are not zero')
+  :t<seg.f[0]?tx('調整にも使った 1 Hz の記録。5 Hz の車の記録では、FIX 率は demo5 が上、誤 FIX も 0 でない','1 Hz log, also used for tuning. On 5 Hz car logs demo5 FIXes more, and ours is not zero')
   :tx('1 秒に 1 回の記録での結果','Results on a log with one measurement per second'))+'<br>'+credit}
 
 ;window.READY=true;
