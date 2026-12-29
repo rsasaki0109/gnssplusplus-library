@@ -585,7 +585,7 @@ try {
   assert.equal(await page.isVisible('#result'), false);
 
   // Signal simulator page: a drawn route turned into data, then a jammer.
-  await page.goto(`${base}simulator.html#lang=en&s=10`, { waitUntil: 'networkidle' });
+  await page.goto(`${base}simulator.html#lang=en&s=10&i=1`, { waitUntil: 'networkidle' });
   await page.waitForSelector('#run:not([disabled])', { timeout: 120000 });
   const simBox = await page.locator('#map').boundingBox();
   // Two points of the demo street (the map is 520 m wide, north up).
@@ -611,6 +611,9 @@ try {
   const [metaFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=1')]);
   assert.equal(JSON.parse(readFileSync(await metaFile.path(), 'utf8')).global['core:sample_rate'], 2048000);
   await shot('web_app_simulator.png');
+  // Without the signal file it takes seconds, and the observations come first.
+  await page.uncheck('#iq');
+  assert.equal(await page.isVisible('#steps [data-step="rx"]'), false);
   await page.check('#qzss');
   await page.check('#galileo');
   await page.check('#beidou');
@@ -621,24 +624,25 @@ try {
   await page.click('#run');
   await made('Off by');
   assert.match(await text('#cmdline'), /--qzss --galileo --beidou/);
-  const [obsFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=3')]);
+  const [obsFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=0')]);
   assert.equal(obsFile.suggestedFilename(), 'gnss-sim-marunouchi-13h-qzss-galileo-beidou.obs');
   assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d [^]*^E\d\d [^]*^C\d\d /m);
   await page.uncheck('#qzss');
   await page.uncheck('#galileo');
   await page.uncheck('#beidou');
-  // RTK with a base station, under an open sky.
+  // RTK on 1, 2 and 3 frequencies with a base station, under an open sky.
   await page.check('#galileo');
   await page.check('#rtk');
   await page.check('#open');
   assert.match(page.url(), /&e=1&k=1&o=1/);
   await page.click('#run');
-  await made('RTK: ');
+  await made('RTK fix rate');
   log(`simulator page, RTK: ${await text('#status')} · ${await text('#verdict')}`);
-  const [, rtkFixes, rtkCm] = (await text('#verdict')).match(/RTK: likely to fix on (\d+)% of the drive, .*\((\d+) cm off/).map(Number);
-  assert.ok(rtkFixes >= 60 && rtkCm <= 5, `${rtkFixes}% of the drive, ${rtkCm} cm`);
-  assert.match(await text('#cmdline'), /gnss solve --rover sim.obs --base base.obs/);
-  assert.equal(await page.isVisible('#files button[data-file$="-base.obs"]'), true);
+  const shares = (await text('#verdict')).match(/RTK fix rate: 1 band (\d+)%, 2 bands (\d+)%, 3 bands (\d+)%/).slice(1).map(Number);
+  assert.ok(shares[0] >= 50 && shares[1] >= 70 && shares[2] >= 70, String(shares));
+  assert.match(await text('#cmdline'), /gnss solve --rover rover3_1.obs --base base_1.obs/);
+  for (const end of ['-base.obs', '-2band.obs', '-3band.obs']) assert.equal(await page.isVisible(`#files button[data-file$="${end}"]`), true, end);
+  await page.selectOption('#rtk-level', '0');
   await shot('web_app_simulator_rtk.png');
   for (const id of ['#galileo', '#rtk', '#open']) await page.uncheck(id);
   await page.selectOption('#interference', 'chirp');

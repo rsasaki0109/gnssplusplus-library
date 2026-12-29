@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GPS signal simulator: draw a route, download the data | libgnss++</title>
-  <meta name="description" content="Pick a city, draw a route between its buildings, add jamming or spoofing, and download GPS L1 I/Q samples (SigMF), RINEX observations and the true track. Runs in your browser with WebAssembly, free and open source.">
+  <meta name="description" content="Pick a city, draw a route between its buildings, add jamming or spoofing, and see where a receiver gets a position and where RTK fixes on one, two or three frequencies. Download RINEX observations, the true track and GPS L1 I/Q samples (SigMF). Runs in your browser with WebAssembly, free and open source.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="GPS 信号シミュレータ：道をなぞってデータを作る | libgnss++">
   <meta property="og:description" content="街を選んで道をなぞると、ビルの遮蔽・反射入りの GPS 信号（I/Q）、RINEX、正解の軌跡ができる。妨害やスプーフィングも足せます。ブラウザだけで動き、無料です。">
@@ -61,9 +61,10 @@
         </select></label>
         <label><input type="checkbox" id="open"> <span data-i18n="openLabel">No buildings (open sky)</span></label>
         <label><input type="checkbox" id="qzss"> <span data-i18n="qzssLabel">Add QZSS (Michibiki)</span></label>
-        <label><input type="checkbox" id="galileo"> <span data-i18n="galileoLabel">Add Galileo (takes about twice as long)</span></label>
+        <label><input type="checkbox" id="galileo"> <span data-i18n="galileoLabel">Add Galileo</span></label>
         <label><input type="checkbox" id="beidou"> <span data-i18n="beidouLabel">Add BeiDou</span></label>
         <label id="rtk-box"><input type="checkbox" id="rtk"> <span data-i18n="rtkLabel">Try RTK too (base station 1 km away)</span></label>
+        <label><input type="checkbox" id="iq"> <span data-i18n="iqLabel">Make the signal file too (I/Q)</span></label>
         <label id="jam-box" hidden><span data-i18n="jamLabel">Jammer strength</span>
           <input type="range" id="jam" min="10" max="50" step="5"> <output id="jam-out"></output> dB</label>
       </form>
@@ -79,8 +80,10 @@
         <span><i style="background:#facc15;border-radius:50%"></i><span data-i18n="keyFix">where the receiver says it is</span></span>
         <label data-map hidden><input type="checkbox" id="show-map" checked><i style="background:#f472b6;border-radius:50%"></i><span data-i18n="keyMap"></span></label>
         <span data-rtk hidden><i style="background:#38bdf8;border-radius:50%"></i><span data-i18n="keyRtk"></span></span>
-        <span data-rtk hidden><i style="background:#1e6a94;border-radius:50%"></i><span data-i18n="keySome"></span></span>
         <span data-rtk hidden><i style="background:#ef4444;border-radius:50%"></i><span data-i18n="keyWrong"></span></span>
+        <label data-rtk hidden><span data-i18n="rtkShown"></span> <select id="rtk-level">
+          <option value="0" data-i18n="rtk1">1 band</option><option value="1" data-i18n="rtk2">2 bands</option><option value="2" data-i18n="rtk3">3 bands</option>
+        </select></label>
       </div>
       <div class="skykey" id="sky-key">
         <span data-i18n="keySky"></span>
@@ -95,7 +98,7 @@
 
     <section class="card">
       <button type="button" class="btn primary" id="run" data-i18n="run">Make the data</button>
-      <ol class="steps" id="steps">
+      <ol class="steps numbered" id="steps">
         <li data-step="route" data-i18n="stepRoute"></li>
         <li data-step="sim" data-i18n="stepSim"></li>
         <li data-step="rx" data-i18n="stepRx"></li>
@@ -114,7 +117,7 @@
         </div>
         <h2 style="margin-top:14px" data-i18n="filesTitle">Download</h2>
         <table class="checks" id="files"></table>
-        <p class="note" data-i18n="filesNote"></p>
+        <p class="note" id="files-note"></p>
         <div class="share">
           <button type="button" class="btn" id="save-png" data-i18n="savePng">Save image</button>
           <button type="button" class="btn" id="copy-link" data-i18n="copyLink">Copy link</button>

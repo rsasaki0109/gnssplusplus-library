@@ -390,7 +390,7 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     tow: sky.times[k13].tow - 0.5, speed: 10, seconds: 8,
     prns: trackJson.points[0].sky[0].satellites.map((s) => s.id).filter((id) => 'GJEC'.includes(id[0])),
   };
-  const drive = buildSimulatorCommands(driveOpts);
+  const drive = buildSimulatorCommands({ ...driveOpts, iq: true });
   files.set(drive.csvName, Buffer.from(drive.csv));
   for (const cmd of [drive.sim, drive.rx, drive.spp, drive.map]) await run(cmd);
   const driven = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
@@ -403,11 +403,29 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
   assert.ok(aided.stats.n >= 12 && aided.stats.mean < driven.stats.mean, JSON.stringify(aided.stats));
   assert.doesNotMatch(text('sim.obs'), /^[JEC]\d\d/m);
   // With QZSS, Galileo and BeiDou, all in one RINEX file.
-  const withQzss = buildSimulatorCommands({ ...driveOpts, seconds: 5, qzss: true, galileo: true, beidou: true });
+  const withQzss = buildSimulatorCommands({ ...driveOpts, seconds: 5, qzss: true, galileo: true, beidou: true, iq: true });
   for (const cmd of [withQzss.sim, withQzss.rx, withQzss.spp, withQzss.map]) await run(cmd);
   const seen = [...new Set(text('sim.obs').match(/^[GJEC]\d\d(?= )/gm))].sort();
   log(`The same with QZSS, Galileo and BeiDou: ${seen.join(' ')}`);
   assert.ok(seen.includes('J07') && seen.includes('G11') && ['E', 'C'].every((system) => seen.filter((id) => id[0] === system).length >= 3), seen.join(' '));
+
+  // The observations computed at once, and RTK on two and three frequencies.
+  const quick = buildSimulatorCommands({ ...driveOpts, qzss: true, galileo: true, beidou: true, openSky: true, rtk: true });
+  for (const cmd of [quick.sim, quick.spp, quick.rtk.base]) await run(cmd);
+  const computed = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution('sim.pos', text('sim.pos')),
+    { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+  log(`Computed observations: off by ${computed.stats.mean.toFixed(1)} m on average`);
+  assert.ok(computed.stats.n >= 14 && computed.stats.mean < 3, JSON.stringify(computed.stats));
+  for (const level of quick.rtk.levels.slice(1)) {
+    await run(level.rover);
+    await run(level.solves[0]);
+    const [name] = level.solves[0].outputs;
+    const { fixes } = compareTracks(parseTruthCsv(text('sim_truth.csv'), sky), parseSolution(name, text(name)),
+      { week: sky.times[k13].week, tow: sky.times[k13].tow - 0.5 }, sky);
+    const fixed = fixes.filter((f) => f.q === Q.FIX);
+    log(`RTK on ${level.bands}: ${fixed.length} of ${fixes.length} epochs fixed, at worst ${(100 * Math.max(...fixed.map((f) => f.error))).toFixed(1)} cm off`);
+    assert.ok(fixed.length >= 10 && fixed.every((f) => f.error < 0.05), JSON.stringify(fixed));
+  }
 
   // The same at the New York demo point (OpenStreetMap buildings, 13:00 EDT
   // = 17:00 UTC; native: SPP 34-45 m, map-aided 0.8-2.1 m).

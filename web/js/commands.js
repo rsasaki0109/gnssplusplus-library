@@ -144,8 +144,9 @@ class Command {
     return this;
   }
 
-  output(option, name) {
-    this.outputs.push(name);
+  /** written: the files the tool makes of `name`, when it is not that one. */
+  output(option, name, written = [name]) {
+    this.outputs.push(...written);
     if (option) this.flag(option);
     this.args.push(`${OUT_DIR}/${name}`);
     this.display.push(name);
@@ -730,8 +731,12 @@ export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof'])
 export const SIM_MAX_SECONDS = 45; // the receiver holds the whole capture in memory
 export const SIM_SAMPLE_RATE_HZ = 2048000;
 export const SIM_INTERVAL_S = 0.5; // between the epochs of the receiver
-export const SIM_RTK_TRIES = 8;
+export const SIM_RTK_TRIES = 16;
+const SIM_RTK_JAM_TRIES = 8;
 export const SIM_BASE_M = 1000; // from the start of the route to the RTK base station
+const runFiles = (stem) => Array.from({ length: SIM_RTK_TRIES }, (_, i) => `${stem}_${i + 1}.obs`); // of --obs-runs
+/** What RTK receivers with one, two and three frequencies receive (gnss signal-sim --obs-bands). */
+export const SIM_RTK_BANDS = Object.freeze(['L1', 'L1,L2', 'L1,L2,L5']);
 
 /**
  * opts: { spot, points: [[lat, lon, ellipsoidal height]] along the route,
@@ -739,12 +744,17 @@ export const SIM_BASE_M = 1000; // from the start of the route to the RTK base s
  * SIM_INTERFERENCE), jamJs (dB), prns (satellites above the horizon, 5 or
  * 'G05', 'J02' or 'E11', so that the receiver need not search for the others),
  * qzss, galileo, beidou (add those satellites), openSky (no buildings), rtk
- * (also a base station), nav, cn0, seed }
+ * (also a base station), iq (make the I/Q samples too), nav, cn0, seed }
  * Returns { csvName, csv, duration, sim, rx, spp, map, rtk }: write `csv` to
- * `csvName` before running. map: the same observations positioned with the
+ * `csvName` before running. Without opts.iq and interference, sim writes the
+ * observations at once and rx is null; with either, sim writes I/Q samples
+ * and rx receives them. map: the same observations positioned with the
  * city model (3D-map-aided particle filter); null with a spoofer, whose signals
- * no building reflects. rtk: { sim, rx, solves }, the signals of a base station
- * and SIM_RTK_TRIES runs of RTK with them; null without opts.rtk and with a spoofer.
+ * no building reflects. rtk: { base, levels: [{ bands, rover, solves }] }, a
+ * base station and, for each of SIM_RTK_BANDS (with a jammer on L1 only the
+ * first), SIM_RTK_TRIES runs of RTK, each on observations with other noise
+ * (with a jammer rover is null, and SIM_RTK_JAM_TRIES runs each start an epoch
+ * later than the last on sim.obs); null without opts.rtk and with a spoofer.
  */
 export function buildSimulatorCommands(opts) {
   const spot = SKY_SPOTS[opts.spot];
@@ -778,14 +788,20 @@ export function buildSimulatorCommands(opts) {
 
   const csvName = 'sim_route.csv';
   const csv = `${points.map(([lat, lon, h]) => `${lat.toFixed(7)},${lon.toFixed(7)},${h.toFixed(2)}`).join('\n')}\n`;
-  const sim = new Command('gnss_signal_sim');
-  sim.input('--nav', nav).output('--out', 'sim.bin').input('--track', csvName);
-  sim.flag('--track-speed', round(speed, 3), '--duration', duration, '--gps-week', week, '--tow', tow);
-  sim.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
-  if (!opts.openSky) sim.input('--city-model', spot.file);
-  if (opts.qzss) sim.flag('--qzss');
-  if (opts.galileo) sim.flag('--galileo');
-  if (opts.beidou) sim.flag('--beidou');
+  const iq = Boolean(opts.iq || interference);
+  const systems = [...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []), ...(opts.beidou ? ['--beidou'] : [])];
+  // The drive as I/Q samples (bands null), or as observations of a receiver of these bands.
+  const driveCommand = (bands, name, written) => {
+    const cmd = new Command('gnss_signal_sim');
+    cmd.input('--nav', nav).output(bands ? '--obs-out' : '--out', name, written);
+    if (bands) cmd.flag('--obs-bands', bands, '--obs-interval', SIM_INTERVAL_S);
+    if (written) cmd.flag('--obs-runs', written.length);
+    cmd.input('--track', csvName).flag('--track-speed', round(speed, 3), '--duration', duration, '--gps-week', week, '--tow', tow);
+    cmd.flag('--cn0', num(opts.cn0, 45, 'C/N0', 30, 55), '--seed', count(opts.seed ?? 1, 'Seed') || 1);
+    if (!opts.openSky) cmd.input('--city-model', spot.file);
+    return cmd.flag(...systems);
+  };
+  const sim = iq ? driveCommand(null, 'sim.bin') : driveCommand(SIM_RTK_BANDS[0], 'sim.obs');
   if (interference === 'spoof') {
     sim.flag('--spoof-offset', 0, 300, 0, '--spoof-cn0', 55);
   } else if (interference) {
@@ -817,32 +833,31 @@ export function buildSimulatorCommands(opts) {
   if (opts.qzss || opts.galileo || opts.beidou) map.flag('--city-multi-gnss');
 
   // RTK: a base station SIM_BASE_M north of the start, 30 m up, with a clear
-  // sky, a good antenna (50 dB-Hz), no interference and its own noise.
+  // sky, a good antenna (50 dB-Hz), no interference, its own noise and all bands.
   let rtk = null;
   if (opts.rtk && interference !== 'spoof') {
-    const base = [round(points[0][0] + SIM_BASE_M / mLat, 7), round(points[0][1], 7), round(points[0][2] + 30, 2)];
-    const systems = [...(opts.qzss ? ['--qzss'] : []), ...(opts.galileo ? ['--galileo'] : []), ...(opts.beidou ? ['--beidou'] : [])];
+    const at = [round(points[0][0] + SIM_BASE_M / mLat, 7), round(points[0][1], 7), round(points[0][2] + 30, 2)];
     const baseSim = new Command('gnss_signal_sim');
-    baseSim.input('--nav', nav).output('--out', 'base.bin').flag('--receiver-llh', ...base);
-    baseSim.flag('--duration', duration, '--gps-week', week, '--tow', tow, '--cn0', 50, '--seed', 1001, ...systems, '--quiet');
-    const baseRx = new Command('gnss_signal_rx');
-    baseRx.input('--iq', 'base.bin').flag('--gps-week', week, '--reacquire');
-    if (prns.length) baseRx.flag('--prns', prns.join(','));
-    else baseRx.flag(...systems);
-    baseRx.output('--obs-out', 'base.obs').flag('--interval', SIM_INTERVAL_S, '--quiet');
-    // Whether one run fixes is partly luck, so there are several, each started
-    // an epoch later than the one before.
-    const solves = Array.from({ length: SIM_RTK_TRIES }, (_, i) => {
-      const solve = new Command('gnss_solve');
-      solve.input('--rover', 'sim.obs').input('--base', 'base.obs').input('--nav', nav).output('--out', `sim_rtk${i || ''}.pos`).flag('--no-kml');
-      solve.flag('--mode', 'kinematic', '--preset', 'robot', '--elevation-mask-deg', 10, '--base-ecef', ...llhToEcef(...base).map((v) => round(v, 4)));
-      if (i) solve.flag('--skip-epochs', i);
-      return solve.result();
+    baseSim.input('--nav', nav).output('--obs-out', 'base.obs', runFiles('base'));
+    baseSim.flag('--obs-bands', SIM_RTK_BANDS.at(-1), '--obs-interval', SIM_INTERVAL_S, '--obs-runs', SIM_RTK_TRIES);
+    baseSim.flag('--receiver-llh', ...at, '--duration', duration, '--gps-week', week, '--tow', tow, '--cn0', 50, '--seed', 1001, ...systems, '--quiet');
+    // The jammers are on L1, and only the I/Q has them.
+    const levels = (interference ? SIM_RTK_BANDS.slice(0, 1) : SIM_RTK_BANDS).map((bands, level) => {
+      const stem = `rover${level + 1}`;
+      // Whether one run fixes is partly luck, so there are several.
+      const solves = Array.from({ length: interference ? SIM_RTK_JAM_TRIES : SIM_RTK_TRIES }, (_, i) => {
+        const solve = new Command('gnss_solve');
+        solve.input('--rover', interference ? 'sim.obs' : runFiles(stem)[i]).input('--base', runFiles('base')[i]).input('--nav', nav).output('--out', `sim_rtk${level + 1}_${i + 1}.pos`).flag('--no-kml');
+        solve.flag('--mode', 'kinematic', '--preset', 'robot', '--elevation-mask-deg', 10, '--base-ecef', ...llhToEcef(...at).map((v) => round(v, 4)));
+        if (i && interference) solve.flag('--skip-epochs', i);
+        return solve.result();
+      });
+      return { bands, rover: interference ? null : driveCommand(bands, `${stem}.obs`, runFiles(stem)).flag('--quiet').result(), solves };
     });
-    rtk = { sim: baseSim.result(), rx: baseRx.result(), solves };
+    rtk = { base: baseSim.result(), levels };
   }
   return {
-    csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(), rtk,
+    csvName, csv, duration, sim: sim.result(), rx: iq ? rx.result() : null, spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(), rtk,
   };
 }
 

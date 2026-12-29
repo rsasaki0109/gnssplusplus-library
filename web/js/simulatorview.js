@@ -40,34 +40,42 @@ export const WRONG_FIX_M = 0.3;
 
 /**
  * How often RTK fixes along the drive. runs: the positions (compareTracks) of
- * runs that started 0, 1, 2... epochs late. An epoch is 'often' when half the
- * runs under way have a right fix there, 'some' when any has, 'wrong' when wrong
- * fixes outnumber the right ones, else 'none'.
+ * runs over the same drive; run i started `late` * i epochs late.
+ * Returns { cells: [{ s, share, wrong, e, n }] per epoch, rate, wrongRate, mean }:
+ * share and wrong are the parts of the runs under way with a right and with a
+ * wrong fix there, e and n where one of them (the more frequent kind) is; rate and
+ * wrongRate their means over the drive, mean the error of the right fixes (m).
  */
-export function rtkStats(runs, epochs, interval) {
+export function rtkStats(runs, epochs, interval, late = 0) {
   const cells = [];
-  let [sum, rights, wrongs] = [0, 0, 0];
+  let [sum, rights] = [0, 0];
   for (let k = 1; k <= epochs; k += 1) {
     const s = k * interval;
     const here = runs.flatMap((fixes) => fixes.filter((f) => f.q === Q.FIX && Math.abs(f.s - s) < interval / 2));
     const right = here.filter((f) => f.error <= WRONG_FIX_M);
-    const wrong = here.length - right.length;
+    const wrong = here.filter((f) => f.error > WRONG_FIX_M);
     sum += right.reduce((a, f) => a + f.error, 0);
     rights += right.length;
-    wrongs += wrong;
-    const share = right.length / runs.filter((_, late) => late < k).length;
-    const kind = wrong > right.length ? 'wrong' : share >= 0.5 ? 'often' : share > 0 ? 'some' : 'none';
-    const shown = (kind === 'wrong' ? here.find((f) => f.error > WRONG_FIX_M) : right[0]) || {};
-    cells.push({ s, kind, share, e: shown.e, n: shown.n });
+    const active = runs.filter((_, i) => late * i < k).length;
+    const shown = (wrong.length > right.length ? wrong : right)[0] || {};
+    cells.push({ s, share: right.length / active, wrong: wrong.length / active, e: shown.e, n: shown.n });
   }
-  const part = (kind) => cells.filter((c) => c.kind === kind).length / epochs;
-  return { cells, often: part('often'), some: part('some'), wrong: rights + wrongs ? wrongs / (rights + wrongs) : 0, mean: rights ? sum / rights : null };
+  const average = (key) => cells.reduce((a, c) => a + c[key], 0) / epochs;
+  return { cells, rate: average('share'), wrongRate: average('wrong'), mean: rights ? sum / rights : null };
 }
 
-export const RTK_COLORS = { often: '#38bdf8', some: '#1e6a94', wrong: '#ef4444', none: '#334155' };
+export const RTK_COLORS = { fix: '#38bdf8', wrong: '#ef4444', none: '#334155' };
 
-/** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. rtk: rtkStats(), a strip above the time axis. */
-export function drawErrorChart(canvas, fixes, { duration, at = null, map = null, rtk = null }) {
+/** Light blue for a certain fix, darker the fewer runs fix; red where wrong fixes prevail; grey without any. */
+export function rtkColor({ share, wrong }) {
+  if (wrong > share) return RTK_COLORS.wrong;
+  if (!share) return RTK_COLORS.none;
+  const mix = [[0x1b, 0x3f, 0x5c], [0x38, 0xbd, 0xf8]];
+  return `rgb(${mix[0].map((v, i) => Math.round(v + (mix[1][i] - v) * share)).join(',')})`;
+}
+
+/** Bars of the error at every fix; gaps are times without a fix. map: a second set of fixes, drawn as a line. rtk: [{ label, cells }] of rtkStats(), a strip each above the time axis. */
+export function drawErrorChart(canvas, fixes, { duration, at = null, map = null, rtk = [] }) {
   const dpr = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 400;
   const height = canvas.clientHeight || 220;
@@ -77,7 +85,7 @@ export function drawErrorChart(canvas, fixes, { duration, at = null, map = null,
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0b1020';
   ctx.fillRect(0, 0, width, height);
-  const [left, right, top, bottom] = [46, 10, 14, height - (rtk ? 44 : 24)];
+  const [left, right, top, bottom] = [46, 10, 14, height - 24 - (rtk.length ? 4 + 16 * rtk.length : 0)];
   const worst = Math.max(...fixes.map((f) => f.error));
   const tick = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((v) => worst / v <= 4) || worst / 4;
   const max = Math.max(tick, Math.ceil(worst / tick) * tick);
@@ -110,20 +118,21 @@ export function drawErrorChart(canvas, fixes, { duration, at = null, map = null,
     ctx.stroke();
     ctx.lineWidth = 1;
   }
-  if (rtk) {
+  rtk.forEach(({ label, cells }, i) => {
+    const y = bottom + 7 + 16 * i;
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'right';
-    ctx.fillText('RTK', left - 6, bottom + 17);
+    ctx.fillText(label, left - 6, y + 10);
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    ctx.fillRect(left, bottom + 7, width - left - right, 12);
-    for (const c of rtk.cells) {
-      ctx.fillStyle = RTK_COLORS[c.kind];
-      ctx.fillRect(px(c.s) - bar / 2, bottom + 7, bar, 12);
+    ctx.fillRect(left, y, width - left - right, 12);
+    for (const c of cells) {
+      ctx.fillStyle = rtkColor(c);
+      ctx.fillRect(px(c.s) - bar / 2, y, bar, 12);
     }
     ctx.textAlign = 'left';
-  }
+  });
   if (at !== null) {
     ctx.strokeStyle = '#f8fafc';
-    ctx.beginPath(); ctx.moveTo(px(at), top); ctx.lineTo(px(at), rtk ? bottom + 19 : bottom); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px(at), top); ctx.lineTo(px(at), rtk.length ? bottom + 3 + 16 * rtk.length : bottom); ctx.stroke();
   }
 }
