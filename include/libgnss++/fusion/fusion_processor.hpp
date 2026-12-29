@@ -136,9 +136,10 @@ public:
         bool nhc_estimate_mounting_yaw = false;
         double nhc_mounting_yaw_sigma_rad = 3.0 * 3.14159265358979323846 / 180.0;
         double nhc_sigma_vertical_mps = 0.2;
-        // While GNSS is missing, replace the vertical half of the NHC by zero
-        // velocity across the direction of travel, found by mounting_pitch_enable
-        // (required). That estimate then learns only while GNSS velocities come.
+        // While GNSS is missing, also take zero velocity up and down across the
+        // direction of travel, found by mounting_pitch_enable (required), and
+        // correct the height and the vertical velocity with it, nothing else. That
+        // estimate then learns only while GNSS velocities come.
         bool nhc_vertical_in_outage = false;
 
         // Alignment.
@@ -885,7 +886,7 @@ private:
     fusion_update::FusionUpdateResult applyUpdateAndInject(
         const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
         int& consecutive_gate_rejections, bool consider_attitude_and_biases = false,
-        bool consider_velocity = false);
+        bool consider_velocity = false, unsigned also_consider_mask = 0);
     /// True if the position innovation is above
     /// config_.position_consider_attitude_above_nis_per_observation.
     bool positionInnovationIsGross(const fusion_measurement::FusionMeasurementSystem& system) const;

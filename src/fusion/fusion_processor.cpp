@@ -68,6 +68,11 @@ constexpr double kGnssMissingAfterS = 2.0;
 constexpr double kMaxOutagePitchSigmaRad = 0.3 * M_PI / 180.0;
 constexpr double kOutagePitchErrorRad = 1.0 * M_PI / 180.0;
 constexpr double kOutageVerticalSigmaMps = 0.3;
+// The constraint corrects the height and the vertical velocity only. Through the
+// correlations it would also turn the tilt and change the speed, and a wrong
+// 0.01 deg there is 28 m along the road after 180 s.
+constexpr unsigned kAllButHeightMask =
+    ~((1u << (fusion_index::POSITION + 2)) | (1u << (fusion_index::VELOCITY + 2)));
 constexpr double kVelocityScatterMinSpanS = 3.0;
 constexpr std::size_t kVelocityScatterMinEpochs = 5;
 constexpr double kVelocityScatterFactor = 2.0;
@@ -400,11 +405,12 @@ void LooseCouplingProcessor::injectAndReset() {
 
 fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
     const fusion_measurement::FusionMeasurementSystem& system, double max_nis_per_observation,
-    int& consecutive_gate_rejections, bool consider_attitude_and_biases, bool consider_velocity) {
+    int& consecutive_gate_rejections, bool consider_attitude_and_biases, bool consider_velocity,
+    unsigned also_consider_mask) {
     // Schmidt-Kalman consider update while the yaw is unobservable (default off),
     // or when the caller asks for it.
     constexpr unsigned kVelocityMask = 7u << fusion_index::VELOCITY;
-    const unsigned consider_mask = (consider_velocity ? kVelocityMask : 0u) |
+    const unsigned consider_mask = also_consider_mask | (consider_velocity ? kVelocityMask : 0u) |
         ((consider_attitude_and_biases ||
          (config_.consider_attitude_and_biases_before_heading_latch && !heading_aligned_))
             ? fusion_update::kConsiderAttitudeAndBiasesMask
@@ -1131,7 +1137,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         nhcTiltConverged() && nhcIntervalElapsed(sample_body_flu.time)) {
         nhc_applied_ = true;
         nhc_last_update_ = sample_body_flu.time;
-        auto system =
+        const auto system =
             config_.nhc_estimate_mounting_yaw
                 ? fusion_measurement::buildNhcUpdateWithMountingYaw(
                       state_, config_.lever_arm_body, angular_rate_body, mounting_yaw_rad_,
@@ -1139,14 +1145,6 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
                 : fusion_measurement::buildNhcUpdate(state_, config_.lever_arm_body, angular_rate_body,
                                                      config_.nhc_sigma_lateral_mps,
                                                      config_.nhc_sigma_vertical_mps);
-        if (config_.nhc_vertical_in_outage && gnssIsMissing(sample_body_flu.time) &&
-            mounting_pitch_.sigmaRad() < kMaxOutagePitchSigmaRad) {
-            // Roads and the body's motion on its springs, and an error of the angle.
-            const double sigma =
-                std::hypot(kOutageVerticalSigmaMps, kOutagePitchErrorRad * state_.nominal.velocity_enu.norm());
-            fusion_measurement::setNhcVerticalAlongTravel(
-                state_, mounting_pitch_.angleToTravelRad(std::clamp(forward_accel_mps2, -4.0, 4.0)), sigma, system);
-        }
         int unused_rejections = 0;  // NHC is always ungated (max_nis=0.0), never rejected.
         // A gross position corrects the velocity but not the attitude. The
         // constraint would turn the attitude to that velocity all the same.
@@ -1155,6 +1153,15 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
             state_.nominal.time - gross_position_time_ < kGrossPositionHoldS &&
             dopplerIsOld(state_.nominal.time);
         applyUpdateAndInject(system, 0.0, unused_rejections, velocity_is_doubtful);
+        if (config_.nhc_vertical_in_outage && gnssIsMissing(sample_body_flu.time) &&
+            mounting_pitch_.sigmaRad() < kMaxOutagePitchSigmaRad) {
+            // Roads and the body's motion on its springs, and an error of the angle.
+            const double sigma =
+                std::hypot(kOutageVerticalSigmaMps, kOutagePitchErrorRad * state_.nominal.velocity_enu.norm());
+            const double pitch = mounting_pitch_.angleToTravelRad(std::clamp(forward_accel_mps2, -4.0, 4.0));
+            applyUpdateAndInject(fusion_measurement::buildAcrossTravelUpdate(state_, pitch, sigma), 0.0,
+                                 unused_rejections, velocity_is_doubtful, false, kAllButHeightMask);
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Check of `--output-outage-vertical`
 
-**Result (2026-12-29): *outage* passes, *standard* fails.** The height error falls by 53 to 82 % on both, but with *standard* the horizontal position
+**First check (2026-12-29): *outage* passes, *standard* fails.** The height error falls by 53 to 82 % on both, but with *standard* the horizontal position
 gets worse by 8 % in outages of 180 s; the limit is 5 %. [Figures](#result).
 
 The rule below was pushed after the six PPC-Dataset runs were scored, and before the option was run on any other drive.
@@ -86,9 +86,36 @@ Run once, on 49 drives. Outages count on 34 to 37 of them. Medians over the outa
 - ***outage*: pass.** All four conditions hold at both lengths.
 - ***standard*: fail,** by the horizontal ratio at 180 s alone.
 - **The horizontal position pays a little with both presets.** More outages get worse than better in every row. The worst with *standard* went from
-  3.4 to 60.5 m in 60 s and from 91.9 to 209.6 m in 180 s; with *outage*, from 9.6 to 45.2 m in 180 s. The cause was not examined.
+  3.4 to 60.5 m in 60 s and from 91.9 to 209.6 m in 180 s; with *outage*, from 9.6 to 45.2 m in 180 s. The cause is examined [below](#why-the-horizontal-position-got-worse).
 - **The largest height errors** of the 180 s outages fell from 72 to 14 m (*standard*) and from 82 to 14 m (*outage*). No outage ran away by condition 3;
   the largest increase was 5.4 m (*standard*, 0.8 to 6.2 m).
 - **The pitch does not change,** as on PPC.
 
 The drives were used before to develop other options, and one score was changed on PPC before this run (above). A drive that was never used is still to come.
+
+## Why the horizontal position got worse
+
+Everything above is about the first form of the option (commit `5558d00b`). There the constraint corrected all states that are correlated with the vertical
+velocity: tilt, accelerometer bias and the speed too. A road that is not quite as the constraint says then changes the speed: in the worst outage its RMS error
+went from 13 to 38 m/s.
+
+Four forms that correct less were tried on every second drive of the list above, in the order of their names (25 drives; outages count on 18). Horizontal
+ratio, *standard*, 180 s: 1.10 for the first form, 1.10 without tilt and biases, 1.07 without the horizontal velocity and position, and 1.00 with **only the
+height and the vertical velocity** corrected, whether or not the vertical accelerometer bias was too. The option now corrects those two only (a consider update:
+the other states keep their uncertainty). On these 25 drives, first form -> new form:
+
+| Preset, outage | Outages | Height ratio | Horizontal ratio | Horizontal better / worse |
+| --- | ---: | ---: | ---: | ---: |
+| standard, 60 s | 130 | 0.45 -> 0.45 | 1.09 -> 1.01 | 19 / 41 -> 2 / 6 |
+| standard, 180 s | 99 | 0.19 -> 0.20 | 1.10 -> 1.00 | 16 / 43 -> 1 / 10 |
+| outage, 60 s | 240 | 0.48 -> 0.48 | 1.05 -> 1.01 | 41 / 64 -> 3 / 10 |
+| outage, 180 s | 179 | 0.24 -> 0.24 | 1.06 -> 1.00 | 26 / 51 -> 3 / 4 |
+
+The price: where the first form happened to improve the horizontal position, the new one mostly does not.
+
+## Second check
+
+For the new form, on the other 24 drives. The outages, the score and the [rule](#rule) are unchanged, for both presets, and it is run once. This section is
+pushed before the new form was run on any of them. The first form was judged on them, so they are not new data.
+
+Drives: `20240709_data01_100c`, `20240712_data00_100c`, `20240715_data01_100c`, `20240718_data00_100c`, `20240718_data02_100c`, `20240719_data01_100c`, `Data02_20220309_rove_isa100c`, `Data04_20220315_rove_fsas`, `Data11_20221230_rove03_stim300`, `Data13_20211118_rove_isa100c`, `Data15_20200922_rove_fsas`, `Data17_20200617_rove_hg4930`, `Data19_20201214_rove_hg4930`, `GICI_1.1`, `GICI_2.1`, `GICI_3.1`, `GICI_3.3`, `GICI_4.2`, `GICI_5.1`, `HKDeepUrban1`, `HKMediumUrban1`, `MSF_20201027_campus02`, `MSF_20211012`, `Odaiba_trimble`.

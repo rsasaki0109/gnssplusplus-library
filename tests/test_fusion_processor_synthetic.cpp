@@ -729,7 +729,7 @@ TEST(FusionProcessorSyntheticTest, MountingPitchFromTheDirectionOfTravel) {
 TEST(FusionProcessorSyntheticTest, OutageVerticalConstraintHoldsTheHeight) {
     // An IMU whose nose points up by 2 deg on a level road; GNSS ends after 200 s, and from then on the
     // vertical accelerometer reads 0.02 m/s^2 too much. Returns height error, pitch and mounting pitch.
-    struct Result { double height, pitch_deg, mounting_deg; Eigen::Matrix<double, 15, 15> covariance; };
+    struct Result { double height, along, pitch_deg, mounting_deg; Eigen::Matrix<double, 15, 15> covariance; };
     const auto drive = [](bool vertical, bool mounting_yaw, double seconds) {
         LooseCouplingProcessor::Config config;
         config.align_static_window_s = 0.5;
@@ -769,14 +769,16 @@ TEST(FusionProcessorSyntheticTest, OutageVerticalConstraintHoldsTheHeight) {
         }
         const Eigen::Vector3d forward =
             processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
-        return Result{processor.state().nominal.position_enu.z(), std::asin(forward.z()) * 180.0 / M_PI,
+        return Result{processor.state().nominal.position_enu.z(), processor.state().nominal.position_enu.head<2>().norm(),
+                      std::asin(forward.z()) * 180.0 / M_PI,
                       processor.mountingPitch().angleRad() * 180.0 / M_PI, processor.state().covariance};
     };
     for (const bool mounting_yaw : {false, true}) {
         const Result off = drive(false, mounting_yaw, 260.0), on = drive(true, mounting_yaw, 260.0);
         EXPECT_GT(std::abs(off.height), 20.0);
         EXPECT_LT(std::abs(on.height), 0.3 * std::abs(off.height));
-        EXPECT_NEAR(on.pitch_deg, 2.0, 1.0);  // part of a sudden accelerometer error goes to the pitch
+        EXPECT_NEAR(on.pitch_deg, off.pitch_deg, 0.01);  // only the height and its rate are corrected
+        EXPECT_NEAR(on.along, off.along, 0.01 * std::abs(off.along));
         // Nothing changes while GNSS is there, and the angle is not learnt from the filter alone.
         const Result before = drive(true, mounting_yaw, 200.0);
         EXPECT_EQ(before.covariance, drive(false, mounting_yaw, 200.0).covariance);
