@@ -52,10 +52,14 @@ function state(f, i, j, share) {
   return { roll, pitch, heading: ((heading % 360) + 360) % 360, R: rotation(roll, pitch, heading), rollSigma: f.rollSigma[near], pitchSigma: f.pitchSigma[near], headingSigma: f.headingSigma[near], fixed: f.fixed[near] === 1, satellites: f.satellites[near] };
 }
 
-/** The angle (deg) between the result and `truth` at every epoch both have: { t, value, p50, p95, max }. */
+/** Scored from here on, as in scripts/analysis/compare_drone_attitude.py: the simulated take-off is at 3 s. */
+export const START_S = 5;
+
+/** The angle (deg) between the result and `truth` from START_S on, at every epoch both have: { t, value, p50, p95, max }. */
 export function errorSummary(flight, truth) {
   const [t, value] = [[], []];
   for (let i = 0; i < flight.n; i += 1) {
+    if (flight.t[i] < truth.t[0] + START_S || flight.t[i] > truth.t[truth.n - 1] - 1e-6) continue;
     const real = attitudeAt(truth, flight.t[i]); if (!real) continue;
     t.push(flight.t[i]); value.push(angleBetween(rotation(flight.roll[i], flight.pitch[i], flight.heading[i]), real.R));
   }
