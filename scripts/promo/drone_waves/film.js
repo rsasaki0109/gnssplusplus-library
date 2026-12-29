@@ -120,21 +120,21 @@ const card = (x, y, w, h, r = 22) => { ctx.save(); ctx.shadowColor = 'rgba(60,50
 const TEXT = {
   ja: {
     captions: [['衛星の電波だけで、ドローンの傾きがわかる', 'アンテナ4つ。磁気センサーもジャイロも使わない'], ['時間を止めると、電波は19 cmごとの波', '波の間隔も機体も実寸の比率'], ['傾いていると、波の届き方が4つでずれる', 'ただし分かるのは、波1つの中の位置だけ'],
-      ['ずれに合う姿勢は、はじめは何百通りもある', ''], ['衛星を増やすと、合わない姿勢が消えていく', ''], ['残るのは、1つ', '緑の枠が、計算した姿勢'], ['これを毎秒10回、飛びながら', '緑の枠が計算、機体が正解'], ['大きく傾いても、姿勢を見失わない', '']],
+      ['衛星2機では、ずれに合う姿勢は無数にある', ''], ['衛星を増やすと、合わない姿勢が消えていく', ''], ['残るのは、1つ', '緑の枠が、計算した姿勢'], ['これを毎秒10回、飛びながら', '緑の枠が計算、機体が正解'], ['大きく傾いても、姿勢を見失わない', '']],
     phase: ['各アンテナに届いた波の位置', '1周 = 波1つ = 19 cm'], antenna: (n) => `アンテナ${n}`, late: (v) => (v < 0.5 ? '最初に届く' : `${v.toFixed(0)} cm 遅れ`),
-    fits: 'ずれに合う姿勢の数', sats: (n) => `衛星 ${n}機`, off: '正解とのずれ', tilt: '機体の傾き', computed: '計算', truth: '正解', all: ['4つ全部で受信', '一部のアンテナだけ', '受信なし'],
+    fits: 'ずれに合う姿勢の数', endless: '無数', sats: (n) => `衛星 ${n}機`, off: '正解とのずれ', tilt: '機体の傾き', computed: '計算', truth: '正解', all: ['4つ全部で受信', '一部のアンテナだけ', '受信なし'],
     end: '40秒の飛行で、正解とのずれ（95%がこの値以内）', only: 'アンテナ4つだけ', imu: 'ジャイロと加速度計も使うと', slow: 'スロー再生', stop: '時間停止',
     foot: ['飛行も電波もシミュレーション（実機ではない）。GPS L1の電波を波形から作り、ソフトウェア受信機で受けて、libgnss++ の gnss multi-antenna で計算',
-      '波の速さは大幅に遅く描画。姿勢の数は、位相のずれが8 mm（RMS）以内で互いに4°以上離れたものを、裏返しを除いて数えた。村は模型'],
+      '波の速さは大幅に遅く描画。姿勢の数は、位相のずれが8 mm（RMS）以内に収まる答えを、裏返しを除いて数えた。村は模型'],
   },
   en: {
     captions: [['A drone finds its tilt from satellite signals alone', 'Four antennas. No compass, no gyro'], ['Stop the time: the signal is a wave every 19 cm', 'Wave spacing and drone are to the same scale'], ['Tilted, the antennas get the wave one by one', 'But only the position within one wave is known'],
-      ['At first, hundreds of attitudes fit', ''], ['Each added satellite rules out more of them', ''], ['One is left', 'Green frame: the computed attitude'], ['Ten times a second, in flight', 'Green frame: computed. Drone: truth'], ['It holds the attitude in steep turns', '']],
+      ['With two satellites, endless attitudes fit', ''], ['Each added satellite rules out more of them', ''], ['One is left', 'Green frame: the computed attitude'], ['Ten times a second, in flight', 'Green frame: computed. Drone: truth'], ['It holds the attitude in steep turns', '']],
     phase: ['Wave at each antenna', 'One turn = one wave = 19 cm'], antenna: (n) => `Antenna ${n}`, late: (v) => (v < 0.5 ? 'first' : `${v.toFixed(0)} cm later`),
-    fits: 'Attitudes that fit', sats: (n) => `${n} satellites`, off: 'Error', tilt: 'Tilt of the drone', computed: 'solved', truth: 'truth', all: ['on all four antennas', 'on some antennas', 'not received'],
+    fits: 'Attitudes that fit', endless: '∞', sats: (n) => `${n} satellites`, off: 'Error', tilt: 'Tilt of the drone', computed: 'solved', truth: 'truth', all: ['on all four antennas', 'on some antennas', 'not received'],
     end: 'Error over the 40 s flight (95 % of the time within)', only: 'Four antennas only', imu: 'With gyro and accelerometer', slow: 'Slow motion', stop: 'Time stopped',
     foot: ['Flight and signals are simulated, no real drone. GPS L1 made as raw samples, tracked by a software receiver and solved with gnss multi-antenna of libgnss++',
-      'Waves drawn far slower than real. Attitudes counted: phases within 8 mm RMS, over 4° from each other, not upside down. The village is made up'],
+      'Waves drawn far slower than real. Attitudes counted: least-squares answers within 8 mm RMS, not upside down. The village is made up'],
   },
 }[new URLSearchParams(window.location.search).get('lang') || 'ja'];
 const CAPTIONS = [[0, 4.4], [4.4, 7.2], [7.2, 10.2], [10.2, 12.4], [12.4, 15.1], [15.1, 17.4], [17.4, 22], [22, 99]].map((c, i) => [...c, ...TEXT.captions[i]]);
@@ -179,7 +179,7 @@ export function frame(i, W = 1920, H = 1080) {
   const count = ease((f - 10.2) / 0.5) * (1 - ease((f - 16.9) / 0.3));
   if (count > 0) {
     ctx.globalAlpha = count; write(TEXT.fits, cx + 44, cy + 92, 34, { bold: true });
-    STAGES.forEach(([b, k], j) => { const v = ease((f - b) / 0.4); if (!v) return; ctx.globalAlpha = count * v; const now = j === STAGES.length - 1 || f < STAGES[j + 1][0]; const x = cx + 620 + 330 * j; write(String(j ? stageSets[j].length : Math.round(stageSets[j].length * ease((f - b) / 1.1))), x, cy + 128, 112, { bold: true, align: 'center', color: now ? TEAL : '#a9aaa7' }); write(TEXT.sats(k), x, cy + 186, 32, { align: 'center', color: now ? INK : SOFT }); if (j) write('→', x - 165, cy + 112, 52, { align: 'center', color: '#a9aaa7' }); });
+    STAGES.forEach(([b, k], j) => { const v = ease((f - b) / 0.4); if (!v) return; ctx.globalAlpha = count * v; const now = j === STAGES.length - 1 || f < STAGES[j + 1][0]; const x = cx + 620 + 330 * j; write(j ? String(stageSets[j].length) : TEXT.endless, x, cy + 128, 112, { bold: true, align: 'center', color: now ? TEAL : '#a9aaa7' }); write(TEXT.sats(k), x, cy + 186, 32, { align: 'center', color: now ? INK : SOFT }); if (j) write('→', x - 165, cy + 112, 52, { align: 'center', color: '#a9aaa7' }); });
   }
   if (live > 0 && stats < 1) {
     ctx.globalAlpha = live * (1 - stats); const now = D.obs_t.filter((q) => q <= t + 1e-6).at(-1); const [A, B] = [row('est', now), row('rot', now)];
