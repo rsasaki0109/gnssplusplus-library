@@ -11,7 +11,7 @@ import {
   shareCard, t, text, writeHash,
 } from './showcase.js';
 import { compareTracks, drawErrorChart, parseTruthCsv } from './simulatorview.js';
-import { drawSkyMap, parseCityGrid, timeIndexForHour, toLatLon, toLocal } from './skymap.js';
+import { drawSkyMap, LOS_CLASSES, losRange, parseCityGrid, timeIndexForHour, toLatLon, toLocal } from './skymap.js';
 
 const I18N = {
   ja: {
@@ -28,7 +28,7 @@ const I18N = {
     routeLength: '経路 {len} m、走行 {s} 秒ぶん',
     routeOne: '次の点をタップしてください',
     routeShort: '経路 {len} m：この速さでは短すぎます。点を足してください',
-    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keyMap: '3D 都市モデルで補正した位置', keySky: '地面の色：見える衛星の数（青緑は多い、赤は少ない）',
+    keyTruth: '本当の位置', keyFix: '受信機が出した位置', keyMap: '3D 都市モデルで補正した位置', keySky: '地面の色：ビルに遮られず見える衛星の数（GPS 以外も含む）',
     run: 'データを作る', running: '計算中…',
     stepRoute: '1. 経路の高さと、見える衛星を調べる',
     stepSim: '2. GPS L1 の信号（I/Q）を作る',
@@ -78,7 +78,7 @@ const I18N = {
     routeLength: 'Route: {len} m, {s} s of driving',
     routeOne: 'Tap the next point',
     routeShort: 'Route: {len} m, too short at this speed. Add a point',
-    keyTruth: 'true track', keyFix: 'where the receiver says it is', keyMap: 'corrected with the 3D city model', keySky: 'ground colour: satellites in view (teal many, red few)',
+    keyTruth: 'true track', keyFix: 'where the receiver says it is', keyMap: 'corrected with the 3D city model', keySky: 'Ground colour: satellites in view past the buildings (not only GPS)',
     run: 'Make the data', running: 'Computing…',
     stepRoute: '1. Heights along the route, satellites in the sky',
     stepSim: '2. Simulate the GPS L1 signal (I/Q)',
@@ -168,6 +168,14 @@ function postText() {
   return t('postText', { place: spotName(), result: done });
 }
 
+const MAP_SHADE = 'rgba(7,11,22,0.6)'; // over the map, so that the tracks stand out
+$('#sky-key ol').replaceChildren(...LOS_CLASSES.map((c, i) => {
+  const li = document.createElement('li');
+  li.style.background = `linear-gradient(${MAP_SHADE}, ${MAP_SHADE}), ${c.color}`;
+  li.textContent = losRange(i);
+  return li;
+}));
+
 function drawMap() {
   if (!grid) return;
   const canvas = $('#map');
@@ -175,7 +183,7 @@ function drawMap() {
   const tr = drawSkyMap(canvas, grid, k, { metric: 'los' });
   mapTransform = tr;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(7,11,22,0.6)';
+  ctx.fillStyle = MAP_SHADE;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   const line = (pts, color, width, dash = []) => {
     ctx.strokeStyle = color;

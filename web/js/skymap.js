@@ -85,6 +85,12 @@ export const PDOP_CLASSES = Object.freeze([
   { max: Infinity, color: '#4c0519', ja: '10超 / 不能', en: '> 10 / none' },
 ]);
 
+/** The counts of class i as text: "4–7", and "26+" for the last one. */
+export function losRange(i) {
+  const next = LOS_CLASSES[i + 1];
+  return next ? `${LOS_CLASSES[i].min}–${next.min - 1}` : `${LOS_CLASSES[i].min}+`;
+}
+
 export function losClass(count) {
   let found = LOS_CLASSES[0];
   for (const c of LOS_CLASSES) if (count >= c.min) found = c;

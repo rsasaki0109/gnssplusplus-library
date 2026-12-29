@@ -592,6 +592,7 @@ try {
   for (const [e, n] of [[-205, 65], [-60, 42]]) {
     await page.mouse.click(simBox.x + (0.5 + e / 520) * simBox.width, simBox.y + (0.5 - n / 520) * simBox.height);
   }
+  assert.match(await text('#sky-key'), /satellites in view[^]*0–3\s*4–7\s*8–11\s*12–17\s*18–25\s*26\+/);
   assert.match(await text('#route-note'), /^Route: 1[34]\d m, 10 s of driving/);
   const made = (re) => page.waitForFunction((r) => !document.querySelector('#result').hidden && new RegExp(r).test(document.querySelector('#verdict').textContent), re, { timeout: 300000 });
   await page.click('#run');

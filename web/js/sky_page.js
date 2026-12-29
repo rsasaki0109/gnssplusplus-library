@@ -6,7 +6,7 @@ import {
   setupLanguage, shareCard, t, text, tileAttribution, tilePainter, writeHash,
 } from './showcase.js';
 import {
-  bestAndWorst, cellIndex, drawDayBars, drawPointSky, drawSkyMap, localClock, LOS_CLASSES, losClass, parseCityGrid, parseCityPoint,
+  bestAndWorst, cellIndex, drawDayBars, drawPointSky, drawSkyMap, localClock, LOS_CLASSES, losClass, losRange, parseCityGrid, parseCityPoint,
   PDOP_CLASSES, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from './skymap.js';
 
@@ -200,10 +200,7 @@ function legend() {
     const swatch = document.createElement('i');
     swatch.style.background = c.color;
     let label = c[lang];
-    if (state.metric === 'los') {
-      const next = LOS_CLASSES[i + 1];
-      label += ` (${next ? `${c.min}–${next.min - 1}` : `${c.min}+`})`;
-    }
+    if (state.metric === 'los') label += ` (${losRange(i)})`;
     span.append(swatch, label);
     return span;
   }));

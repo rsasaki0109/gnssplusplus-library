@@ -107,6 +107,9 @@ canvas.wide { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 1
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; color: var(--muted); margin-top: 8px; }
 .legend span, .legend label:not([hidden]) { display: inline-flex; gap: 5px; align-items: center; }
+.skykey { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.skykey ol { display: flex; flex: 1 1 240px; max-width: 420px; margin: 0; padding: 0; list-style: none; }
+.skykey li { flex: 1; padding: 2px 0; text-align: center; color: #fff; font-weight: 700; font-size: 12px; text-shadow: 0 0 3px #000; white-space: nowrap; }
 .legend i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
 
 .big { font-size: 22px; font-weight: 700; margin: 4px 0; }
