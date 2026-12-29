@@ -83,5 +83,11 @@ FusionMeasurementSystem buildNhcUpdateWithMountingYaw(const FusionState& state,
                                                       double mounting_yaw_rad, double sigma_lateral_mps,
                                                       double sigma_vertical_mps);
 
+/**
+ * @brief Zero velocity of the IMU up and down across the direction of travel,
+ * which lies pitch_rad below body +X.
+ */
+FusionMeasurementSystem buildAcrossTravelUpdate(const FusionState& state, double pitch_rad, double sigma_mps);
+
 }  // namespace fusion_measurement
 }  // namespace libgnss

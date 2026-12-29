@@ -77,6 +77,9 @@ public:
         bool output_filter_heading_hold_steady_rate = false;
         /// With output_filter_lateral_constraint: nhc_estimate_mounting_yaw.
         bool output_filter_mounting_yaw = false;
+        /// With output_filter_lateral_constraint: while GNSS is missing, also zero velocity
+        /// across the direction of travel (Config::nhc_vertical_in_outage).
+        bool output_filter_outage_vertical = false;
         /// --output-prelatch-guard: Config::prelatch_position_guard on the
         /// output filter alone.
         bool output_filter_prelatch_guard = false;

@@ -726,6 +726,66 @@ TEST(FusionProcessorSyntheticTest, MountingPitchFromTheDirectionOfTravel) {
     EXPECT_EQ(off.x, up.x);
 }
 
+TEST(FusionProcessorSyntheticTest, OutageVerticalConstraintHoldsTheHeight) {
+    // An IMU whose nose points up by 2 deg on a level road; GNSS ends after 200 s, and from then on the
+    // vertical accelerometer reads 0.02 m/s^2 too much. Returns height error, pitch and mounting pitch.
+    struct Result { double height, along, pitch_deg, mounting_deg; Eigen::Matrix<double, 15, 15> covariance; };
+    const auto drive = [](bool vertical, bool mounting_yaw, double seconds) {
+        LooseCouplingProcessor::Config config;
+        config.align_static_window_s = 0.5;
+        config.lever_arm_body.setZero();
+        config.nhc_enable = true;
+        config.nhc_require_heading_alignment = true;
+        config.nhc_estimate_mounting_yaw = mounting_yaw;
+        config.nhc_sigma_vertical_mps = 100.0;
+        config.nhc_min_interval_s = 0.1;
+        config.mounting_pitch_enable = true;
+        config.nhc_vertical_in_outage = vertical;
+        LooseCouplingProcessor processor(config);
+        const double pitch = 2.0 * M_PI / 180.0;
+        double speed = 0.0, along = 0.0;
+        for (int i = 1; i * kDt <= seconds; ++i) {
+            const double t = i * kDt;
+            const double accel = t <= 3.0 ? 0.0 : t <= 13.0 ? 1.0 : std::sin(0.5 * (t - 13.0));
+            ImuSample sample;
+            sample.time = GNSSTime(2200, 100000.0 + t);
+            sample.accel_raw = Eigen::Vector3d(accel * std::cos(pitch) + kGravity * std::sin(pitch), 0.0,
+                                               kGravity * std::cos(pitch) - accel * std::sin(pitch) +
+                                                   (t > 200.0 ? 0.02 : 0.0));
+            processor.processImuSample(sample);
+            speed += accel * kDt;
+            along += speed * kDt;
+            if (i % 20 != 0 || t > 200.0 || !processor.isInitialized()) continue;
+            PositionSolution fix;  // at the equator: x up, y east
+            fix.time = sample.time;
+            fix.status = SolutionStatus::FIXED;
+            fix.num_satellites = 8;
+            fix.position_ecef = Eigen::Vector3d(6378137.0, along, 0.0);
+            fix.position_covariance = 1e-4 * Eigen::Matrix3d::Identity();
+            fix.has_velocity = true;
+            fix.velocity_ecef = Eigen::Vector3d(0.0, speed, 0.0);
+            fix.velocity_covariance = 1e-3 * Eigen::Matrix3d::Identity();
+            processor.processGnssSolution(fix);
+        }
+        const Eigen::Vector3d forward =
+            processor.state().nominal.attitude_body_to_enu * Eigen::Vector3d::UnitX();
+        return Result{processor.state().nominal.position_enu.z(), processor.state().nominal.position_enu.head<2>().norm(),
+                      std::asin(forward.z()) * 180.0 / M_PI,
+                      processor.mountingPitch().angleRad() * 180.0 / M_PI, processor.state().covariance};
+    };
+    for (const bool mounting_yaw : {false, true}) {
+        const Result off = drive(false, mounting_yaw, 260.0), on = drive(true, mounting_yaw, 260.0);
+        EXPECT_GT(std::abs(off.height), 20.0);
+        EXPECT_LT(std::abs(on.height), 0.3 * std::abs(off.height));
+        EXPECT_NEAR(on.pitch_deg, off.pitch_deg, 0.01);  // only the height and its rate are corrected
+        EXPECT_NEAR(on.along, off.along, 0.01 * std::abs(off.along));
+        // Nothing changes while GNSS is there, and the angle is not learnt from the filter alone.
+        const Result before = drive(true, mounting_yaw, 200.0);
+        EXPECT_EQ(before.covariance, drive(false, mounting_yaw, 200.0).covariance);
+        EXPECT_NEAR(on.mounting_deg, before.mounting_deg, 0.01);
+    }
+}
+
 TEST(FusionProcessorSyntheticTest, HeadingHoldAtRestIgnoresTheGyroOnlyWhileParked) {
     // Drives along body +X for 10 s, turns with 0.1 rad/s in its last 2 s,
     // stops, then stands for 30 s with a gyro reading of `parked_rate_dps`.

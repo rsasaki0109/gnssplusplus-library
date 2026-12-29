@@ -120,5 +120,19 @@ FusionMeasurementSystem buildNhcUpdateWithMountingYaw(const FusionState& state,
     return system;
 }
 
+FusionMeasurementSystem buildAcrossTravelUpdate(const FusionState& state, double pitch_rad, double sigma_mps) {
+    FusionMeasurementSystem system;
+    const Eigen::Matrix3d enu_to_body = state.nominal.attitude_body_to_enu.toRotationMatrix().transpose();
+    const Eigen::Vector3d velocity = enu_to_body * state.nominal.velocity_enu;
+    // The direction across the travel, in the body frame.
+    const Eigen::RowVector3d across(std::sin(pitch_rad), 0.0, std::cos(pitch_rad));
+    system.design_matrix = Eigen::MatrixXd::Zero(1, fusion_index::SIZE);
+    system.design_matrix.block<1, 3>(0, fusion_index::VELOCITY) = across * enu_to_body;
+    system.design_matrix.block<1, 3>(0, fusion_index::ATTITUDE) = across * attitude::skew(velocity);
+    system.residuals = Eigen::VectorXd::Constant(1, -across.dot(velocity));
+    system.covariance = Eigen::MatrixXd::Constant(1, 1, sigma_mps * sigma_mps);
+    return system;
+}
+
 }  // namespace fusion_measurement
 }  // namespace libgnss

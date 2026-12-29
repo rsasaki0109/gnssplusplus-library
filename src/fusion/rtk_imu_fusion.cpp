@@ -63,6 +63,8 @@ LooseCouplingProcessor::Config makeOutputFilterConfig(
         output_filter_config.nhc_max_tilt_sigma_rad = M_PI / 180.0;
         output_filter_config.nhc_min_interval_s = 0.1;
         output_filter_config.position_consider_attitude_above_nis_per_observation = 9.0;
+        output_filter_config.nhc_vertical_in_outage = config.output_filter_outage_vertical;
+        if (config.output_filter_outage_vertical) output_filter_config.mounting_pitch_enable = true;
     }
     return output_filter_config;
 }
