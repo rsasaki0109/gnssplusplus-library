@@ -85,7 +85,7 @@ export function drawErrorChart(canvas, fixes, { duration, at = null, map = null,
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0b1020';
   ctx.fillRect(0, 0, width, height);
-  const [left, right, top, bottom] = [46, 10, 14, height - 24 - (rtk.length ? 4 + 16 * rtk.length : 0)];
+  const [left, right, top, bottom] = [rtk.length ? 52 : 46, 10, 14, height - 24 - (rtk.length ? 4 + 16 * rtk.length : 0)];
   const worst = Math.max(...fixes.map((f) => f.error));
   const tick = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((v) => worst / v <= 4) || worst / 4;
   const max = Math.max(tick, Math.ceil(worst / tick) * tick);

@@ -89,7 +89,7 @@ const TEXT = {
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
     simIntroTitle: 'この道で RTK は<br>フィックスする？',
-    simIntroSub: '街に出る前にシミュレーション<br><small>GPS・みちびき・Galileo・BeiDou</small>',
+    simIntroSub: '街に出る前にシミュレーション<br><small>GPS・みちびき・Galileo・BeiDou<br>1・2・3 周波</small>',
     simDrawTag: '① 道をなぞる',
     simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
     simMakeTag: '② 信号を作る',
@@ -104,14 +104,14 @@ const TEXT = {
     simFilesTag: '④ ダウンロード',
     simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
     simRtkTag: '渋谷で RTK を試すと…',
-    simRtkCap: '<b class="c">フィックスしやすい</b>場所と<br>しない場所が分かる',
-    simRtkKey: ['しやすい', '時々', '間違い', 'しない'],
-    simRtkNote: '1〜3 周波の RTK を 16 回ずつ試した平均（基地局は 1 km 先）',
+    simRtkCap: '周波数を増やすと<br>どれだけ<b class="c">フィックス</b>しやすくなるか',
+    simRtkKey: ['毎回', 'たまに', '間違い', 'しない'],
+    simRtkNote: '16 回ずつ試した平均（基地局は 1 km 先）　地図の点は 3 周波',
     simSdrTag: '別の受信ソフト GNSS-SDR に渡すと…',
     simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
     simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
     simOutroTitle: '街に出る前に、<br>ブラウザで試そう',
-    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo・BeiDou<br>ソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
+    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo・BeiDou<br>L1 はソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
     simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
     simDataOsm: '建物: © OpenStreetMap contributors　計算: libgnss++　補正は信号を作ったのと同じモデルを使う理想条件',
     outroTitle: 'ぜんぶブラウザで動く',
@@ -140,7 +140,7 @@ const TEXT = {
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
     simIntroTitle: 'Will RTK fix<br>on this street?',
-    simIntroSub: 'Simulate it before you go out<br><small>GPS, QZSS, Galileo and BeiDou</small>',
+    simIntroSub: 'Simulate it before you go out<br><small>GPS, QZSS, Galileo and BeiDou<br>on 1, 2 and 3 frequencies</small>',
     simDrawTag: '① Draw a route',
     simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
     simMakeTag: '② Make the signals',
@@ -155,14 +155,14 @@ const TEXT = {
     simFilesTag: '④ Download',
     simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
     simRtkTag: 'Now try RTK, in Shibuya…',
-    simRtkCap: 'See where it is <b class="c">likely to fix</b><br>and where it is not',
-    simRtkKey: ['likely', 'now and then', 'wrong', 'no fix'],
-    simRtkNote: 'RTK on 1, 2 and 3 bands, mean of 16 runs, base station 1 km away',
+    simRtkCap: 'How much more often it <b class="c">fixes</b><br>with more frequencies',
+    simRtkKey: ['every run', 'a few runs', 'wrong', 'no fix'],
+    simRtkNote: 'Mean of 16 runs each, base station 1 km away · Dots on the map: 3 bands',
     simSdrTag: 'Feed it to another receiver: GNSS-SDR',
     simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
     simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
     simOutroTitle: 'Try it in your browser<br>before you go out',
-    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo, BeiDou<br>Checked with software receivers, not hardware<br>Do not transmit the signals</small>',
+    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo, BeiDou<br>L1 checked with software receivers, not hardware<br>Do not transmit the signals</small>',
     simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
     simDataOsm: 'Buildings: © OpenStreetMap contributors · libgnss++ · Best case: same model as the signals',
     outroTitle: 'All in your browser',
@@ -417,7 +417,7 @@ const scenes = {
   },
   // Hook, a tapped route, the run, the replay and the files.
   async simMake() {
-    const page = await openSimulator('', T.simDrawTag, T.simDrawCap);
+    const page = await openSimulator('&i=1', T.simDrawTag, T.simDrawCap);
     await layoutSimulator(page, ['#map', '#sky-key', '#route-note'], T.simDrawTag, T.simDrawCap);
     await page.evaluate(() => { document.querySelector('#route-note').style.cssText = 'font-size:20px;font-weight:700;text-align:center;margin:22px 0;color:#e2e8f0'; });
     const taps = await page.evaluate(async () => {
@@ -501,6 +501,7 @@ const scenes = {
     const page = await openSimulator('&q=1&e=1&c=1&k=1', T.simRtkTag, T.simRtkCap, 'shibuya');
     await runSimulator(page);
     await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simRtkTag, T.simRtkCap);
+    await page.evaluate(() => { document.querySelector('#chart').style.height = '132px'; });
     // The map enlarged around the drive, and a key to the RTK colours.
     await page.evaluate(async ({ note, key }) => {
       const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
