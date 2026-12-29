@@ -33,7 +33,7 @@ tests).
 `gnss_rinex_info`, `gnss_visibility`, `gnss_spp`, `gnss_solve`, `gnss_fuse`,
 `gnss_ppp`, `gnss_fgo` (Eigen backend; GTSAM is not built), and
 `gnss_signal_sim` / `gnss_signal_rx` (the Canyon demo and `spoof.html`) and
-`gnss_city_visibility` (`sky.html`). Each `.js` is an
+`gnss_city_visibility` (`sky.html`) and `gnss_multi_antenna` (`drone.html`). Each `.js` is an
 ES module whose default export is an Emscripten module factory:
 
 ```js

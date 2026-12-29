@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = ROOT / "web"
 TOOLS = ("gnss_convert", "gnss_rinex_info", "gnss_visibility", "gnss_spp", "gnss_solve", "gnss_fuse", "gnss_ppp", "gnss_fgo",
-         "gnss_signal_sim", "gnss_signal_rx", "gnss_city_visibility")
+         "gnss_signal_sim", "gnss_signal_rx", "gnss_city_visibility", "gnss_multi_antenna")
 # Sample inputs offered by the GUI ("Load files" / "Run demo pipeline").
 SAMPLES = {
     "rover.rtcm": "tests/fixtures/realtime_stress/rover.rtcm",
@@ -52,6 +52,8 @@ SAMPLES = {
     "outage_plain.pos": "tests/fixtures/attitude_view/outage_plain.pos",
     "outage_preset.att.csv": "tests/fixtures/attitude_view/outage_preset.att.csv",
     "outage_preset.pos": "tests/fixtures/attitude_view/outage_preset.pos",
+    **{f"drone_{name}": f"tests/fixtures/multi_antenna_flight/{name}"
+       for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "imu.csv", "truth.csv")},
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -82,6 +84,9 @@ them with 60 s of GNSS observations left out (same README).
 signal_sim.nav: GPS broadcast ephemerides of 2024-07-23 (GPS week 2324) that
 the Canyon and Spoofing demos simulate signals from
 (tests/fixtures/signal_sim/base.nav).
+
+drone_*: a simulated 40 s flight of a drone with four GPS antennas and an IMU
+(tests/fixtures/multi_antenna_flight/README.md); no real drone.
 
 sky_2024205.nav: multi-GNSS broadcast ephemerides of 2024-07-23 from the IGS
 (thinned; tests/fixtures/sky_forecast/README.md), the satellites of the

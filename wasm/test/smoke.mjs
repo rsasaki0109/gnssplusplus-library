@@ -10,7 +10,8 @@
 // urban canyon demo (gnss_signal_sim -> gnss_signal_rx -> SPP / map-aided), the
 // street-level visibility map (gnss_city_visibility over PLATEAU buildings), the
 // radio propagation page (ray-traced paths, then GPS I/Q through the same
-// buildings -> receiver -> SPP / 3D-map-aided SPP), the signal simulator page
+// buildings -> receiver -> SPP / 3D-map-aided SPP), the attitude of a drone from
+// four antennas (gnss_multi_antenna), the signal simulator page
 // (a drive through the buildings -> reacquiring receiver -> SPP) and
 // the GPS spoofing demo (spoofed I/Q -> receiver checks -> SPP). With
 // --samples, also PPP with Galileo HAS (IDD and E6-B pages), MADOCA-PPP and
@@ -25,9 +26,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTool } from '../../web/js/engine.js';
 import {
   buildCanyonCommands, buildCityTrackCommand, buildCityVisibilityCommand, buildConvertCommand, buildInfoCommand, buildPostCommand,
-  buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
+  buildMultiAntennaCommand, buildPropagationCommands, buildSimulatorCommands, buildSpoofCityCommands, buildSpoofCommands, buildVisibilityCommand, CANYON_SCENE, SKY_SPOTS, SPOOF_TARGETS,
   spoofSceneAt, spoofSceneInCity,
 } from '../../web/js/commands.js';
+import { DRONE_SAMPLE, errorSummary as attitudeErrors, parseFlight } from '../../web/js/flight_data.js';
 import { nlosError, satellitesFor } from '../../web/js/propview.js';
 import { parseCityGrid, parseCityPoint } from '../../web/js/skymap.js';
 import { compareTracks, parseTruthCsv } from '../../web/js/simulatorview.js';
@@ -49,6 +51,8 @@ const FIXTURES = {
   'synthetic_ppp.clk': 'demo/fixtures/synthetic_ppp.clk',
   'signal_sim.nav': 'tests/fixtures/signal_sim/base.nav',
   'sky_2024205.nav': 'tests/fixtures/sky_forecast/brdc_2024205_thin.nav',
+  ...Object.fromEntries(['ant1.obs', 'ant2.obs', 'ant3.obs', 'ant4.obs', 'imu.csv', 'truth.csv']
+    .map((name) => [`drone_${name}`, `tests/fixtures/multi_antenna_flight/${name}`])),
   'city_marunouchi.gml': 'tests/fixtures/plateau/marunouchi_lod1.gml',
   'city_midtown.gml': 'tests/fixtures/osm/midtown_lod1.gml',
 };
@@ -508,6 +512,18 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     + `fix ${streetMiss.toFixed(1)} m from 300 m north`);
   assert.equal(streetChecks.alarm, true);
   assert.ok(streetMiss < 30, `spoofing in a street: fix ${streetMiss} m off`);
+
+  // Attitude from four antennas on a drone (drone.html), without and with IMU. Native gnss multi-antenna on the same files:
+  // 396 epochs, 95 % within 2.18 degrees; 379 epochs, 95 % within 1.11 degrees.
+  const truth = parseFlight('drone_truth.csv', text('drone_truth.csv'));
+  for (const [imu, epochs, p95] of [[null, 396, 2.18], ['drone_imu.csv', 379, 1.11]]) {
+    await run(buildMultiAntennaCommand({ ...DRONE_SAMPLE, imu, out: 'drone_attitude.csv' }));
+    const flight = parseFlight('drone_attitude.csv', text('drone_attitude.csv'));
+    const errors = attitudeErrors(flight, truth);
+    log(`Drone attitude${imu ? ' with IMU' : ''}: ${flight.n} epochs, 95 % within ${errors.p95.toFixed(2)} degrees`);
+    assert.equal(flight.n, epochs);
+    assert.ok(Math.abs(errors.p95 - p95) < 0.02, `drone attitude: p95 ${errors.p95}, native ${p95}`);
+  }
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });
