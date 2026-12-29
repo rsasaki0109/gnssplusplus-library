@@ -366,6 +366,8 @@ speed and a jammer or a spoofer, and download the result.
   (`gnss city-visibility --track-csv`).
 - **Other receivers.** With *No buildings* and 36 s or more there is also a
   configuration for [GNSS-SDR](#receiving-with-gnss-sdr).
+- **RTK.** *Try RTK too* shows where RTK would fix, and where it would fix
+  wrongly ([below](#will-rtk-fix-there)).
 - **Limits.** Up to 45 s, because the receiver holds the capture in memory.
   The ephemerides are those of 2024-07-23. Where few satellites are in
   view there may be no position; the data are valid all the same.
@@ -474,6 +476,41 @@ It is not better everywhere: in Marunouchi the error grows from 3.7 to 5.3 m,
 and to 16.7 m with all systems. BeiDou makes a run take about three times as long
 as GPS alone, most of it to search for satellites behind buildings again every
 second.
+
+#### Will RTK fix there?
+
+*Try RTK too* also makes the signals of a base station, receives them with the
+same receiver, and runs `gnss solve` on the two RINEX files. The true track is
+known, so the page counts the right fixes and the wrong ones (30 cm or more off).
+
+- **Base station.** 1 km north of the start and 30 m higher, with an open sky,
+  50 dB-Hz, other noise and no interference.
+- **Solver.** `--mode kinematic --preset robot --elevation-mask-deg 10`: single
+  frequency, from a cold start.
+- **Not with the spoofer.**
+
+Right fixes in the example drives (13:00, 20 s at 36 km/h), out of the epochs:
+
+| Place | Epochs | GPS | GPS, Galileo | All |
+|---|---|---|---|---|
+| Marunouchi | 40 | 0 | 0 | 11 |
+| Nishi-Shinjuku | 40 | 0 | 2 | 3 |
+| Shibuya | 40 | 0 | 0 | 6 |
+| Umeda | 40 | 0 | 0 | 0 |
+| New York, Midtown | 40 | 0 | 0 | 0 |
+| London, the City | 32 | 0 | 0 | 3 |
+| Hong Kong, Central | 40 | 0 | 4 | 5 |
+| Singapore, Raffles Place | 40 | 0 | 0 | 0 (and 1 wrong) |
+
+Without the buildings, Marunouchi gets 34 of 40 with GPS and 38 with GPS and
+Galileo, and London 30 of 32 with both.
+
+- **Accuracy.** Right fixes are 0.3 to 3 cm off. Up to 3 cm of that is the clock
+  of the receiver: its time is up to 3 ms off, and the car moves 10 m/s.
+- **The count is a guide.** With other noise at the base station, Shibuya gets 2
+  to 10 of 40 with all systems, London 3 to 11 of 32, Umeda and Singapore none.
+- **What it is not.** Reflections are single and the walls plain, and there is
+  one frequency. RTK on two frequencies, or another receiver, fixes more or less.
 
 #### Several reflections at once
 

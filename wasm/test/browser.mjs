@@ -627,9 +627,20 @@ try {
   await page.uncheck('#qzss');
   await page.uncheck('#galileo');
   await page.uncheck('#beidou');
+  // RTK with a base station, under an open sky.
+  await page.check('#galileo');
+  await page.check('#rtk');
   await page.check('#open');
-  assert.match(page.url(), /&o=1/);
-  await page.uncheck('#open');
+  assert.match(page.url(), /&e=1&k=1&o=1/);
+  await page.click('#run');
+  await made('RTK: ');
+  log(`simulator page, RTK: ${await text('#status')} · ${await text('#verdict')}`);
+  const [, rtkFixes, rtkCm] = (await text('#verdict')).match(/RTK: (\d+) of 20 epochs fixed, (\d+) cm off/).map(Number);
+  assert.ok(rtkFixes >= 10 && rtkCm <= 5, `${rtkFixes} fixes, ${rtkCm} cm`);
+  assert.match(await text('#cmdline'), /gnss solve --rover sim.obs --base base.obs/);
+  assert.equal(await page.isVisible('#files button[data-file$="-base.obs"]'), true);
+  await shot('web_app_simulator_rtk.png');
+  for (const id of ['#galileo', '#rtk', '#open']) await page.uncheck(id);
   await page.selectOption('#interference', 'chirp');
   assert.equal(await page.isVisible('#result'), false); // the old data no longer match the settings
   await page.fill('#jam', '45');
