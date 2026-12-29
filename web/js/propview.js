@@ -250,7 +250,8 @@ function drawLabels(ctx, labels, occupied, width, height) {
 /**
  * The 3D view: buildings around the antenna and every satellite's rays.
  * opts: { view: {yaw, pitch, zoom}, highlight: id | null, echoes: bool,
- *         error: {east, north, up} | null, fixes: [{ east, north, color, label }] }
+ *         error: {east, north, up} | null, fixes: [{ east, north, color, label }],
+ *         labels: false for none }
  */
 export function drawScene(canvas, scene, sats, opts = {}) {
   const { ctx, width, height } = prepare(canvas);
@@ -294,7 +295,7 @@ export function drawScene(canvas, scene, sats, opts = {}) {
   // Compass letters first: the buildings in front of one hide it.
   ctx.font = '600 13px system-ui, sans-serif';
   ctx.fillStyle = 'rgba(226,232,240,0.75)';
-  for (const [label, e, n] of [['N', 0, R + 12], ['E', R + 12, 0], ['S', 0, -R - 12], ['W', -R - 12, 0]]) {
+  if (opts.labels !== false) for (const [label, e, n] of [['N', 0, R + 12], ['E', R + 12, 0], ['S', 0, -R - 12], ['W', -R - 12, 0]]) {
     const p = cam.project([e, n, g]);
     if (p) ctx.fillText(label, p[0] - 4, p[1] + 4);
   }
@@ -400,7 +401,7 @@ export function drawScene(canvas, scene, sats, opts = {}) {
   }
 
   if (a) occupied.push([a[0] - 9, a[1] - 9, 18, 18]);
-  drawLabels(ctx, labels, occupied, width, height);
+  if (opts.labels !== false) drawLabels(ctx, labels, occupied, width, height);
   return cam;
 }
 
