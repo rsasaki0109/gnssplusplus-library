@@ -179,7 +179,11 @@ bool RTKProcessor::resolveAmbiguities() {
     const auto& sat_data = current_sat_data_;
 
     const int min_lock = std::max(1, rtk_config_.min_lock_count);
-    return resolveAmbiguities(buildDoubleDifferencePairs(sat_data, min_lock, true));
+    if (rtk_config_.max_left_out_satellites_for_ar <= 0) {
+        return resolveAmbiguities(buildDoubleDifferencePairs(sat_data, min_lock, true));
+    }
+    const auto dd_pairs = buildDoubleDifferencePairs(sat_data, min_lock, true);
+    return resolveAmbiguities(dd_pairs) || resolveWithoutBiasedSatellites(dd_pairs);
 }
 
 void RTKProcessor::tryWlNlFallback(int na,
@@ -439,15 +443,7 @@ bool RTKProcessor::resolveAmbiguities(std::vector<DDPair> dd_pairs) {
         }
         const int satellite_count = static_cast<int>(ratio_satellites.size());
         debug_telemetry_.ratio_satellite_count = satellite_count;
-        if (satellite_count >= 20) {
-            effective_ratio_threshold = 1.5;
-        } else if (satellite_count >= 15) {
-            effective_ratio_threshold = 2.0;
-        } else if (satellite_count >= 10) {
-            effective_ratio_threshold = 2.5;
-        } else {
-            effective_ratio_threshold = 3.0;
-        }
+        effective_ratio_threshold = satelliteCountRatioThreshold(satellite_count);
     }
     if (rtk_config_.ar_policy != RTKConfig::ARPolicy::DEMO5_CONTINUOUS) {
         if (consecutive_fix_count_ >= rtk_config_.min_hold_count && has_last_fixed_position_) {

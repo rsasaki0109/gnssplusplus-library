@@ -434,4 +434,74 @@ TEST(RtkDopplerTimeUpdate, FloatFollowsTheRoverAndAveragesTheCode) {
     EXPECT_LE(carried.mean_error_m, 1.1 * seeded.mean_error_m);
 }
 
+// RTKConfig::max_left_out_satellites_for_ar: one satellite whose phase is a
+// constant part of a cycle off, by its rank in elevation (0 = highest, the
+// reference satellite), or none.
+// The rover is level with the base: the scene has no troposphere, the solver
+// models one.
+const Vector3d kLevelRover = kBase + Vector3d(0.0, 40.0, 30.0);
+
+struct LeaveOutResult {
+    int fixes = 0;
+    int wrong = 0;
+};
+
+LeaveOutResult runBiasedSatelliteScene(int max_left_out, int biased_rank,
+                                       double bias_cycles) {
+    const auto nav = constellation();
+    auto prns = visible(nav, epochTime(0.0), kLevelRover, 15.0);
+    std::sort(prns.begin(), prns.end(), [&](uint8_t a, uint8_t b) {
+        return geometry(nav, a, epochTime(0.0), kLevelRover).elevation_rad >
+               geometry(nav, b, epochTime(0.0), kLevelRover).elevation_rad;
+    });
+    RTKProcessor::RTKConfig config;
+    config.position_mode = RTKProcessor::RTKConfig::PositionMode::KINEMATIC;
+    config.elevation_mask = 5.0 * M_PI / 180.0;
+    config.ratio_threshold = 3.0;
+    config.ambiguity_ratio_threshold = 3.0;
+    config.max_left_out_satellites_for_ar = max_left_out;
+    RTKProcessor processor(config);
+    ProcessorConfig processor_config;
+    processor_config.elevation_mask = 5.0;
+    EXPECT_TRUE(processor.initialize(processor_config));
+    processor.setBasePosition(kBase);
+    LeaveOutResult result;
+    for (int epoch = 0; epoch < 60; ++epoch) {
+        const double t = epoch;
+        auto rover = observations(nav, epochTime(t), kLevelRover, 30.0, prns, 0.0);
+        const auto base = observations(nav, epochTime(t), kBase, 10.0, prns, 500.0);
+        rover.receiver_position = kLevelRover;
+        for (auto& obs : rover.observations) {
+            if (biased_rank >= 0 && obs.satellite.prn == prns[biased_rank]) {
+                obs.carrier_phase += bias_cycles;
+            }
+        }
+        const auto solution = processor.processRTKEpoch(rover, base, nav);
+        if (solution.status == SolutionStatus::FIXED) {
+            ++result.fixes;
+            result.wrong += (solution.position_ecef - kLevelRover).norm() > 0.1;
+        }
+    }
+    return result;
+}
+
+TEST(RtkLeaveOutSatellites, FixesWithoutTheBiasedSatelliteEvenIfItIsTheReference) {
+    EXPECT_EQ(RTKProcessor::RTKConfig().max_left_out_satellites_for_ar, 0);
+    // Rank and bias; the reference is half a cycle off.
+    for (const auto& [rank, bias] : {std::pair(0, 0.5), std::pair(2, 0.4)}) {
+        const auto off = runBiasedSatelliteScene(0, rank, bias);
+        const auto on = runBiasedSatelliteScene(1, rank, bias);
+        EXPECT_LT(off.fixes - off.wrong, 10) << rank;
+        EXPECT_GT(on.fixes, 45) << rank;
+        EXPECT_EQ(on.wrong, 0) << rank;
+    }
+}
+
+TEST(RtkLeaveOutSatellites, CostsNoFixWithoutABiasedSatellite) {
+    const auto off = runBiasedSatelliteScene(0, -1, 0.0);
+    const auto on = runBiasedSatelliteScene(1, -1, 0.0);
+    EXPECT_GE(on.fixes, off.fixes);
+    EXPECT_EQ(on.wrong, 0);
+}
+
 }  // namespace

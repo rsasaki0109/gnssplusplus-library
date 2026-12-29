@@ -150,8 +150,11 @@ struct SolveConfig {
     double low_ratio_guard_threshold = 0.0;
     int low_ratio_min_fixed_ambiguities = 0;
     double low_count_rescue_ratio_threshold = 0.0;
+    bool low_count_rescue_ratio_threshold_set = false;
     int low_count_rescue_min_fixed_ambiguities = 4;
+    bool low_count_rescue_min_fixed_ambiguities_set = false;
     double low_count_rescue_max_history_speed_mps = 0.0;
+    bool low_count_rescue_max_history_speed_mps_set = false;
     int min_hold_count = 5;
     double hold_ratio_threshold = 2.0;
     bool hold_fix_unchanged_set = false;
@@ -188,6 +191,10 @@ struct SolveConfig {
     bool doppler_time_update_sigma_mps_set = false;
     double phase_motion_slip_threshold = 0.0;
     bool phase_motion_slip_threshold_set = false;
+    int max_left_out_satellites_for_ar = 0;
+    int min_lock_count_for_ar = 5;
+    bool min_lock_count_for_ar_set = false;
+    bool max_left_out_satellites_for_ar_set = false;
     double cycle_slip_threshold = 0.05;
     double doppler_slip_threshold = 0.20;
     double code_slip_threshold = 5.0;
@@ -1504,6 +1511,11 @@ void printAdvancedUsage(const char* program_name) {
         << "                             others agree on has slipped. Used in place of the\n"
         << "                             Doppler test, which also flags speeding up and braking\n"
         << "                             (e.g. 0.05; default: 0, off)\n"
+        << "  --ar-leave-out-sats <n>    When the ambiguities of all satellites together do not\n"
+        << "                             resolve, solve again without one satellite at a time,\n"
+        << "                             up to n of them (e.g. 3; default: 0, off)\n"
+        << "  --min-ar-lock-epochs <n>   Epochs without a slip before a signal takes part in\n"
+        << "                             ambiguity resolution (default: 5)\n"
         << "  --cycle-slip-threshold <m> Geometry-free L1/L2 slip threshold (default: 0.05)\n"
         << "  --doppler-slip-threshold <m>\n"
         << "                             Doppler-predicted phase slip threshold (default: 0.20);\n"
@@ -2081,7 +2093,9 @@ void applyRTKTuningPreset(SolveConfig& config) {
             // (docs/rtk_robot_preset.md): slips are found from all carrier
             // phases together, the position is carried over with the Doppler
             // velocity, reflected signals much weaker than their elevation
-            // explains are left out, and a FIX needs 8 fixed ambiguities.
+            // explains are left out, a satellite that keeps the others from
+            // resolving is left out too, and a FIX needs 8 fixed ambiguities,
+            // or 6 with a high ratio.
             if (config.preset == RTKTuningPreset::ROBOT) {
                 if (!config.phase_motion_slip_threshold_set) config.phase_motion_slip_threshold = 0.05;
                 if (!config.doppler_time_update_sigma_mps_set) config.doppler_time_update_sigma_mps = 0.2;
@@ -2089,6 +2103,15 @@ void applyRTKTuningPreset(SolveConfig& config) {
                 if (!config.max_consecutive_nonfix_for_reset_set) config.max_consecutive_nonfix_for_reset = 60;
                 if (!config.low_ratio_guard_threshold_set) config.low_ratio_guard_threshold = 1e9;
                 if (!config.low_ratio_min_fixed_ambiguities_set) config.low_ratio_min_fixed_ambiguities = 8;
+                if (!config.max_left_out_satellites_for_ar_set) config.max_left_out_satellites_for_ar = 3;
+                if (!config.min_lock_count_for_ar_set) config.min_lock_count_for_ar = 3;
+                if (!config.low_count_rescue_ratio_threshold_set) config.low_count_rescue_ratio_threshold = 5.0;
+                if (!config.low_count_rescue_min_fixed_ambiguities_set) {
+                    config.low_count_rescue_min_fixed_ambiguities = 6;
+                }
+                if (!config.low_count_rescue_max_history_speed_mps_set) {
+                    config.low_count_rescue_max_history_speed_mps = 30.0;
+                }
                 if (!config.snr_elevation_mask_margin_dbhz_set) config.snr_elevation_mask_margin_dbhz = 8.0;
                 // Learned, not the fixed F9P curve: another receiver reports
                 // other C/N0 levels and would lose its good signals.
@@ -2495,14 +2518,17 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         }
         if (arg == "--low-count-rescue-ratio" && i + 1 < argc) {
             config.low_count_rescue_ratio_threshold = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.low_count_rescue_ratio_threshold_set = true;
             continue;
         }
         if (arg == "--low-count-rescue-min-fixed" && i + 1 < argc) {
             config.low_count_rescue_min_fixed_ambiguities = libgnss_apps::optionInt(arg, argv[++i]);
+            config.low_count_rescue_min_fixed_ambiguities_set = true;
             continue;
         }
         if (arg == "--low-count-rescue-max-history-speed" && i + 1 < argc) {
             config.low_count_rescue_max_history_speed_mps = libgnss_apps::optionDouble(arg, argv[++i]);
+            config.low_count_rescue_max_history_speed_mps_set = true;
             continue;
         }
         if (arg == "--float-bridge-tail-guard") {
@@ -2784,6 +2810,12 @@ SolveConfig parseArguments(int argc, char* argv[]) {
         } else if (arg == "--phase-motion-slip-threshold" && i + 1 < argc) {
             config.phase_motion_slip_threshold = libgnss_apps::optionDouble(arg, argv[++i]);
             config.phase_motion_slip_threshold_set = true;
+        } else if (arg == "--ar-leave-out-sats" && i + 1 < argc) {
+            config.max_left_out_satellites_for_ar = libgnss_apps::optionInt(arg, argv[++i]);
+            config.max_left_out_satellites_for_ar_set = true;
+        } else if (arg == "--min-ar-lock-epochs" && i + 1 < argc) {
+            config.min_lock_count_for_ar = libgnss_apps::optionInt(arg, argv[++i]);
+            config.min_lock_count_for_ar_set = true;
         } else if (arg == "--rtk-canyon-carrier-prior") {
             config.enable_canyon_carrier_prior = true;
         } else if (arg == "--cycle-slip-threshold" && i + 1 < argc) {
@@ -3223,6 +3255,12 @@ SolveConfig parseArguments(int argc, char* argv[]) {
     }
     if (!(config.phase_motion_slip_threshold >= 0.0)) {
         argumentError("--phase-motion-slip-threshold must be >= 0", argv[0]);
+    }
+    if (config.max_left_out_satellites_for_ar < 0) {
+        argumentError("--ar-leave-out-sats must be >= 0", argv[0]);
+    }
+    if (config.min_lock_count_for_ar < 1) {
+        argumentError("--min-ar-lock-epochs must be >= 1", argv[0]);
     }
     if (!(config.doppler_time_update_sigma_mps >= 0.0)) {
         argumentError("--doppler-time-update-sigma must be >= 0", argv[0]);
@@ -3851,6 +3889,8 @@ int main(int argc, char* argv[]) {
         rtk_config.enable_canyon_carrier_prior = config.enable_canyon_carrier_prior;
         rtk_config.doppler_time_update_sigma_mps = config.doppler_time_update_sigma_mps;
         rtk_config.phase_motion_slip_threshold = config.phase_motion_slip_threshold;
+        rtk_config.min_lock_count = config.min_lock_count_for_ar;
+        rtk_config.max_left_out_satellites_for_ar = config.max_left_out_satellites_for_ar;
         rtk_config.cycle_slip_threshold = config.cycle_slip_threshold;
         rtk_config.doppler_slip_threshold = config.doppler_slip_threshold;
         rtk_config.code_slip_threshold = config.code_slip_threshold;

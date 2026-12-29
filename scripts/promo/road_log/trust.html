@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:NS;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-700-normal.woff2)}
+@font-face{font-family:NS;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-japanese-900-normal.woff2)}
+@font-face{font-family:NL;font-weight:700;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-700-normal.woff2)}
+@font-face{font-family:NL;font-weight:900;src:url(/node_modules/@fontsource/noto-sans-jp/files/noto-sans-jp-latin-900-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+body{width:1080px;height:1920px;overflow:hidden;background:#060a13;color:#fff;font-family:NL,NS,"DejaVu Sans","Liberation Sans",sans-serif;font-weight:700;font-feature-settings:"palt"}
+canvas{position:absolute;inset:0}
+.shade{position:absolute;inset:0;background:linear-gradient(#060a13d8 0,#060a13a0 17%,#060a1300 31%,#060a1300 72%,#060a13d8 85%,#060a13f4 100%)}
+.s{position:absolute;left:0;right:0;opacity:0;text-align:center}.top{top:200px}
+h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-shadow:0 4px 30px #060a13c0,0 0 10px #060a13}
+.m{color:#4df0b4}.w{color:#ff6b78}.y{color:#ffe04d}.g{color:#a9b7d0}
+#cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:150px;font-size:134px;line-height:1.14}#cover .big{font-size:250px}
+#cover .two{position:absolute;left:60px;right:60px;top:1375px;display:grid;grid-template-columns:1fr 1fr;gap:24px;font-size:42px;line-height:1.3}#cover .two div{background:#0a1220f0;border-radius:26px;padding:22px 0 26px}#cover .two b{display:block;font-size:92px;font-weight:900}
+#foot{position:absolute;left:30px;right:30px;bottom:110px;text-align:center;font-size:24px;line-height:1.5;color:#d3dcea}
+.panel{width:1000px;margin:auto;background:#0a1220f2;border-radius:30px}
+.rows{padding:22px 40px 12px}.row{display:grid;grid-template-columns:1fr 200px 270px;align-items:center;text-align:left;font-size:50px;font-weight:900;height:104px}.row i{font-style:normal;text-align:center;border-radius:16px;background:#fff;color:#060a13;padding:6px 0;font-size:46px}.row i.no{background:#46598a;color:#fff}.row b{text-align:right;font-size:78px;font-variant-numeric:tabular-nums}.row small{font-size:42px}
+#logo{position:absolute;left:36px;top:36px;width:84px;border-radius:10px;opacity:0}#full{position:absolute;inset:0;background:#060a13;opacity:0}
+.btn{display:inline-block;margin-top:60px;padding:28px 54px;border-radius:24px;background:#4df0b4;color:#06120d;font-size:50px;font-weight:900}
+</style>
+</head><body>
+<canvas id="view" width="1080" height="1920"></canvas><div class="shade"></div><div id="full"></div><img id="logo" alt="">
+<div class="s top" id="p1"><h1 id="h1"></h1></div><div class="s top" id="a"><h1 id="h2"></h1></div><div class="s top" id="o"><h1 id="h3"></h1></div>
+<div class="s top" id="w"><h1 id="h4"></h1></div><div class="s top" id="q"><h1 id="h5"></h1></div>
+<div class="s" id="lp" style="top:1130px"><div class="panel"><div class="rows" id="rows"></div><div id="plot"></div></div></div>
+<div class="s" id="wp" style="top:560px"><div class="panel" id="bars"></div></div>
+<div class="s" id="qp" style="top:560px"><div class="panel" id="table"></div></div>
+<div class="s" id="f" style="top:600px"><h1 style="font-size:104px" id="h6"></h1><div class="btn" id="btn"></div>
+ <p style="margin-top:44px;font-size:38px;color:#c4cede">github.com/rsasaki0109/gnssplusplus-library</p></div>
+<div id="cover"><h1 id="h0"></h1><div class="two" id="two"></div></div>
+<div id="foot"></div>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+// What a robot is told while RTK says FIX. Data: prepare_trust.py (after prepare_why.py). Japanese, or English with ?lang=en.
+const EN=new URLSearchParams(location.search).get('lang')==='en',tx=(ja,en)=>EN?en:ja,$=i=>document.getElementById(i),get=async u=>(await fetch(u)).json(),P=await get('/why/data.json'),D=await get('/trust/data.json'),G=P.photo;
+if(EN)document.documentElement.lang='en';
+await Promise.all(['700','900'].flatMap(w=>[document.fonts.load(w+' 40px NS','走'),document.fonts.load(w+' 40px NL','a')]));
+const photo=new Image();photo.src='/why/photo.jpg';await photo.decode();$('logo').src='/why/logo.jpg';await $('logo').decode();
+const R=new THREE.WebGLRenderer({canvas:$('view'),antialias:true,preserveDrawingBuffer:true});R.setSize(1080,1920,false);R.outputColorSpace=THREE.SRGBColorSpace;
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),ease=x=>{x=cl(x);return x*x*(3-2*x)},mix=(a,b,k)=>a+(b-a)*k,pct=x=>Math.round(100*x),num=x=>(+x).toLocaleString('en-US');
+const T=P.track,GREEN='#dfe9ff',RED='#dfe9ff';
+// The scene in metres east, north and up from the robot's ground: the real models, and the aerial photo for the view from high up.
+const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(50,1080/1920,1,9000);cam.up.set(0,0,1);
+const tex=new THREE.Texture(photo);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=16;tex.needsUpdate=true;
+const GW=G.size[0]*G.m_per_px,GH=G.size[1]*G.m_per_px,uv=(x,y)=>[(x-G.west)/GW,1-(G.north-y)/GH];
+const lit=new THREE.MeshBasicMaterial({map:tex,color:new THREE.Color(1.55,1.55,1.5)});
+const flat=new THREE.Mesh(new THREE.PlaneGeometry(GW,GH),lit);flat.position.set(G.west+GW/2,G.north-GH/2,0);sc.add(flat);Object.assign(lit,{transparent:true,depthTest:false,depthWrite:false});
+const sky=new THREE.Mesh(new THREE.SphereGeometry(4000,32,24),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'varying vec3 d;void main(){float h=clamp(normalize(d).z*1.6,0.,1.);gl_FragColor=vec4(mix(vec3(.36,.48,.62),vec3(.03,.08,.2),pow(h,.55)),1.);}'}));sky.frustumCulled=false;sc.add(sky);
+const city=new THREE.Group();city.rotation.x=Math.PI/2;city.position.set(-P.models.origin[0],-P.models.origin[1],-P.models.level);sc.add(city);
+{const load=new GLTFLoader(),SUN=new THREE.Vector3(-.45,-.6,.66);
+ for(const[kind,id]of await(await fetch('/why/models/models.json')).json()){const g=(await load.loadAsync(`/why/models/${id}/${id}.gltf`)).scene;city.add(g);
+  g.traverse(o=>{if(!o.isMesh)return;const old=o.material,map=old.map,tree=kind==='VEGETATION';if(map)map.anisotropy=8;
+   o.material=new THREE.MeshBasicMaterial({map,color:map?new THREE.Color(1.25,1.25,1.22):old.color,side:THREE.DoubleSide,alphaTest:tree?.4:0});
+   // The photos on the walls carry little light and shade: add some from the face directions.
+   if(kind==='BUILDING')o.material.onBeforeCompile=q=>{q.vertexShader='varying vec3 vP;\n'+q.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvP=position;');
+    q.fragmentShader='varying vec3 vP;\n'+q.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>\n{vec3 n=normalize(cross(dFdx(vP),dFdy(vP)));diffuseColor.rgb*=.72+.38*abs(dot(n,normalize(vec3(${SUN.toArray().map(v=>v.toFixed(3)).join(',')}))));}`)}})}}
+city.updateMatrixWorld(true);
+function ribbon(J){const v=[],o=[],c=[],tt=[],col=[new THREE.Color(RED),new THREE.Color(GREEN)];for(let i=1;i<T.length;i++){const a=T[i-1],b=T[i],dx=b[1]-a[1],dy=b[2]-a[2],L=Math.hypot(dx,dy);if(L<1e-3)continue;
+  for(const[p,k,e]of[[a,1,-1],[a,-1,-1],[b,1,1],[b,1,1],[a,-1,-1],[b,-1,1]]){v.push(p[1],p[2],p[3]);o.push(-dy/L*k+dx/L*e*.35,dx/L*k+dy/L*e*.35,0);const q=col[b[J]];c.push(q.r,q.g,q.b)}tt.push(b[0])}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setAttribute('off',new THREE.Float32BufferAttribute(o,3));g.setAttribute('color',new THREE.Float32BufferAttribute(c,3));
+ const make=(edge,z)=>{const uW={value:1},m=new THREE.MeshBasicMaterial(edge?{color:'#060a13',transparent:true,opacity:.55,side:THREE.DoubleSide}:{vertexColors:true,transparent:true,side:THREE.DoubleSide});m.onBeforeCompile=q=>{q.uniforms.uW=uW;q.vertexShader='attribute vec3 off;uniform float uW;\n'+q.vertexShader.replace('#include <begin_vertex>','vec3 transformed=position+off*uW;')};
+  const o=new THREE.Mesh(g,m);o.position.z=z;o.frustumCulled=false;o.renderOrder=edge?1:2;sc.add(o);return w=>{o.visible=w>0;uW.value=w}},A=make(true,.22),B=make(false,.3);
+ return(upto,w)=>{A(w*1.5);B(w);g.setDrawRange(0,6*tt.filter(x=>x<=upto).length)}}
+const ball=(rad,color,o={})=>{const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshBasicMaterial({color,...o}));m.scale.setScalar(rad);sc.add(m);return m};
+const TRUE='#ffffff',BAD='#ff4a5c',OURS='#2ff5a8',DEMO=1,ROBOT=3; // rows of D.errors: the three demo5 configurations, then ours
+const [S0,S1]=D.span,HOLD=D.second,X=D.path;
+const walk=t=>{t=cl(t,S0,S1);const i=cl(Math.ceil((t-S0)*10),1,X.length-1),a=X[i-1],b=X[i],k=(t-a[0])/(b[0]-a[0]);return[1,2,3].map(j=>mix(a[j],b[j],k))};
+// Answers come once a second; between two of them the difference from the reference is drawn as a straight line.
+const err=(t,c)=>{const i=cl(Math.floor(t-S0),0,S1-S0-1),k=t-S0-i,a=D.errors[c][i],b=D.errors[c][i+1];return[mix(a[0],b[0],k),mix(a[1],b[1],k)]},len=(t,c)=>Math.hypot(...err(t,c)),fix=(t,c)=>D.errors[c][Math.round(cl(t,S0,S1)-S0)][2];
+const pin=(color,tall)=>{const g=new THREE.Group(),M=o=>new THREE.MeshBasicMaterial({color,transparent:true,side:THREE.DoubleSide,...o}),r=new THREE.Mesh(new THREE.RingGeometry(.17,.25,48),M()),d=new THREE.Mesh(new THREE.CircleGeometry(.17,48),M({opacity:.35})),p=new THREE.Mesh(new THREE.CylinderGeometry(.018,.018,tall,8),M()),b=ball(.085,color,{transparent:true});p.rotation.x=Math.PI/2;p.position.z=tall/2;b.position.z=tall;g.add(r,d,p,b);g.traverse(o=>{o.renderOrder=6;if(o.material)o.material.depthTest=false});sc.add(g);return g};
+const PIN={true:pin(TRUE,.9),bad:pin(BAD,.9),ours:pin(OURS,.9)};
+const line=(color,w)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color,transparent:true,depthTest:false,side:THREE.DoubleSide}));m.renderOrder=5;sc.add(m);return(a,b)=>{const L=a?Math.hypot(b[0]-a[0],b[1]-a[1]):0;m.visible=L>.12;m.scale.set(L,w,1);if(a){m.position.set((a[0]+b[0])/2,(a[1]+b[1])/2,a[2]);m.rotation.z=Math.atan2(b[1]-a[1],b[0]-a[0])}}};
+const gap=line(BAD,.07);
+// A 1 m grid on the ground gives the scale.
+const grid=new THREE.GridHelper(12,12,'#ffffff','#ffffff');grid.rotation.x=Math.PI/2;Object.assign(grid.material,{transparent:true,opacity:.42,depthTest:false});grid.renderOrder=4;sc.add(grid);
+const box=[1,2].map(j=>[Math.min(...T.map(r=>r[j])),Math.max(...T.map(r=>r[j]))]),mid=box.map(b=>(b[0]+b[1])/2),ALL=Math.max(1.12*(box[0][1]-box[0][0]),.95*(box[1][1]-box[1][0])),t1=T.at(-1)[0],RB=ribbon(5);
+// Orbit around a point: tilt from straight down, compass direction looked at, distance; y is where the point sits in the frame.
+const orbit=(p,z,tilt,az,dist,y)=>{const a=az*Math.PI/180,k=Math.max(.002,tilt*Math.PI/180);cam.position.set(p[0]-Math.sin(a)*Math.sin(k)*dist,p[1]-Math.cos(a)*Math.sin(k)*dist,z+Math.cos(k)*dist);cam.lookAt(p[0],p[1],z);cam.setViewOffset(1080,1920,0,960-y,1080,1920);cam.updateMatrixWorld()};
+const wide=1920/1080/2/Math.tan(25*Math.PI/180); // distance that puts one metre per metre of width in the frame
+const HOME=walk(HOLD),NEAR={tilt:69,az:216,dist:8.2,y:850};
+function show(t,o={}){const high=o.high??0,p=walk(t),z=p[2]+.12;lit.opacity=high;flat.visible=high>0;city.visible=high<1;RB(o.upto??t1,o.line??0);grid.position.set(HOME[0],HOME[1],z-.02);grid.visible=!o.far;
+ for(const[k,c]of[['true',-1],['bad',DEMO],['ours',ROBOT]]){const e=c<0?[0,0]:err(t,c);PIN[k].visible=!o.far&&(k!=='ours'||!!o.ours);PIN[k].position.set(p[0]+e[0],p[1]+e[1],z)}
+ const e=err(t,DEMO);o.far?gap():gap([p[0],p[1],z],[p[0]+e[0],p[1]+e[1],z]);const v={...NEAR,...o.view};orbit(o.at??HOME,o.z??z+.2,v.tilt,v.az,v.dist,v.y);R.render(sc,cam)}
+const span=(c,s)=>`<span class="${c}">${s}</span>`,m2=v=>v.toFixed(2),worst=len(HOLD,DEMO),own=len(HOLD,ROBOT),cm=v=>Math.round(100*v);
+const rate=q=>Math.round(100*q.share),us=D.totals[ROBOT],SG=D.signals,far=SG.map(q=>q[2]),shut=SG.map(q=>q[3]);
+$('h0').innerHTML=tx(`「FIX」なのに、<br>${span('w big',m2(worst)+' m')}<br>ズレている。`,`RTK says FIX.<br>It is ${span('w','off by')}<br>${span('w big',m2(worst)+' m')}`);
+$('two').innerHTML=`<div>RTKLIB demo5<b class="w">${m2(worst)} m</b>FIX</div><div>libgnss++<b class="m">${m2(own)} m</b>FIX</div>`;
+$('h1').innerHTML=tx(`香港を、ロボットが<br>${span('y','62 分走った記録。')}`,`A robot drove Hong<br>Kong for ${span('y','62 minutes.')}`);
+$('h2').innerHTML=tx(`「FIX」と出たまま、<br>${span('w','位置がズレていく。')}`,`It keeps saying FIX<br>${span('w','while it drifts away.')}`);
+$('h3').innerHTML=tx(`同じ記録、同じ数秒を<br>${span('m','libgnss++ で。')}`,`Same log, same time,<br>${span('m','with libgnss++.')}`);
+$('h4').innerHTML=tx(`衛星を 1 機ずつ疑わず、<br>${span('m','全部まとめて照合。')}`,`Do not judge satellites<br>alone. ${span('m','Check them all<br>against one motion.')}`);
+$('h5').innerHTML=tx(`${span('m',`FIX 率 ${rate(us)}%。`)}<br>50 cm 超のズレ、${span('m',us.wrong+' 回。')}`,`${span('m',`FIX ${rate(us)}%`)} of the time.<br>Off by &gt; 50 cm: ${span('m',us.wrong+'.')}`);
+$('h6').innerHTML=tx(`ロボットに、<br>${span('m','間違った位置を<br>信じさせない。')}`,`Don’t let a robot<br>trust ${span('m','a wrong<br>position.')}`);$('btn').textContent=tx('オープンソース libgnss++','Open source: libgnss++');
+function panel(t,ours){const row=(n,c,k)=>`<div class="row"><span class="${k}">${n}</span><i class="${fix(t,c)?'':'no'}">${fix(t,c)?'FIX':'FLOAT'}</i><b class="${k}">${m2(len(t,c))}<small> m</small></b></div>`;
+ $('rows').innerHTML=row('RTKLIB demo5',DEMO,'w')+(ours?row('libgnss++',ROBOT,'m'):`<div class="row g" style="grid-template-columns:1fr">${tx('↑ 本当の位置からのズレ','↑ distance from the true position')}</div>`);
+ const a=HOLD-7,b=HOLD+1,x=u=>60+(u-a)/(b-a)*890,y=v=>214-v*138,path=c=>{const q=[];for(let u=a;u<=t+1e-6;u+=.05)q.push(`${x(u).toFixed(1)} ${y(len(u,c)).toFixed(1)}`);return q.length?'M'+q.join('L'):'M0 0'};
+ let s=`<svg width="1000" height="262" style="font-family:inherit;font-weight:700">`;for(const v of[0,.5,1])s+=`<path d="M60 ${y(v)}H950" stroke="#5b7fc4" stroke-opacity="${v?.45:1}" stroke-width="2"/><text x="50" y="${y(v)+9}" text-anchor="end" font-size="24" fill="#a9b7d0">${v}</text>`;
+ s+=`<path d="${path(DEMO)}" fill="none" stroke="${BAD}" stroke-width="9" stroke-linejoin="round"/>`;if(ours)s+=`<path d="${path(ROBOT)}" fill="none" stroke="${OURS}" stroke-width="9" stroke-linejoin="round"/>`;
+ $('plot').innerHTML=s+`<text x="950" y="250" text-anchor="end" font-size="26" fill="#a9b7d0">${tx('8 秒間のズレ (m)','8 seconds, distance off (m)')}</text></svg>`}
+// One bar per carrier signal: off its own Doppler prediction, then off the one motion that all of them share.
+function bars(k){const w=900/SG.length,Y=v=>650-v*480,g=ease(k/.7),h=ease((k-2.2)/.9);let s=`<svg width="1000" height="830" style="font-family:inherit;font-weight:700"><text x="50" y="80" font-size="42" fill="${h>.5?OURS:'#ffe04d'}">${h>.5?tx('全信号に共通の動きからのズレ','Off the motion shared by all signals'):tx('1 機ずつ：ドップラーの予測からのズレ','One by one: off the Doppler prediction')}</text>`;
+ SG.forEach((q,i)=>{const v=mix(q[2],q[3],h)*g,H=Math.max(3,650-Y(v));s+=`<rect x="${50+i*w}" y="${650-H}" width="${w*.7}" height="${H}" rx="3" fill="${h>.5?OURS:'#ffe04d'}"/>`});
+ s+=`<path d="M50 650H950" stroke="#5b7fc4" stroke-width="3"/><text x="50" y="700" font-size="34" fill="#c9d4ea">${tx(`同じ 1 秒の ${SG.length} 信号`,`${SG.length} signals in the same second`)}</text>`;
+ s+=`<text x="50" y="784" font-size="62" font-weight="900" fill="${h>.5?OURS:'#ffe04d'}">${h>.5?tx(`最大 ${cm(Math.max(...shut))} cm。スリップなし。`,`Max ${cm(Math.max(...shut))} cm. No slips.`):tx(`${cm(Math.min(...far))}〜${cm(Math.max(...far))} cm。全部スリップ扱い。`,`${cm(Math.min(...far))}–${cm(Math.max(...far))} cm. All flagged.`)}</text>`;$('bars').innerHTML=s+'</svg>'}
+function table(k){const order=[ROBOT,2,0,1],name={[ROBOT]:['libgnss++','--preset robot'],2:['demo5',tx('f9p 用設定','f9p config')],0:['demo5',tx('septentrio 用設定','septentrio config')],1:['demo5',tx('trimble 用設定','trimble config')]};
+ let s=`<svg width="1000" height="850" style="font-family:inherit;font-weight:900"><text x="640" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('FIX 率','FIX rate')}</text><text x="950" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('50 cm 超のズレ','Off &gt; 50 cm')}</text>`;
+ order.forEach((c,i)=>{const q=D.totals[c],y=100+i*186,a=ease((k-.15*i)/.35),col=c===ROBOT?OURS:'#ffffff',num=c===ROBOT?OURS:BAD;s+=`<g opacity="${a}">${c===ROBOT?`<rect x="20" y="${y}" width="960" height="170" rx="20" fill="#0f3a36"/>`:`<path d="M40 ${y}H960" stroke="#46598a" stroke-width="2"/>`}<text x="50" y="${y+80}" font-size="54" fill="${col}">${name[c][0]}</text><text x="50" y="${y+132}" font-size="34" fill="#c9d4ea" font-weight="700">${name[c][1]}</text><text x="680" y="${y+120}" text-anchor="end" font-size="104" fill="${col}">${rate(q)}%</text><text x="950" y="${y+120}" text-anchor="end" font-size="80" fill="${num}">${q.wrong}</text></g>`});$('table').innerHTML=s+'</svg>'}
+
+const seg={p1:[0,3],a:[3,9.4],o:[9.4,14],w:[14,19.4],q:[19.4,24.2],f:[24.2,27]},COVER=1;window.DURATION=27+COVER;
+const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f)),IDS=['p1','a','o','w','q','f','lp','wp','qp','full'];
+const credit=tx('走行データ: FieldNav ／ 比較: RTKLIB EX 2.5.1（demo5）付属の urban 設定','Robot log: FieldNav ／ Compared: RTKLIB EX 2.5.1 (demo5), its own urban configs')+'<br>3D models: Open3Dhk (3d.map.gov.hk) ／ Aerial Photograph from Lands Department<br>© The Government of the Hong Kong SAR, CSDI Portal';
+window.renderAt=t=>{
+ for(const i of IDS)$(i).style.opacity=0;$('cover').style.opacity=t<COVER?1:0;$('logo').style.opacity=1;
+ if(t<COVER){show(HOLD,{ours:1,view:{dist:6.9,y:1115,az:222}});$('foot').innerHTML=tx('同じロボットの公開記録、同じ 1 秒。白 = 本当の位置、赤 = demo5、緑 = libgnss++。マスは 1 m','Same log, same second. White: true position. Red: demo5. Green: libgnss++')+'<br>'+credit;return}
+ t-=COVER;for(const i of['p1','a','o','w','q'])$(i).style.opacity=vis(t,seg[i]);
+ const play=(k,d)=>mix(HOLD-7,HOLD,cl(k/d));
+ if(t<seg.p1[1]){const k=ease((t-1.1)/1.9),e=1-Math.pow(1-k,2);show(HOLD-7,{upto:mix(T[0][0],t1,ease(t/1.2)),far:k<.85,line:k<.7?3.4*Math.exp(-6*k):0,high:1-ease((k-.45)/.4),at:[mix(mid[0],HOME[0],e),mix(mid[1],HOME[1],e)],z:(HOME[2]+.32)*k,view:{tilt:NEAR.tilt*k,az:mix(360,NEAR.az,k),dist:Math.exp(mix(Math.log(ALL*wide),Math.log(NEAR.dist),k))}})}
+ else if(t<seg.w[0]){const o=t>=seg.o[0],k=t-(o?seg.o[0]:seg.a[0]),u=o?play(k-.3,2.6):play(k-.5,4);show(u,{ours:o,view:{az:NEAR.az+1.2*(t-3)}});$('lp').style.opacity=Math.max(vis(t,seg.a),vis(t,seg.o));panel(u,o)}
+ $('full').style.opacity=Math.max(.8*vis(t,seg.w),.8*vis(t,seg.q),cl((t-seg.f[0]+.1)/.3));if(t>=seg.f[0]+.3)$('logo').style.opacity=0;
+ if(t>=seg.w[0]&&t<seg.f[0])show(HOLD,{ours:1,view:{az:NEAR.az+13}});
+ if(t>=seg.w[0]&&t<seg.w[1]){$('wp').style.opacity=vis(t,seg.w);bars(t-seg.w[0])}
+ if(t>=seg.q[0]&&t<seg.q[1]){$('qp').style.opacity=vis(t,seg.q);table(t-seg.q[0])}
+ $('f').style.opacity=cl((t-seg.f[0]-.1)/.35);
+ $('foot').innerHTML=(t<seg.p1[1]?tx('航空写真に、62 分の実際の走行位置を重ねたもの','Where the robot really drove, on an aerial photo')
+  :t<seg.w[0]?tx('白 = 本当の位置、マスは 1 m。1 秒ごとの答えを線でつないで表示。demo5 は trimble 用設定','White: true position. 1 m grid. One answer per second, joined. demo5: trimble config')
+  :t<seg.q[0]?tx('以前の libgnss++ は、1 機ずつの検査でこの 1 秒を全部誤判定していた（demo5 の方法とは別）','Older libgnss++ checked one by one and got this second wrong (demo5 differs)')
+  :t<seg.f[0]?tx('調整にも使った 1 Hz の記録。5 Hz の車の記録では、FIX 率は demo5 が上、誤 FIX も 0 でない','1 Hz log, also used for tuning. On 5 Hz car logs demo5 FIXes more, and ours is not zero')
+  :tx('1 秒に 1 回の記録での結果','Results on a log with one measurement per second'))+'<br>'+credit}
+
+;window.READY=true;
+</script></body></html>

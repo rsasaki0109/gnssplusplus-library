@@ -112,6 +112,7 @@ void RTKProcessor::reset() {
     lock_count_l5_.clear();  // Phase 18 Step 2: clear L5 lock counts on reset
     has_fixed_solution_ = false;
     has_last_fixed_position_ = false;
+    left_out_last_ = GNSSTime();
     has_last_fixed_time_ = false;
     has_last_solution_position_ = false;
     has_last_trusted_position_ = false;
