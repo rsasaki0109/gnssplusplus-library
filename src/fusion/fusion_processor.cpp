@@ -70,7 +70,7 @@ constexpr double kVelocityScatterFloorMps = 0.1;
 constexpr double kPrelatchRestBiasSigmaRadps = 0.1 * M_PI / 180.0;  // what a rest leaves; the bias drifts
 constexpr double kPrelatchCoastAfterDopplerS = 10.0;  // tilt and velocity were good
 constexpr double kHoldRateWindowS = 0.5;    // Config::heading_hold_at_rest
-// Config::yaw_sigma_scale_enable: block length, memory, the factor assumed at the
+// Config::yaw_sigma_scale_enable and tilt_sigma_scale_enable: block length, memory, the factor assumed at the
 // latch and its weight in blocks, and the most one block may count.
 constexpr double kYawScaleBlockS = 20.0;
 constexpr double kYawScaleMemoryS = 300.0;
@@ -237,8 +237,9 @@ void LooseCouplingProcessor::initializeFromStaticWindow() {
     rest_block_sum_ = 0.0;
     rest_block_count_ = 0;
     direction_evidence_ = DirectionEvidence(config_.heading_latch_direction_check_config);
-    resetYawSigmaScale();
+    resetSigmaScales();
     mounting_yaw_rad_ = 0.0;
+    mounting_pitch_ = MountingPitchEstimator();
     mounting_variance_rad2_ = std::pow(config_.nhc_mounting_yaw_sigma_rad, 2);
     mounting_cross_covariance_.setZero();
 }
@@ -329,17 +330,21 @@ bool LooseCouplingProcessor::ownSpeedAllowsRest() const {
     return steady_s >= kSteadyS || (speed > kFastMps && steady_s >= kSteadyWhenFastS);
 }
 
-void LooseCouplingProcessor::resetYawSigmaScale() {
+void LooseCouplingProcessor::resetSigmaScales() {
     yaw_block_started_ = false;
     yaw_block_correction_rad_ = 0.0;
     yaw_block_variance_removed_rad2_ = 0.0;
     yaw_scale_weighted_sum_ = kYawScalePriorBlocks * kYawScalePrior * kYawScalePrior;
     yaw_scale_weight_ = kYawScalePriorBlocks;
+    tilt_block_correction_rad_.setZero();
+    tilt_block_variance_removed_rad2_.setZero();
+    tilt_scale_weighted_sum_ = kYawScalePriorBlocks * kYawScalePrior * kYawScalePrior;
+    tilt_scale_weight_ = kYawScalePriorBlocks;
 }
 
-void LooseCouplingProcessor::updateYawSigmaScale(const GNSSTime& time) {
+void LooseCouplingProcessor::updateSigmaScales(const GNSSTime& time) {
     if (!heading_aligned_) {
-        resetYawSigmaScale();
+        resetSigmaScales();
         return;
     }
     if (yaw_block_started_ && time - yaw_block_start_ < kYawScaleBlockS) return;
@@ -350,14 +355,28 @@ void LooseCouplingProcessor::updateYawSigmaScale(const GNSSTime& time) {
         yaw_scale_weighted_sum_ = fade * yaw_scale_weighted_sum_ + std::min(ratio, kYawScaleMaxBlockRatio);
         yaw_scale_weight_ = fade * yaw_scale_weight_ + 1.0;
     }
+    if (yaw_block_started_ && (tilt_block_variance_removed_rad2_.array() > 0.0).all()) {
+        const double fade = std::exp(-kYawScaleBlockS / kYawScaleMemoryS);
+        const Eigen::Array2d ratio = tilt_block_correction_rad_.array().square() /
+                                     tilt_block_variance_removed_rad2_.array();
+        tilt_scale_weighted_sum_ = fade * tilt_scale_weighted_sum_ + ratio.min(kYawScaleMaxBlockRatio).mean();
+        tilt_scale_weight_ = fade * tilt_scale_weight_ + 1.0;
+    }
     yaw_block_started_ = true;
     yaw_block_start_ = time;
     yaw_block_correction_rad_ = 0.0;
     yaw_block_variance_removed_rad2_ = 0.0;
+    tilt_block_correction_rad_.setZero();
+    tilt_block_variance_removed_rad2_.setZero();
+}
+
+double LooseCouplingProcessor::tiltSigmaScale() const {
+    if (!config_.tilt_sigma_scale_enable || !yaw_block_started_ || !heading_aligned_) return 1.0;
+    return std::sqrt(std::max(1.0, tilt_scale_weighted_sum_ / tilt_scale_weight_));
 }
 
 double LooseCouplingProcessor::yawSigmaScale() const {
-    if (!yaw_block_started_ || !heading_aligned_) return 1.0;
+    if (!config_.yaw_sigma_scale_enable || !yaw_block_started_ || !heading_aligned_) return 1.0;
     return std::sqrt(std::max(1.0, yaw_scale_weighted_sum_ / yaw_scale_weight_));
 }
 
@@ -388,6 +407,8 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
                            : fusion_update::kNoConsiderMask);
     constexpr int kYaw = fusion_index::ATTITUDE + 2;
     const double prior_yaw_variance = state_.covariance(kYaw, kYaw);
+    constexpr int kTilt = fusion_index::ATTITUDE;
+    const Eigen::Vector2d prior_tilt_variance = state_.covariance.diagonal().segment<2>(kTilt);
     fusion_update::FusionUpdateResult result;
     if (config_.nhc_estimate_mounting_yaw) {
         constexpr int kSize = fusion_index::SIZE;
@@ -421,6 +442,11 @@ fusion_update::FusionUpdateResult LooseCouplingProcessor::applyUpdateAndInject(
         if (yaw_block_started_ && consider_mask == fusion_update::kNoConsiderMask) {
             yaw_block_correction_rad_ += error_state_(kYaw);
             yaw_block_variance_removed_rad2_ += prior_yaw_variance - state_.covariance(kYaw, kYaw);
+        }
+        if (yaw_block_started_ && (consider_mask & 3u << kTilt) == 0u) {
+            tilt_block_correction_rad_ += error_state_.segment<2>(kTilt);
+            tilt_block_variance_removed_rad2_ +=
+                prior_tilt_variance - state_.covariance.diagonal().segment<2>(kTilt);
         }
         injectAndReset();
         consecutive_gate_rejections = 0;
@@ -971,7 +997,7 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
     // The sample the mechanization sees; the stationarity test below keeps the
     // measured one.
     ImuSample propagated_sample = sample_body_flu;
-    if (config_.yaw_sigma_scale_enable) updateYawSigmaScale(sample_body_flu.time);
+    if (config_.yaw_sigma_scale_enable || config_.tilt_sigma_scale_enable) updateSigmaScales(sample_body_flu.time);
     if (config_.heading_hold_at_rest) updateHeadingHold(sample_body_flu);
     if (holding_heading_) propagated_sample.gyro_raw_radps.z() = state_.nominal.gyro_bias.z();
 
@@ -1021,6 +1047,15 @@ void LooseCouplingProcessor::processImuSample(const ImuSample& sample_body_flu) 
         }
     }
     dd_transition_since_update_ = phi * dd_transition_since_update_;
+    if (config_.mounting_pitch_enable) {
+        constexpr int kYaw = fusion_index::ATTITUDE + 2, kUp = fusion_index::VELOCITY + 2;
+        constexpr double kMaxYawVariance = 100.0 * M_PI * M_PI / (180.0 * 180.0);
+        const Eigen::Quaterniond enu_to_body = state_.nominal.attitude_body_to_enu.conjugate();
+        mounting_pitch_.add(dt, enu_to_body * state_.nominal.velocity_enu,
+                            (enu_to_body * (state_.nominal.velocity_enu - velocity_before_enu)).x() / dt,
+                            std::sqrt(std::max(state_.covariance(kUp, kUp), 0.0)),
+                            heading_aligned_ && state_.covariance(kYaw, kYaw) < kMaxYawVariance);
+    }
 
     zupt_window_.push_back(sample_body_flu);
     if (config_.zupt_gnss_speed_max_age_s > 0.0 || config_.gyro_noise_from_rest) {

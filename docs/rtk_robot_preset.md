@@ -83,4 +83,5 @@ off in places, so they say nothing about wrong FIX.
 - demo5's own Doppler slip test is off by default and on in the shipped urban
   configurations used here. With it off, `septentrio_urban` fixes 89.9 % of the
   Hong Kong log with 10 wrong.
-- `gnss solve` only: `gnss live`, `gnss replay` and `gnss fuse` do not have it.
+- `gnss solve` only: `gnss live`, `gnss replay` and `gnss fuse` do not have it. `gnss fuse` takes two of its
+  options, which [did not help its attitude](navi776_techniques.md#the-options-of---preset-robot-in-gnss-fuse).

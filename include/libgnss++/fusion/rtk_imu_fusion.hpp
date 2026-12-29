@@ -257,9 +257,14 @@ public:
         Eigen::Matrix3d attitude_error_cov_rad2 = Eigen::Matrix3d::Zero();
         /// LooseCouplingProcessor::yawSigmaScale() of that filter; not applied above.
         double yaw_sigma_scale = 1.0;
+        /// Its tiltSigmaScale(); not applied above either.
+        double tilt_sigma_scale = 1.0;
         /// Its mountingYawRad() and mountingYawSigmaRad().
         double mounting_yaw_rad = 0.0;
         double mounting_yaw_sigma_rad = 0.0;
+        /// Its mountingPitch().
+        double mounting_pitch_rad = 0.0;
+        double mounting_pitch_sigma_rad = 0.0;
     };
 
     /// rtk_config is the caller's RTK tuning; the fields that couple RTK to
@@ -283,6 +288,8 @@ public:
     const RTKProcessor& rtk() const { return rtk_processor_; }
     const LooseCouplingProcessor& fusion() const { return fusion_processor_; }
     const LooseCouplingProcessor& outputFilter() const { return output_filter_; }
+    /// The output part of EpochResult at the last IMU sample, also between epochs.
+    EpochResult currentOutput() const;
     const TightCouplingProcessor& closedLoop() const { return tc_closed_loop_processor_; }
 
 private:

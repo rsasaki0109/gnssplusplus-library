@@ -4,7 +4,7 @@ libgnss++ itself is distributed under the MIT License (see `LICENSE`
 at the project root).
 
 This project additionally bundles the following third-party software
-components in the `third_party/` directory, each under its own license.
+components in the `third_party/` and `web/vendor/` directories, each under its own license.
 Attribution notices required by these licenses are aggregated in the
 project root `NOTICE` file.
 
@@ -13,6 +13,7 @@ project root `NOTICE` file.
 | IAU SOFA  | `third_party/sofa/`  | http://www.iausofa.org/ | SOFA Software License | `third_party/sofa/LICENSE` |
 | ginan-iers2010 | `third_party/ginan-iers2010/` | https://github.com/GeoscienceAustralia/ginan (commit `535ef0a`) | Apache License 2.0 | `third_party/ginan-iers2010/LICENSE` |
 | Galileo E1 codes | `third_party/galileo-e1-codes/` | Galileo OS SIS ICD, Issue 2.0, https://www.gsc-europa.eu/ | Terms of the OS SIS ICD, © European Union | `third_party/galileo-e1-codes/TERMS.txt` |
+| three.js 0.188.0 | `web/vendor/three/` | https://github.com/mrdoob/three.js | MIT | `web/vendor/three/LICENSE` |
 
 ## Compatibility
 

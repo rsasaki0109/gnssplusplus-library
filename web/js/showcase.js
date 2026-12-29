@@ -186,17 +186,19 @@ export function shareCard({ title, subtitle, main, side, lines = [], credits = '
   return card;
 }
 
+export function download(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 export function downloadCanvas(canvas, name) {
-  canvas.toBlob((blob) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }, 'image/png');
+  canvas.toBlob((blob) => download(name, blob), 'image/png');
 }
 
 /** Copy the page URL; returns true when the clipboard took it. */

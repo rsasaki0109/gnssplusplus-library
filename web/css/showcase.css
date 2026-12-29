@@ -147,6 +147,8 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 /* prop.html */
 canvas.scene { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 12px; cursor: grab; touch-action: none; }
 canvas.scene:active { cursor: grabbing; }
+body.filming :is(label.btn, .drop) { opacity: 0.45; pointer-events: none; }
+body.filming canvas.scene { object-fit: contain; background: #e6e1d7; pointer-events: none; }
 canvas.map.small { max-width: 420px; margin: 0 auto 6px; }
 .table-wrap { max-height: 300px; overflow: auto; }
 table.sats td, table.sats th { padding: 3px 4px; font-variant-numeric: tabular-nums; }
@@ -170,3 +172,34 @@ table.sats .dot { display: inline-block; width: 9px; height: 9px; border-radius:
 #timeline { touch-action: pan-y; }
 #means th { white-space: nowrap; }
 #result { margin-top: 8px; }
+
+/* attitude.html: a light page around the daylight scene */
+body.daylight {
+  --bg: #f1ede4; --panel: #fffdf8; --panel-2: #fffdf8; --ink: #26282b; --muted: #5d5f60; --line: #d9d4c9; --accent: #14685f; --bad: #b3261e;
+  background: var(--bg); color-scheme: light;
+}
+.daylight a { color: #14685f; }
+.daylight select, .daylight .btn:not(.primary):not([aria-pressed="true"]) { background: #fff; color: var(--ink); border-color: #c9c3b6; }
+.daylight .btn[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.daylight .cmdline { background: #f1ede4; color: var(--ink); }
+.daylight .drop { border-color: #b9b2a3; }
+.daylight .drop:hover, .daylight .drop:focus-within, body.daylight.dragging .drop { border-color: var(--accent); background: rgba(20, 104, 95, 0.07); }
+#add input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#add:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+#names i, #apart i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; margin-right: 6px; }
+#apart td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#apart thead th { color: var(--muted); font-weight: 500; }
+#tilt, #fit { accent-color: var(--accent); }
+.daylight .scene { aspect-ratio: 16 / 10; }
+.daylight .timebar { margin-top: 12px; }
+.daylight #clock { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.daylight h3 { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.views { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.angles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.angle h2 { margin: 0; }
+.angle b { display: block; font-size: clamp(24px, 3.4vw, 38px); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.angle span { display: block; font-size: 12.5px; color: var(--muted); }
+.angle span[hidden] { display: none; }
+#car-pitch { margin-top: 4px; }
+#car-pitch strong { font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.angle-chart { width: 100%; height: 108px; display: block; touch-action: pan-y; cursor: pointer; }

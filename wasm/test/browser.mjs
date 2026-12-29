@@ -14,7 +14,7 @@
 // Playwright is resolved from $PLAYWRIGHT_PREFIX/node_modules when set (CI
 // installs it there), else from the usual module paths.
 import { strict as assert } from 'node:assert';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -155,6 +155,36 @@ try {
     await page.dispatchEvent('#post-form select[name="imu"]', 'change');
   }, ['rover_fused.pos', 'rover_fused_rtk.pos', 'rover_fused.kml']);
   assert.equal(await page.inputValue('#post-form input[name="leverX"]'), '0.31', 'sample IMU lever arm');
+  // Vehicle preset, and its attitude in the 3D viewer: a new tab that asks this one for the files.
+  await post('RTK + IMU, vehicle-attitude', async () => {
+    await page.selectOption('#post-form select[name="preset"]', 'vehicle-attitude');
+    assert.match(await text('#tool-post [data-cmd]'), /--preset vehicle-attitude --attitude-csv rover_fused\.att\.csv --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0\.5,0\.5,1 --attitude-mounting-pitch --outage-output 0\.2/);
+    assert.doesNotMatch(await text('#tool-post [data-cmd]'), /navi776-tc/);
+  }, ['rover_fused.pos', 'rover_fused.att.csv']);
+  const [viewer] = await Promise.all([context.waitForEvent('page'), page.click('#tool-post [data-outputs] .view-3d')]);
+  viewer.on('pageerror', (e) => problems.push(`viewer: ${e.message}`));
+  viewer.on('console', (m) => { if (m.type() === 'error') problems.push(`viewer: ${m.text()}`); });
+  const shown = () => viewer.waitForFunction(() => document.querySelector('#status').textContent.includes('rover_fused.att.csv'));
+  await shown();
+  assert.ok(!(await viewer.getAttribute('#status', 'class') || '').includes('error'), await viewer.textContent('#status'));
+  assert.match(await viewer.textContent('#speed-now'), /\d/, 'positions came along');
+  await viewer.reload();
+  await shown();
+  log(`View in 3D: ${(await viewer.textContent('#status')).trim()}, ${await viewer.textContent('#clock')}`);
+  if (shotsDir) await viewer.screenshot({ path: join(shotsDir, 'web_app_view_in_3d.png') });
+  await viewer.close();
+  await page.selectOption('#post-form select[name="preset"]', '');
+  // Files picked one after another: rover and base end up in their own fields, in either order.
+  const obs = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('     3.04           OBSERVATION DATA    M                   RINEX VERSION / TYPE\n') });
+  for (const order of [['rover.obs', 'base.obs'], ['base.obs', 'rover.obs'], ['a.obs', 'b.obs']]) {
+    const fresh = await context.newPage();
+    await fresh.goto(base);
+    for (const name of order) await fresh.setInputFiles('#file-input', [obs(name)]);
+    await fresh.waitForFunction(() => document.querySelectorAll('#file-list li:not(.empty)').length === 2);
+    const chosen = await Promise.all(['rover', 'base'].map((n) => fresh.inputValue(`#post-form select[name="${n}"]`)));
+    assert.deepEqual(chosen, order[0] === 'a.obs' ? order : ['rover.obs', 'base.obs'], order.join(', '));
+    await fresh.close();
+  }
   await shot('web_app_post.png');
   await post('FGO real-data-float', async () => {
     await mode('fgo');
@@ -605,6 +635,70 @@ try {
   assert.match(await text('#verdict'), /jammer drowned/);
   assert.doesNotMatch(await text('#verdict'), /city model/);
   assert.match(page.url(), /x=chirp&js=45/);
+
+  // Attitude viewer: the bundled drive plays, then files of the visitor's own.
+  await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));
+  await page.waitForFunction(() => document.querySelector('#clock').textContent === '0:14 / 1:08');
+  assert.equal(await text('#pitch'), '+6.6°');
+  assert.match(await text('#car-pitch'), /^The car itself: \+4\.0°.*\+2\.6° ±0\.1°/);
+  assert.equal(await page.isVisible('#scene'), true, 'the 3D view is drawn');
+  const shades = await page.$eval('#scene', (canvas) => { // the scene holds light and dark parts, not one colour
+    const c = Object.assign(document.createElement('canvas'), { width: 40, height: 25 });
+    c.getContext('2d').drawImage(canvas, 0, 0, 40, 25);
+    const d = c.getContext('2d').getImageData(0, 0, 40, 25).data;
+    const v = Array.from({ length: 1000 }, (_, i) => d[4 * i]);
+    return [Math.min(...v), Math.max(...v)];
+  });
+  assert.ok(shades[0] < 120 && shades[1] > 220, `3D view: ${shades}`);
+  await shot('web_app_attitude.png');
+  await page.click('[data-view="side"]');
+  await page.click('#play');
+  await page.waitForFunction(() => !document.querySelector('#clock').textContent.startsWith('0:14'));
+  await page.click('#play');
+  const attitudeFile = async (name) => ({ name, mimeType: 'text/plain', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
+  await page.setInputFiles('#files', [await attitudeFile('tokyo_run1.pos')]);
+  await page.waitForFunction(() => /attitude CSV is needed/.test(document.querySelector('#status').textContent));
+  await page.setInputFiles('#files', [await attitudeFile('tokyo_run1.att.csv')]);
+  await page.waitForFunction(() => /^tokyo_run1.att.csv.*on the spot/.test(document.querySelector('#status').textContent));
+  await page.click('[data-sample="outage"]');
+  await page.waitForFunction(() => document.querySelectorAll('#apart tbody tr').length === 2);
+  await page.click('#play');
+  await page.fill('#seek', '26');
+  await page.waitForFunction(() => /^158 m/.test(document.querySelector('#apart tr[data-other="0"] td').textContent));
+  assert.match(await text('#apart tr[data-other="1"] td'), /^2\.\d m$/);
+  await shot('web_app_attitude_compare.png');
+  // Save a film: 54 s of the drive at 20 times the speed are 2.7 s, cars laid over included.
+  await page.fill('#seek', '0');
+  await page.selectOption('#rate', '20');
+  await page.selectOption('#film-length', '5');
+  assert.ok(await page.isVisible('#film-save'), 'an encoder in this browser');
+  await page.click('#film-save');
+  await page.click('#film-stop');
+  await page.waitForFunction(() => !document.body.classList.contains('filming'));
+  const [film] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#film-save')]);
+  const filmBytes = readFileSync(await film.path());
+  if (shotsDir) writeFileSync(join(shotsDir, 'web_app_film.mp4'), filmBytes);
+  const played = await page.evaluate(async (data) => {
+    const video = document.createElement('video');
+    video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: 'video/mp4' }));
+    await new Promise((resolve, reject) => { video.onloadeddata = resolve; video.onerror = () => reject(new Error(video.error.message)); });
+    video.currentTime = 2.5;
+    await new Promise((resolve) => { video.onseeked = resolve; });
+    return [video.videoWidth, video.videoHeight, video.duration];
+  }, filmBytes.toString('base64'));
+  assert.deepEqual(played.slice(0, 2), [1920, 1080]);
+  assert.ok(Math.abs(played[2] - 2.7) < 0.05, `film of ${played[2]} s`);
+  log(`film: ${film.suggestedFilename()}, ${(filmBytes.length / 1e6).toFixed(1)} MB, ${await text('#film-note')}`);
+  await page.selectOption('#rate', '1');
+  await page.fill('#seek', '26');
+  await page.click('#remove-others');
+  assert.equal(await page.isVisible('#compare'), false);
+  await page.setInputFiles('#others', [await attitudeFile('outage_plain.att.csv'), await attitudeFile('outage_plain.pos')]);
+  await page.waitForFunction(() => /^158 m/.test(document.querySelector('#apart tr[data-other="0"] td')?.textContent));
+  await page.setInputFiles('#others', [await attitudeFile('tokyo_run1.att.csv')]);
+  await page.waitForFunction(() => /do not overlap/.test(document.querySelector('#status').textContent));
+  log(`attitude viewer, two results: ${await text('#apart tbody')}`);
 
   // Landing page at the site root (scripts/docs/assemble_pages_root.py),
   // when it was assembled: the demos and the GUI one click away, and the

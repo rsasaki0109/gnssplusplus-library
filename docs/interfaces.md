@@ -832,6 +832,16 @@ positions unchanged); `gnss attitude-eval` suggests it as
 `suggested_sigma_floor_deg`. The filter's own attitude sigma is 5-15x smaller
 than the observed error on the PPC runs (same page).
 
+`gnss fuse --attitude-tilt-sigma-scaling` (default off, not in a preset) scales the roll and pitch sigma columns the same way as
+`--attitude-yaw-sigma-scaling` scales yaw: on six PPC runs the epochs within 3 sigma rose from 76-79 to 97-98 %, once the constant mounting
+offset is removed. Add `--attitude-sigma-floor-deg 0.5,0.5,1` to cover that offset (IMU against reference, not against the vehicle) if it was never calibrated
+([figures and limits](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)).
+
+`gnss fuse --attitude-mounting-pitch` (default off, not in a preset, road vehicles) adds the columns `mounting_pitch_deg` and
+`mounting_pitch_sigma_deg`: the pitch of the IMU minus that of the vehicle, from the direction of travel above 5 m/s. Pitch of the
+vehicle = `pitch_deg - mounting_pitch_deg`. On 48 drives the angle was within 0.2 deg of the truth, on mounts of up to 3 deg
+([figures and limits](attitude_ppc_validation.md#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch)).
+
 `gnss fuse --attitude-yaw-sigma-scaling` (default off) multiplies the yaw sigma
 column by the factor (>= 1) by which the filter's yaw corrections exceed what its
 covariance expects of them. On 27 development runs outside Hong Kong the moving
@@ -879,6 +889,9 @@ heading. Without it the attitude can tip over at the start
 `--output-latch-turn-covariance` goes with it and turns the covariance of position and velocity with the first heading
 ([details](attitude_ppc_validation.md#the-first-heading-turns-the-vehicle-not-its-covariance-gnss-fuse---output-latch-turn-covariance)). `--output-latch-course-sigma 8` waits with that heading until the Doppler velocities
 give a good course ([details](attitude_ppc_validation.md#waiting-for-a-good-first-heading-gnss-fuse---output-latch-course-sigma)). None of the three has been tested on a holdout.
+`--outage-output 0.2` (default off, needs `--base`) also writes the position and attitude carried on by the IMU every 0.2 s where
+nothing was written for more than 1 s, because the rover file has no epochs there or no base epoch fits. Without it `--out` and
+`--attitude-csv` have a hole there. The rows look like the others; their attitude sigmas grow, but not as fast as the real error. All other rows stay the same.
 `--output-outage-return 10` sets position and velocity of the output filter to the new
 positions after an outage of 10 s or more, once they agree with their Doppler velocity
 ([details](attitude_ppc_validation.md#back-to-the-positions-after-an-outage-gnss-fuse---output-outage-return)).

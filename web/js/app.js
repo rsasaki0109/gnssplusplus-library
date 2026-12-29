@@ -3,7 +3,7 @@
 
 import {
   buildCanyonCommands, buildConvertCommand, buildInfoCommand, buildPostCommand, buildVisibilityCommand, CANYON_SCENE, defaultConvertNames, defaultPosName,
-  DISPATCH_NAMES, HAS_PAGE_FORMATS, parseCanyonSummary, POST_MODES,
+  DISPATCH_NAMES, HAS_PAGE_FORMATS, parseCanyonSummary, POST_MODES, VEHICLE_PRESETS,
 } from './commands.js';
 import { canyonErrors, drawCanyonSky, drawStreetView, rms2d } from './canyon.js';
 import {
@@ -14,6 +14,7 @@ import {
   referenceErrors, solutionSummary, toEnu,
 } from './analysis.js';
 import { formatGpst, splitGpsSeconds, SECONDS_PER_WEEK } from './geo.js';
+import { openViewer, serveViewers } from './handoff.js';
 import { exportOptionsToml, importOptionsToml } from './options.js';
 import { canvasesToPng, cssVar, PlotPanel, SkyPlot } from './plot.js';
 import { startJob, wasmAvailable } from './runner.js';
@@ -78,6 +79,10 @@ function showTool(tool) {
 }
 
 // ---------------------------------------------------------------- files
+function viewIn3d(name) {
+  setStatus(openViewer(name) ? `${name} opens in a new tab; keep this one open until it shows` : 'The browser blocked the new tab: allow pop-ups for this page');
+}
+
 function renderFiles(fresh) {
   const list = $('#file-list');
   list.replaceChildren();
@@ -111,6 +116,13 @@ function renderFiles(fresh) {
       plot.title = 'Open in Plot';
       plot.onclick = () => plotView.open(f.name);
       acts.append(plot);
+    }
+    if (f.kind === 'att') {
+      const view = document.createElement('button');
+      view.textContent = '3D';
+      view.title = 'View the attitude in 3D (new tab)';
+      view.onclick = () => viewIn3d(f.name);
+      acts.append(view);
     }
     if (f.kind === 'toml') {
       const load = document.createElement('button');
@@ -241,6 +253,10 @@ function preferredOption(names, prefer) {
   return names.find((n) => n.toLowerCase().includes(prefer)) || names[0];
 }
 
+// File selects whose value was filled in here, not chosen by the user.
+const autoPicked = new WeakSet();
+document.addEventListener('change', (event) => autoPicked.delete(event.target), true);
+
 /** Refill every file <select> and checklist from the workspace, keeping choices. */
 function refreshFileSelectors() {
   const group = postGroup();
@@ -263,15 +279,20 @@ function refreshFileSelectors() {
       option.textContent = name;
       select.append(option);
     }
-    if (names.includes(previous) || (previous === '' && optional)) select.value = previous;
+    // Files arrive one by one: a rover / base the user has not chosen may still
+    // give way to a better match, and never stays the same file for both.
+    const rover = select.name === 'base' && select.form.elements.rover.value;
+    const better = autoPicked.has(select) && ['rover', 'base'].includes(select.name) && names.length > 1
+      && (previous === rover || !previous.toLowerCase().includes(select.dataset.prefer));
+    if (!better && (names.includes(previous) || (previous === '' && optional))) select.value = previous;
     else if (!optional && names.length) {
       let pick = preferredOption(names, select.dataset.prefer);
       // Base defaults to a different file than the rover.
       if (select.name === 'base') {
-        const rover = select.form.elements.rover.value;
         if (pick === rover) pick = names.find((n) => n !== rover) || pick;
       }
       select.value = pick;
+      autoPicked.add(select);
     }
   }
   for (const checklist of $$('.checklist[data-kinds]')) refreshChecklist(checklist);
@@ -422,6 +443,13 @@ class RunView {
         plot.onclick = () => plotView.open(out.name);
         li.append(plot);
       }
+      if (/\.att\.csv$/i.test(out.name)) {
+        const view = document.createElement('button');
+        view.className = 'view-3d';
+        view.textContent = 'View in 3D';
+        view.onclick = () => viewIn3d(out.name);
+        li.append(view);
+      }
       this.outputs.append(li);
     }
   }
@@ -544,6 +572,12 @@ function updatePostVisibility() {
   const group = postGroup();
   for (const el of $$('[data-show]', postForm)) el.hidden = !postShown(el);
   const ecef = postForm.elements.basePos.value === 'ecef';
+  // The vehicle presets belong to gnss fuse and bring tight coupling along.
+  const { preset, tightCoupling, attitude, attitudeErrors, mountingPitch } = postForm.elements;
+  for (const option of $$('[data-mode]', preset)) option.hidden = option.disabled = group !== 'imu';
+  if (preset.selectedOptions[0]?.disabled) preset.value = '';
+  attitudeErrors.disabled = mountingPitch.disabled = !attitude.checked;
+  tightCoupling.disabled = group === 'imu' && VEHICLE_PRESETS.includes(preset.value);
   for (const el of $$('[data-show-base]', postForm)) el.hidden = !ecef || !['rtk', 'imu'].includes(group);
 }
 
@@ -573,6 +607,10 @@ function postOptions() {
     imu: group === 'imu' ? v.imu : '',
     leverArm: group === 'imu' ? [v.leverX, v.leverY, v.leverZ] : null,
     tightCoupling: v.tightCoupling,
+    attitude: v.attitude,
+    attitudeErrors: v.attitudeErrors,
+    mountingPitch: v.mountingPitch,
+    outageOutput: v.outageOutput,
     imuFormat: v.imuFormat,
     out: v.out.trim(),
     elevationMask: v.elevationMask,
@@ -697,6 +735,10 @@ postForm.addEventListener('submit', (event) => {
 });
 postForm.addEventListener('input', updatePostPreview);
 postForm.addEventListener('change', (event) => {
+  // For a car seen in 3D: rows in tunnels, honest errors, and its own pitch besides that of the sensor.
+  if (event.target.name === 'preset' && VEHICLE_PRESETS.includes(event.target.value)) {
+    for (const name of ['outageOutput', 'attitudeErrors', 'mountingPitch']) postForm.elements[name].checked = true;
+  }
   updatePostVisibility();
   refreshFileSelectors();
   applyImuMeta();
@@ -1870,6 +1912,7 @@ persistForm(postForm, 'post');
 persistForm(convForm, 'conv');
 persistForm(obsForm, 'obs');
 persistForm(canyonForm, 'canyon');
+serveViewers((name) => workspace.get(name)?.blob || null);
 updateCanyonLabels();
 renderFiles();
 refreshFileSelectors();

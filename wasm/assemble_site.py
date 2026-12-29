@@ -10,6 +10,7 @@ Layout of --out:
     wasm/build-info.json       version / commit shown in the status bar
     samples/                   demo inputs copied from tracked fixtures
     licenses/                  terms of the data inside the wasm tools
+    vendor/three/              three.js with its licence (attitude.html)
 
 The result needs no server-side support: any static host (GitHub Pages,
 ``python3 -m http.server``) can serve it.
@@ -43,6 +44,14 @@ SAMPLES = {
     "sky_2024205.nav": "tests/fixtures/sky_forecast/brdc_2024205_thin.nav",
     "phone_spoofed.txt": "tests/fixtures/interference/pixel5a_spoof.txt",
     "phone_bus.txt": "tests/fixtures/interference/bus_normal.txt",
+    "tokyo_run1.att.csv": "tests/fixtures/attitude_view/tokyo_run1.att.csv",
+    "tokyo_run1.pos": "tests/fixtures/attitude_view/tokyo_run1.pos",
+    "outage_reference.att.csv": "tests/fixtures/attitude_view/outage_reference.att.csv",
+    "outage_reference.pos": "tests/fixtures/attitude_view/outage_reference.pos",
+    "outage_plain.att.csv": "tests/fixtures/attitude_view/outage_plain.att.csv",
+    "outage_plain.pos": "tests/fixtures/attitude_view/outage_plain.pos",
+    "outage_preset.att.csv": "tests/fixtures/attitude_view/outage_preset.att.csv",
+    "outage_preset.pos": "tests/fixtures/attitude_view/outage_preset.pos",
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -62,6 +71,13 @@ tests/fixtures/realtime_stress/README.md.
 
 synthetic_ppp.*: the project-authored deterministic PPP fixture from
 demo/fixtures/ (synthetic; not an accuracy benchmark).
+
+tokyo_run1.att.csv / tokyo_run1.pos: attitude and positions that gnss fuse
+worked out for 68 s of the same drive, Tokyo run1 of the Precise Positioning
+Challenge dataset (MIT licence, (c) 2025 Taro Suzuki). See
+tests/fixtures/attitude_view/README.md.
+outage_*.att.csv / .pos: three gnss fuse results of 54 s of that drive, two of
+them with 60 s of GNSS observations left out (same README).
 
 signal_sim.nav: GPS broadcast ephemerides of 2024-07-23 (GPS week 2324) that
 the Canyon and Spoofing demos simulate signals from

@@ -34,6 +34,16 @@ export const POST_MODES = {
 };
 
 export const RTK_PRESETS = ['survey', 'low-cost', 'moving-base', 'odaiba', 'urban', 'robot'];
+// Presets of gnss fuse only; each stands for a whole set of options, tight coupling included.
+export const VEHICLE_PRESETS = ['vehicle-attitude', 'vehicle-attitude-outage'];
+export const OUTAGE_OUTPUT_S = '0.2';
+// Roll, pitch and yaw floor (deg) for an IMU whose mounting angle was never measured: docs/tilt_sigma_check.md
+export const MOUNTING_FLOOR_DEG = ['0.5', '0.5', '1'];
+/** Fuse options behind `attitudeErrors`: [flag, value or true]. The vehicle presets scale the yaw sigma already. */
+export const attitudeErrorFlags = (preset) => [
+  ...(VEHICLE_PRESETS.includes(preset) ? [] : [['--attitude-yaw-sigma-scaling', true]]),
+  ['--attitude-tilt-sigma-scaling', true], ['--attitude-sigma-floor-deg', MOUNTING_FLOOR_DEG],
+];
 export const RTK_IONO = ['auto', 'off', 'iflc', 'est'];
 export const IMU_FORMATS = ['ppc', 'rtklibexplorer-sf'];
 export const FGO_PRESETS = ['real-data-float', 'real-data-fixed', 'default'];
@@ -181,7 +191,7 @@ export function defaultPosName(rover, mode, corrections) {
  * opts: { mode, rover, base, nav, sp3, clk, out, elevationMask, maxEpochs,
  *         preset, iono, ratio, baseEcef: [x,y,z] | null, kml, verbose,
  *         ionoFree, enableAr, realtime, combined, imu, leverArm: [x,y,z] | null, tightCoupling,
- *         imuFormat, fgoPreset, corrections, l6e: [names], l6d: [names],
+ *         imuFormat, attitude, attitudeErrors, mountingPitch, outageOutput, fgoPreset, corrections, l6e: [names], l6d: [names],
  *         clasL6, hasIdd, hasPages, hasPagesFormat, b2bLog, antex, dcb, extra, workspaceNames }
  */
 export function buildPostCommand(opts) {
@@ -191,6 +201,7 @@ export function buildPostCommand(opts) {
     const what = { nav: 'a navigation', imu: 'an IMU (CSV)' }[role] || `a ${role}`;
     if (!opts[role]) throw new Error(`${mode.label} needs ${what} file`);
   }
+  if (mode.needs.includes('base') && opts.base === opts.rover) throw new Error('Rover and base are the same file: choose the base station file');
   const corrections = mode.tool === 'gnss_ppp' ? opts.corrections || 'products' : 'products';
   if (!PPP_CORRECTIONS.includes(corrections)) throw new Error(`unknown PPP corrections: ${corrections}`);
   const l6e = opts.l6e || [];
@@ -276,8 +287,15 @@ export function buildPostCommand(opts) {
       const arm = opts.leverArm.map((v) => finite(v) ?? 0);
       if (arm.some((v) => v !== 0)) cmd.flag('--lever-arm', arm.join(','));
     }
-    if (opts.tightCoupling) cmd.flag('--navi776-tc');
+    // Given again, --navi776-tc would undo what a vehicle preset sets on top of it.
+    if (opts.tightCoupling && !VEHICLE_PRESETS.includes(opts.preset)) cmd.flag('--navi776-tc');
     if (opts.preset) cmd.flag('--preset', opts.preset);
+    if (opts.attitude) cmd.output('--attitude-csv', `${stem(out)}.att.csv`);
+    if (opts.attitude && opts.attitudeErrors) {
+      for (const [flag, value] of attitudeErrorFlags(opts.preset)) cmd.flag(flag, ...(value === true ? [] : [value.join(',')]));
+    }
+    if (opts.attitude && opts.mountingPitch) cmd.flag('--attitude-mounting-pitch');
+    if (opts.outageOutput) cmd.flag('--outage-output', OUTAGE_OUTPUT_S);
     const ratio = finite(opts.ratio);
     if (ratio !== null) cmd.flag('--ratio', ratio);
     if (elevation !== null) cmd.flag('--elevation-mask-deg', elevation);

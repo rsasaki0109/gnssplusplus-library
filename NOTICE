@@ -66,3 +66,14 @@ Control Document, Issue 2.0, Annex C. (c) European Union.
 Used under the terms reproduced in `third_party/galileo-e1-codes/TERMS.txt`.
 They are not covered by the MIT License of libgnss++. The European Union has
 not developed, approved or endorsed libgnss++.
+
+----
+
+three.js
+--------
+
+Location in this repository: `web/vendor/three/`
+
+Copyright 2010-2026 three.js authors. MIT License
+(`web/vendor/three/LICENSE`). A minified selection of release 0.188.0, used
+by the attitude viewer of the browser app only.

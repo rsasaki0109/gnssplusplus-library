@@ -50,11 +50,55 @@ Four standalone pages, made to be shared
   (`gnss_city_visibility --track-csv`, `gnss_signal_sim --track`,
   `gnss_signal_rx --reacquire` and `gnss_spp`)
   ([guide](signal_simulation.md#in-the-browser)).
+- [`attitude.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/attitude.html),
+  the attitude and positions of `gnss fuse` as a car driving along in 3D
+  ([below](#attitude-viewer)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
 
 ![Post-process: RTK + IMU on the bundled sample, with the run log and the outputs](web_app_post_process.png)
+
+## Attitude viewer
+
+`attitude.html` replays two files of [`gnss fuse`](attitude_ppc_validation.md):
+
+```bash
+gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 \
+  --preset vehicle-attitude --outage-output 0.2 --out fused.pos --attitude-csv attitude.csv
+```
+
+Drop both on the page: the car drives along the positions and shows roll, pitch and heading with
+their estimated errors. The attitude CSV alone works too; the car then moves on the spot. The page
+opens with 68 s of `gnss fuse` output for the PPC-Dataset (Tokyo run1, MIT licence). It needs no
+WebAssembly, and the files stay in the browser.
+
+`--outage-output 0.2` also writes the time without GNSS, as in a tunnel; without it the car stands still there.
+
+*Lay another result over it* adds up to two more results of the same drive as see-through cars, with the
+distance and the angles between them and the white car. Dropping several pairs at once does the same,
+the first being the white car; files belong together by the start of their names.
+*Sample: 60 s without GNSS* shows it on another part of Tokyo run1: the white car had GNSS, the other two had
+no observations for 60 s. After 41 s `vehicle-attitude` is 158 m off and `vehicle-attitude-outage` 2.9 m.
+[That preset](attitude_ppc_validation.md) is experimental, and this is one outage chosen because the difference is large.
+
+*Save video* makes an MP4 of 5 to 60 s from the moment shown, with the view, speed and language now chosen, the
+angles, and the differences of the results laid over; wide (1920x1080) or tall (1080x1920), 30 frames per second.
+Every frame is drawn and encoded in the browser (WebCodecs), nothing is uploaded; a slow computer takes longer, and the
+film stays smooth. The format is H.264, or VP9 where the browser has no H.264 encoder, which some apps
+cannot play. Without WebCodecs the button is not shown.
+
+- The large numbers are the angles in the file, those of the sensor. If it was written with
+  [`--attitude-mounting-pitch`](attitude_ppc_validation.md#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch), the pitch of the car itself stands below:
+  that of the sensor without the last mounting angle in the file, once its error is at most 0.3 degrees.
+- The 3D car is drawn without that angle. For roll, and for pitch without the option, it is drawn without what stays constant
+  against the road (the middle over all moments above 18 km/h), which looks like the mounting of the sensor; *Show tilt against the road 5 times larger* enlarges what remains.
+- The estimated errors are the 1-sigma columns of the CSV. The samples were made with
+  [`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`](attitude_ppc_validation.md#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling)
+  and claim 0.5 (roll, pitch) and 1.0 (heading) degrees; the ordinary drive is 0.3, 0.4 and 1.5 degrees off the reference of the
+  dataset. Without these options a file claims 0.02 to 0.2 degrees for the same angles. They do not cover everything: without GNSS
+  the pitch of `vehicle-attitude` is up to 6 degrees off with an estimated error of at most 1.4.
+- The road is the driven path, smoothed over about 13 m; its width and lanes are made up.
 
 ## Quick tour
 
@@ -145,6 +189,21 @@ covers the 40 s RTCM3 excerpt and fills in the PPC Tokyo lever arm
 `0.31, 0, 0.55`. The benefit depends on the data and tuning: see
 [RTK only vs RTK + GNSS/IMU on PPC](ppc_rtk_vs_gnss_imu_fusion.md) for the
 full-run comparison and its caveats.
+
+For the attitude of a road vehicle choose the preset `vehicle-attitude` (or the experimental
+`vehicle-attitude-outage`, see [Attitude on PPC](attitude_ppc_validation.md)); it brings its own tight-coupling
+settings, so that box is off then. *Attitude CSV* (on by default) writes `<solution>.att.csv`, and **View in 3D**
+next to it, or *3D* in Files, shows it with the solution in the [attitude viewer](#attitude-viewer) in a new tab.
+The files go from tab to tab, so keep the app's tab open. *Write through GNSS outages* (`--outage-output 0.2`) is ticked
+along with the vehicle presets: without those rows the car stands still in a tunnel; their error grows with time.
+So is *Realistic attitude errors* (`--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1`): it widens the errors in the CSV,
+not the angles. Untick it, or give your own floor under *Extra arguments*, if the mounting angle of the IMU was calibrated. With another preset it
+adds `--attitude-yaw-sigma-scaling`, which the vehicle presets contain; the combination was checked with `vehicle-attitude` only.
+*Pitch of the car itself* (`--attitude-mounting-pitch`), ticked with them too, finds how far the IMU is tilted against the car, for road vehicles after
+a minute or more above 18 km/h; the 40 s excerpt never gets that fast, so the viewer says that the angle is not known yet.
+A whole PPC drive runs in the tab: Tokyo run1 (40 min, 130 MB of files) took 80 s and run3 (51 min, 240 MB) 140 s,
+both at once in Chromium on a 4-core cloud machine. On run1 the positions agree with the native tool to 4 mm.
+A result opens where the car first moves with a known heading.
 
 **Kinematic FGO (batch, experimental)** runs `gnss fgo`: one factor graph
 over the whole span (or *Max epochs*) with code, TDCP and double-difference

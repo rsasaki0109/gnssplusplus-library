@@ -415,6 +415,8 @@ class GnssFuseCliTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = (work / f"{tag}.csv").read_text(encoding="utf-8").splitlines()
                 mounting = ",mounting_yaw_deg,mounting_yaw_sigma_deg" if "--output-mounting-yaw" in extra else ""
+                if "--attitude-mounting-pitch" in extra:
+                    mounting += ",mounting_pitch_deg,mounting_pitch_sigma_deg"
                 self.assertEqual(lines[0], "gps_week,tow,roll_deg,pitch_deg,yaw_deg,"
                                            "roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg" + mounting)
                 return [[float(v) for v in line.split(",")] for line in lines[1:]]
@@ -463,6 +465,15 @@ class GnssFuseCliTest(unittest.TestCase):
             result = self.run_fuse("--rover", "r", "--nav", "n", "--imu", "i", "--base", "b", "--out", "o",
                                    "--tc-velocity-check", "2")
             self.assertIn("--tc-velocity-check requires --tc-closed-loop", result.stderr)
+            # The RTK options taken over from `gnss solve` reach the solver, and 0 is off.
+            for option, value in (("--phase-motion-slip-threshold", "0.05"),
+                                  ("--low-ratio-guard-threshold", "1e9")):
+                for given in ("0", value):
+                    extra = [a for a in command if a != "--quiet"] + ["--rtk-pos-out", str(work / "x.rtk")]
+                    result = self.run_fuse("--rover", str(work / "rover.obs"), *extra, option, given,
+                                           "--low-ratio-min-fixed-ambiguities", "99")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((work / "x.rtk").read_bytes() == rtk["0"], given == "0", option)
             # The estimated error of the FLOAT positions reaches the output filter only.
             streams = []
             for extra in ((), ("--output-float-covariance",)):
@@ -546,6 +557,30 @@ class GnssFuseCliTest(unittest.TestCase):
             fuse("noise", "--output-gyro-noise-from-rest", "--rtk-pos-out", str(work / "noise.rtk"))
             self.assertEqual((work / "noise.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             self.assertIn("needs the independent output filter", self.run_fuse("--output-gyro-noise-from-rest").stderr)
+            # --outage-output writes only where epochs are missing: here none are.
+            fuse("carried", "--outage-output", "0.2", "--rtk-pos-out", str(work / "carried.rtk"))
+            for kind in ("rtk", "pos"):
+                self.assertEqual((work / f"carried.{kind}").read_bytes(), (work / f"plain.{kind}" if kind == "pos" else work / "again.rtk").read_bytes())
+            # The same drive with 6 s of rover epochs taken out.
+            text = (work / "rover.obs").read_text(encoding="ascii")
+            header, _, body = text.partition("END OF HEADER")
+            epochs = body.split("\n> ")
+            seconds = [float(e.split()[3]) * 3600 + float(e.split()[4]) * 60 + float(e.split()[5]) for e in epochs[1:]]
+            hole = (seconds[0] + 20.0, seconds[0] + 26.0)
+            kept = [e for e, t in zip(epochs[1:], seconds) if not hole[0] < t < hole[1]]
+            (work / "hole.obs").write_text(header + "END OF HEADER" + "\n> ".join([epochs[0], *kept]), encoding="ascii")
+            bare = fuse("bare", "--rover", str(work / "hole.obs"))
+            carried = fuse("filled", "--rover", str(work / "hole.obs"), "--outage-output", "0.2")
+            self.assertGreater(max(b[1] - a[1] for a, b in zip(bare, bare[1:])), 5.5)
+            self.assertLess(max(b[1] - a[1] for a, b in zip(carried, carried[1:])), 0.41)
+            self.assertGreater(min(b[1] - a[1] for a, b in zip(carried, carried[1:])), 0.05)
+            self.assertEqual([row for row in carried if row in bare], bare)
+            rows = {k: (work / f"{k}.pos").read_text(encoding="utf-8").splitlines() for k in ("bare", "filled")}
+            self.assertEqual(len(rows["filled"]) - len(rows["bare"]), len(carried) - len(bare))
+            self.assertLessEqual(set(rows["bare"]), set(rows["filled"]))
+            for bad in ("0", "0.04", "1.1", "nan"):
+                self.assertIn("must be from 0.05 to 1", self.run_fuse("--outage-output", bad).stderr)
+            self.assertIn("needs --base", self.run_fuse("--outage-output", "0.2").stderr)
             fuse("return", "--output-lateral-constraint", "--output-outage-return", "10", "--rtk-pos-out", str(work / "return.rtk"))
             self.assertEqual((work / "return.rtk").read_bytes(), (work / "again.rtk").read_bytes())
             for bad in ("0", "4", "601", "nan"):
@@ -583,6 +618,18 @@ class GnssFuseCliTest(unittest.TestCase):
             self.assertTrue(all(s[7] >= p[7] for s, p in zip(scaled, plain)))
             self.assertEqual(scaled[0], plain[0])
             self.assertGreater(scaled[-1][7], plain[-1][7])
+            # The same option for roll and pitch leaves the yaw sigma alone.
+            level = fuse("level", "--attitude-tilt-sigma-scaling")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "level.pos").read_bytes())
+            self.assertEqual([row[:5] + row[7:] for row in level], [row[:5] + row[7:] for row in plain])
+            self.assertTrue(all(s[k] >= p[k] for s, p in zip(level, plain) for k in (5, 6)))
+            self.assertGreater(level[-1][5], plain[-1][5])
+            # The mounting pitch is two more columns. This drive stays below the 5 m/s it
+            # needs, so they keep the prior (FusionProcessorSyntheticTest covers the angle).
+            pitched = fuse("pitched", "--attitude-mounting-pitch")
+            self.assertEqual((work / "plain.pos").read_bytes(), (work / "pitched.pos").read_bytes())
+            self.assertEqual([row[:8] for row in pitched], plain)
+            self.assertTrue(all(row[8:] == [0.0, 3.0] for row in pitched))
             # The sideways constraint acts after the heading latch only, on the
             # output filter only (same RTK stream), and tightens the heading.
             fuse("rtk_plain", "--rtk-pos-out", str(work / "plain.rtk"))

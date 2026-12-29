@@ -38,6 +38,10 @@ import {
 } from '../js/skymap.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
+import { mp4File } from '../js/mp4.js';
+import { writtenOver } from '../js/movie.js';
+import { positionsOf } from '../js/handoff.js';
+import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
@@ -1385,4 +1389,146 @@ test('route mode: densified routes, the track command and the run along it', () 
   assert.equal(r.stats.max, r.errors[0].horizontal);
   assert.equal(r.stats.over10, r.errors[0].horizontal > 10 ? 1 : 0);
   assert.equal(routeRun(track, 'E').errors[0], null); // no Galileo: no fix
+});
+
+test('attitude viewer: angles to axes', () => {
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} / ${b}`));
+  near(bodyAxes(0, 0, 90).forward, [1, 0, 0]); // heading east
+  near(bodyAxes(0, 0, 90).right, [0, -1, 0]);
+  assert.ok(bodyAxes(0, 5, 30).forward[2] > 0.08); // nose up
+  assert.ok(bodyAxes(5, 0, 30).right[2] < -0.08); // right side down
+  const { forward: f, right: r, up: u } = bodyAxes(7, -4, 211);
+  near([r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]], u); // up = right x forward
+  assert.deepEqual(between([0, 1, 3], 2), [1, 2, 0.5]);
+});
+
+test('attitude viewer: CSV without steps at north, gaps held', () => {
+  const head = 'gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg';
+  const csv = `${head}\n2324,100,0,0,179,1,1,2\n2324,101,1,2,-179,1,1,2\n2324,111,3,2,-170,1,1,2\n`;
+  assert.equal(isAttitudeCsv(csv), true);
+  assert.equal(isAttitudeCsv(SPP_POS), false);
+  const drive = buildDrive(parseAttitudeCsv('a.csv', csv), null);
+  assert.equal(drive.at(drive.start + 0.5).yaw, 180);
+  assert.equal(drive.attitude.mountPitch, null);
+  assert.equal(drive.at(drive.start + 0.5).speed, null);
+  assert.equal(drive.at(drive.start + 6).gap, true);
+  assert.equal(drive.at(drive.start + 6).roll, 1);
+  assert.throws(() => parseAttitudeCsv('a.csv', `${head}\n`), /no attitude epochs/);
+  assert.throws(() => buildDrive(parseAttitudeCsv('a.csv', csv), parseSolution('b.pos', SPP_POS)), /overlap/);
+});
+
+test('attitude viewer: the bundled drive', () => {
+  const file = (name) => fixture(`tests/fixtures/attitude_view/tokyo_run1.${name}`).toString();
+  const solution = parseSolution('tokyo_run1.pos', file('pos'));
+  const drive = buildDrive(parseAttitudeCsv('tokyo_run1.att.csv', file('att.csv')), solution);
+  assert.equal(drive.end - drive.start, 68);
+  assert.equal(drive.roads.length, 1);
+  // the mounting pitch comes from the file; the guess from the drawn road is close to it
+  assert.deepEqual(drive.attitude.mountPitch, { value: 2.6199, sigma: 0.0681, known: true });
+  assert.equal(drive.mount.pitch, 2.6199);
+  const early = file('att.csv').replaceAll(/,0\.0\d+$/gm, ',0.9'); // hardly driven yet
+  const guess = buildDrive(parseAttitudeCsv('a.csv', early), solution);
+  assert.equal(guess.attitude.mountPitch.known, false);
+  assert.ok(Math.abs(guess.mount.pitch - 2.6) < 0.5 && Math.abs(guess.mount.pitch - 2.6199) > 1e-3, JSON.stringify(guess.mount));
+  assert.ok(Math.abs(drive.mount.roll + 0.6) < 0.3, JSON.stringify(drive.mount));
+  for (let s = 5; s < 68; s += 3) {
+    const [a, b] = [drive.at(drive.start + s - 0.5), drive.at(drive.start + s + 0.5)];
+    const course = Math.atan2(b.place[0] - a.place[0], b.place[1] - a.place[1]) * 180 / Math.PI;
+    if (a.speed > 10) assert.ok(Math.abs(((a.yaw + b.yaw) / 2 - course + 540) % 360 - 180) < 12, `heading and course at ${s} s`);
+  }
+});
+
+test('attitude viewer: results laid over each other', () => {
+  const file = (name) => ({ name, text: fixture(`tests/fixtures/attitude_view/${name}`).toString() });
+  const names = ['outage_reference', 'outage_plain', 'outage_preset'];
+  // positions in another order than the attitudes: paired by name
+  const results = pairFiles([...names.map((n) => file(`${n}.att.csv`)), ...[...names].reverse().map((n) => file(`${n}.pos`))]);
+  assert.deepEqual(results.map((r) => r.positions.name), names.map((n) => `${n}.pos`));
+  assert.equal(pairFiles([file('outage_plain.att.csv')])[0].positions, null);
+  let frame = null;
+  const drives = results.map(({ attitude, positions }) => {
+    const d = buildDrive(parseAttitudeCsv(attitude.name, attitude.text), parseSolution(positions.name, positions.text), frame);
+    frame ||= d.frame;
+    return d;
+  });
+  const [base, plain, preset] = drives;
+  const late = base.start + 40; // 55 s into the outage
+  assert.ok(difference(base, plain, late).distance > 300);
+  assert.ok(difference(base, preset, late).distance < 8);
+  assert.ok(difference(base, plain, late).pitch > 3);
+  assert.equal(difference(base, base, late).distance, 0);
+  assert.equal(difference(base, plain, base.end + 1), null);
+  const place = base.at(late).place;
+  assert.ok(Math.abs(base.roadNear(place).height - place[2]) < 0.05);
+});
+
+test('app to attitude viewer: vehicle presets, attitude CSV, options file', () => {
+  const opts = {
+    mode: 'rtk-imu', rover: 'rover.obs', base: 'base.obs', nav: 'base.nav', imu: 'imu.csv',
+    leverArm: ['0.31', '0', '0.55'], tightCoupling: true, attitude: true, attitudeErrors: true, mountingPitch: true, outageOutput: true, preset: 'vehicle-attitude',
+  };
+  const cmd = buildPostCommand(opts);
+  // --navi776-tc after the preset would undo a part of it
+  assert.equal(cmd.commandLine, 'gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --out rover_fused.pos '
+    + '--rtk-pos-out rover_fused_rtk.pos --lever-arm 0.31,0,0.55 --preset vehicle-attitude --attitude-csv rover_fused.att.csv '
+    + '--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1 --attitude-mounting-pitch --outage-output 0.2');
+  assert.ok(cmd.outputs.includes('rover_fused.att.csv'));
+  const toml = exportOptionsToml(opts);
+  assert.doesNotMatch(toml, /navi776_tc|attitude_csv/);
+  const back = importOptionsToml(toml);
+  assert.equal(back.fields.preset, 'vehicle-attitude');
+  assert.equal(back.fields.outageOutput, true);
+  assert.equal(back.fields.attitudeErrors, true);
+  assert.equal(back.fields.mountingPitch, true);
+  assert.equal(importOptionsToml(exportOptionsToml({ ...opts, mountingPitch: false })).fields.mountingPitch, false);
+  assert.equal(back.extra, '');
+  // without a vehicle preset the yaw sigma needs its option too; without the CSV there is nothing to widen
+  const plain = { ...opts, preset: '' };
+  assert.match(buildPostCommand(plain).commandLine, /--attitude-yaw-sigma-scaling --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1/);
+  assert.equal(importOptionsToml(exportOptionsToml(plain)).fields.attitudeErrors, true);
+  assert.equal(importOptionsToml(exportOptionsToml(plain)).extra, '');
+  assert.doesNotMatch(buildPostCommand({ ...opts, attitude: false }).commandLine, /sigma|mounting/);
+  assert.doesNotMatch(buildPostCommand({ ...opts, attitudeErrors: false }).commandLine, /sigma/);
+  // another floor than the form's stays as it is
+  const other = importOptionsToml(toml.replace('[0.5, 0.5, 1]', '[0.2, 0.2, 0.4]'));
+  assert.equal(other.fields.attitudeErrors, false);
+  assert.match(other.extra, /--attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0\.2,0\.2,0\.4/);
+  // another interval than the form's stays as it is; the presets mean nothing to gnss solve
+  assert.match(importOptionsToml('[gnss_fuse]\noutage_output = 0.5\n').extra, /--outage-output 0.5/);
+  assert.match(importOptionsToml('[gnss_solve]\npreset = "vehicle-attitude"\n').extra, /--preset vehicle-attitude/);
+  assert.equal(sniffKind('x.csv', fixture('tests/fixtures/attitude_view/tokyo_run1.att.csv').subarray(0, 200)), 'att');
+  assert.equal(positionsOf('rover_fused.att.csv'), 'rover_fused.pos');
+  assert.throws(() => buildPostCommand({ ...opts, base: 'rover.obs' }), /same file/);
+});
+
+test('attitude viewer: own files start where the car moves and the heading is known', () => {
+  const rows = Array.from({ length: 200 }, (_, i) => {
+    const sigma = i < 60 ? 180 : 0.5; // heading latched at 60 s
+    return `2324,${1000 + i},0,0,90,1,1,${sigma}`;
+  });
+  const drive = buildDrive(parseAttitudeCsv('a.csv', `gps_week,tow,roll_deg,pitch_deg,yaw_deg,roll_sigma_deg,pitch_sigma_deg,yaw_sigma_deg\n${rows.join('\n')}\n`), null);
+  assert.equal(drive.underway() - drive.start, 60);
+});
+
+test('films: MP4 index, frames coded out of order, room for the cars', () => {
+  const frames = [0, 3, 1, 2]; // the order of an encoder with B-frames
+  const chunks = frames.map((k, i) => ({ data: new Uint8Array(10 + i).fill(k), timestamp: Math.round((k * 1e6) / 30), key: k === 0 }));
+  const file = Buffer.concat(mp4File({ chunks, config: { codec: 'avc1.640028', description: Uint8Array.of(1, 100, 0, 40) }, width: 1920, height: 1080, fps: 30 }).map((p) => Buffer.from(p)));
+  const field = (name, k) => file.readUInt32BE(file.indexOf(name) + 8 + 4 * k); // k-th number after version and flags
+  assert.equal(file.toString('latin1', 4, 8), 'ftyp');
+  const mdat = file.indexOf('mdat');
+  assert.equal(file.readUInt32BE(mdat - 4), 8 + 10 + 11 + 12 + 13);
+  assert.equal(mdat + 4 + 46, file.length);
+  assert.equal(field('stco', 1), mdat + 4);
+  assert.deepEqual([field('stts', 1), field('stts', 2)], [4, 3000]);
+  assert.deepEqual([0, 1, 2, 3].map((k) => field('stsz', 2 + k)), [10, 11, 12, 13]);
+  // shown at 0, 3, 1, 2 frames, all one frame later, which the edit list takes back
+  const offsets = [0, 1, 2, 3].map((k) => field('ctts', 2 + 2 * k));
+  assert.deepEqual(offsets.map((o, i) => (o + i * 3000) / 3000 - 1), frames);
+  assert.equal(field('elst', 2), 3000);
+  const inOrder = mp4File({ chunks: chunks.map((c, i) => ({ ...c, timestamp: Math.round((i * 1e6) / 30) })), config: { codec: 'vp09.00.40.08' }, width: 2, height: 2, fps: 30 });
+  assert.ok(!Buffer.concat(inOrder.map((p) => Buffer.from(p))).includes('ctts'));
+  const apart = { rows: [1, 2], note: '' };
+  assert.equal(writtenOver([1920, 1080], null).right, 0);
+  assert.ok(writtenOver([1920, 1080], apart).right > 600 && writtenOver([1080, 1920], apart).top > 200);
 });

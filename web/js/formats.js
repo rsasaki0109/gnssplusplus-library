@@ -51,7 +51,7 @@ export function l6Service(headBytes) {
 /**
  * Guess what a file is from its name and first bytes.
  * Returns one of: obs, nav, sp3, clk, atx, bia, l6e, l6d, clas, l6, has, rtcm,
- * ubx, sbf, pos, vis, imu, csv, kml, json, toml, other.
+ * ubx, sbf, pos, vis, imu, att, csv, kml, json, toml, other.
  */
 export function sniffKind(name, headBytes) {
   const lower = name.toLowerCase();
@@ -79,6 +79,8 @@ export function sniffKind(name, headBytes) {
   }
   if (/^#[a-d][PV]/.test(firstLine)) return 'sp3';
   if (firstLine.startsWith('epoch_index,week,tow,satellite,')) return 'vis';
+  // Attitude of `gnss fuse --attitude-csv`.
+  if (firstLine.startsWith('gps_week,tow,roll_deg,')) return 'att';
   // IMU CSV (PPC: "GPS TOW (s), GPS Week, Acc X (m/s^2), ..., Ang Rate X (deg/s), ...").
   if (firstLine.includes(',') && /\bacc/i.test(firstLine) && /(ang(ular)?[ _]?rate|gyro)/i.test(firstLine)) return 'imu';
   if (/^%/.test(firstLine) || /\.pos$/.test(lower)) return 'pos';

@@ -500,24 +500,30 @@ RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::processEpoch(
         if (config_.tc_closed_loop) tc_closed_loop_processor_.invalidateInterval();
     }
 
-    EpochResult result;
+    EpochResult result = currentOutput();
     result.rtk_valid = rtk_valid;
-    {
-        const auto& output_source =
-            config_.independent_output_filter ? output_filter_ : fusion_processor_;
-        if (output_source.isOriginSet()) {
-            result.has_output = true;
-            result.output = output_source.toAntennaPositionSolution();
-            result.attitude_time = output_source.state().nominal.time;
-            result.attitude_body_to_enu = output_source.state().nominal.attitude_body_to_enu;
-            result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
-                fusion_index::ATTITUDE, fusion_index::ATTITUDE);
-            result.yaw_sigma_scale = output_source.yawSigmaScale();
-            result.mounting_yaw_rad = output_source.mountingYawRad();
-            result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
-        }
-    }
     result.rtk = std::move(pos_solution);
+    return result;
+}
+
+RtkImuFusionProcessor::EpochResult RtkImuFusionProcessor::currentOutput() const {
+    EpochResult result;
+    const auto& output_source =
+        config_.independent_output_filter ? output_filter_ : fusion_processor_;
+    if (output_source.isOriginSet()) {
+        result.has_output = true;
+        result.output = output_source.toAntennaPositionSolution();
+        result.attitude_time = output_source.state().nominal.time;
+        result.attitude_body_to_enu = output_source.state().nominal.attitude_body_to_enu;
+        result.attitude_error_cov_rad2 = output_source.state().covariance.block<3, 3>(
+            fusion_index::ATTITUDE, fusion_index::ATTITUDE);
+        result.yaw_sigma_scale = output_source.yawSigmaScale();
+        result.tilt_sigma_scale = output_source.tiltSigmaScale();
+        result.mounting_yaw_rad = output_source.mountingYawRad();
+        result.mounting_yaw_sigma_rad = output_source.mountingYawSigmaRad();
+        result.mounting_pitch_rad = output_source.mountingPitch().angleRad();
+        result.mounting_pitch_sigma_rad = output_source.mountingPitch().sigmaRad();
+    }
     return result;
 }
 

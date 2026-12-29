@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>See how the car tilts and turns in 3D | libgnss++</title>
+  <meta name="description" content="Replay the attitude and position files of gnss fuse as a car driving along in 3D: roll, pitch, heading and their estimated errors. The files stay in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="車の姿勢を3Dで見る | libgnss++">
+  <meta property="og:description" content="GNSS と慣性センサーから求めた車の傾きと向きを、3D の車で再生。ファイルは外に送りません（ブラウザ内で処理）。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/attitude.html">
+  <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-attitude.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/attitude_page.js"></script>
+</head>
+<body class="daylight">
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS visibility map</a>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="logcheck.html" data-i18n="navLog">Check your log</a>
+      <a href="simulator.html" data-i18n="navSim">Signal simulator</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/web_app/#attitude-viewer" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">See how the car tilts and turns in 3D</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <canvas class="scene" id="scene" aria-label="3D view of the car"></canvas>
+      <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
+      <div class="timebar">
+        <button type="button" class="btn primary" id="play" data-i18n="play">▶ Play</button>
+        <input type="range" id="seek" min="0" max="0" step="0.1" value="0" aria-label="time">
+        <span class="note" id="clock">0:00</span>
+      </div>
+      <div class="controls">
+        <label><span data-i18n="speed">Speed</span>
+          <select id="rate"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="20">20×</option></select></label>
+        <span class="views" role="group">
+          <button type="button" class="btn" data-view="behind" data-i18n="behind"></button>
+          <button type="button" class="btn" data-view="side" data-i18n="side"></button>
+          <button type="button" class="btn" data-view="front" data-i18n="front"></button>
+          <button type="button" class="btn" data-view="above" data-i18n="above"></button>
+        </span>
+        <label><input type="checkbox" id="tilt"> <span data-i18n="tilt"></span></label>
+        <label id="fit-box" hidden><input type="checkbox" id="fit" checked> <span data-i18n="fit"></span></label>
+        <span class="note" data-i18n="hint"></span>
+      </div>
+      <div class="controls" id="film" hidden>
+        <label><span data-i18n="filmFrom"></span>
+          <select id="film-length"><option value="5"></option><option value="10" selected></option><option value="20"></option><option value="30"></option><option value="60"></option></select></label>
+        <label><span data-i18n="filmShape"></span>
+          <select id="film-shape"><option value="wide" data-i18n="wide"></option><option value="tall" data-i18n="tall"></option></select></label>
+        <button type="button" class="btn" id="film-save" data-i18n="filmSave"></button>
+        <button type="button" class="btn" id="film-stop" data-i18n="filmStop" hidden></button>
+        <span class="note" id="film-note" role="status"></span>
+      </div>
+      <div class="angles">
+          <div class="angle">
+            <h2 data-i18n="roll"></h2>
+            <b id="roll">–</b>
+            <span id="roll-sigma"></span>
+            <span data-i18n="rollNote"></span>
+          </div>
+          <div class="angle">
+            <h2 data-i18n="pitch"></h2>
+            <b id="pitch">–</b>
+            <span id="pitch-sigma"></span>
+            <span data-i18n="pitchNote"></span>
+            <span id="car-pitch" hidden></span>
+          </div>
+          <div class="angle">
+            <h2 data-i18n="yaw"></h2>
+            <b id="yaw">–</b>
+            <span id="yaw-sigma"></span>
+            <span data-i18n="yawNote"></span>
+          </div>
+      </div>
+      <p class="note" id="speed-now"></p>
+      <div id="compare" hidden>
+        <h2 data-i18n="apartTitle"></h2>
+        <table class="checks" id="apart">
+          <thead><tr><th data-i18n="result"></th><th data-i18n="distance"></th><th data-i18n="roll"></th><th data-i18n="pitch"></th><th data-i18n="yaw"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="status" id="status" role="status"></div>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="charts">Over time</h2>
+      <div class="legend" id="names"></div>
+      <div id="distance-box" hidden>
+        <h3 data-i18n="distance"></h3>
+        <canvas class="angle-chart" id="distance-chart" aria-label="distance over time"></canvas>
+      </div>
+      <h3 data-i18n="roll"></h3>
+      <canvas class="angle-chart" id="roll-chart" aria-label="roll over time"></canvas>
+      <h3 data-i18n="pitch"></h3>
+      <canvas class="angle-chart" id="pitch-chart" aria-label="pitch over time"></canvas>
+      <h3 data-i18n="yaw"></h3>
+      <canvas class="angle-chart" id="yaw-chart" aria-label="yaw over time"></canvas>
+      <p class="note" data-i18n="chartHint"></p>
+      <h2 style="margin-top:14px" data-i18n="openTitle"></h2>
+      <label class="drop" id="drop">
+        <input type="file" id="files" accept=".csv,.pos,.txt" multiple>
+        <b data-i18n="dropTitle"></b>
+        <span data-i18n="dropKinds"></span>
+        <span data-i18n="dropPrivate"></span>
+      </label>
+      <div class="share">
+        <label class="btn" id="add"><input type="file" id="others" accept=".csv,.pos,.txt" multiple><span data-i18n="addOther"></span></label>
+        <button type="button" class="btn" id="remove-others" data-i18n="removeOthers" hidden></button>
+        <button type="button" class="btn" data-sample="drive" data-i18n="trySample"></button>
+        <button type="button" class="btn" data-sample="outage" data-i18n="tryOutage"></button>
+        <button type="button" class="btn" id="save-png" data-i18n="savePng"></button>
+      </div>
+      <details>
+        <summary data-i18n="makeTitle"></summary>
+        <p class="note"><span data-i18n="makeHere"></span> <a href="index.html#post" data-i18n="makeOpen"></a></p>
+        <pre class="cmdline">gnss fuse --rover rover.obs --base base.obs --nav base.nav --imu imu.csv --lever-arm 0.31,0,0.55 --preset vehicle-attitude --outage-output 0.2 --out fused.pos --attitude-csv attitude.csv</pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

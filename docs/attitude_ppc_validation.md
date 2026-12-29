@@ -649,7 +649,57 @@ Limits:
   sigma** (48 % without the option).
 - **Still too small on both UrbanNav Tokyo runs, and useless as a warning on two Hong
   Kong runs**, where the heading is tens of degrees wrong and the sigma 4-7 deg.
-- Yaw only; roll and pitch sigma are unchanged.
+- Yaw only; roll and pitch have [their own option](#roll-and-pitch-sigma-gnss-fuse---attitude-tilt-sigma-scaling).
+
+## Roll and pitch sigma (`gnss fuse --attitude-tilt-sigma-scaling`)
+
+With `--preset vehicle-attitude` the roll and pitch errors on the PPC runs are a constant offset of 0.2-0.8 deg and,
+once it is removed, 0.05-0.17 deg (68 %). The reported sigma is 0.03 deg. The option (default off, not in the
+preset) scales it as `--attitude-yaw-sigma-scaling` scales the yaw sigma, with the same constants and one factor for
+both angles. Angles, positions and the yaw sigma stay identical. Epochs within 1 / 2 / 3 sigma, offset of each run
+removed, median of the runs:
+
+| Runs | Roll without → with | Pitch without → with |
+| --- | --- | --- |
+| PPC (6, development) | 37/64/79 → 71/93/97 % | 35/60/76 → 68/90/98 % |
+| Others (58) | 72/93/98 → 81/96/99 % | 66/89/96 → 76/94/98 % |
+
+It [passed its check](tilt_sigma_check.md) on the others, which are not unseen data. Pitch still falls short of 90 %
+within 3 sigma on five of them.
+
+**The offset needs a floor.** It is the angle between the IMU and the reference, which the sigma of the filter
+leaves out. If it was never calibrated,
+
+```bash
+gnss fuse ... --preset vehicle-attitude --attitude-tilt-sigma-scaling --attitude-sigma-floor-deg 0.5,0.5,1
+```
+
+allows for it: with nothing removed from the errors, at least 90 % of the epochs lie within 3 sigma in all three
+angles on all 64 runs. Without the two options this holds on none of the PPC runs and 43 % of the others. The floor comes
+from the two PPC cars. It is too wide for a calibrated mount, where `gnss attitude-eval` gives a better one.
+
+**It does not cover the angle between the IMU and the vehicle.** That is up to 3 deg in pitch on these inputs (2.6 deg on the PPC car in Tokyo, whose
+reference is mounted at 3.0 deg itself). [The next option](#pitch-mounting-angle-gnss-fuse---attitude-mounting-pitch) finds it.
+
+## Pitch mounting angle (`gnss fuse --attitude-mounting-pitch`)
+
+<video src="../mounting_pitch.mp4" poster="../mounting_pitch.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="A model car drives off; the fan that shows the possible mounting angles of its sensor closes on 2.6 degrees"></video>
+
+[Film](mounting_pitch.mp4) (27 s, no sound): the solved PPC-Dataset Tokyo run1 (MIT licence, (c) 2025 Taro Suzuki). The numbers are those of the CSV, each step of the estimate
+spread over the following second; the mounting angle is drawn 5 times larger, and the car, the road and the place of the sensor are a model.
+Made with `scripts/promo/mounting_pitch/render.cjs`.
+
+A car follows the road, so on average its velocity lies along the body. What remains between the pitch of the IMU and the slope of
+the velocity is the mounting angle, plus the squat of the body, 0.15-0.4 deg per m/s2 of forward acceleration. The option (default off, not in a
+preset) estimates both from one-second means above 5 m/s and adds two columns to `--attitude-csv`, `mounting_pitch_deg` and
+`mounting_pitch_sigma_deg`. Pitch of the vehicle = `pitch_deg - mounting_pitch_deg`. Nothing else changes.
+
+- **The angle repeats on the same car:** Tokyo 2.62 / 2.60 / 2.57 deg, Nagoya 1.37 / 1.23 / 1.52, UrbanNav Tokyo -0.59 / -0.64.
+- **Pitch of the vehicle on PPC:** RMS 2.04 → 0.12 deg (median of the six runs), once the reference is corrected by its own mounting angle.
+- **It [passed its check](mounting_pitch_check.md) on 48 other inputs:** the angle is within 0.015 deg (median) and 0.20 deg (worst) of
+  the one from the reference velocity.
+- **It takes minutes:** on Nagoya run2 the angle was 0.5 deg off after 2 minutes above 5 m/s and 0.2 after 5.
+- For road vehicles only. It says nothing about roll: a car does not show which way is level across the road.
 
 ## Yaw mounting angle (`gnss fuse --output-mounting-yaw`)
 
