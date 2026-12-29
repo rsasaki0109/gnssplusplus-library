@@ -116,7 +116,7 @@ const CARDS = [
     ready: () => /誤差/.test(document.querySelector('#verdict').textContent),
     shot: '#scene',
     title: 'アンテナから<br>ドローンの姿勢を<br>計算する',
-    sub: 'RINEXファイルを置くだけ。傾きと向きを3Dで再生。',
+    sub: 'RINEXファイルとアンテナの位置から、傾きと向きを3Dで再生。',
     en: 'Drone attitude from several GNSS antennas',
     foot: 'ブラウザで動く（見本はシミュレーション）',
   },
