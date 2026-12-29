@@ -218,7 +218,7 @@ function drawMap() {
   line(truth.map((p) => [p.e, p.n]), '#22c55e', 4);
   for (const f of fixes) dot([f.e, f.n], 'rgba(250,204,21,0.75)', 3);
   for (const f of map?.fixes || []) dot([f.e, f.n], 'rgba(244,114,182,0.85)', 2.5);
-  for (const c of result.rtk?.cells || []) if (c.kind !== 'none') dot([c.e, c.n], RTK_COLORS[c.kind], 2.5);
+  for (const c of result.rtk?.cells || []) if (c.kind !== 'none') dot([c.e, c.n], RTK_COLORS[c.kind], 4);
   const now = truth[at];
   const near = (f) => Math.abs(f.s - now.s) <= 0.3;
   const fix = fixes.find(near);

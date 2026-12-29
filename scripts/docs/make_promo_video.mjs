@@ -4,7 +4,7 @@
 // visibility map and the spoofing lab. --story logcheck (~23 s) shows the log
 // check page on the log of a phone taken over by false signals, --story
 // simulator (~30 s) the signal simulator page: draw a route, make the data,
-// correct the reflections with the city model, add a jammer, and the positions
+// try RTK, correct the reflections with the city model, and the positions
 // GNSS-SDR got from such data. Runs them on the assembled site in headless
 // Chromium with a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
@@ -47,7 +47,7 @@ const FADE = 0.3;
 const STORIES = {
   demos: { file: 'promo', scenes: ['prop', 'sky', 'spoof'], segments: ['intro', 'prop', 'sky', 'spoof', 'outro'] },
   logcheck: { file: 'logcheck', scenes: ['logDrop', 'logAttack', 'logBus'], segments: ['intro', 'drop', 'attack', 'bus', 'outro'] },
-  simulator: { file: 'simulator', scenes: ['simMake', 'simAided', 'simJam', 'simSdr'], segments: ['intro', 'draw', 'make', 'drive', 'plain', 'aided', 'files', 'jam', 'sdr', 'outro'] },
+  simulator: { file: 'simulator', scenes: ['simMake', 'simRtk', 'simAided', 'simSdr'], segments: ['intro', 'draw', 'make', 'drive', 'rtk', 'plain', 'aided', 'files', 'sdr', 'outro'] },
 };
 if (!STORIES[story]) throw new Error(`unknown story ${story}`);
 const SEGMENTS = STORIES[story].segments;
@@ -88,8 +88,8 @@ const TEXT = {
     logOutroTitle: 'あなたのログも<br>調べられます',
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
-    simIntroTitle: 'GPS の受信テスト、<br>街に出る前に<br>シミュレーション',
-    simIntroSub: '地図の道をなぞるだけ<br><small>GPS・みちびき・Galileo・BeiDou</small>',
+    simIntroTitle: 'この道で RTK は<br>フィックスする？',
+    simIntroSub: '街に出る前にシミュレーション<br><small>GPS・みちびき・Galileo・BeiDou</small>',
     simDrawTag: '① 道をなぞる',
     simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
     simMakeTag: '② 信号を作る',
@@ -103,8 +103,10 @@ const TEXT = {
     simAidedCap: '補正した位置（<b class="p">ピンク</b>）は<br><b class="g">道の上</b>に戻る',
     simFilesTag: '④ ダウンロード',
     simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
-    simJamTag: '妨害電波を足すと…',
-    simJamCap: '同じ道なのに<b class="r">測位できない</b>',
+    simRtkTag: '渋谷で RTK を試すと…',
+    simRtkCap: '<b class="c">フィックスしやすい</b>場所と<br>しない場所が分かる',
+    simRtkKey: ['しやすい', '時々', '間違い', 'しない'],
+    simRtkNote: '1 周波の RTK を 8 回試した割合（基地局は 1 km 先）',
     simSdrTag: '別の受信ソフト GNSS-SDR に渡すと…',
     simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
     simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
@@ -137,8 +139,8 @@ const TEXT = {
     logOutroTitle: 'Check your<br>own log',
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
-    simIntroTitle: 'Simulate your GPS<br>test drive before<br>you go out',
-    simIntroSub: 'Just draw a route through a city<br><small>GPS, QZSS, Galileo and BeiDou</small>',
+    simIntroTitle: 'Will RTK fix<br>on this street?',
+    simIntroSub: 'Simulate it before you go out<br><small>GPS, QZSS, Galileo and BeiDou</small>',
     simDrawTag: '① Draw a route',
     simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
     simMakeTag: '② Make the signals',
@@ -152,8 +154,10 @@ const TEXT = {
     simAidedCap: 'The corrected position (<b class="p">pink</b>)<br>is <b class="g">back on the street</b>',
     simFilesTag: '④ Download',
     simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
-    simJamTag: 'Add a jammer…',
-    simJamCap: 'Same street, <b class="r">no position</b>',
+    simRtkTag: 'Now try RTK, in Shibuya…',
+    simRtkCap: 'See where it is <b class="c">likely to fix</b><br>and where it is not',
+    simRtkKey: ['likely', 'now and then', 'wrong', 'no fix'],
+    simRtkNote: 'Single-frequency RTK, share of 8 runs, base station 1 km away',
     simSdrTag: 'Feed it to another receiver: GNSS-SDR',
     simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
     simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
@@ -201,7 +205,7 @@ const CSS = `
   background: linear-gradient(#070b14 75%, rgba(7,11,20,0)); color: #fff; font-weight: 700; }
 #promo-cap .tag { display: inline-block; font-size: 15px; color: #070b14; background: #facc15; border-radius: 6px; padding: 3px 9px; margin-bottom: 9px; }
 #promo-cap .cap { white-space: nowrap; font-size: 20px; line-height: 1.45; letter-spacing: .01em; }
-.y { color: #facc15; } .r { color: #f87171; } .g { color: #4ade80; } .p { color: #f472b6; }
+.y { color: #facc15; } .r { color: #f87171; } .g { color: #4ade80; } .p { color: #f472b6; } .c { color: #38bdf8; }
 #promo-stage .skykey { flex-wrap: nowrap; gap: 8px; margin: 0; font-size: 12px; font-weight: 700; color: #cbd5e1; white-space: nowrap; }
 #promo-stage .skykey ol { flex: 1; }
 .promo-aided #verdict small:first-of-type { display: none; }
@@ -492,11 +496,37 @@ const scenes = {
     await replay(page, 'aided', 4.2);
     await page.close();
   },
-  async simJam() {
-    const page = await openSimulator('&x=chirp&js=45', T.simJamTag, T.simJamCap);
+  // RTK with a base station: the verdict shows its line alone.
+  async simRtk() {
+    const page = await openSimulator('&q=1&e=1&c=1&k=1', T.simRtkTag, T.simRtkCap, 'shibuya');
     await runSimulator(page);
-    await layoutSimulator(page, ['#map', '#sky-key', '#verdict'], T.simJamTag, T.simJamCap);
-    await replay(page, 'jam', 2.8);
+    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simRtkTag, T.simRtkCap);
+    // The map enlarged around the drive, and a key to the RTK colours.
+    await page.evaluate(async ({ note, key }) => {
+      const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
+      const { RTK_COLORS } = await import(new URL('js/simulatorview.js', location.href));
+      const { lat, lon, route } = SKY_SPOTS.shibuya;
+      const style = document.createElement('style');
+      style.textContent = '#verdict{font-size:0!important} #verdict small{display:none} #verdict small:last-child{display:block;font-size:12.8px;margin:0} #promo-frame #map{width:1000px!important;height:1000px!important}'
+        + '#promo-key{display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin:2px 4px} #promo-key i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px}';
+      document.head.append(style);
+      const map = document.querySelector('#map');
+      const frame = document.createElement('div');
+      frame.id = 'promo-frame';
+      map.before(frame);
+      frame.append(map);
+      const row = document.createElement('div');
+      row.id = 'promo-key';
+      row.innerHTML = ['often', 'some', 'wrong', 'none'].map((k, i) => `<span><i style="background:${RTK_COLORS[k]}"></i>${key[i]}</span>`).join('');
+      frame.after(row);
+      window.dispatchEvent(new Event('resize'));
+      const scale = map.clientWidth / 520; // the map is 520 m wide, north up
+      const [la, lo] = [(route[0][0] + route[1][0]) / 2 + 0.0002, (route[0][1] + route[1][1]) / 2];
+      map.style.left = `${frame.clientWidth / 2 - map.clientWidth / 2 - (lo - lon) * 111320 * Math.cos(lat * Math.PI / 180) * scale}px`;
+      map.style.top = `${frame.clientHeight / 2 - map.clientHeight / 2 + (la - lat) * 111320 * scale}px`;
+      document.querySelector('#promo-data').prepend(note, document.createElement('br'));
+    }, { note: T.simRtkNote, key: T.simRtkKey });
+    await replay(page, 'rtk', 4.6);
     await page.close();
   },
   // GNSS-SDR's own fixes on the page's data for this drive, over its end.
@@ -573,7 +603,7 @@ async function openSimulator(hash, tag, cap, spot = 'marunouchi') {
     note.id = 'promo-data';
     note.textContent = data;
     document.body.append(note);
-  }, spot === 'marunouchi' ? T.simData : T.simDataOsm);
+  }, spot === 'central' ? T.simDataOsm : T.simData);
   await layoutSimulator(page, ['#map', '#sky-key'], tag, cap);
   return page;
 }
