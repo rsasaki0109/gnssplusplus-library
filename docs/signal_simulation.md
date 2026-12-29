@@ -354,20 +354,26 @@ to tell which one is wrong.
 ### In the browser
 
 [`simulator.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/simulator.html)
-runs this pipeline in the page: pick a city, tap a route on the map, choose the
+runs this in the page: pick a city, tap a route on the map, choose the
 speed and a jammer or a spoofer, and download the result.
 
-- **I/Q samples** as a [SigMF](https://sigmf.org) pair: `.sigmf-data` is the
+- **In seconds.** The observations are [computed without samples](#observations-on-several-frequencies),
+  unless you ask for the signal file or add interference. The tables below are
+  from the samples; computed observations give about the same: `gnss spp` 18.5 m
+  off with GPS and 7.9 m with all systems (15.5 and 6.1 m in the
+  [last table](#in-the-browser)), and 5.3 and 2.3 m with the city model
+  (7.1 and 2.4 m).
+- **I/Q samples** (*Make the signal file too*) as a [SigMF](https://sigmf.org) pair: `.sigmf-data` is the
   sc8 file of `gnss signal-sim`, `.sigmf-meta` its sample rate, centre
   frequency and start time.
 - **The rest:** true track, RINEX observations, the RINEX navigation file,
   positions, the per-satellite conditions and the route of the command line.
 - **Heights** come from the city model, 1.5 m above the ground
   (`gnss city-visibility --track-csv`).
-- **Other receivers.** With *No buildings* and 36 s or more there is also a
+- **Other receivers.** With *No buildings* and 36 s or more of I/Q there is also a
   configuration for [GNSS-SDR](#receiving-with-gnss-sdr).
-- **RTK.** *Try RTK too* shows where RTK would fix, and where it would fix
-  wrongly ([below](#will-rtk-fix-there)).
+- **RTK.** *Try RTK too* shows where RTK would fix on one, two and three
+  frequencies, and where it would fix wrongly ([below](#will-rtk-fix-there)).
 - **Limits.** Up to 45 s, because the receiver holds the capture in memory.
   The ephemerides are those of 2024-07-23. Where few satellites are in
   view there may be no position; the data are valid all the same.
@@ -434,7 +440,7 @@ More satellites give a fix almost all the time, but not always a better one:
 the added satellites arrive as reflections too. Umeda and Midtown get worse with
 Galileo as the only addition. With all three systems, every place but
 Marunouchi (one position there is 118 m off) has a smaller mean error than with
-GPS alone. Galileo makes a run take about 1.7 times as long.
+GPS alone. As I/Q, Galileo makes a run take about 1.7 times as long.
 
 *Add BeiDou* does the same with `--beidou`. GPS and BeiDou:
 
@@ -473,51 +479,62 @@ does. The mean over the eight places, `gnss spp` and with the city model:
 | All | 6.1 | 2.4 |
 
 It is not better everywhere: in Marunouchi the error grows from 3.7 to 5.3 m,
-and to 16.7 m with all systems. BeiDou makes a run take about three times as long
+and to 16.7 m with all systems. As I/Q, BeiDou makes a run take about three times as long
 as GPS alone, most of it to search for satellites behind buildings again every
 second.
 
 #### Will RTK fix there?
 
-*Try RTK too* also makes the signals of a base station, receives them with the
-same receiver, and runs `gnss solve` on the two RINEX files. The true track is
-known, so the page can tell a right fix from a wrong one (30 cm or more off).
+*Try RTK too* adds a base station and runs `gnss solve` on one, two and three
+frequencies ([how those observations are made](#observations-on-several-frequencies)).
+The true track is known, so the page can tell a right fix from a wrong one (30 cm
+or more off).
 
+- **Frequencies.** One: L1. Two: L1 and L2. Three: L1, L2 and L5.
 - **Base station.** 1 km north of the start and 30 m higher, with an open sky,
   50 dB-Hz, other noise and no interference.
-- **Solver.** `--mode kinematic --preset robot --elevation-mask-deg 10`: single
-  frequency, from a cold start.
-- **Eight runs.** Whether one run fixes is partly luck: with other noise at the
-  base station, the same drive through Shibuya got 0, 17 or 23 fixes of 40. So
-  RTK runs eight times, each started one epoch (0.5 s) later than the last
-  (`--skip-epochs`). The stretches where it fixes then stay the same; the shares
-  still move: the page gets 18 / 28 in Shibuya where the table, from the native
-  tools, has 43 / 15.
-- **Result.** An epoch is *likely* when at least half of the runs have a right
-  fix there, and *now and then* when any has.
-- **Not with the spoofer.**
+- **Solver.** `--mode kinematic --preset robot --elevation-mask-deg 10`, from a
+  cold start at the beginning of the drive.
+- **16 runs.** Whether one run fixes is mostly luck: it fixes nearly the whole
+  drive or none of it. So RTK runs 16 times, every time with other noise at both
+  receivers (`--obs-runs 16`).
+- **Fix rate.** The part of all epochs of all runs with a right fix. With 16 runs
+  it can still move by some 10 points from one set of noise to the next. 64 runs
+  of the Shibuya drive (all systems, three frequencies) gave 69 ± 4 %, and
+  another 64 with the WebAssembly build 73 ± 3 %.
+- **With a jammer** there is one frequency only: the jammers are on L1, and only
+  the I/Q samples have them. Eight runs then start 0.5 s apart
+  (`--skip-epochs`) on the same samples. Not with the spoofer.
 
-Likely / now and then, in % of the example drives (13:00, 20 s at 36 km/h):
+Fix rate in % on the example drives (13:00, 20 s at 36 km/h), on 1 / 2 / 3
+frequencies:
 
 | Place | GPS | GPS, Galileo | All |
 |---|---|---|---|
-| Marunouchi | 0 / 0 | 0 / 0 | 0 / 0 |
-| Nishi-Shinjuku | 0 / 0 | 0 / 3 | 40 / 30 |
-| Shibuya | 0 / 0 | 0 / 0 | 43 / 15 |
-| Umeda | 0 / 0 | 0 / 0 | 0 / 0 |
-| New York, Midtown | 0 / 0 | 0 / 0 | 0 / 0 |
-| London, the City | 0 / 0 | 22 / 25 | 9 / 19 |
-| Hong Kong, Central | 0 / 0 | 0 / 13 | 13 / 0 |
-| Singapore, Raffles Place | 0 / 0 | 0 / 0 | 0 / 15 |
+| Marunouchi | 0 / 2 / 5 | 21 / 49 / 58 | 10 / 15 / 16 |
+| Nishi-Shinjuku | 0 / 2 / 8 | 7 / 3 / 7 | 48 / 67 / 78 |
+| Shibuya | 0 / 0 / 0 | 0 / 15 / 41 | 36 / 54 / 59 |
+| Umeda | 0 / 0 / 0 | 8 / 46 / 63 | 49 / 59 / 67 |
+| New York, Midtown | 0 / 0 / 0 | 0 / 0 / 2 | 0 / 2 / 2 |
+| London, the City | 0 / 7 / 18 | 14 / 67 / 83 | 73 / 87 / 88 |
+| Hong Kong, Central | 0 / 13 / 22 | 0 / 3 / 3 | 37 / 58 / 53 |
+| Singapore, Raffles Place | 0 / 0 / 1 | 12 / 65 / 72 | 84 / 89 / 90 |
+| Mean | 0 / 3 / 7 | 8 / 31 / 41 | 42 / 54 / 57 |
 
-Without the buildings, Marunouchi gets 83 % likely with GPS and 93 % with GPS
-and Galileo, and London 91 % with both.
+Without the buildings, Marunouchi gets 50 / 80 / 87 with GPS and 93 / 93 / 93 with GPS
+and Galileo.
 
-- **Accuracy.** Right fixes are 0.3 to 3 cm off. Up to 3 cm of that is the clock
-  of the receiver: its time is up to 3 ms off, and the car moves 10 m/s.
-- **More satellites do not always help.** London does better without BeiDou.
-- **What it is not.** Reflections are single and the walls plain, and there is
-  one frequency. RTK on two frequencies, or another receiver, fixes more or less.
+- **A second frequency helps most**, above all with GPS and Galileo. Differences
+  of some 5 points between two and three frequencies are within the luck of the noise.
+- **More satellites do not always help.** Marunouchi does better without QZSS and
+  BeiDou, some of whose satellites arrive only as reflections there.
+- **Accuracy.** Right fixes are 0.3 to 3 cm off.
+- **What it is not.** Reflections are single and the walls plain, and there is one
+  solver. Another receiver fixes more or less.
+- **Earlier numbers.** Until December 2026 the page received the I/Q of the rover
+  and the base station on one frequency, and showed less (Shibuya with all
+  systems: 43 %). The software receiver was the cause: its carrier loop slips by
+  half a cycle in weak signals without noticing.
 
 #### Several reflections at once
 
@@ -570,6 +587,75 @@ runs the WebAssembly build, whose noise differs, so its numbers differ a little.
 Do not transmit the samples. Transmitting on the GPS frequencies is illegal in
 many countries: use the files as they are, over a cable, or in a shielded
 enclosure.
+
+## Observations on several frequencies
+
+`--obs-out` with `--obs-bands` writes the RINEX observations of a receiver
+without making samples:
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --obs-out drive.obs \
+    --obs-bands L1,L2,L5 --obs-interval 0.5 --galileo --qzss --beidou \
+    --track route.csv --track-speed 10 --track-height 40 --duration 20 \
+    --gps-week 2324 --tow 187199.5 --city-model tests/fixtures/plateau/marunouchi_lod1.gml
+```
+
+A 1176.45 MHz signal has a ten times faster code than L1 C/A. As I/Q samples it
+would need some 20 MHz, 800 MB for 20 s. So the samples are left out, and what a
+receiver makes of them is computed instead (`libgnss++/signal/receiver_model.hpp`).
+
+- **Correlators.** For every satellite, band and millisecond, the early, prompt
+  and late correlator outputs follow from the paths of the signal (direct and
+  reflected, as in the samples) and the correlation peak of the code. Thermal
+  noise is added, correlated between the three as in a receiver.
+- **Loops.** The loops of `gnss signal-rx` run on them: FLL pull-in, PLL, DLL,
+  the lock test at 32 dB-Hz and the search every second. Multipath errors,
+  fading, loss of lock and cycle slips come out of the loops.
+- **Bands.**
+
+  | Band | GPS, QZSS | Galileo | BeiDou |
+  |---|---|---|---|
+  | L1 | L1 C/A | E1 | B1C |
+  | L2 | L2C | E5b | B3I |
+  | L5 | L5 | E5a | B2a |
+
+  GPS Block IIR has neither L2C nor L5, and Block IIR-M no L5 (by PRN, as in 2024
+  and 2025). L2 and L5 start from L1 in lock.
+- **Between the bands.** The ionosphere and the group delay scale with 1/f². L2C
+  and B3I are 3 dB weaker than L1. An echo that comes more than a chip late leaves
+  the code alone: that is 293 m for L1 and L2C, 29 m for the others.
+- **Half cycles.** A stretch of L1 C/A has a carrier phase when a subframe starts
+  in it, as with `gnss signal-rx`, and the half cycle is then right throughout.
+  Phases out of lock are left out.
+- **Several runs.** `--obs-runs 8` writes `drive_1.obs` to `drive_8.obs`, with
+  the noise seeds `--seed`, `--seed` + 1 and so on. The paths, most of the work,
+  are computed once.
+- **Not in it.** Jammers and spoofers, the bandwidth of the front end, the
+  receiver clock (it is exact), and biases between the bands other than TGD and
+  BGD.
+
+**Check against the samples.** The eight example drives of the
+[page](#in-the-browser) with all systems on L1, both ways:
+
+| | |
+|---|---|
+| Satellites received, of all epochs | 5156 both ways, 74 only from the samples, 436 only computed |
+| Pseudorange difference | 0.8 m median, 2.7 m at 90 %: the noise of both |
+| Carrier phase difference | 0.01 cycles median, apart from half cycles |
+| C/N0 difference | under 0.3 dB on average |
+
+- **Only computed:** mostly whole satellites whose time of week `gnss signal-rx`
+  does not get, or with more Doppler than it searches.
+- **Half cycles:** the software receiver slips by half a cycle in weak signals
+  without noticing, up to a quarter of the phases of a drive.
+- **C/N0:** 0.8 dB is taken off for what sampling at 2.048 MHz costs.
+
+The other bands have nothing to be checked against but the model itself: there is
+no L2 or L5 signal generator here, and nothing was compared with a hardware
+receiver.
+
+A 20 s drive with 32 satellites takes about 1.2 s on one band and 1.3 s on three,
+where making and receiving the L1 samples takes about a minute.
 
 ## Jamming
 

@@ -48,8 +48,8 @@ Four standalone pages, made to be shared
   GPS (and QZSS, Galileo, BeiDou) signals of a drive to download: a route drawn through the same cities,
   with a jammer or a spoofer, as I/Q samples (SigMF), RINEX and the true track
   (`gnss_city_visibility --track-csv`, `gnss_signal_sim --track`,
-  `gnss_signal_rx --reacquire` and `gnss_spp`), and whether RTK would fix there
-  (`gnss_solve` with a simulated base station)
+  `gnss_signal_rx --reacquire` and `gnss_spp`), and how often RTK would fix there
+  on one, two and three frequencies (`gnss_solve` with a simulated base station)
   ([guide](signal_simulation.md#in-the-browser)).
 - [`attitude.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/attitude.html),
   the attitude and positions of `gnss fuse` as a car driving along in 3D

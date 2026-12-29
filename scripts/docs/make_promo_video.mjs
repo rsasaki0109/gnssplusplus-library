@@ -3,8 +3,8 @@
 // shows three demo pages: radio propagation along a route, the street-level
 // visibility map and the spoofing lab. --story logcheck (~23 s) shows the log
 // check page on the log of a phone taken over by false signals, --story
-// simulator (~30 s) the signal simulator page: draw a route, make the data,
-// try RTK, correct the reflections with the city model, and the positions
+// simulator (~30 s) the signal simulator page: a drive through Shibuya in 3D
+// with its RTK fix rates (the thumbnail), draw a route, make the data, try RTK, correct the reflections with the city model, and the positions
 // GNSS-SDR got from such data. Runs them on the assembled site in headless
 // Chromium with a paused page clock, steps it one frame at a time, adds captions over a
 // staged layout and joins the scenes with ffmpeg crossfades.
@@ -23,6 +23,8 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
 import { promisify } from 'node:util';
+
+import { setupHero } from './promo_hero.mjs';
 
 const argv = process.argv.slice(2);
 const storyAt = argv.indexOf('--story');
@@ -47,7 +49,7 @@ const FADE = 0.3;
 const STORIES = {
   demos: { file: 'promo', scenes: ['prop', 'sky', 'spoof'], segments: ['intro', 'prop', 'sky', 'spoof', 'outro'] },
   logcheck: { file: 'logcheck', scenes: ['logDrop', 'logAttack', 'logBus'], segments: ['intro', 'drop', 'attack', 'bus', 'outro'] },
-  simulator: { file: 'simulator', scenes: ['simMake', 'simRtk', 'simAided', 'simSdr'], segments: ['intro', 'draw', 'make', 'drive', 'rtk', 'plain', 'aided', 'files', 'sdr', 'outro'] },
+  simulator: { file: 'simulator', scenes: ['simMake', 'simRtk', 'simHero', 'simAided', 'simSdr'], segments: ['intro', 'draw', 'make', 'drive', 'rtk', 'plain', 'aided', 'files', 'sdr', 'outro'] },
 };
 if (!STORIES[story]) throw new Error(`unknown story ${story}`);
 const SEGMENTS = STORIES[story].segments;
@@ -88,8 +90,11 @@ const TEXT = {
     logOutroTitle: 'あなたのログも<br>調べられます',
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
-    simIntroTitle: 'この道で RTK は<br>フィックスする？',
-    simIntroSub: '街に出る前にシミュレーション<br><small>GPS・みちびき・Galileo・BeiDou</small>',
+    simHeroTitle: '渋谷で RTK<br>フィックスする？',
+    simHeroSub: '走る前に、ブラウザで分かる',
+    simHeroBands: ['1 周波', '3 周波'],
+    simHeroNote: 'シミュレーションでのフィックス率',
+    simHeroKey: ['直接届く電波', 'ビルで反射した電波'],
     simDrawTag: '① 道をなぞる',
     simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
     simMakeTag: '② 信号を作る',
@@ -104,14 +109,14 @@ const TEXT = {
     simFilesTag: '④ ダウンロード',
     simFilesCap: 'I/Q・RINEX・<b class="y">正解の軌跡</b>まで<br>そろって手に入る',
     simRtkTag: '渋谷で RTK を試すと…',
-    simRtkCap: '<b class="c">フィックスしやすい</b>場所と<br>しない場所が分かる',
-    simRtkKey: ['しやすい', '時々', '間違い', 'しない'],
-    simRtkNote: '1 周波の RTK を 8 回試した割合（基地局は 1 km 先）',
+    simRtkCap: '周波数を増やすと<br>どれだけ<b class="c">フィックス</b>しやすくなるか',
+    simRtkKey: ['毎回', 'たまに', '間違い', 'しない'],
+    simRtkNote: '16 回ずつ試した平均（基地局は 1 km 先）　地図の点は 3 周波',
     simSdrTag: '別の受信ソフト GNSS-SDR に渡すと…',
     simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
     simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
     simOutroTitle: '街に出る前に、<br>ブラウザで試そう',
-    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo・BeiDou<br>ソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
+    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo・BeiDou<br>L1 はソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
     simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
     simDataOsm: '建物: © OpenStreetMap contributors　計算: libgnss++　補正は信号を作ったのと同じモデルを使う理想条件',
     outroTitle: 'ぜんぶブラウザで動く',
@@ -139,8 +144,11 @@ const TEXT = {
     logOutroTitle: 'Check your<br>own log',
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
-    simIntroTitle: 'Will RTK fix<br>on this street?',
-    simIntroSub: 'Simulate it before you go out<br><small>GPS, QZSS, Galileo and BeiDou</small>',
+    simHeroTitle: 'Will RTK fix<br>in Shibuya?',
+    simHeroSub: 'Find out in your browser first',
+    simHeroBands: ['1 band', '3 bands'],
+    simHeroNote: 'RTK fix rate, simulated',
+    simHeroKey: ['direct signals', 'reflected off buildings'],
     simDrawTag: '① Draw a route',
     simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
     simMakeTag: '② Make the signals',
@@ -155,14 +163,14 @@ const TEXT = {
     simFilesTag: '④ Download',
     simFilesCap: 'I/Q samples, RINEX and<br>even the <b class="y">true track</b>',
     simRtkTag: 'Now try RTK, in Shibuya…',
-    simRtkCap: 'See where it is <b class="c">likely to fix</b><br>and where it is not',
-    simRtkKey: ['likely', 'now and then', 'wrong', 'no fix'],
-    simRtkNote: 'Single-frequency RTK, share of 8 runs, base station 1 km away',
+    simRtkCap: 'How much more often it <b class="c">fixes</b><br>with more frequencies',
+    simRtkKey: ['every run', 'a few runs', 'wrong', 'no fix'],
+    simRtkNote: 'Mean of 16 runs each, base station 1 km away · Dots on the map: 3 bands',
     simSdrTag: 'Feed it to another receiver: GNSS-SDR',
     simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
     simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
     simOutroTitle: 'Try it in your browser<br>before you go out',
-    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo, BeiDou<br>Checked with software receivers, not hardware<br>Do not transmit the signals</small>',
+    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo, BeiDou<br>L1 checked with software receivers, not hardware<br>Do not transmit the signals</small>',
     simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
     simDataOsm: 'Buildings: © OpenStreetMap contributors · libgnss++ · Best case: same model as the signals',
     outroTitle: 'All in your browser',
@@ -170,7 +178,7 @@ const TEXT = {
     url: 'rsasaki0109.github.io/gnssplusplus-library',
   },
 };
-let T, lang, outDir;
+let T, lang, outDir, rtkRates;
 
 // GNSS-SDR 0.0.19 on the I/Q samples of simulator.html#s=45&o=1 (the example
 // drive of Marunouchi, no buildings), with the configuration offered there:
@@ -222,6 +230,15 @@ const CSS = `
   padding: 10px 12px; white-space: nowrap; overflow: hidden; }
 #promo-term div:first-child { color: #94a3b8; } #promo-term .line:last-child { color: #4ade80; }
 #promo-data { position: fixed; left: 0; right: 0; bottom: 5px; z-index: 9900; text-align: center; font-size: 8.5px; color: #94a3b8; white-space: nowrap; }
+#promo-hook { position: fixed; inset: 0; z-index: 9800; color: #fff; text-align: center; display: flex; flex-direction: column; align-items: center;
+  background: linear-gradient(rgba(4,8,20,.82), rgba(4,8,20,.5) 24%, transparent 40%, transparent 62%, rgba(4,8,20,.88) 80%); }
+#promo-hook h1 { font-size: 50px; -webkit-text-stroke: 1px #fff; line-height: 1.16; font-weight: 900; margin: 58px 0 10px; white-space: nowrap; letter-spacing: -1.5px; text-shadow: 0 3px 18px #020617, 0 0 4px #020617; }
+#promo-hook .sub { font-size: 21px; font-weight: 800; color: #facc15; text-shadow: 0 2px 10px #020617; }
+#promo-hook .rates { margin-top: auto; display: flex; align-items: flex-end; gap: 12px; font-weight: 900; line-height: 1; text-shadow: 0 3px 16px #020617; }
+#promo-hook .rates span { font-size: 18px; display: block; margin-bottom: 8px; }
+#promo-hook .rates b { font-size: 50px; color: #cbd5e1; } #promo-hook .rates b.best { font-size: 80px; color: #38bdf8; } #promo-hook .rates i { font: 900 38px system-ui; margin-bottom: 6px; }
+#promo-hook .note { font-size: 15px; font-weight: 700; margin: 12px 0 8px; color: #e2e8f0; }
+#promo-hook .key { font-size: 12.5px; font-weight: 700; margin-bottom: 22px; } #promo-hook .key i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin: 0 5px 3px 10px; }
 #promo-full { position: fixed; inset: 0; z-index: 9800; display: flex; flex-direction: column; justify-content: center;
   align-items: center; text-align: center; color: #fff; background: rgba(7,11,20,.78); padding: 30px; box-sizing: border-box; }
 #promo-full h1 { font-size: 33px; white-space: nowrap; line-height: 1.3; margin: 0 0 22px; font-weight: 800; }
@@ -415,9 +432,9 @@ const scenes = {
     await record(page, `${outDir}/outro`, Math.round(3.6 * FPS));
     await page.close();
   },
-  // Hook, a tapped route, the run, the replay and the files.
+  // A tapped route, the run, the replay and the files.
   async simMake() {
-    const page = await openSimulator('', T.simDrawTag, T.simDrawCap);
+    const page = await openSimulator('&i=1', T.simDrawTag, T.simDrawCap);
     await layoutSimulator(page, ['#map', '#sky-key', '#route-note'], T.simDrawTag, T.simDrawCap);
     await page.evaluate(() => { document.querySelector('#route-note').style.cssText = 'font-size:20px;font-weight:700;text-align:center;margin:22px 0;color:#e2e8f0'; });
     const taps = await page.evaluate(async () => {
@@ -431,15 +448,11 @@ const scenes = {
         return [box.x + box.width / 2 + e * scale, box.y + box.height / 2 - n * scale];
       });
     });
-    await full(page, `<h1>${T.simIntroTitle}</h1><p>${T.simIntroSub}</p>`);
     await page.evaluate(() => {
-      document.querySelector('#promo-full').style.background = 'rgba(7,11,20,.9)';
       const tap = document.createElement('div');
       tap.id = 'promo-tap';
       document.body.append(tap);
     });
-    await record(page, `${outDir}/intro`, Math.round(2.8 * FPS));
-    await page.evaluate(() => document.querySelector('#promo-full').remove());
     const at = taps.map((_, i) => 0.6 + i * 1.1); // seconds
     // The first tap also clears the page's own example route.
     await page.mouse.click(...taps[0]);
@@ -485,6 +498,25 @@ const scenes = {
     await record(page, `${outDir}/files`, Math.round(2.4 * FPS));
     await page.close();
   },
+  // The hook, whose first frame is the thumbnail: driving through Shibuya in 3D,
+  // with the fix rates that simRtk got.
+  async simHero() {
+    const page = await open('prop.html#lang=en&spot=shibuya');
+    await setupHero(page);
+    await page.evaluate(({ css, T, rates, colors }) => {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+      const hook = document.createElement('div');
+      hook.id = 'promo-hook';
+      hook.innerHTML = `<h1>${T.simHeroTitle}</h1><div class="sub">${T.simHeroSub}</div>
+        <div class="rates"><div><span>${T.simHeroBands[0]}</span><b>${rates[0]}%</b></div><i>→</i><div><span>${T.simHeroBands[1]}</span><b class="best">${rates.at(-1)}%</b></div></div>
+        <div class="note">${T.simHeroNote}</div>
+        <div class="key">${T.simHeroKey.map((v, i) => `<i style="background:${colors[i]}"></i>${v}`).join('')}</div>`;
+      document.body.append(hook);
+    }, { css: CSS, T, rates: rtkRates, colors: ['#22c55e', '#f59e0b'] });
+    const n = Math.round(3.2 * FPS);
+    await record(page, `${outDir}/intro`, n, (i) => page.evaluate(([step, yaw]) => window.promoHero(step, { yaw, pitch: 25, zoom: 1.35, y: 0.06 }), [30 + i * 0.6, 200 + 12 * i / n]));
+    await page.close();
+  },
   // The same drive with the plain fixes, then with the corrected ones too.
   async simAided() {
     const page = await openSimulator('', T.simPlainTag, T.simPlainCap, 'central');
@@ -501,10 +533,12 @@ const scenes = {
     const page = await openSimulator('&q=1&e=1&c=1&k=1', T.simRtkTag, T.simRtkCap, 'shibuya');
     await runSimulator(page);
     await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simRtkTag, T.simRtkCap);
+    rtkRates = await page.evaluate(() => [...document.querySelector('#verdict small:last-child').textContent.matchAll(/(\d+)%/g)].map((m) => Number(m[1])).slice(0, 3));
+    await page.evaluate(() => { document.querySelector('#chart').style.height = '132px'; });
     // The map enlarged around the drive, and a key to the RTK colours.
     await page.evaluate(async ({ note, key }) => {
       const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
-      const { RTK_COLORS } = await import(new URL('js/simulatorview.js', location.href));
+      const { rtkColor } = await import(new URL('js/simulatorview.js', location.href));
       const { lat, lon, route } = SKY_SPOTS.shibuya;
       const style = document.createElement('style');
       style.textContent = '#verdict{font-size:0!important} #verdict small{display:none} #verdict small:last-child{display:block;font-size:12.8px;margin:0} #promo-frame #map{width:1000px!important;height:1000px!important}'
@@ -517,7 +551,7 @@ const scenes = {
       frame.append(map);
       const row = document.createElement('div');
       row.id = 'promo-key';
-      row.innerHTML = ['often', 'some', 'wrong', 'none'].map((k, i) => `<span><i style="background:${RTK_COLORS[k]}"></i>${key[i]}</span>`).join('');
+      row.innerHTML = [[1, 0], [0.3, 0], [0, 1], [0, 0]].map(([share, wrong], i) => `<span><i style="background:${rtkColor({ share, wrong })}"></i>${key[i]}</span>`).join('');
       frame.after(row);
       window.dispatchEvent(new Event('resize'));
       const scale = map.clientWidth / 520; // the map is 520 m wide, north up

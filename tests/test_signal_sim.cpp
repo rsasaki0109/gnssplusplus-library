@@ -8,6 +8,7 @@
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/core/coordinates.hpp>
+#include <libgnss++/core/signals.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
 #include <libgnss++/signal/beidou_b1c.hpp>
@@ -16,6 +17,7 @@
 #include <libgnss++/signal/l1_satellites.hpp>
 #include <libgnss++/signal/nav_message.hpp>
 #include <libgnss++/algorithms/phase_coherence.hpp>
+#include <libgnss++/signal/receiver_model.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 #include <libgnss++/signal/interference_filter.hpp>
@@ -2709,4 +2711,187 @@ TEST(SignalSimulatorTest, ReacquiringReceiverBridgesASignalGap) {
     EXPECT_GT(before, 20u);
     EXPECT_GE(after, 8u);
     EXPECT_EQ(flagged, 1u);
+}
+
+namespace {
+
+SignalSimulatorConfig modelScene(double duration_s) {
+    SignalSimulatorConfig cfg;
+    cfg.start = GNSSTime(2324, kStartTow);
+    cfg.duration_s = duration_s;
+    cfg.receiver_ecef = tokyoEcef();
+    cfg.galileo = true;
+    return cfg;
+}
+
+const Observation* find(const ObservationData& epoch, int prn, SignalType signal) {
+    for (const auto& o : epoch.observations) {
+        if (o.satellite.system == GNSSSystem::GPS && o.satellite.prn == prn && o.signal == signal) {
+            return &o;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST(ReceiverModel, SignalsByBand) {
+    const SatelliteId iir(GNSSSystem::GPS, 13);
+    const SatelliteId iirm(GNSSSystem::GPS, 5);
+    const SatelliteId iii(GNSSSystem::GPS, 11);
+    EXPECT_EQ(bandSignal(iir, ReceiverBand::L1), SignalType::GPS_L1CA);
+    EXPECT_FALSE(bandSignal(iir, ReceiverBand::L2));
+    EXPECT_FALSE(bandSignal(iir, ReceiverBand::L5));
+    EXPECT_EQ(bandSignal(iirm, ReceiverBand::L2), SignalType::GPS_L2C);
+    EXPECT_FALSE(bandSignal(iirm, ReceiverBand::L5));
+    EXPECT_EQ(bandSignal(iii, ReceiverBand::L5), SignalType::GPS_L5);
+    EXPECT_EQ(bandSignal(SatelliteId(GNSSSystem::BeiDou, 30), ReceiverBand::L2), SignalType::BDS_B3I);
+}
+
+TEST(ReceiverModel, NoiseFreeObservationsMatchTheSimulatedDelays) {
+    NavigationData nav;
+    io::RINEXReader reader;
+    ASSERT_TRUE(reader.open(std::string(GNSSPP_SOURCE_DIR) + "/tests/fixtures/sky_forecast/brdc_2024205_thin.nav"));
+    ASSERT_TRUE(reader.readNavigationData(nav));
+    SignalSimulatorConfig cfg = modelScene(5.0);
+    cfg.add_noise = false;
+    cfg.qzss = true;
+    cfg.beidou = true;
+    const SignalSimulator sim(cfg, nav);
+    ReceiverModelConfig rc;
+    rc.bands = {ReceiverBand::L1, ReceiverBand::L2, ReceiverBand::L5};
+    const auto epochs = modelReceiver(sim, rc);
+    ASSERT_GE(epochs.size(), 8u);
+    const auto& last = epochs.back();
+    const auto truth = sim.measure(last.time - cfg.start);
+    std::size_t l1 = 0;
+    std::size_t others = 0;
+    for (const auto& o : last.observations) {
+        const auto m = std::find_if(truth.begin(), truth.end(), [&](const SignalMeasurement& t) {
+            return l1Satellite(t.prn) == o.satellite;
+        });
+        ASSERT_NE(m, truth.end());
+        std::size_t channel = 0;
+        while (sim.propagation(channel, 0.0).prn != m->prn) {
+            ++channel;
+        }
+        const auto p = sim.propagation(channel, last.time - cfg.start);
+        const double f = signalFrequencyHz(o.signal);
+        const double scale = std::pow(constants::GPS_L1_FREQ / f, 2.0);
+        const double c = constants::SPEED_OF_LIGHT;
+        // Later code and earlier carrier, by the same ionosphere.
+        EXPECT_NEAR(o.pseudorange, c * (p.delay_s + scale * (p.iono_s + p.group_delay_s)), 0.05);
+        EXPECT_NEAR(o.doppler, m->doppler_hz * f / constants::GPS_L1_FREQ, 0.05);
+        if (o.has_carrier_phase) {
+            const double cycles = o.carrier_phase - f * (p.delay_s + scale * (p.group_delay_s - p.iono_s));
+            EXPECT_NEAR(cycles, std::round(cycles), 0.01);
+        }
+        if (f == constants::GPS_L1_FREQ) {
+            EXPECT_NEAR(o.pseudorange, m->pseudorange_m, 0.05);
+            ++l1;
+        } else {
+            ++others;
+        }
+    }
+    EXPECT_EQ(l1, sim.satellites().size());
+    EXPECT_GT(l1, 25u);
+    EXPECT_GT(others, l1);
+}
+
+TEST(ReceiverModel, MatchesTheSoftwareReceiver) {
+    // The same drive-less capture through the samples and through the model.
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg = modelScene(5.0);
+    cfg.galileo = false;
+    cfg.prns = {5, 11, 13, 20};
+    cfg.echoes = {{13, 80.0, -6.0, 180.0}};  // code error by multipath
+    SignalSimulator sim(cfg, nav);
+    SoftwareReceiverConfig rcfg;
+    rcfg.gps_week = 2324;
+    rcfg.capture_start_tow = kStartTow;
+    rcfg.prns = cfg.prns;
+    rcfg.observation_interval_s = 0.5;
+    const SoftwareReceiver rx(rcfg);
+    const auto received = rx.observations(rx.process(sim.generateAll()), cfg.duration_s);
+    const auto modelled = modelReceiver(sim, {});
+    std::size_t pairs = 0;
+    std::map<int, double> code;
+    for (const auto& a : received) {
+        for (const auto& b : modelled) {
+            if (std::abs(a.time - b.time) > 1e-6) {
+                continue;
+            }
+            for (int prn : cfg.prns) {
+                const auto* x = find(a, prn, SignalType::GPS_L1CA);
+                const auto* y = find(b, prn, SignalType::GPS_L1CA);
+                if (x == nullptr || y == nullptr) {
+                    continue;
+                }
+                ++pairs;
+                code[prn] += x->pseudorange - y->pseudorange;
+                EXPECT_NEAR(x->pseudorange, y->pseudorange, 15.0) << prn;
+                EXPECT_NEAR(x->snr, y->snr, 3.0) << prn;
+                const double phase = x->carrier_phase - y->carrier_phase;
+                EXPECT_NEAR(phase, std::round(phase), 0.1) << prn;
+            }
+        }
+    }
+    EXPECT_GE(pairs, 24u);
+    // The echo pulls both by several metres, and by the same.
+    const double n = static_cast<double>(pairs) / 4.0;
+    EXPECT_NEAR(code[13] / n, 0.0, 6.0);
+}
+
+TEST(ReceiverModel, ALongEchoLeavesTheWideSignalsAlone) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg = modelScene(5.0);
+    cfg.add_noise = false;
+    cfg.echoes = {{11, 80.0, -3.0, 0.0}};
+    ReceiverModelConfig rc;
+    rc.bands = {ReceiverBand::L1, ReceiverBand::L5};
+    const auto with = modelReceiver(SignalSimulator(cfg, nav), rc);
+    cfg.echoes.clear();
+    const auto without = modelReceiver(SignalSimulator(cfg, nav), rc);
+    const auto error = [&](SignalType signal) {
+        return std::abs(find(with.back(), 11, signal)->pseudorange - find(without.back(), 11, signal)->pseudorange);
+    };
+    EXPECT_GT(error(SignalType::GPS_L1CA), 5.0);
+    EXPECT_LT(error(SignalType::GPS_L5), 0.1);
+}
+
+TEST(ReceiverModel, LosesAndFindsASatelliteAgain) {
+    // The antenna turns upside down from 4 s to 6 s.
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg = modelScene(10.0);
+    const Vector3d up = cfg.receiver_ecef.normalized();
+    cfg.antenna_boresight = [up](double t) { return t > 4.0 && t < 6.0 ? Vector3d(-up) : up; };
+    const SignalSimulator sim(cfg, nav);
+    ReceiverModelConfig rc;
+    rc.bands = {ReceiverBand::L1, ReceiverBand::L5};
+    std::size_t flagged = 0;
+    std::size_t after = 0;
+    for (const auto& ep : modelReceiver(sim, rc)) {
+        const double t = ep.time - cfg.start;
+        EXPECT_TRUE(t < 4.4 || t > 6.3) << t;
+        after += t > 9.0 ? ep.observations.size() : 0;
+        for (const auto& o : ep.observations) {
+            flagged += o.loss_of_lock ? 1 : 0;
+        }
+    }
+    EXPECT_GT(after, sim.satellites().size());
+    EXPECT_GE(flagged, sim.satellites().size() / 2);
+}
+
+TEST(ReceiverModel, RunsDifferInTheirNoise) {
+    const NavigationData nav = loadNav();
+    SignalSimulatorConfig cfg = modelScene(3.0);
+    const auto runs = modelReceiverRuns(SignalSimulator(cfg, nav), {}, 2);
+    ASSERT_EQ(runs.size(), 2u);
+    cfg.noise_seed = 2;
+    const auto second = modelReceiver(SignalSimulator(cfg, nav), {});
+    ASSERT_EQ(second.size(), runs[1].size());
+    EXPECT_EQ(second.back().observations.front().pseudorange, runs[1].back().observations.front().pseudorange);
+    EXPECT_NE(second.back().observations.front().pseudorange, runs[0].back().observations.front().pseudorange);
+    cfg.jammer.kind = JammerKind::Noise;
+    EXPECT_THROW(modelReceiver(SignalSimulator(cfg, nav), {}), std::invalid_argument);
 }

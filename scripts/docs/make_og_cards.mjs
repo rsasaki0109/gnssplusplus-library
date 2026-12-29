@@ -14,6 +14,8 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, normalize, resolve } from 'node:path';
 
+import { setupHero } from './promo_hero.mjs';
+
 const [siteArg, outArg, ...names] = process.argv.slice(2);
 if (!siteArg || !outArg) {
   console.error('usage: make_og_cards.mjs <site dir> <out dir> [name ...]');
@@ -81,13 +83,12 @@ const CARDS = [
   },
   {
     name: 'simulator',
-    url: 'simulator.html#lang=ja',
-    run: '#run:not([disabled])',
-    ready: () => !document.querySelector('#result').hidden,
-    shot: '#map',
-    title: 'GPS 信号<br>シミュレータ',
-    sub: '街の道をなぞるだけ。ビルの反射も妨害も入った信号データを、受信機なしで',
-    en: 'Draw a route, download its GPS signals',
+    url: 'prop.html#lang=ja&spot=shibuya',
+    hero: true, // the picture fills the card, under the text
+    title: 'この道で RTK<br>フィックスする？',
+    sub: '走る前に、ブラウザで分かる',
+    en: 'Will RTK fix on this street? Simulate it first',
+    foot: '無料の GNSS シミュレータ',
   },
   {
     name: 'attitude',
@@ -129,12 +130,18 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
   const errors = [];
   demo.on('pageerror', (e) => errors.push(e));
   await demo.goto(base + card.url, { waitUntil: 'networkidle' });
-  if (card.run) await demo.click(card.run);
-  await demo.waitForFunction(card.ready, null, { timeout: 300000 });
+  if (card.hero) {
+    await demo.setViewportSize({ width: 1200, height: 630 });
+    await setupHero(demo);
+    await demo.evaluate(() => window.promoHero(30, { yaw: 200, pitch: 24, zoom: 1.45, x: 0.23, y: 0.06 }));
+  } else {
+    if (card.run) await demo.click(card.run);
+    await demo.waitForFunction(card.ready, null, { timeout: 300000 });
+  }
   await demo.waitForTimeout(500);
   await demo.evaluate(() => { for (const b of document.querySelectorAll('.map-show')) b.hidden = true; });
   const shots = [];
-  for (const sel of [card.shot].flat()) shots.push((await demo.locator(sel).screenshot()).toString('base64'));
+  for (const sel of [card.hero ? '#promo-hero' : card.shot].flat()) shots.push((await demo.locator(sel).screenshot()).toString('base64'));
   await demo.close();
   if (errors.length) throw errors[0];
   const pictures = shots.map((b64) => `<img src="data:image/png;base64,${b64}">`).join('');
@@ -153,7 +160,13 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
     .pics { width: 680px; padding: 34px 34px 34px 0; display: flex; flex-direction: column; gap: 12px; justify-content: center; }
     .pics img { display: block; width: 100%; min-height: 0; object-fit: cover; object-position: center; border-radius: 16px; flex: 0 1 auto; }
     .pics img:last-child { flex: 1 1 0; }
-  </style></head><body>
+    .hero .pics { position: absolute; inset: 0; width: 1200px; padding: 0; }
+    .hero .pics img { border-radius: 0; }
+    .hero .text { position: relative; z-index: 1; width: 1200px; background: linear-gradient(90deg, rgba(4,8,20,.85), rgba(4,8,20,.5) 42%, transparent 62%); text-shadow: 0 3px 16px #020617; }
+    .hero h1 { color: #fff; font-size: 78px; font-weight: 900; margin-top: 62px; -webkit-text-stroke: 1.5px #fff; white-space: nowrap; }
+    .hero p { font-size: 38px; font-weight: 800; color: #facc15; }
+    .hero .foot { font-size: 24px; color: #e2e8f0; } .hero .foot span { color: #7dd3fc; font-size: 28px; }
+  </style></head><body class="${card.hero ? 'hero' : ''}">
     <div class="text"><div class="brand"><b>libgnss++</b> Web</div><h1>${card.title}</h1><p>${card.sub}</p>
       <div class="foot">${card.en}<br><span>${card.foot || 'ブラウザで動く（WebAssembly）'}</span></div></div>
     <div class="pics">${pictures}</div></body></html>`);

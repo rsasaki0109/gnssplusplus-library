@@ -134,6 +134,8 @@ canvas.wide { width: 100%; aspect-ratio: 4 / 3; display: block; border-radius: 1
 .steps li { padding: 2px 0; color: var(--muted); }
 .steps li.done { color: var(--good); }
 .steps li.running { color: var(--ink); }
+.steps.numbered { counter-reset: step; }
+.steps.numbered li:not([hidden])::before { counter-increment: step; content: counter(step) '. '; }
 .steps li.running::after { content: ' …'; }
 
 table.checks { width: 100%; border-collapse: collapse; font-size: 14px; }

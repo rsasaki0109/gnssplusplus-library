@@ -189,6 +189,23 @@ struct SignalMeasurement {
 
 class SignalSimulator {
 public:
+    /// One received copy of the signal.
+    struct Path {
+        double excess_m = 0.0;
+        double gain = 1.0;          ///< amplitude relative to the unobstructed LOS
+        double phase_cycles = 0.0;  ///< extra carrier phase, besides that of excess_m
+    };
+
+    /// How one real satellite's signal arrives at a moment, for any frequency.
+    struct Propagation {
+        int prn = 0;
+        double cn0_dbhz = 0.0;       ///< sent, at L1
+        double delay_s = 0.0;        ///< receiver minus satellite time, without the two below
+        double iono_s = 0.0;         ///< at L1: later code, earlier carrier
+        double group_delay_s = 0.0;  ///< of the satellite at L1 (TGD, BGD)
+        std::vector<Path> paths;
+    };
+
     SignalSimulator(const SignalSimulatorConfig& config, const NavigationData& nav);
 
     /// The real satellites (all `Blocked` with Spoofer::suppress_authentic).
@@ -206,6 +223,11 @@ public:
     /// the carrier (exact) and on the code (for echoes much shorter than a
     /// chip). Satellites without a path are left out. Spoofed ones too.
     std::vector<SignalMeasurement> measure(double t) const;
+
+    const SignalSimulatorConfig& config() const { return config_; }
+    /// The satellites that generate() sends, spoofed ones included.
+    std::size_t channelCount() const { return channels_.size(); }
+    Propagation propagation(std::size_t channel, double t) const;
 
     /// Generate the whole capture, delivering consecutive 1 ms blocks of
     /// samples to `sink` (one call per block; the final block can be short).
@@ -234,16 +256,10 @@ private:
     struct Delays {
         double code_s = 0.0;   ///< receiver time minus satellite code time
         double phase_s = 0.0;  ///< same for the carrier (ionosphere advances it)
+        double tgd_s = 0.0;    ///< the satellite's group delay in both
         double azimuth = 0.0;
         double elevation = 0.0;
     };
-    /// One received copy of the signal.
-    struct Path {
-        double excess_m = 0.0;
-        double gain = 1.0;          ///< amplitude relative to the unobstructed LOS
-        double phase_cycles = 0.0;  ///< extra carrier phase
-    };
-
     Delays delays(const Channel& ch, const GNSSTime& t_rx) const;
     std::vector<Path> paths(const Channel& ch, double azimuth, double elevation, double t_s) const;
     void addChannels(bool spoofed);

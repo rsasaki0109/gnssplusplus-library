@@ -45,7 +45,7 @@ import * as search from '../js/attitude_search.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
-import { compareTracks, parseTruthCsv, rtkStats } from '../js/simulatorview.js';
+import { compareTracks, parseTruthCsv, RTK_COLORS, rtkColor, rtkStats } from '../js/simulatorview.js';
 import { roofTriangles } from '../js/prop_city.js';
 import { featuredChannel, jammingVerdict, offsetBetween, spectrumOverNoise, spoofVerdict } from '../js/spoofview.js';
 
@@ -1205,8 +1205,14 @@ test('propagation page: ray-traced point and the signal-level check commands', (
 
 test('simulator page: commands, SigMF metadata and the comparison with the truth', () => {
   const points = [[35.681804, 139.762637, 41], [35.681438, 139.765477, 41.5]];
-  const opts = { spot: 'marunouchi', points, week: 2324, tow: 187217.5, speed: 10, seconds: 20, prns: [5, 13] };
+  const opts = { spot: 'marunouchi', points, week: 2324, tow: 187217.5, speed: 10, seconds: 20, prns: [5, 13], iq: true };
   const cmds = buildSimulatorCommands(opts);
+  // Without the I/Q the simulator writes the observations itself.
+  const quick = buildSimulatorCommands({ ...opts, iq: false });
+  assert.equal(quick.sim.commandLine, cmds.sim.commandLine.replace('--out sim.bin', '--obs-out sim.obs --obs-bands L1 --obs-interval 0.5'));
+  assert.equal(quick.rx, null);
+  assert.equal(quick.spp.commandLine, cmds.spp.commandLine);
+  assert.notEqual(buildSimulatorCommands({ ...opts, iq: false, interference: 'cw' }).rx, null);
   assert.equal(cmds.csv, '35.6818040,139.7626370,41.00\n35.6814380,139.7654770,41.50\n');
   assert.equal(cmds.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out sim.bin --track sim_route.csv --track-speed 10 --duration 20 '
     + '--gps-week 2324 --tow 187217.5 --cn0 45 --seed 1 --city-model city_marunouchi.gml --truth-csv sim_truth.csv --summary-json sim_summary.json --quiet');
@@ -1252,19 +1258,28 @@ test('simulator page: commands, SigMF metadata and the comparison with the truth
   assert.equal(open.map, null);
   // RTK: a base station 1 km north, always under an open sky; not with a spoofer.
   assert.equal(cmds.rtk, null);
-  const { rtk } = buildSimulatorCommands({ ...opts, prns: ['G05', 'E11'], galileo: true, rtk: true, interference: 'cw' });
-  assert.equal(rtk.sim.commandLine, 'gnss signal-sim --nav sky_2024205.nav --out base.bin --receiver-llh 35.6907871 139.762637 71 --duration 20 '
-    + '--gps-week 2324 --tow 187217.5 --cn0 50 --seed 1001 --galileo --quiet');
-  assert.equal(rtk.rx.commandLine, 'gnss signal-rx --iq base.bin --gps-week 2324 --reacquire --prns G05,E11 --obs-out base.obs --interval 0.5 --quiet');
-  assert.equal(rtk.solves.length, 8);
-  assert.match(rtk.solves[7].commandLine, /--out sim_rtk7.pos .* --skip-epochs 7$/);
-  assert.match(rtk.solves[0].commandLine, /^gnss solve --rover sim.obs --base base.obs --nav sky_2024205.nav --out sim_rtk.pos --no-kml --mode kinematic --preset robot --elevation-mask-deg 10 --base-ecef -39589\d\d\.\d+ 33500\d\d\.\d+ 37004\d\d\.\d+$/);
+  const { rtk } = buildSimulatorCommands({ ...opts, prns: ['G05', 'E11'], galileo: true, rtk: true });
+  assert.equal(rtk.base.commandLine, 'gnss signal-sim --nav sky_2024205.nav --obs-out base.obs --obs-bands L1,L2,L5 --obs-interval 0.5 --obs-runs 16 '
+    + '--receiver-llh 35.6907871 139.762637 71 --duration 20 --gps-week 2324 --tow 187217.5 --cn0 50 --seed 1001 --galileo --quiet');
+  assert.deepEqual(rtk.base.outputs.slice(0, 2), ['base_1.obs', 'base_2.obs']);
+  assert.deepEqual(rtk.levels.map((level) => level.bands), ['L1', 'L1,L2', 'L1,L2,L5']);
+  const [, two] = rtk.levels;
+  assert.match(two.rover.commandLine, /--obs-out rover2.obs --obs-bands L1,L2 --obs-interval 0.5 --obs-runs 16 --track sim_route.csv .* --city-model city_marunouchi.gml --galileo --quiet$/);
+  assert.deepEqual([two.rover.outputs.length, two.rover.outputs[7], two.solves.length], [16, 'rover2_8.obs', 16]);
+  assert.match(two.solves[7].commandLine, /^gnss solve --rover rover2_8.obs --base base_8.obs --nav sky_2024205.nav --out sim_rtk2_8.pos --no-kml --mode kinematic --preset robot --elevation-mask-deg 10 --base-ecef -39589\d\d\.\d+ 33500\d\d\.\d+ 37004\d\d\.\d+$/);
+  // A jammer is on L1, and in the I/Q only: the runs start later and later instead.
+  const jammed = buildSimulatorCommands({ ...opts, rtk: true, interference: 'cw' }).rtk;
+  assert.deepEqual([jammed.levels.length, jammed.levels[0].rover, jammed.levels[0].solves.length], [1, null, 8]);
+  assert.match(jammed.levels[0].solves[7].commandLine, /--rover sim.obs --base base_8.obs .* --skip-epochs 7$/);
   assert.equal(buildSimulatorCommands({ ...opts, rtk: true, interference: 'spoof' }).rtk, null);
   // Three runs over 2.5 s, started 0, 1 and 2 epochs late.
   const fix = (t, error, q = Q.FIX) => ({ s: t, error, q, e: t, n: 0 });
-  const tries = rtkStats([[fix(0.5, 0.02), fix(1, 0.1, Q.FLOAT), fix(1.5, 0.02)], [fix(1.5, 0.04), fix(2, 0.02)], [fix(1.5, 1.2), fix(2.5, 0.9)]], 5, 0.5);
-  assert.deepEqual(tries.cells.map((c) => c.kind), ['often', 'none', 'often', 'some', 'wrong']);
-  assert.ok(tries.often === 0.4 && tries.some === 0.2 && Math.abs(tries.wrong - 2 / 6) < 1e-9 && Math.abs(tries.mean - 0.025) < 1e-9, JSON.stringify(tries));
+  const tries = rtkStats([[fix(0.5, 0.02), fix(1, 0.1, Q.FLOAT), fix(1.5, 0.02)], [fix(1.5, 0.04), fix(2, 0.02)], [fix(1.5, 1.2), fix(2.5, 0.9)]], 5, 0.5, 1);
+  assert.deepEqual(tries.cells.map((c) => [c.share, c.wrong].map((v) => Math.round(v * 6))), [[6, 0], [0, 0], [4, 2], [2, 0], [0, 2]]);
+  assert.ok(Math.abs(tries.rate - 0.4) < 1e-9 && Math.abs(tries.wrongRate - 2 / 15) < 1e-9 && Math.abs(tries.mean - 0.025) < 1e-9, JSON.stringify(tries));
+  assert.deepEqual([[0, 0], [1, 0], [0.2, 0.3]].map(([share, wrong]) => rtkColor({ share, wrong })), [RTK_COLORS.none, 'rgb(56,189,248)', RTK_COLORS.wrong]);
+  // Runs that all start at once.
+  assert.ok(Math.abs(rtkStats([[fix(0.5, 0.02)], [], []], 5, 0.5).cells[0].share - 1 / 3) < 1e-9);
   assert.equal(rtkStats([[], []], 5, 0.5).mean, null);
   const sdr = gnssSdrConfig({ fileName: 'a.sigmf-data', galileo: true });
   assert.match(sdr, /^SignalSource.filename=a.sigmf-data$/m);
