@@ -14,6 +14,12 @@ gnss multi-antenna --nav nav.rnx --imu imu.csv --out attitude.csv \
 output has roll, pitch, heading (forward-right-down in north-east-down), their
 standard deviations, and whether the carrier phase was used at that epoch.
 
+<video src="../drone_waves.mp4" poster="../drone_waves.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="A model drone with four antennas above a village: wave fronts 19 cm apart pass its antennas one after the other, the attitudes that fit fall from 339 to 1 as satellites are added, then the computed attitude follows the drone in flight"></video>
+
+[Film](drone_waves.mp4) (33 s, no sound): the simulated flight with tilts to 54° [below](#simulating-the-radio-signals),
+solved by the four antennas without IMU. Wave spacing and drone are to the same scale, the waves are far slower than real and the village is a model.
+The number of attitudes that fit was counted for the film, it is not an output of the command. Made with `scripts/promo/drone_waves/`.
+
 **The flights on this page are simulated.** No public recording of a drone with
 several raw GNSS antennas and an independent attitude was found. The method
 without IMU was tried on [one real recording](#one-real-recording), a turntable

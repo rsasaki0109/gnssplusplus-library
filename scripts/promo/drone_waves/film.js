@@ -182,6 +182,15 @@ const TEXT = {
     foot: ['飛行も電波もシミュレーション（実機ではない）。GPS L1の電波を波形から作り、ソフトウェア受信機で受けて、libgnss++ の gnss multi-antenna で計算',
       '波の速さは大幅に遅く描画。姿勢の数は、位相のずれが8 mm（RMS）以内で互いに4°以上離れたものを、裏返しを除いて数えた。村は模型'],
   },
+  en: {
+    captions: [['A drone finds its tilt from satellite signals alone', 'Four antennas. No compass, no gyro'], ['Stop the time: the signal is a wave every 19 cm', 'Wave spacing and drone are to the same scale'], ['Tilted, the antennas get the wave one by one', 'But only the position within one wave is known'],
+      ['At first, hundreds of attitudes fit', ''], ['Each added satellite rules out more of them', ''], ['One is left', 'Green frame: the computed attitude'], ['Ten times a second, in flight', 'Green frame: computed. Drone: truth'], ['It holds the attitude in steep turns', '']],
+    phase: ['Wave at each antenna', 'One turn = one wave = 19 cm'], antenna: (n) => `Antenna ${n}`, late: (v) => (v < 0.5 ? 'first' : `${v.toFixed(0)} cm later`),
+    fits: 'Attitudes that fit', sats: (n) => `${n} satellites`, off: 'Error', tilt: 'Tilt of the drone', computed: 'solved', truth: 'truth', all: ['on all four antennas', 'on some antennas', 'not received'],
+    end: 'Error over the 40 s flight (95 % of the time within)', only: 'Four antennas only', imu: 'With gyro and accelerometer', slow: 'Slow motion', stop: 'Time stopped',
+    foot: ['Flight and signals are simulated, no real drone. GPS L1 made as raw samples, tracked by a software receiver and solved with gnss multi-antenna of libgnss++',
+      'Waves drawn far slower than real. Attitudes counted: phases within 8 mm RMS, over 4° from each other, not upside down. The village is made up'],
+  },
 }[new URLSearchParams(window.location.search).get('lang') || 'ja'];
 const CAPTIONS = [[0, 4.4], [4.4, 7.2], [7.2, 10.2], [10.2, 12.4], [12.4, 15.1], [15.1, 17.4], [17.4, 22], [22, 99]].map((c, i) => [...c, ...TEXT.captions[i]]);
 const spot = (v, W, H) => { const q = v.clone().project(camera); return [(q.x + 1) / 2 * W, (1 - q.y) / 2 * H]; };
@@ -236,7 +245,7 @@ export function frame(i, W = 1920, H = 1080) {
   }
   if (stats > 0) {
     ctx.globalAlpha = stats; write(TEXT.end, cx + 50, cy + 56, 34, { color: SOFT });
-    write(TEXT.only, cx + 50, cy + 160, 36); write(`${D.p95.antennas.toFixed(1)}°`, cx + 400, cy + 178, 112, { bold: true, color: TEAL }); write(TEXT.imu, cx + 860, cy + 160, 36); write(`${D.p95.imu.toFixed(1)}°`, cx + 1370, cy + 178, 112, { bold: true, color: TEAL });
+    write(TEXT.only, cx + 50, cy + 160, 36); write(`${D.p95.antennas.toFixed(1)}°`, cx + 400, cy + 178, 112, { bold: true, color: TEAL }); write(TEXT.imu, cx + 860, cy + 160, 36); write(`${D.p95.imu.toFixed(1)}°`, cx + 1390, cy + 178, 112, { bold: true, color: TEAL });
   }
   ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(228,230,226,.9)'; ctx.fillRect(0, H - 76, W, 76); TEXT.foot.forEach((line, k) => write(line, W / 2, H - 45 + 31 * k, 23, { color: SOFT, align: 'center', max: W - 60 }));
   return out.toDataURL('image/jpeg', 0.95);
