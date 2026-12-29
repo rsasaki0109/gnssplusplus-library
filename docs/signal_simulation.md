@@ -481,34 +481,41 @@ second.
 
 *Try RTK too* also makes the signals of a base station, receives them with the
 same receiver, and runs `gnss solve` on the two RINEX files. The true track is
-known, so the page counts the right fixes and the wrong ones (30 cm or more off).
+known, so the page can tell a right fix from a wrong one (30 cm or more off).
 
 - **Base station.** 1 km north of the start and 30 m higher, with an open sky,
   50 dB-Hz, other noise and no interference.
 - **Solver.** `--mode kinematic --preset robot --elevation-mask-deg 10`: single
   frequency, from a cold start.
+- **Eight runs.** Whether one run fixes is partly luck: with other noise at the
+  base station, the same drive through Shibuya got 0, 17 or 23 fixes of 40. So
+  RTK runs eight times, each started one epoch (0.5 s) later than the last
+  (`--skip-epochs`). The stretches where it fixes then stay the same; the shares
+  still move: the page gets 18 / 28 in Shibuya where the table, from the native
+  tools, has 43 / 15.
+- **Result.** An epoch is *likely* when at least half of the runs have a right
+  fix there, and *now and then* when any has.
 - **Not with the spoofer.**
 
-Right fixes in the example drives (13:00, 20 s at 36 km/h), out of the epochs:
+Likely / now and then, in % of the example drives (13:00, 20 s at 36 km/h):
 
-| Place | Epochs | GPS | GPS, Galileo | All |
-|---|---|---|---|---|
-| Marunouchi | 40 | 0 | 0 | 11 |
-| Nishi-Shinjuku | 40 | 0 | 2 | 3 |
-| Shibuya | 40 | 0 | 0 | 6 |
-| Umeda | 40 | 0 | 0 | 0 |
-| New York, Midtown | 40 | 0 | 0 | 0 |
-| London, the City | 32 | 0 | 0 | 3 |
-| Hong Kong, Central | 40 | 0 | 4 | 5 |
-| Singapore, Raffles Place | 40 | 0 | 0 | 0 (and 1 wrong) |
+| Place | GPS | GPS, Galileo | All |
+|---|---|---|---|
+| Marunouchi | 0 / 0 | 0 / 0 | 0 / 0 |
+| Nishi-Shinjuku | 0 / 0 | 0 / 3 | 40 / 30 |
+| Shibuya | 0 / 0 | 0 / 0 | 43 / 15 |
+| Umeda | 0 / 0 | 0 / 0 | 0 / 0 |
+| New York, Midtown | 0 / 0 | 0 / 0 | 0 / 0 |
+| London, the City | 0 / 0 | 22 / 25 | 9 / 19 |
+| Hong Kong, Central | 0 / 0 | 0 / 13 | 13 / 0 |
+| Singapore, Raffles Place | 0 / 0 | 0 / 0 | 0 / 15 |
 
-Without the buildings, Marunouchi gets 34 of 40 with GPS and 38 with GPS and
-Galileo, and London 30 of 32 with both.
+Without the buildings, Marunouchi gets 83 % likely with GPS and 93 % with GPS
+and Galileo, and London 91 % with both.
 
 - **Accuracy.** Right fixes are 0.3 to 3 cm off. Up to 3 cm of that is the clock
   of the receiver: its time is up to 3 ms off, and the car moves 10 m/s.
-- **The count is a guide.** With other noise at the base station, Shibuya gets 2
-  to 10 of 40 with all systems, London 3 to 11 of 32, Umeda and Singapore none.
+- **More satellites do not always help.** London does better without BeiDou.
 - **What it is not.** Reflections are single and the walls plain, and there is
   one frequency. RTK on two frequencies, or another receiver, fixes more or less.
 

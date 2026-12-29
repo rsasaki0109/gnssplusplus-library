@@ -730,6 +730,7 @@ export const SIM_INTERFERENCE = Object.freeze(['cw', 'chirp', 'noise', 'spoof'])
 export const SIM_MAX_SECONDS = 45; // the receiver holds the whole capture in memory
 export const SIM_SAMPLE_RATE_HZ = 2048000;
 export const SIM_INTERVAL_S = 0.5; // between the epochs of the receiver
+export const SIM_RTK_TRIES = 8;
 export const SIM_BASE_M = 1000; // from the start of the route to the RTK base station
 
 /**
@@ -742,8 +743,8 @@ export const SIM_BASE_M = 1000; // from the start of the route to the RTK base s
  * Returns { csvName, csv, duration, sim, rx, spp, map, rtk }: write `csv` to
  * `csvName` before running. map: the same observations positioned with the
  * city model (3D-map-aided particle filter); null with a spoofer, whose signals
- * no building reflects. rtk: { sim, rx, solve }, the signals of a base station
- * and RTK with them; null without opts.rtk and with a spoofer.
+ * no building reflects. rtk: { sim, rx, solves }, the signals of a base station
+ * and SIM_RTK_TRIES runs of RTK with them; null without opts.rtk and with a spoofer.
  */
 export function buildSimulatorCommands(opts) {
   const spot = SKY_SPOTS[opts.spot];
@@ -829,10 +830,16 @@ export function buildSimulatorCommands(opts) {
     if (prns.length) baseRx.flag('--prns', prns.join(','));
     else baseRx.flag(...systems);
     baseRx.output('--obs-out', 'base.obs').flag('--interval', SIM_INTERVAL_S, '--quiet');
-    const solve = new Command('gnss_solve');
-    solve.input('--rover', 'sim.obs').input('--base', 'base.obs').input('--nav', nav).output('--out', 'sim_rtk.pos').flag('--no-kml');
-    solve.flag('--mode', 'kinematic', '--preset', 'robot', '--elevation-mask-deg', 10, '--base-ecef', ...llhToEcef(...base).map((v) => round(v, 4)));
-    rtk = { sim: baseSim.result(), rx: baseRx.result(), solve: solve.result() };
+    // Whether one run fixes is partly luck, so there are several, each started
+    // an epoch later than the one before.
+    const solves = Array.from({ length: SIM_RTK_TRIES }, (_, i) => {
+      const solve = new Command('gnss_solve');
+      solve.input('--rover', 'sim.obs').input('--base', 'base.obs').input('--nav', nav).output('--out', `sim_rtk${i || ''}.pos`).flag('--no-kml');
+      solve.flag('--mode', 'kinematic', '--preset', 'robot', '--elevation-mask-deg', 10, '--base-ecef', ...llhToEcef(...base).map((v) => round(v, 4)));
+      if (i) solve.flag('--skip-epochs', i);
+      return solve.result();
+    });
+    rtk = { sim: baseSim.result(), rx: baseRx.result(), solves };
   }
   return {
     csvName, csv, duration, sim: sim.result(), rx: rx.result(), spp: spp.result(), map: interference === 'spoof' || opts.openSky ? null : map.result(), rtk,
