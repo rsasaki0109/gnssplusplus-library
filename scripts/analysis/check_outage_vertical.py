@@ -71,7 +71,7 @@ def table(path: Path) -> np.ndarray:
 
 
 def scores(stem: Path, truth: np.ndarray, gaps: list[tuple[float, float]]) -> list[dict | None]:
-    """Per outage: errors of the position in its last 2 s, and of the pitch in it against the 30 s before."""
+    """Per outage: RMS errors of the position, and of the pitch against its median in the 30 s before."""
     with Path(f"{stem}.pos").open(encoding="utf-8") as lines:
         fused = np.array([line.split()[1:5] for line in lines if not line.startswith("%")], float)
     attitude = table(Path(f"{stem}.att.csv"))
@@ -83,14 +83,14 @@ def scores(stem: Path, truth: np.ndarray, gaps: list[tuple[float, float]]) -> li
     pitch = attitude[:, 3] - np.interp(t, truth[:, 0], truth[:, 9])
     out = []
     for begin, end in gaps:
-        last = (fused[:, 0] >= end - 2) & (fused[:, 0] < end)
+        during = (fused[:, 0] >= begin) & (fused[:, 0] < end)
         before = (fused[:, 0] >= begin - 10) & (fused[:, 0] < begin)
         inside, lead = (t >= begin + 5) & (t < end), (t >= begin - 30) & (t < begin)
-        if not (last.any() and before.any() and inside.any() and lead.any()):
+        if not (during.any() and before.any() and inside.any() and lead.any()):
             out.append(None)
             continue
-        out.append({"height_m": float(abs(np.median(height[last]))),
-                    "horizontal_m": float(np.median(horizontal[last])),
+        out.append({"height_m": float(np.sqrt((height[during] ** 2).mean())),
+                    "horizontal_m": float(np.sqrt((horizontal[during] ** 2).mean())),
                     "pitch_deg": float(np.sqrt(((pitch[inside] - np.median(pitch[lead])) ** 2).mean())),
                     "height_before_m": float(abs(np.median(height[before]))),
                     "mounting_sigma_deg": float(attitude[lead, -1][-1])})
