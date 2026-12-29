@@ -866,6 +866,15 @@ development runs with a comparable reference the angle was right to 0.14 deg RMS
 minutes to settle and has
 [passed its holdout](heading_trust_holdout_v2_results.md).
 
+`gnss fuse --output-outage-vertical` (default off, road vehicles, needs `--output-lateral-constraint`)
+lets the independent output filter take zero velocity across the direction of travel, up and down,
+while neither a GNSS position nor a Doppler velocity has come for 2 s. It keeps the height from drifting: in outages of
+180 s on 36 drives the median error fell from 3.1 to 0.7 m with `vehicle-attitude-outage`. With that preset it
+[passed its check](outage_vertical_check.md); with `vehicle-attitude` it failed, because the
+horizontal position got 8 % worse. The pitch gets no better. It works only after the pitch mounting angle is known
+to 0.3 deg, which takes some minutes above 5 m/s; without that it does nothing. An accelerometer
+bias that changes during the outage goes partly into the pitch. In no preset.
+
 `gnss fuse --output-heading-hold` (default off) keeps the heading of the
 independent output filter while the vehicle stands still, instead of
 integrating the gyro, and measures the yaw gyro bias there. On 20 development

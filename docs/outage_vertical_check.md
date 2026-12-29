@@ -1,6 +1,9 @@
 # Check of `--output-outage-vertical`
 
-The rule below is pushed after the six PPC-Dataset runs were scored, and before the option was run on any other drive.
+**Result (2026-12-29): *outage* passes, *standard* fails.** The height error falls by 53 to 82 % on both, but with *standard* the horizontal position
+gets worse by 8 % in outages of 180 s; the limit is 5 %. [Figures](#result).
+
+The rule below was pushed after the six PPC-Dataset runs were scored, and before the option was run on any other drive.
 
 **What the option does.** While GNSS is missing (neither a position nor a Doppler velocity for 2 s) the independent output filter takes the
 velocity across the direction of travel as zero: a car follows the road. The direction of travel in the IMU frame is that of the
@@ -63,3 +66,29 @@ One decision for each preset. **Pass** if all hold, for 60 s and for 180 s:
 
 Whatever comes out is recorded here. The option enters no preset by it: `vehicle-attitude-outage` is
 [frozen](outage_preset_holdout.md) until its own decision.
+
+## Result
+
+Run once, on 49 drives. Outages count on 34 to 37 of them. Medians over the outages that count:
+
+| Preset, outage | Outages, drives | Height RMS | Ratio | Better / worse | Horizontal ratio | Better / worse | Pitch ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standard, 60 s | 262, 37 | 1.05 -> 0.42 m | 0.44 | 203 / 43 | 1.02 | 50 / 68 | 1.00 |
+| standard, 180 s | 183, 34 | 5.81 -> 0.96 m | 0.18 | 161 / 14 | **1.08** | 35 / 69 | 1.00 |
+| outage, 60 s | 435, 37 | 0.73 -> 0.32 m | 0.47 | 340 / 63 | 1.00 | 79 / 108 | 0.99 |
+| outage, 180 s | 318, 36 | 3.13 -> 0.67 m | 0.22 | 287 / 23 | 1.03 | 51 / 83 | 0.99 |
+
+| Uncut drives, height p95 | Ratio | Better / worse |
+| --- | ---: | ---: |
+| standard | 0.884 | 11 / 0 |
+| outage | 0.949 | 9 / 0 |
+
+- ***outage*: pass.** All four conditions hold at both lengths.
+- ***standard*: fail,** by the horizontal ratio at 180 s alone.
+- **The horizontal position pays a little with both presets.** More outages get worse than better in every row. The worst with *standard* went from
+  3.4 to 60.5 m in 60 s and from 91.9 to 209.6 m in 180 s; with *outage*, from 9.6 to 45.2 m in 180 s. The cause was not examined.
+- **The largest height errors** of the 180 s outages fell from 72 to 14 m (*standard*) and from 82 to 14 m (*outage*). No outage ran away by condition 3;
+  the largest increase was 5.4 m (*standard*, 0.8 to 6.2 m).
+- **The pitch does not change,** as on PPC.
+
+The drives were used before to develop other options, and one score was changed on PPC before this run (above). A drive that was never used is still to come.

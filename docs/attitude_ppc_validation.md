@@ -701,6 +701,9 @@ preset) estimates both from one-second means above 5 m/s and adds two columns to
 - **It takes minutes:** on Nagoya run2 the angle was 0.5 deg off after 2 minutes above 5 m/s and 0.2 after 5.
 - For road vehicles only. It says nothing about roll: a car does not show which way is level across the road.
 
+The same angle can hold the height while GNSS is missing: `--output-outage-vertical`, [checked](outage_vertical_check.md) with
+`vehicle-attitude-outage`. It does not change the pitch.
+
 ## Yaw mounting angle (`gnss fuse --output-mounting-yaw`)
 
 `--output-lateral-constraint` takes the IMU for aligned with the vehicle, so its
