@@ -4,7 +4,8 @@ Two CLI tools and a library module (`libgnss++/signal/`) that close the loop
 from signal to position on the CPU:
 
 1. **`gnss signal-sim`** writes complex baseband I/Q samples of GPS L1 C/A
-   (with `--qzss` QZSS L1 C/A, with `--galileo` Galileo E1) for a static or
+   (with `--qzss` QZSS L1 C/A, with `--galileo` Galileo E1, with
+   `--beidou` BeiDou B1C) for a static or
    moving receiver, from a RINEX navigation file.
 2. **`gnss signal-rx`** acquires and tracks those samples (or any other
    capture in the same format), decodes the time of week, and writes
@@ -59,7 +60,8 @@ gnss spp --obs capture.obs --nav tests/fixtures/signal_sim/base.nav --out captur
 - **Satellites.** Every GPS satellite with an ephemeris that is above
   `--elevation-mask-deg` at the start time is simulated, and with `--qzss`
   every QZSS satellite too (see [QZSS](#qzss)), with `--galileo` every Galileo
-  one (see [Galileo E1](#galileo-e1)).
+  one (see [Galileo E1](#galileo-e1)) and with `--beidou` the BDS-3 ones (see
+  [BeiDou B1C](#beidou-b1c)).
 - **Urban propagation** (optional, see [Urban canyon](#urban-canyon)):
   - wall blocking and wall reflections (`--urban-canyon`);
   - extra echoes per PRN (`--echo`);
@@ -204,6 +206,50 @@ gnss spp --obs galileo.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.n
 - **The codes** are data of the European Union, with terms of their own, not
   under the MIT License: see `third_party/galileo-e1-codes/`. The European Union
   has not approved or endorsed this software.
+
+## BeiDou B1C
+
+`--beidou` adds the BeiDou satellites that send B1C, the open signal at the
+frequency of GPS L1: the MEO and IGSO satellites of BDS-3 (C19 to C50). The
+older BDS-2 and the geostationary ones do not send it, and B1I, which they all
+send, is 14 MHz away.
+
+```bash
+gnss signal-sim --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out beidou.bin \
+    --receiver-llh 35.6812 139.7671 40 --gps-week 2324 --tow 187199.5 --duration 4 --beidou
+gnss signal-rx --iq beidou.bin --gps-week 2324 --obs-out beidou.obs --beidou
+gnss spp --obs beidou.obs --nav tests/fixtures/sky_forecast/brdc_2024205_thin.nav --out beidou.pos
+```
+
+- **Signal** (BDS-SIS-ICD-B1C-1.0).
+  - A data and a pilot component in quadrature, 11 to 29 in power, each with a
+    10230-chip code of 10 ms on a BOC(1,1) sub-carrier. The pilot also has a
+    secondary code of 1800 chips, 18 s long. The codes are made from the ICD's
+    parameters; all 189 were compared with its first and last 24 chips.
+  - The BOC(6,1) part of the pilot (1/11 of the power) is left out, as for
+    Galileo.
+- **Data.** B-CNAV1 frames of 18 s with the BCH and LDPC codes, the CRCs and the
+  interleaver. **They carry the time only, no orbit**, and mark the satellite as
+  in test. So `--nav-out` has no BeiDou, and a receiver needs the nav file.
+- **Group delay.** The nav file has none for B1C. The simulator takes that of B1I
+  (TGD1), and `gnss spp` does the same, so the pseudoranges of real B1C would not
+  fit it exactly.
+- **Acquisition.** On the pilot: the first 6 ms of the code against 16 ms of
+  samples, eight times 10 ms apart, with Doppler steps of 83 Hz. Three of the
+  eight are enough to choose the 20 Doppler bins that get all of them. At
+  36 dB-Hz it finds about as many satellites as the C/A search.
+- **Tracking.** The loops of Galileo, on the pilot plus the data component. The
+  carrier phase is that of the data component.
+- **Time.** 0.64 s of the pilot's secondary code give the time modulo 18 s; the
+  rest comes from any other satellite with the time. BeiDou alone needs one whole
+  frame, so up to about 36 s. The frame is read without correcting errors: the
+  LDPC check symbols are not used.
+- **Observations.** C1X, L1X, D1X and S1X. In the test the pseudoranges of three
+  satellites are 0.1 to 0.3 m off on average and at most 1.3 m, at 45 dB-Hz.
+- **Names.** Options take `C24`. The JSON files give 424; RINEX has C24.
+- **City model.** `gnss spp --city-model` uses BeiDou with `--city-multi-gnss`.
+- **Checked with this receiver only.** No other receiver has tried these signals.
+  The codes and the LDPC encoder agree with the values printed in the ICD.
 
 ## Receiving with GNSS-SDR
 
@@ -387,6 +433,47 @@ the added satellites arrive as reflections too. Umeda and Midtown get worse with
 Galileo as the only addition. With all three systems, every place but
 Marunouchi (one position there is 118 m off) has a smaller mean error than with
 GPS alone. Galileo makes a run take about 1.7 times as long.
+
+*Add BeiDou* does the same with `--beidou`. GPS and BeiDou:
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 5.3 / 14.0 | 2.7 / 6.7 |
+| Nishi-Shinjuku | 39 | 3.4 / 20.8 | 1.9 / 5.3 |
+| Shibuya | 39 | 10.6 / 205.4 | 2.7 / 6.9 |
+| Umeda | 37 | 2.7 / 12.9 | 2.6 / 5.7 |
+| New York, Midtown | 38 | 10.8 / 74.7 | 1.7 / 6.6 |
+| London, the City | 32 | 1.3 / 4.5 | 1.8 / 3.7 |
+| Hong Kong, Central | 40 | 9.0 / 60.4 | 2.2 / 5.9 |
+| Singapore, Raffles Place | 39 | 4.3 / 32.4 | 2.3 / 10.5 |
+
+All systems (without QZSS in New York and London, where it is not in view):
+
+| Place | Fixes | `gnss spp` mean / max | With the city model mean / max |
+|---|---|---|---|
+| Marunouchi | 39 | 16.7 / 124.5 | 2.6 / 4.6 |
+| Nishi-Shinjuku | 39 | 4.4 / 15.2 | 2.9 / 6.0 |
+| Shibuya | 39 | 2.2 / 6.0 | 2.7 / 4.9 |
+| Umeda | 40 | 3.4 / 14.2 | 3.1 / 5.4 |
+| New York, Midtown | 39 | 12.7 / 106.1 | 3.3 / 8.6 |
+| London, the City | 32 | 1.0 / 3.4 | 1.3 / 3.1 |
+| Hong Kong, Central | 40 | 5.4 / 51.4 | 2.3 / 6.4 |
+| Singapore, Raffles Place | 39 | 3.2 / 10.5 | 0.9 / 3.5 |
+
+BeiDou has the most satellites over East Asia, and adds more than Galileo or QZSS
+does. The mean over the eight places, `gnss spp` and with the city model:
+
+| Systems | `gnss spp` | With the city model |
+|---|---|---|
+| GPS | 15.5 | 7.1 |
+| GPS, BeiDou | 5.9 | 2.2 |
+| GPS, QZSS, Galileo | 6.4 | 2.5 |
+| All | 6.1 | 2.4 |
+
+It is not better everywhere: in Marunouchi the error grows from 3.7 to 5.3 m,
+and to 16.7 m with all systems. BeiDou makes a run take about three times as long
+as GPS alone, most of it to search for satellites behind buildings again every
+second.
 
 #### Several reflections at once
 
@@ -1624,10 +1711,11 @@ signals is also the one that solves for them.
 
 ## Limits
 
-- **Signals.** L1 C/A of GPS and QZSS, and Galileo E1 without its BOC(6,1)
-  part.
+- **Signals.** L1 C/A of GPS and QZSS, and Galileo E1 and BeiDou B1C without
+  their BOC(6,1) part. There is no orbit in the BeiDou messages.
 - **Checked in software only.** The samples have been received with
-  `gnss signal-rx` and GNSS-SDR, not with a hardware receiver.
+  `gnss signal-rx` and GNSS-SDR (BeiDou with the first only), not with a
+  hardware receiver.
 - **Propagation.** Urban effects are single specular reflections, off two
   parallel walls or off PLATEAU LOD1 walls (flat roofs, no LOD2 detail).
   Bridges only block.

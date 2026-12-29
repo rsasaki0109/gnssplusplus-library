@@ -592,6 +592,7 @@ try {
   for (const [e, n] of [[-205, 65], [-60, 42]]) {
     await page.mouse.click(simBox.x + (0.5 + e / 520) * simBox.width, simBox.y + (0.5 - n / 520) * simBox.height);
   }
+  assert.match(await text('#sky-key'), /satellites in view[^]*0–3\s*4–7\s*8–11\s*12–17\s*18–25\s*26\+/);
   assert.match(await text('#route-note'), /^Route: 1[34]\d m, 10 s of driving/);
   const made = (re) => page.waitForFunction((r) => !document.querySelector('#result').hidden && new RegExp(r).test(document.querySelector('#verdict').textContent), re, { timeout: 300000 });
   await page.click('#run');
@@ -612,18 +613,20 @@ try {
   await shot('web_app_simulator.png');
   await page.check('#qzss');
   await page.check('#galileo');
+  await page.check('#beidou');
   const terms = await page.evaluate(async () => (await fetch(document.querySelector('a[href*="galileo-e1-codes"]').href)).text());
   assert.match(terms, /TERMS OF USE AND DISCLAIMERS/);
-  assert.match(page.url(), /&q=1&e=1/);
+  assert.match(page.url(), /&q=1&e=1&c=1/);
   assert.equal(await page.isVisible('#result'), false);
   await page.click('#run');
   await made('Off by');
-  assert.match(await text('#cmdline'), /--qzss --galileo/);
+  assert.match(await text('#cmdline'), /--qzss --galileo --beidou/);
   const [obsFile] = await Promise.all([page.waitForEvent('download'), page.click('#files button >> nth=3')]);
-  assert.equal(obsFile.suggestedFilename(), 'gnss-sim-marunouchi-13h-qzss-galileo.obs');
-  assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d [^]*^E\d\d /m);
+  assert.equal(obsFile.suggestedFilename(), 'gnss-sim-marunouchi-13h-qzss-galileo-beidou.obs');
+  assert.match(readFileSync(await obsFile.path(), 'utf8'), /^J\d\d [^]*^E\d\d [^]*^C\d\d /m);
   await page.uncheck('#qzss');
   await page.uncheck('#galileo');
+  await page.uncheck('#beidou');
   await page.check('#open');
   assert.match(page.url(), /&o=1/);
   await page.uncheck('#open');

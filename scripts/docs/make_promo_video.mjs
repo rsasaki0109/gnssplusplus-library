@@ -89,11 +89,12 @@ const TEXT = {
     logOutroSub: 'Android（GnssLogger）・RINEX・u‑blox<br>無料・インストール不要<br><small>結果は「疑い」で、証明ではありません</small>',
     logData: 'データ: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0)　地図: © OpenStreetMap contributors',
     simIntroTitle: 'GPS の受信テスト、<br>街に出る前に<br>シミュレーション',
-    simIntroSub: '地図の道をなぞるだけ<br><small>GPS・みちびき・Galileo</small>',
+    simIntroSub: '地図の道をなぞるだけ<br><small>GPS・みちびき・Galileo・BeiDou</small>',
     simDrawTag: '① 道をなぞる',
     simDrawCap: '東京駅前の 3D 都市モデルの上で<br>走る道を<b class="y">タップ</b>',
     simMakeTag: '② 信号を作る',
     simMakeCap: 'ビルの遮蔽と反射も計算<br>ぜんぶ<b class="y">ブラウザの中</b>で（早送り）',
+    simKey: '地面の色 = 見える衛星の数',
     simDriveTag: '③ 受信して、答え合わせ',
     simDriveCap: '<b class="g">緑</b>: 本当の位置<br><b class="y">黄</b>: 受信機が出した位置',
     simPlainTag: '香港のビル街では…',
@@ -108,7 +109,7 @@ const TEXT = {
     simSdrCap: '作った信号（I/Q）<b class="g">だけ</b>で<br><b class="y">測位できた</b>',
     simSdrNote: 'GNSS-SDR 0.0.19 の記録を再生（ビルなし、GPS）　誤差は平均 1.5 m',
     simOutroTitle: '街に出る前に、<br>ブラウザで試そう',
-    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo（L1/E1）<br>ソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
+    simOutroSub: '東京・ニューヨーク・ロンドンなど 8 か所<br>無料・インストール不要<br><small>GPS・みちびき・Galileo・BeiDou<br>ソフトウェア受信機で確認。実機は未確認<br>電波として送信しないでください</small>',
     simData: '建物: 国土交通省 Project PLATEAU（CC BY 4.0）を加工　計算: libgnss++',
     simDataOsm: '建物: © OpenStreetMap contributors　計算: libgnss++　補正は信号を作ったのと同じモデルを使う理想条件',
     outroTitle: 'ぜんぶブラウザで動く',
@@ -137,11 +138,12 @@ const TEXT = {
     logOutroSub: 'Android (GnssLogger), RINEX, u-blox<br>Free, nothing to install<br><small>A result is a suspicion, not proof</small>',
     logData: 'Data: Argo & Closas / Medina & Lohan (Zenodo, CC BY 4.0) · Map: © OpenStreetMap contributors',
     simIntroTitle: 'Simulate your GPS<br>test drive before<br>you go out',
-    simIntroSub: 'Just draw a route through a city<br><small>GPS, QZSS and Galileo</small>',
+    simIntroSub: 'Just draw a route through a city<br><small>GPS, QZSS, Galileo and BeiDou</small>',
     simDrawTag: '① Draw a route',
     simDrawCap: '<b class="y">Tap</b> along a street on a 3D<br>city model of central Tokyo',
     simMakeTag: '② Make the signals',
     simMakeCap: 'Buildings block and reflect them.<br>All <b class="y">in your browser</b> (sped up)',
+    simKey: 'Ground = satellites in view',
     simDriveTag: '③ Receive, then check',
     simDriveCap: '<b class="g">Green</b>: true position<br><b class="y">Yellow</b>: what the receiver says',
     simPlainTag: 'Among Hong Kong towers…',
@@ -156,7 +158,7 @@ const TEXT = {
     simSdrCap: 'It finds its position from<br>the <b class="y">I/Q samples alone</b>',
     simSdrNote: 'Replay of a GNSS-SDR 0.0.19 run (no buildings, GPS) · 1.5 m mean error',
     simOutroTitle: 'Try it in your browser<br>before you go out',
-    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo (L1/E1)<br>Checked with software receivers, not hardware<br>Do not transmit the signals</small>',
+    simOutroSub: '8 places: Tokyo, New York, London…<br>Free, nothing to install<br><small>GPS, QZSS, Galileo, BeiDou<br>Checked with software receivers, not hardware<br>Do not transmit the signals</small>',
     simData: 'Buildings: MLIT Project PLATEAU (CC BY 4.0), modified · Computed with libgnss++',
     simDataOsm: 'Buildings: © OpenStreetMap contributors · libgnss++ · Best case: same model as the signals',
     outroTitle: 'All in your browser',
@@ -200,6 +202,8 @@ const CSS = `
 #promo-cap .tag { display: inline-block; font-size: 15px; color: #070b14; background: #facc15; border-radius: 6px; padding: 3px 9px; margin-bottom: 9px; }
 #promo-cap .cap { white-space: nowrap; font-size: 20px; line-height: 1.45; letter-spacing: .01em; }
 .y { color: #facc15; } .r { color: #f87171; } .g { color: #4ade80; } .p { color: #f472b6; }
+#promo-stage .skykey { flex-wrap: nowrap; gap: 8px; margin: 0; font-size: 12px; font-weight: 700; color: #cbd5e1; white-space: nowrap; }
+#promo-stage .skykey ol { flex: 1; }
 .promo-aided #verdict small:first-of-type { display: none; }
 .promo-aided #verdict small { font-size: 13px; }
 #promo-full small { font-size: 14px; color: #94a3b8; }
@@ -410,7 +414,7 @@ const scenes = {
   // Hook, a tapped route, the run, the replay and the files.
   async simMake() {
     const page = await openSimulator('', T.simDrawTag, T.simDrawCap);
-    await layoutSimulator(page, ['#map', '#route-note'], T.simDrawTag, T.simDrawCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#route-note'], T.simDrawTag, T.simDrawCap);
     await page.evaluate(() => { document.querySelector('#route-note').style.cssText = 'font-size:20px;font-weight:700;text-align:center;margin:22px 0;color:#e2e8f0'; });
     const taps = await page.evaluate(async () => {
       const { SKY_SPOTS } = await import(new URL('js/commands.js', location.href));
@@ -419,7 +423,8 @@ const scenes = {
       const k = 111320; // metres per degree, as in skymap.js; the map is 520 m wide
       return route.map(([lat, lon]) => {
         const [e, n] = [(lon - lon0) * k * Math.cos(lat0 * Math.PI / 180), (lat - lat0) * k];
-        return [box.x + (0.5 + e / 520) * box.width, box.y + (0.5 - n / 520) * box.height];
+        const scale = Math.min(box.width, box.height) / 520;
+        return [box.x + box.width / 2 + e * scale, box.y + box.height / 2 - n * scale];
       });
     });
     await full(page, `<h1>${T.simIntroTitle}</h1><p>${T.simIntroSub}</p>`);
@@ -453,7 +458,7 @@ const scenes = {
     await page.evaluate(() => document.querySelector('#promo-tap').remove());
     const before = await page.evaluate(() => document.querySelector('#map').toDataURL());
     await runSimulator(page);
-    await layoutSimulator(page, ['#map', '#steps'], T.simMakeTag, T.simMakeCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#steps'], T.simMakeTag, T.simMakeCap);
     // The run took longer than this: its steps are shown again, sped up.
     await page.evaluate(async (before) => {
       if (document.querySelector('#play').textContent.includes('⏸')) document.querySelector('#play').click();
@@ -469,7 +474,7 @@ const scenes = {
     await record(page, `${outDir}/make`, Math.round(2.8 * FPS), (i) => page.evaluate((s) => {
       [...document.querySelectorAll('#steps li')].forEach((li, k) => { li.className = s > (k + 1) * 0.5 ? 'done' : s > k * 0.5 ? 'running' : ''; });
     }, i / FPS));
-    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simDriveTag, T.simDriveCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#verdict', '#chart'], T.simDriveTag, T.simDriveCap);
     await replay(page, 'drive', 3.8);
     await layoutSimulator(page, ['#files'], T.simFilesTag, T.simFilesCap);
     await page.evaluate(() => { document.querySelector('#files').style.cssText = 'font-size:17px;margin-top:20px'; });
@@ -480,9 +485,9 @@ const scenes = {
   async simAided() {
     const page = await openSimulator('', T.simPlainTag, T.simPlainCap, 'central');
     await runSimulator(page);
-    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simPlainTag, T.simPlainCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#verdict', '#chart'], T.simPlainTag, T.simPlainCap);
     await replay(page, 'plain', 3.3);
-    await layoutSimulator(page, ['#map', '#verdict', '#chart'], T.simAidedTag, T.simAidedCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#verdict', '#chart'], T.simAidedTag, T.simAidedCap);
     await page.evaluate(() => { document.body.classList.add('promo-aided'); const box = document.querySelector('#show-map'); box.checked = true; box.dispatchEvent(new Event('change')); });
     await replay(page, 'aided', 4.2);
     await page.close();
@@ -490,7 +495,7 @@ const scenes = {
   async simJam() {
     const page = await openSimulator('&x=chirp&js=45', T.simJamTag, T.simJamCap);
     await runSimulator(page);
-    await layoutSimulator(page, ['#map', '#verdict'], T.simJamTag, T.simJamCap);
+    await layoutSimulator(page, ['#map', '#sky-key', '#verdict'], T.simJamTag, T.simJamCap);
     await replay(page, 'jam', 2.8);
     await page.close();
   },
@@ -506,7 +511,7 @@ const scenes = {
       const term = document.createElement('div');
       term.id = 'promo-term';
       term.innerHTML = `<div>$ gnss-sdr --config_file=gnss-sdr.conf</div>${log.map((line) => `<div class="line">${line}</div>`).join('')}`;
-      frame.after(term);
+      frame.after(document.querySelector('#sky-key'), term);
       document.querySelector('#promo-stage').style.paddingTop = '132px';
       document.querySelector('#promo-data').prepend(note, document.createElement('br'));
       window.dispatchEvent(new Event('resize'));
@@ -561,14 +566,15 @@ async function openSimulator(hash, tag, cap, spot = 'marunouchi') {
   const page = await open(`simulator.html#lang=${lang}&spot=${spot}&s=20${hash}`);
   await pump(page, () => !document.querySelector('#run').disabled);
   await page.evaluate(() => { document.querySelector('#show-map').checked = false; });
-  await stage(page, ['#map'], tag, cap);
+  await stage(page, ['#map', '#sky-key'], tag, cap);
+  await page.evaluate((key) => { document.querySelector('#sky-key span').textContent = key; }, T.simKey);
   await page.evaluate((data) => {
     const note = document.createElement('div');
     note.id = 'promo-data';
     note.textContent = data;
     document.body.append(note);
   }, spot === 'marunouchi' ? T.simData : T.simDataOsm);
-  await layoutSimulator(page, ['#map'], tag, cap);
+  await layoutSimulator(page, ['#map', '#sky-key'], tag, cap);
   return page;
 }
 
@@ -588,7 +594,7 @@ async function layoutSimulator(page, ids, tag, cap) {
     st.style.paddingTop = '132px';
     for (const id of ids) st.append(document.querySelector(id));
     for (const el of st.children) el.style.display = ids.includes(`#${el.id}`) ? '' : 'none';
-    document.querySelector('#map').style.cssText += ';height:404px;aspect-ratio:auto;flex:none';
+    document.querySelector('#map').style.cssText += ';height:358px;aspect-ratio:auto;flex:none';
     document.querySelector('#verdict').style.margin = '2px 0';
     document.querySelector('#verdict').style.padding = '8px 12px';
     document.querySelector('#verdict').style.fontSize = '16px';

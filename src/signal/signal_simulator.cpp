@@ -6,6 +6,7 @@
 #include <libgnss++/models/ionosphere.hpp>
 #include <libgnss++/models/troposphere.hpp>
 #include <libgnss++/models/urban_canyon.hpp>
+#include <libgnss++/signal/beidou_b1c.hpp>
 #include <libgnss++/signal/galileo_e1.hpp>
 #include <libgnss++/signal/gps_l1ca.hpp>
 #include <libgnss++/signal/l1_satellites.hpp>
@@ -98,7 +99,8 @@ void SignalSimulator::addChannels(bool spoofed) {
         return std::sqrt(std::pow(10.0, cn0_dbhz / 10.0) * 2.0 / config_.sample_rate_hz);
     };
     for (int prn : l1Prns(config_.qzss || !config_.prns.empty(),
-                          config_.galileo || !config_.prns.empty())) {
+                          config_.galileo || !config_.prns.empty(),
+                          config_.beidou || !config_.prns.empty())) {
         if (!config_.prns.empty() &&
             std::find(config_.prns.begin(), config_.prns.end(), prn) == config_.prns.end()) {
             continue;
@@ -142,8 +144,12 @@ void SignalSimulator::addChannels(bool spoofed) {
         info.azimuth_deg = geom.azimuth / kDeg;
         info.doppler_hz = -constants::GPS_L1_FREQ * (d1.phase_s - d0.phase_s) / 1e-3;
         const double t_sv = config_.start.tow - d0.code_s;
-        const double period = isGalileoPrn(prn) ? kE1CodePeriodS : kCaCodePeriodS;
-        const int length = isGalileoPrn(prn) ? kE1CodeLength : kCaCodeLength;
+        const double period = isGalileoPrn(prn)  ? kE1CodePeriodS
+                              : isBeidouPrn(prn) ? kB1cCodePeriodS
+                                                 : kCaCodePeriodS;
+        const int length = isGalileoPrn(prn)  ? kE1CodeLength
+                           : isBeidouPrn(prn) ? kB1cCodeLength
+                                              : kCaCodeLength;
         info.code_phase_chips = std::fmod(t_sv, period) / period * length;
         if (info.code_phase_chips < 0.0) {
             info.code_phase_chips += length;
@@ -229,7 +235,8 @@ SignalSimulator::Delays SignalSimulator::delays(const Channel& ch, const GNSSTim
         tropo = models::tropDelaySaastamoinen(rx, geom.elevation);
     }
     // An L1-only receiver sees the broadcast clock minus TGD (Galileo: the BGD
-    // of the message the clock is from).
+    // of the message the clock is from; BeiDou: the TGD of B1I, as `gnss spp`,
+    // since the nav file has none for B1C).
     double tgd = ch.eph->tgd;
     if (isGalileoPrn(ch.prn)) {
         const Observation e1(l1Satellite(ch.prn), SignalType::GAL_E1);
@@ -399,6 +406,7 @@ void SignalSimulator::generate(
         long long subframe[2] = {-1000, -1000};
         std::array<uint8_t, kLnavBitsPerSubframe> bits[2]{};
         std::array<uint8_t, kInavSymbolsPerPage> symbols[2]{};  // Galileo, by page
+        B1cFrame frames[2]{};                                   // BeiDou
         Delays prev;
         std::vector<Path> paths;
     };
@@ -442,6 +450,20 @@ void SignalSimulator::generate(
             st.symbols[slot] = inavPageSymbols(week, tow);
         }
         return st.symbols[slot];
+    };
+
+    // The B-CNAV1 frame that starts at `frame` * 18 s of BeiDou time.
+    const auto frame_symbols = [week](const Channel& ch, State& st, long long frame) -> const B1cFrame& {
+        for (int i = 0; i < 2; ++i) {
+            if (st.subframe[i] == frame) {
+                return st.frames[i];
+            }
+        }
+        const int slot = st.subframe[0] < st.subframe[1] ? 0 : 1;
+        st.subframe[slot] = frame;
+        st.frames[slot] = b1cFrameSymbols(l1Satellite(ch.prn).prn, week,
+                                          static_cast<double>(frame) * kB1cFramePeriodS + kGpsMinusBdtS);
+        return st.frames[slot];
     };
 
     struct PathState {
@@ -526,41 +548,32 @@ void SignalSimulator::generate(
                                      std::sin(2.0 * kPi * (ph0 - std::floor(ph0))));
             const std::complex<double> step(std::cos(2.0 * kPi * dph), std::sin(2.0 * kPi * dph));
 
-            if (isGalileoPrn(ch.prn)) {
-                // The same relative to the I/NAV page containing sv0.
-                const int svid = l1Satellite(ch.prn).prn;
-                const auto& data_code = e1bCode(svid);
-                const auto& pilot_code = e1cCode(svid);
-                const auto& secondary = e1SecondaryCode();
-                long long page =
-                    static_cast<long long>(std::floor((sv0 - kInavPageOffsetS) / kInavPagePeriodS));
-                double rel = sv0 - kInavPageOffsetS - static_cast<double>(page) * kInavPagePeriodS;
+            // Codes on a BOC(1,1) sub-carrier, relative to the message frame
+            // containing sv0: `value` gives the two components, before the
+            // sub-carrier, at a symbol (one code period) and chip of a frame.
+            const auto addBoc = [&](double frame_s, double offset_s, int frame_symbols, int code_length, auto value) {
+                const double symbol_s = frame_s / frame_symbols;
+                long long frame = static_cast<long long>(std::floor((sv0 - offset_s) / frame_s));
+                double rel = sv0 - offset_s - static_cast<double>(frame) * frame_s;
                 for (std::size_t k = 0; k < n; ++k) {
-                    if (rel >= kInavPagePeriodS) {
-                        rel -= kInavPagePeriodS;
-                        ++page;
+                    if (rel >= frame_s) {
+                        rel -= frame_s;
+                        ++frame;
                     }
                     std::complex<double> sum(0.0, 0.0);
                     for (const auto& ps : path_states) {
                         double r = rel - ps.lag_s;
-                        long long pg = page;
+                        long long at = frame;
                         if (r < 0.0) {
-                            r += kInavPagePeriodS;
-                            --pg;
+                            r += frame_s;
+                            --at;
                         }
-                        const auto& symbols = page_symbols(ch, st, pg);
-                        const int symbol =
-                            std::min(static_cast<int>(r / kE1CodePeriodS), kInavSymbolsPerPage - 1);
-                        const double phase =
-                            std::clamp((r - symbol * kE1CodePeriodS) * kCaChipRateHz, 0.0,
-                                       kE1CodeLength - 1e-6);
-                        const std::size_t chip = static_cast<std::size_t>(phase);
-                        const double data = data_code[chip] *
-                                            (symbols[static_cast<std::size_t>(symbol)] ? -1.0 : 1.0);
-                        const double pilot =
-                            pilot_code[chip] *
-                            secondary[static_cast<std::size_t>(symbol % kE1SecondaryLength)];
-                        sum += ps.weight * ((data - pilot) * std::sqrt(0.5) * e1Subcarrier(phase));
+                        const int symbol = std::min(static_cast<int>(r / symbol_s), frame_symbols - 1);
+                        const double phase = std::clamp((r - symbol * symbol_s) * kCaChipRateHz, 0.0,
+                                                        code_length - 1e-6);
+                        sum += ps.weight * (value(at, static_cast<std::size_t>(symbol),
+                                                  static_cast<std::size_t>(phase)) *
+                                            e1Subcarrier(phase));
                     }
                     const std::complex<double> s = rot * sum;
                     buffer[k] += std::complex<float>(static_cast<float>(s.real()),
@@ -568,6 +581,36 @@ void SignalSimulator::generate(
                     rot *= step;
                     rel += dsv;
                 }
+            };
+            if (isGalileoPrn(ch.prn)) {
+                const int svid = l1Satellite(ch.prn).prn;
+                const auto& data_code = e1bCode(svid);
+                const auto& pilot_code = e1cCode(svid);
+                const auto& secondary = e1SecondaryCode();
+                addBoc(kInavPagePeriodS, kInavPageOffsetS, kInavSymbolsPerPage, kE1CodeLength,
+                       [&](long long page, std::size_t symbol, std::size_t chip) {
+                           const auto& symbols = page_symbols(ch, st, page);
+                           const double data = data_code[chip] * (symbols[symbol] ? -1.0 : 1.0);
+                           const double pilot =
+                               pilot_code[chip] * secondary[symbol % secondary.size()];
+                           return (data - pilot) * std::sqrt(0.5);
+                       });
+                continue;
+            }
+            if (isBeidouPrn(ch.prn)) {
+                const int prn = l1Satellite(ch.prn).prn;
+                const auto& data_code = b1cDataCode(prn);
+                const auto& pilot_code = b1cPilotCode(prn);
+                const auto& secondary = b1cSecondaryCode(prn);
+                const double data_gain = std::sqrt(11.0 / 40.0);
+                const double pilot_gain = std::sqrt(29.0 / 40.0);
+                addBoc(kB1cFramePeriodS, kGpsMinusBdtS, kB1cFrameSymbols, kB1cCodeLength,
+                       [&](long long frame, std::size_t symbol, std::size_t chip) {
+                           const auto& symbols = frame_symbols(ch, st, frame);
+                           return std::complex<double>(
+                               data_gain * data_code[chip] * (symbols[symbol] ? -1.0 : 1.0),
+                               pilot_gain * pilot_code[chip] * secondary[symbol]);
+                       });
                 continue;
             }
 

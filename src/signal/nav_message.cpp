@@ -250,7 +250,7 @@ DecodedNavigation decodeNavigation(const std::vector<ChannelResult>& channels, i
     io::UBXNavDecoder decoder;
     DecodedNavigation result;
     for (const ChannelResult& ch : channels) {
-        if (!ch.frame_synced || ch.tow_propagated) {
+        if (!ch.frame_synced || ch.tow_propagated || isBeidouPrn(ch.prn)) {
             continue;
         }
         decoder.setReferenceTime(GNSSTime(gps_week, ch.subframe_start_tow));
