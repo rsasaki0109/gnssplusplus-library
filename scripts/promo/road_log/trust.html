@@ -129,7 +129,7 @@ window.renderAt=t=>{
  $('foot').innerHTML=(t<seg.p1[1]?tx('航空写真に、62 分の実際の走行位置を重ねたもの','Where the robot really drove, on an aerial photo')
   :t<seg.w[0]?tx('白 = 本当の位置、マスは 1 m。1 秒ごとの答えを線でつないで表示。demo5 は trimble 用設定','White: true position. 1 m grid. One answer per second, joined. demo5: trimble config')
   :t<seg.q[0]?tx('以前の libgnss++ は、1 機ずつの検査でこの 1 秒を全部誤判定していた（demo5 の方法とは別）','Older libgnss++ checked one by one and got this second wrong (demo5 differs)')
-  :t<seg.f[0]?tx('調整にも使った 1 Hz の記録。5 Hz の車の記録では、FIX 率は demo5 が上、誤 FIX も 0 でない','1 Hz log, also used for tuning. On 5 Hz car logs demo5 FIXes more, and ours is not zero')
+  :t<seg.f[0]?tx('調整にも使った 1 Hz の記録。5 Hz の車の記録 6 本では、FIX 率 89% 対 88%、<br>50 cm 超のズレ 1003 回 対 2358 回（demo5 は septentrio 用設定）','1 Hz log, also used for tuning. Six car logs at 5 Hz: FIX 89% vs 88%,<br>off by &gt; 50 cm 1003 vs 2358 times (demo5: septentrio config)')
   :tx('1 秒に 1 回の記録での結果','Results on a log with one measurement per second'))+'<br>'+credit}
 
 ;window.READY=true;
