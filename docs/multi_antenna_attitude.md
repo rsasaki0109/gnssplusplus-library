@@ -257,6 +257,8 @@ relief exaggerated. The vehicle shown is the one of the twelve below that is nea
 
 The map has spherical harmonics up to degree 8 for every antenna. How fine it is decides what best foretells parts of the recording that were
 left out; if nothing does, there is no map. It holds for the same antennas at the same places, until something on the vehicle is moved.
+Make it with an IMU where you can: from the antennas alone it leaves a constant lean of the vehicle open, 0.4 to 1.6° on simulated boards of 0.4 m. The
+[field test](antenna_field_test.md) finds that lean without an IMU.
 
 **Simulated**, 12 vehicles with four antennas on 0.5 m by 0.4 m, GPS only, the reflecting plane leaning by 25° another way below every antenna,
 the map from a flight of 2 min an hour earlier (`scripts/analysis/study_antenna_phase_map.py --lean-deg 25`):

@@ -346,6 +346,11 @@ COMMANDS = {
         "target": python_target("gnss_antenna_layout.py"),
         "summary": "Compare places for the antennas on a vehicle on simulated flights: attitude error, few satellites, a broken antenna, computing time.",
     },
+    "antenna-field-test": {
+        "kind": "python",
+        "target": python_target("gnss_antenna_field_test.py"),
+        "summary": "Judge a recording of several real receivers on a board: signals, attitude error without a reference, whether an antenna map helps.",
+    },
     "city-visibility": {
         "kind": "binary",
         "target": "gnss_city_visibility",
