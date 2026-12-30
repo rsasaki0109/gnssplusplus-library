@@ -35,6 +35,10 @@ on the ground, which has no independent attitude either.
   ambiguities. But an attitude predicts every carrier phase difference, so the
   integers follow by rounding. The search therefore runs over attitudes, three
   numbers, with every antenna and satellite at once, instead of over integers.
+- **The search is short enough for real time.** The attitudes tried lie so close that no antenna moves by more than about 4.5 cm
+  from one to the next: some 40 000 for a 0.4 m frame, 190 000 for the 0.9 m platform below. A rough cost in
+  single precision rules out nearly all of them. Without IMU, on one core of the machine used here, an epoch of four antennas on the
+  frame takes about 2 ms and an epoch of five on the platform 7 ms.
 - **Every epoch on its own.** Integers are found again at every epoch, so a
   cycle slip or a satellite lost behind a tilt does no harm afterwards.
 - **It refuses.** An attitude is given only if the next best integers fit much

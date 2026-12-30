@@ -5,6 +5,7 @@
 #include <libgnss++/fusion/attitude.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -83,35 +84,75 @@ Differences difference(const MultiAntennaEpoch& e, const std::vector<bool>& drop
     return d;
 }
 
+/// std::round, without a call into the C library for the usual sizes.
+inline double roundCycles(double x) {
+    if (!(std::abs(x) < 1e9)) {
+        return std::round(x);
+    }
+    const double whole = static_cast<double>(static_cast<std::int32_t>(x));
+    const double rest = x - whole;
+    return whole + (rest >= 0.5 ? 1.0 : 0.0) - (rest <= -0.5 ? 1.0 : 0.0);
+}
+
 /// Cost of an attitude with the integers rounded to it, clocks free. Correlation
 /// through the reference antenna is left out: this only ranks grid points.
-double quickCost(const MultiAntennaEpoch& e, const Differences& d, const Eigen::Matrix3Xd& world,
-                 std::uint64_t* integers) {
-    double cost = 0.0;
-    std::uint64_t hash = 14695981039346656037ULL;
-    for (const auto& row : d.rows) {
-        const Eigen::Vector3d b = (world.col(row.antenna) - world.col(d.reference)) / e.wavelength_m;
-        double first = 0.0;
-        double sw = 0.0;
-        double sx = 0.0;
-        double sxx = 0.0;
-        for (std::size_t k = 0; k < row.satellite.size(); ++k) {
-            const double x = row.cycles[k] + e.direction.col(row.satellite[k]).dot(b);
-            if (k == 0) {
-                first = x;
+class QuickCost {
+public:
+    QuickCost(const MultiAntennaEpoch& e, const Differences& d) : reference_(d.reference), wavelength_m_(e.wavelength_m) {
+        for (const auto& row : d.rows) {
+            Row r;
+            r.antenna = row.antenna;
+            for (std::size_t k = 0; k < row.satellite.size(); ++k) {
+                const auto u = e.direction.col(row.satellite[k]);
+                r.terms.push_back({row.cycles[k], u.x(), u.y(), u.z(), row.weight[k]});
+                r.sum_weight += row.weight[k];
             }
-            const double integer = std::round(x - first);
-            const double r = x - first - integer;
-            hash = (hash ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(integer) + 1024)) * 1099511628211ULL;
-            sw += row.weight[k];
-            sx += row.weight[k] * r;
-            sxx += row.weight[k] * r * r;
+            rows_.push_back(std::move(r));
         }
-        cost += sxx - sx * sx / sw;
     }
-    *integers = hash;
-    return cost;
-}
+
+    /// False, with the rest left undone, once the cost is above `limit`.
+    bool operator()(const Eigen::Matrix3Xd& world, double limit, double* cost, std::uint64_t* integers) const {
+        double sum = 0.0;
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (const auto& row : rows_) {
+            const Eigen::Vector3d b = (world.col(row.antenna) - world.col(reference_)) / wavelength_m_;
+            const auto cycles = [&b](const Term& t) { return t.cycles + (t.x * b.x() + t.y * b.y() + t.z * b.z()); };
+            const double first = cycles(row.terms.front());
+            double sx = 0.0;
+            double sxx = 0.0;
+            for (const Term& t : row.terms) {
+                const double x = cycles(t) - first;
+                const double integer = roundCycles(x);
+                const double r = x - integer;
+                hash = (hash ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(integer) + 1024)) * 1099511628211ULL;
+                sx += t.weight * r;
+                sxx += t.weight * r * r;
+            }
+            // Never negative but for rounding, which the margin covers.
+            sum += sxx - sx * sx / row.sum_weight;
+            if (sum > limit) {
+                return false;
+            }
+        }
+        *cost = sum;
+        *integers = hash;
+        return true;
+    }
+
+private:
+    struct Term {
+        double cycles, x, y, z, weight;
+    };
+    struct Row {
+        int antenna = 0;
+        double sum_weight = 0.0;
+        std::vector<Term> terms;
+    };
+    int reference_;
+    double wavelength_m_;
+    std::vector<Row> rows_;
+};
 
 /// The best grid attitudes with different integers: the neighbours of the
 /// best one must not crowd out its rivals.
@@ -145,11 +186,177 @@ public:
         }
     }
 
+    /// What a cost above this can no longer change.
+    double limit() const {
+        return entries_.size() < size_ ? std::numeric_limits<double>::infinity()
+                                       : entries_.back().cost * (1.0 + 1e-9) + 1e-9;
+    }
+
     const std::vector<Entry>& entries() const { return entries_; }
 
 private:
     std::size_t size_;
     std::vector<Entry> entries_;
+};
+
+/// Finds the best grid attitudes. Blocks of attitudes are first costed in single
+/// precision, which the compiler does several at a time; only those that might
+/// still enter the shortlist are costed in double precision.
+class GridSearch {
+public:
+    GridSearch(const MultiAntennaEpoch& e, const Differences& d, const Eigen::Matrix3Xd& body, std::size_t kept)
+        : body_(body), world_(3, body.cols()), quick_cost_(e, d), best_(kept) {
+        double longest = 0.0;
+        for (const auto& row : d.rows) {
+            Row out;
+            out.baseline = (body.col(row.antenna) - body.col(d.reference)) / e.wavelength_m;
+            longest = std::max(longest, out.baseline.norm());
+            const Eigen::Vector3d first = e.direction.col(row.satellite[0]);
+            for (std::size_t k = 0; k < row.satellite.size(); ++k) {
+                const Eigen::Vector3d u = e.direction.col(row.satellite[k]) - first;
+                const double cycles = row.cycles[k] - row.cycles[0];
+                out.terms.push_back({static_cast<float>(cycles - std::round(cycles)), static_cast<float>(u.x()),
+                                     static_cast<float>(u.y()), static_cast<float>(u.z()),
+                                     static_cast<float>(row.weight[k])});
+                out.sum_weight += static_cast<float>(row.weight[k]);
+            }
+            sum_weight_ += out.sum_weight;
+            rows_.push_back(std::move(out));
+        }
+        // The rows with the most satellites rule out the most.
+        std::stable_sort(rows_.begin(), rows_.end(),
+                         [](const Row& a, const Row& b) { return a.terms.size() > b.terms.size(); });
+        // Bound on the single precision error of a residual (cycles).
+        error_ = static_cast<float>(1e-5 * (1.0 + longest));
+        usable_ = longest < 1000.0;
+    }
+
+    /// Attitudes turns[h] * tilted, turns being about the vertical.
+    void add(const std::vector<Eigen::Quaterniond>& turns, const std::vector<float>& cosine,
+             const std::vector<float>& sine, const Eigen::Quaterniond& tilted) {
+        const Eigen::Matrix3d rotation = tilted.toRotationMatrix();
+        for (auto& row : rows_) {
+            row.tilted = (rotation * row.baseline).cast<float>();
+        }
+        for (std::size_t from = 0; from < turns.size(); from += kBlock) {
+            const std::size_t count = std::min(kBlock, turns.size() - from);
+            const auto directions = [&](const Row& row, Block& x, Block& y, Block& z) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    x[i] = cosine[from + i] * row.tilted.x() - sine[from + i] * row.tilted.y();
+                    y[i] = sine[from + i] * row.tilted.x() + cosine[from + i] * row.tilted.y();
+                    z[i] = row.tilted.z();
+                }
+            };
+            block(count, directions, [&](std::size_t i) { return Eigen::Quaterniond(turns[from + i] * tilted); });
+        }
+    }
+
+    void add(const Eigen::Quaterniond& q) {
+        waiting_.push_back(q);
+        if (waiting_.size() == kBlock) {
+            flush();
+        }
+    }
+
+    const std::vector<Shortlist::Entry>& finish() {
+        flush();
+        return best_.entries();
+    }
+
+private:
+    static constexpr std::size_t kBlock = 16;
+    using Block = std::array<float, kBlock>;
+    struct Term {
+        float cycles, x, y, z, weight;  // less those of the first satellite
+    };
+    struct Row {
+        Eigen::Vector3d baseline = Eigen::Vector3d::Zero();  // from the reference antenna, cycles
+        Eigen::Vector3f tilted = Eigen::Vector3f::Zero();
+        float sum_weight = 0.0F;
+        std::vector<Term> terms;
+    };
+
+    void flush() {
+        std::array<Eigen::Matrix3d, kBlock> rotation;
+        for (std::size_t i = 0; i < waiting_.size(); ++i) {
+            rotation[i] = waiting_[i].toRotationMatrix();
+        }
+        const auto directions = [&](const Row& row, Block& x, Block& y, Block& z) {
+            for (std::size_t i = 0; i < waiting_.size(); ++i) {
+                const Eigen::Vector3f b = (rotation[i] * row.baseline).cast<float>();
+                x[i] = b.x();
+                y[i] = b.y();
+                z[i] = b.z();
+            }
+        };
+        block(waiting_.size(), directions, [&](std::size_t i) { return waiting_[i]; });
+        waiting_.clear();
+    }
+
+    template <class Directions, class Attitude>
+    void block(std::size_t count, const Directions& directions, const Attitude& attitude) {
+        const double limit = best_.limit();
+        Block cost{};
+        if (usable_ && std::isfinite(limit)) {
+            // An error of error_ in every residual (at most 0.5) and in their mean changes the cost by less than this.
+            const float above = static_cast<float>(1.001 * limit) + 4.0F * error_ * sum_weight_;
+            Block unsure{};  // largest residual: next to 0.5 the integer is not certain
+            for (const auto& row : rows_) {
+                Block x{};
+                Block y{};
+                Block z{};
+                directions(row, x, y, z);
+                Block sx{};
+                Block sxx{};
+                for (const Term& t : row.terms) {
+                    for (std::size_t i = 0; i < kBlock; ++i) {
+                        const float v = t.cycles + t.x * x[i] + t.y * y[i] + t.z * z[i];
+                        // Nearest integer; at a half either will do here.
+                        const float r = v - static_cast<float>(static_cast<std::int32_t>(v + (v < 0.0F ? -0.5F : 0.5F)));
+                        const float size = r < 0.0F ? -r : r;
+                        unsure[i] = size > unsure[i] ? size : unsure[i];
+                        sx[i] += t.weight * r;
+                        sxx[i] += t.weight * r * r;
+                    }
+                }
+                bool open = false;
+                for (std::size_t i = 0; i < kBlock; ++i) {
+                    cost[i] += sxx[i] - sx[i] * sx[i] / row.sum_weight;
+                }
+                for (std::size_t i = 0; i < count; ++i) {
+                    open = open || cost[i] <= above || unsure[i] >= 0.5F - error_;
+                }
+                if (!open) {
+                    return;
+                }
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                cost[i] = cost[i] <= above || unsure[i] >= 0.5F - error_ ? 0.0F : 1.0F;
+            }
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            if (cost[i] > 0.0F) {
+                continue;
+            }
+            const Eigen::Quaterniond q = attitude(i);
+            world_.noalias() = q.toRotationMatrix() * body_;
+            double exact = 0.0;
+            std::uint64_t integers = 0;
+            if (quick_cost_(world_, best_.limit(), &exact, &integers)) {
+                best_.add(exact, integers, q);
+            }
+        }
+    }
+
+    const Eigen::Matrix3Xd& body_;
+    Eigen::Matrix3Xd world_;
+    QuickCost quick_cost_;
+    Shortlist best_;
+    std::vector<Row> rows_;
+    std::vector<Eigen::Quaterniond> waiting_;
+    float sum_weight_ = 0.0F;
+    float error_ = 0.0F;
+    bool usable_ = true;
 };
 
 struct Candidate {
@@ -193,12 +400,21 @@ Candidate refine(const MultiAntennaEpoch& e, const Differences& d, const Eigen::
     const int m = static_cast<int>(e.carrier_m.cols());
     Candidate c;
     std::vector<int> previous;
+    const int size = 3 + n;
+    Eigen::Matrix3Xd world(3, n);
+    Eigen::MatrixXd residual(n, m);
+    Eigen::MatrixXd normal(size, size);
+    Eigen::VectorXd right(size);
+    Eigen::VectorXd sa(size);
+    std::vector<Eigen::Matrix3d> lever(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        lever[static_cast<std::size_t>(i)] = skew(body.col(i));
+    }
     for (int iteration = 0; iteration < 12; ++iteration) {
         const Eigen::Matrix3d rotation = q.toRotationMatrix();
-        const Eigen::Matrix3Xd world = rotation * body;
+        world.noalias() = rotation * body;
         // Residuals with the integers of this attitude; NaN: not used.
-        Eigen::MatrixXd residual =
-            Eigen::MatrixXd::Constant(n, m, std::numeric_limits<double>::quiet_NaN());
+        residual.setConstant(std::numeric_limits<double>::quiet_NaN());
         std::vector<int> integers;
         std::vector<bool> used(static_cast<std::size_t>(m), false);
         for (const auto& row : d.rows) {
@@ -217,9 +433,8 @@ Candidate refine(const MultiAntennaEpoch& e, const Differences& d, const Eigen::
         }
         // Unknowns: rotation (3) and a clock per antenna; the satellite's
         // common part is eliminated satellite by satellite.
-        const int size = 3 + n;
-        Eigen::MatrixXd normal = Eigen::MatrixXd::Zero(size, size);
-        Eigen::VectorXd right = Eigen::VectorXd::Zero(size);
+        normal.setZero();
+        right.setZero();
         double sum = 0.0;
         int measurements = 0;
         int satellites = 0;
@@ -230,23 +445,32 @@ Candidate refine(const MultiAntennaEpoch& e, const Differences& d, const Eigen::
             ++satellites;
             double sw = 0.0;
             double sy = 0.0;
-            Eigen::VectorXd sa = Eigen::VectorXd::Zero(size);
+            sa.setZero();
+            const Eigen::RowVector3d along = e.direction.col(j).transpose() * rotation;
             for (int i = 0; i < n; ++i) {
                 if (std::isnan(residual(i, j))) {
                     continue;
                 }
                 const double w = 1.0 / (e.sigma_m(i, j) * e.sigma_m(i, j));
                 // residual(q exp(d)) = residual + u' R (d x B) = residual - (u' R [B]x) d.
-                Eigen::VectorXd a = Eigen::VectorXd::Zero(size);
-                a.head<3>() = (e.direction.col(j).transpose() * rotation * skew(body.col(i))).transpose();
-                a(3 + i) = 1.0;
+                // The antenna's own clock has the coefficient 1, the others 0.
+                const Eigen::Vector3d a = (along * lever[static_cast<std::size_t>(i)]).transpose();
                 const double y = residual(i, j);
-                normal.selfadjointView<Eigen::Lower>().rankUpdate(a, w);
-                right += w * y * a;
+                for (int col = 0; col < 3; ++col) {
+                    const double wa = w * a(col);
+                    for (int row = col; row < 3; ++row) {
+                        normal(row, col) += wa * a(row);
+                    }
+                    normal(3 + i, col) += wa;
+                    right(col) += w * y * a(col);
+                    sa(col) += wa;
+                }
+                normal(3 + i, 3 + i) += w;
+                right(3 + i) += w * y;
+                sa(3 + i) += w;
                 sum += w * y * y;
                 sw += w;
                 sy += w * y;
-                sa += w * a;
                 ++measurements;
             }
             normal.selfadjointView<Eigen::Lower>().rankUpdate(sa, -1.0 / sw);
@@ -324,8 +548,7 @@ double shapeSize(const Eigen::Matrix3Xd& body) {
     return size;
 }
 
-template <class Visit>
-void visitGrid(const AttitudePrior& prior, double step, double max_tilt, Visit&& visit) {
+void searchGrid(const AttitudePrior& prior, double step, double max_tilt, GridSearch* search) {
     if (prior.q) {
         Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(prior.covariance);
         int count[3];
@@ -341,7 +564,7 @@ void visitGrid(const AttitudePrior& prior, double step, double max_tilt, Visit&&
             for (int b = -count[1]; b <= count[1]; ++b) {
                 const Eigen::Quaterniond qb = qc * smallAngleQuaternion(eigen.eigenvectors().col(1) * (b * width[1]));
                 for (int a = -count[0]; a <= count[0]; ++a) {
-                    visit(qb * smallAngleQuaternion(eigen.eigenvectors().col(0) * (a * width[0])));
+                    search->add(qb * smallAngleQuaternion(eigen.eigenvectors().col(0) * (a * width[0])));
                 }
             }
         }
@@ -353,6 +576,15 @@ void visitGrid(const AttitudePrior& prior, double step, double max_tilt, Visit&&
     const double cap = prior.up_body ? std::min(4.0 * prior.up_sigma_rad, kPi) : max_tilt;
     const int rings = static_cast<int>(std::ceil(std::max(cap / step - 0.5, 0.0)));
     const int headings = static_cast<int>(std::ceil(2.0 * kPi / step));
+    std::vector<Eigen::Quaterniond> turns;
+    std::vector<float> cosine;
+    std::vector<float> sine;
+    for (int h = 0; h < headings; ++h) {
+        const double angle = 2.0 * kPi * h / headings;
+        turns.push_back(smallAngleQuaternion(Eigen::Vector3d(0.0, 0.0, angle)));
+        cosine.push_back(static_cast<float>(std::cos(angle)));
+        sine.push_back(static_cast<float>(std::sin(angle)));
+    }
     for (int r = 0; r <= rings; ++r) {
         const double tilt = rings > 0 ? cap * r / rings : 0.0;
         const int around = r == 0 ? 1 : static_cast<int>(std::ceil(2.0 * kPi * std::sin(tilt) / step));
@@ -360,9 +592,7 @@ void visitGrid(const AttitudePrior& prior, double step, double max_tilt, Visit&&
             const double azimuth = 2.0 * kPi * a / around;
             const Eigen::Quaterniond tilted =
                 smallAngleQuaternion(tilt * Eigen::Vector3d(std::cos(azimuth), std::sin(azimuth), 0.0)) * level;
-            for (int h = 0; h < headings; ++h) {
-                visit(smallAngleQuaternion(Eigen::Vector3d(0.0, 0.0, 2.0 * kPi * h / headings)) * tilted);
-            }
+            search->add(turns, cosine, sine, tilted);
         }
     }
 }
@@ -570,15 +800,11 @@ MultiAntennaFix solveMultiAntennaAttitude(const MultiAntennaEpoch& epoch,
         if (d.rows.empty()) {
             return fix;
         }
-        Shortlist best(kKept);
-        visitGrid(prior, step, config.max_tilt_deg * kDeg, [&](const Eigen::Quaterniond& q) {
-            std::uint64_t integers = 0;
-            const double cost = quickCost(epoch, d, q.toRotationMatrix() * antennas_body, &integers);
-            best.add(cost, integers, q);
-        });
+        GridSearch search(epoch, d, antennas_body, kKept);
+        searchGrid(prior, step, config.max_tilt_deg * kDeg, &search);
         Candidate first;
         double second = std::numeric_limits<double>::infinity();
-        for (const auto& entry : best.entries()) {
+        for (const auto& entry : search.finish()) {
             Candidate c = refine(epoch, d, antennas_body, prior, prior_information, entry.q);
             if (c.satellite_cost.empty()) {
                 continue;  // did not settle
@@ -648,7 +874,7 @@ MultiAntennaFix solveBaselineWiseAttitude(const MultiAntennaEpoch& epoch,
             shape << Eigen::Vector3d::Zero(), Eigen::Vector3d(length, 0.0, 0.0);
             const double step = std::min(kGridShiftM / length, 15.0 * kDeg);
             const int count = static_cast<int>(std::ceil(4.0 * kPi / (step * step)));
-            Shortlist grid(20);
+            GridSearch grid(two, d, shape, 20);
             for (int k = 0; k < count; ++k) {  // Fibonacci lattice
                 const double z = 1.0 - (2.0 * k + 1.0) / count;
                 if (tilt < 0.5 * kPi && std::abs(z) > std::sin(tilt)) {
@@ -658,13 +884,11 @@ MultiAntennaFix solveBaselineWiseAttitude(const MultiAntennaEpoch& epoch,
                 const double r = std::sqrt(1.0 - z * z);
                 const Eigen::Quaterniond q = Eigen::Quaterniond::FromTwoVectors(
                     Eigen::Vector3d::UnitX(), Eigen::Vector3d(r * std::cos(azimuth), r * std::sin(azimuth), z));
-                std::uint64_t integers = 0;
-                const double cost = quickCost(two, d, q.toRotationMatrix() * shape, &integers);
-                grid.add(cost, integers, q);
+                grid.add(q);
             }
             Candidate first;
             double second = std::numeric_limits<double>::infinity();
-            for (const auto& entry : grid.entries()) {
+            for (const auto& entry : grid.finish()) {
                 Candidate c = refine(two, d, shape, {}, Eigen::Matrix3d::Zero(), entry.q);
                 if (c.satellite_cost.empty()) {
                     continue;

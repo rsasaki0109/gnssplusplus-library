@@ -99,7 +99,7 @@ The page has two samples:
 
 For your own data, drop one RINEX observation file per antenna, a navigation file and, if there is one, an IMU CSV, and
 enter where each antenna is on the vehicle. The files stay in the browser. Three antennas are enough without IMU, two
-with. More antennas take longer: on the machine used here 396 epochs of four took 3 s, 81 epochs of five 5 s.
+with. More antennas, and antennas further apart, take longer; both samples take a few seconds at most.
 
 ## Attitude viewer
 
