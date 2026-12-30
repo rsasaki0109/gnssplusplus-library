@@ -189,6 +189,46 @@ A5 was switched on 5 min after the start, which costs the groups of three about 
 
 `scripts/promo/render_real_antennas.py` draws the turns, and the two antennas before and after the correction, as a video.
 
+## While the data arrive
+
+`gnss multi-antenna-live` takes the receivers' RTCM 3 streams (MSM and ephemerides, over TCP, NTRIP or serial) and
+writes a row as soon as an epoch is solved. Without IMU, so three antennas or more:
+
+```bash
+gnss multi-antenna-live --out attitude.csv --reconnect \
+    --obs tcp://192.168.1.11:5000 --antenna 0.2,0.2,0 \
+    --obs tcp://192.168.1.12:5000 --antenna 0.2,-0.2,0 \
+    --obs serial:///dev/ttyACM0?baud=460800 --antenna -0.2,-0.2,0
+```
+
+- **Epochs are put together by their time tag.** One is solved when every antenna has sent it, or 0.1 s after the
+  first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
+  row by that much; one whose connection drops is left out until it is back (`--reconnect`).
+- **It does not fall behind.** An epoch more than 1 s late (`--max-lag-ms`) is skipped when a newer one is ready.
+- The columns are those of `gnss multi-antenna`, then `antennas` (that had data) and `latency_ms`, from the arrival of
+  the first antenna's data to the row.
+
+No receivers were connected to it yet. It was tried on the two recordings in `tests/fixtures`, converted to RTCM and sent
+over TCP on one machine at the pace they were recorded; so the latency has no radio or serial line in it:
+
+| Sent | Epochs solved | Median latency | 95 % |
+|---|---|---|---|
+| Simulated flight, 4 antennas, 10 Hz | 396 of 396 | 2.1 ms | 3.0 ms |
+| The same, antennas up to 90 ms late | 396 of 396 | 48 ms | 78 ms |
+| The same, one antenna silent for 10 s | 396 of 396 | 2.2 ms | 102 ms |
+| Real recording, 5 antennas, 2 Hz | 77 of 81 | 7.3 ms | 16 ms |
+
+The same epochs are solved as from the files, and with all antennas there the angles are within 0.05° of those: RTCM
+rounds the carrier phase to 0.14 mm. To repeat it, for every antenna `k`:
+
+```bash
+gnss rtcm-encode --obs ant$k.obs --nav base.nav --out ant$k.rtcm --index ant$k.idx
+python3 scripts/analysis/replay_rtcm_streams.py ant1.rtcm ant2.rtcm ant3.rtcm ant4.rtcm --port 5001
+gnss multi-antenna-live --nav base.nav --obs tcp://127.0.0.1:5001 --antenna 0.2,0.2,0 ...
+```
+
+RTCM has the time of the week only. For a recording give `--nav` or `--gps-week`.
+
 ## Limits
 
 - The real recording stands still or turns slowly on the ground, without IMU.
