@@ -50,6 +50,16 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(field.compare_map(before, [0.95] * 8)["verdict"], "unclear")
         self.assertEqual(field.compare_map(before, [0.2] * 5 + [1.1] * 3)["verdict"], "unclear")
         self.assertEqual(field.compare_map(before, [1.5] * 8)["verdict"], "hurts")
+        self.assertEqual(field.compare_map([0.05] * 8, [0.02] * 8)["verdict"], "unclear")  # better, but by nothing that matters
+
+    def test_marks_do_not_count_for_roll_and_pitch(self):
+        tow, turns = self.poses(lean=(1.0, 0.0, 0.0))
+        off = compare.rotation(*(np.array([v]) for v in (0.0, 0.0, 5.0)))[0]
+        turns[40:80] = turns[40:80] @ off  # the second direction is 5 degrees off
+        judge = field.Judge(field.find_poses(tow, turns), tow, turns)
+        laid = field.Laid(judge, list(range(8)), tow, turns, np.ones(len(tow), bool))
+        self.assertGreater(max(map(abs, laid.turned())), 3.0)
+        np.testing.assert_allclose(laid.errors(laid.lean())[0], 0.0, atol=0.1)
 
 
 @unittest.skipUnless((APPS / "gnss_multi_antenna").exists(), "gnss_multi_antenna is not built")
@@ -81,7 +91,7 @@ class FieldTest(unittest.TestCase):
         for name in ("without", "with"):
             rows = np.genfromtxt(self.dir / "good" / f"attitude_{name}_map.csv", delimiter=",", names=True)
             rows = rows[np.any([(rows["tow"] >= a) & (rows["tow"] <= b) for a, b in report["poses"]], axis=0)]
-            real.append(np.percentile(compare.difference(rows, truth)[0], 95))
+            real.append(np.percentile(compare.difference(rows, truth)[1], 95))
         self.assertAlmostEqual(report["map"]["p95_without"], real[0], delta=0.5)
         self.assertAlmostEqual(report["map"]["p95_with"], real[1], delta=0.3)
         self.assertLess(real[1], 0.6 * real[0])
@@ -90,6 +100,26 @@ class FieldTest(unittest.TestCase):
         done, report = self.judge([1, 3, 2, 4], "swapped")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("bad", [check["level"] for check in report["checks"]])
+
+    def test_a_cable_that_came_off(self):
+        whole = (self.dir / "ant2.ubx").read_bytes()
+        (self.dir / "ant9.ubx").write_bytes(whole[:int(0.7 * len(whole))])
+        done, report = self.judge([1, 9, 3, 4], "cable")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertRegex(done.stdout, r"WRONG +Recordings: +antenna 2 is without signals 3\d %")
+
+    def test_trouble_in_the_simulation(self):
+        """An antenna that is knocked in the hands shows as a lean that differs between the rounds."""
+        folder = self.dir / "loose"
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "analysis" / "simulate_field_test.py"), "--out", str(folder), "--seed", "3", "--pose-seconds", "30",
+                        "--hand-seconds", "80", "--interval", "0.5", "--trouble", "loose", "--trouble", "marks"], check=True, timeout=120)
+        command = [sys.executable, str(ROOT / "apps" / "gnss.py"), "antenna-field-test", "--out", str(folder / "r"), "--nav", str(folder / "sky.nav")]
+        for k, place in enumerate(PLACES, 1):
+            command += ["--obs", str(folder / f"ant{k}.obs"), "--antenna", place]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        self.assertRegex(done.stdout, r"LOOK +Both rounds alike", done.stderr)
+        self.assertRegex(done.stdout, r"LOOK +Quarter turns")
+        self.assertRegex(done.stdout, r"good +Attitude error")
 
     def test_errors(self):
         for command, message in ((["--ubx", "x"], "one --antenna per recording"), ([], "give the recordings"),

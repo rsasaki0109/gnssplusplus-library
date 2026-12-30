@@ -59,13 +59,15 @@ def main() -> None:
                 data["computed"] = {"t": np.round(tow - zero, 2).tolist(), "deg": np.round(np.column_stack([rows["roll_deg"], rows["pitch_deg"], rows["heading_deg"]]), 1).tolist()}
             judge = field.Judge(report["poses"], tow, turns)
             laid = field.Laid(judge, list(range(len(judge.poses))), tow, turns, np.ones(len(tow), bool))
+            ground = field.mean_rotation(np.array([m @ field.quarter_turn(k).T for m, k in zip(laid.means, laid.quarters)]))
             headings = [float(np.degrees(np.arctan2(m[1, 0], m[0, 0]))) for m in laid.means]
-            off = []  # at every pose, each second: what the command calls the error, as a turn about forward, left, up (deg)
+            off = []  # at every pose, each second: how far it is off one slope and quarter turns, as a turn about forward, left, up (deg)
             for t, k in zip(laid.turns, laid.quarters):
-                e = np.einsum("ji,njk->nik", laid.ground @ field.quarter_turn(k), t)
+                e = np.einsum("ji,njk->nik", ground @ field.quarter_turn(k), t)
                 off.append(np.round(np.degrees(np.stack([e[:, 2, 1] - e[:, 1, 2], e[:, 2, 0] - e[:, 0, 2], e[:, 0, 1] - e[:, 1, 0]], 1) / 2)[::5], 3).tolist())
             data["found"].append({"p95": report["map"][f"p95_{name}"], "turned": [round((h - headings[0]) % 360, 1) for h in headings], "off": off})
-        data["checks"] = report["checks"]
+        shown = ("Signal strength", "Satellites used", "Attitude while at rest", "Attitude error", "Antenna map")  # the film has room for these
+        data["checks"] = [check for check in report["checks"] if check["name"] in shown]
         data["sats"] = sky(folder)
     (out / "field.json").write_text(json.dumps(data, separators=(",", ":")))
     print([(f["p95"], f["turned"]) for f in data["found"]], data["poses"], len(data["sats"]), *report["checks"], sep="\n")
