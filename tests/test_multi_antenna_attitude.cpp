@@ -109,6 +109,30 @@ TEST(MultiAntennaAttitudeTest, ReceiversMayCountCyclesFromAnywhere) {
     EXPECT_NEAR(far.margin, near.margin, 0.01);
 }
 
+TEST(MultiAntennaAttitudeTest, LargePlatformsAreSearchedInFull) {
+    // Large enough for the search to leave out what cannot fit: the truth must stay in at any attitude, and with
+    // measurements that fit nothing nothing is found.
+    std::mt19937 rng(11);
+    const Eigen::Matrix3Xd body = 5.0 * square();
+    for (int k = 0; k < 10; ++k) {
+        const Eigen::Quaterniond truth = pose(36.0 * k + 3.0, 6.0 * k, 50.0 * k);
+        const auto epoch = makeEpoch(truth, body, 9, rng, 0.004);
+        const auto fix = solveMultiAntennaAttitude(epoch, body, {}, {});
+        EXPECT_TRUE(fix.fixed) << k;
+        EXPECT_LT(fix.q.angularDistance(truth) / kDeg, 0.6) << k;
+        // From a prediction the same integers are found without that search.
+        AttitudePrior prior;
+        prior.q = truth;
+        prior.covariance = std::pow(2.0 * kDeg, 2) * Eigen::Matrix3d::Identity();
+        const auto near = solveMultiAntennaAttitude(epoch, body, prior, {});
+        EXPECT_TRUE(near.fixed) << k;
+        EXPECT_NEAR(near.chi2, fix.chi2, 1e-3) << k;
+    }
+    Eigen::Matrix3Xd wrong = body;
+    wrong.col(0).swap(wrong.col(1));
+    EXPECT_FALSE(solveMultiAntennaAttitude(makeEpoch(pose(20.0, 5.0, 0.0), body, 9, rng), wrong, {}, {}).fixed);
+}
+
 TEST(MultiAntennaAttitudeTest, ABadSatelliteIsDroppedAndGapsAreAllowed) {
     std::mt19937 rng(2);
     const Eigen::Quaterniond truth = pose(200.0, 15.0, 40.0);
