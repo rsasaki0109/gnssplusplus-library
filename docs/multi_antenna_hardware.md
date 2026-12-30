@@ -3,6 +3,8 @@
 What to buy, where to put it, and how to get from cables to roll, pitch and heading with
 [`gnss multi-antenna`](multi_antenna_attitude.md). Start on the ground with recordings, then live, then fly.
 
+**In a hurry?** [One recording of 13 minutes](antenna_field_test.md) and one command judge the whole thing, with this page up to step 1 as preparation.
+
 **Nobody has done this with this software yet.** The commands were tried on simulated flights, on a real recording of five
 antennas from survey receivers, and on u-blox data made up from both, also through simulated serial ports. What a drone's own motors and radios do to the signals is unknown here.
 
