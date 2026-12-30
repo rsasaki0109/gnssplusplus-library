@@ -11,8 +11,8 @@ namespace attitude {
 namespace {
 const Eigen::Vector3d kGravity(0.0, 0.0, -9.80665);
 constexpr double kApartRad = 10.0 * 3.14159265358979323846 / 180.0;  // not the same attitude
-constexpr double kRoughRad = 0.05;  // too poor a prediction to look for integers about
-constexpr double kStuckS = 0.3;
+constexpr double kAlignSpanS = 20.0;
+constexpr double kAlignChi2 = 4.0;  // per degree of freedom
 constexpr double kLongGapS = 0.5;  // the vehicle may have turned anywhere
 }
 
@@ -33,6 +33,9 @@ void MultiAntennaInertial::initialize(const Eigen::Quaterniond& q, const Eigen::
 }
 
 void MultiAntennaInertial::propagate(const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, double dt) {
+    if (alignment_) {
+        alignment_->propagate(gyro, accel, dt);
+    }
     const Eigen::Vector3d w = gyro - bg_;
     const Eigen::Vector3d f = accel - ba_;
     const Eigen::Matrix3d middle = (q_ * smallAngleQuaternion(0.5 * dt * w)).toRotationMatrix();
@@ -88,6 +91,17 @@ void MultiAntennaInertial::processImu(const ImuSample& sample) {
 }
 
 void MultiAntennaInertial::bridgeGap(double seconds) {
+    if (initialized_ && seconds >= kLongGapS) {
+        if (!alignment_) {
+            gap_gyro_bias_ = bg_;
+            gap_accel_bias_ = ba_;
+            gap_bias_covariance_ = p_.block<6, 6>(6, 6);
+            // As sure as before, or nearly.
+            enough_rad_ = std::max(kFoundRad, 1.5 * std::sqrt(p_.topLeftCorner<3, 3>().diagonal().maxCoeff()));
+        }
+        alignment_.emplace(antennas_body_, gap_gyro_bias_, gap_bias_covariance_.block<3, 3>(0, 0), gap_accel_bias_,
+                           gap_bias_covariance_.block<3, 3>(3, 3), config_.gyro_noise, config_.accel_noise);
+    }
     // As if turning at 1 rad/s and accelerating at 5 m/s^2, either way.
     p_.block<3, 3>(0, 0) += std::pow(std::min(seconds, 0.5), 2) * Eigen::Matrix3d::Identity();
     p_.block<3, 3>(3, 3) += std::pow(5.0 * std::min(seconds, 4.0), 2) * Eigen::Matrix3d::Identity();
@@ -156,6 +170,32 @@ void MultiAntennaInertial::restartAfterGap(const MultiAntennaFix& alone, const G
     restart(alone, time);
     p_.block<6, 6>(6, 6) = biases;
     bridged_s_ = 0.0;
+    alignment_.reset();
+}
+
+void MultiAntennaInertial::align(const MultiAntennaEpoch& epoch) {
+    if (!last_) {
+        return;
+    }
+    alignment_->add(epoch, last_->gyro_raw_radps);
+    VelocityAlignment::Result found;
+    if (!alignment_->solve(config_.range_rate_sigma_mps, kAlignSpanS, &found) || found.sigmaRad() > enough_rad_ ||
+        found.chi2_per_dof > kAlignChi2) {
+        return;
+    }
+    q_ = found.q;
+    v_ = found.velocity;
+    bg_ = gap_gyro_bias_;
+    ba_ = found.accel_bias;
+    p_.setZero();
+    p_.topLeftCorner<6, 6>() = found.covariance.topLeftCorner<6, 6>();
+    p_.block<6, 3>(0, 9) = found.covariance.block<6, 3>(0, 6);
+    p_.block<3, 6>(9, 0) = found.covariance.block<3, 6>(6, 0);
+    p_.block<3, 3>(9, 9) = found.covariance.block<3, 3>(6, 6);
+    p_.block<3, 3>(6, 6) = gap_bias_covariance_.topLeftCorner<3, 3>();
+    good_time_ = epoch.time;
+    bridged_s_ = 0.0;
+    alignment_.reset();
 }
 
 MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoch) {
@@ -206,12 +246,8 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         MultiAntennaConfig config = antennas_;
         config.min_dof = 1;
         // With one direction between antennas a false set of integers near a poor prediction can look good, and
-        // nothing contradicts it later. Doppler and IMU first have to say roughly where it is.
-        const bool rough = bridged_s_ >= kLongGapS && std::sqrt(prior.covariance.diagonal().maxCoeff()) > kRoughRad;
-        if (bridged_s_ >= kLongGapS && !rough && !alone.fixed) {
-            bridged_s_ = 0.0;
-        }
-        if (rough) {
+        // nothing contradicts it later: wait until Doppler and IMU have found it.
+        if (alignment_) {
             good_time_ = epoch.time;
         } else {
             fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config);
@@ -254,12 +290,10 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         const Eigen::Matrix3d s = p_.block<3, 3>(3, 3) + covariance;
         if (residual.dot(s.ldlt().solve(residual)) < 30.0) {
             update(h, residual, covariance);
-            velocity_time_ = epoch.time;
-        } else if (bridged_s_ >= kLongGapS && (!velocity_time_ || epoch.time - *velocity_time_ >= kStuckS)) {
-            // Settled on a wrong attitude after a gap: open up again.
-            bridgeGap(kLongGapS);
-            velocity_time_ = epoch.time;
         }
+    }
+    if (alignment_) {
+        align(epoch);
     }
     return fix;
 }

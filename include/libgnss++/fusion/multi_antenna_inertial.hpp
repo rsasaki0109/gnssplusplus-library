@@ -1,6 +1,7 @@
 #pragma once
 
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/fusion/velocity_alignment.hpp>
 #include <libgnss++/io/imu.hpp>
 
 #include <optional>
@@ -43,6 +44,9 @@ struct MultiAntennaInertialConfig {
 /// usual GNSS/INS filter: Doppler velocity only.
 class MultiAntennaInertial {
 public:
+    /// After a gap the attitude counts as found with this standard deviation, or 1.5 times that from before.
+    static constexpr double kFoundRad = 0.05;
+
     MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body, const MultiAntennaConfig& antennas,
                          const MultiAntennaInertialConfig& config);
 
@@ -51,9 +55,12 @@ public:
     /// known, so the attitude (to at most 0.5 rad) and velocity become uncertain.
     /// To be called before the first sample after the gap. With three antennas or more the
     /// attitude is then taken from them alone (after half a second) or checked against them.
+    /// With fewer, after half a second, it comes from Doppler and IMU (VelocityAlignment).
     void bridgeGap(double seconds);
-    /// No gap, or the antennas alone have given the attitude since.
+    /// No gap, or the attitude was found since, without the filter.
     bool confirmed() const { return bridged_s_ == 0.0; }
+    /// After a long gap the filter's own attitude is worth nothing until then.
+    bool aligning() const { return alignment_.has_value(); }
     /// The epoch must not be older than the last IMU sample.
     MultiAntennaFix processEpoch(const MultiAntennaEpoch& epoch);
 
@@ -73,6 +80,7 @@ private:
     void update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual, const Eigen::MatrixXd& r);
     bool updateAttitude(const MultiAntennaFix& fix, double inflation);
     void restart(const MultiAntennaFix& alone, const GNSSTime& time);
+    void align(const MultiAntennaEpoch& epoch);
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);
 
     Eigen::Matrix3Xd antennas_body_;
@@ -95,7 +103,11 @@ private:
     std::optional<GNSSTime> epoch_time_;
     int disagreements_ = 0;
     double bridged_s_ = 0.0;  // gap not yet confirmed
-    std::optional<GNSSTime> velocity_time_;  // last that fitted
+    std::optional<VelocityAlignment> alignment_;  // after a long gap
+    double enough_rad_ = 0.0;
+    Eigen::Vector3d gap_gyro_bias_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d gap_accel_bias_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix<double, 6, 6> gap_bias_covariance_ = Eigen::Matrix<double, 6, 6>::Zero();
     Eigen::Vector3d rest_gyro_ = Eigen::Vector3d::Zero();
     Eigen::Vector3d rest_accel_ = Eigen::Vector3d::Zero();
     int rest_count_ = 0;

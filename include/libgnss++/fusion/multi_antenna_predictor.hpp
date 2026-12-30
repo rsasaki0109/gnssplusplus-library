@@ -22,7 +22,7 @@ public:
     /// After a longer gap between samples the attitude counts as lost until the antennas have brought its
     /// standard deviation down again: to kFoundRad, or near what it was before.
     static constexpr double kLongestGapS = 0.1;
-    static constexpr double kFoundRad = 0.05;
+    static constexpr double kFoundRad = MultiAntennaInertial::kFoundRad;
     /// Where the antennas alone cannot confirm it (fewer than three with data), the standard
     /// deviation has to stay down this long.
     static constexpr double kUnconfirmedS = 1.0;
@@ -74,7 +74,8 @@ public:
             } else if (!found_) {
                 found_ = epoch.time;
             }
-            if (found_ && (filter_.state.confirmed() || epoch.time - *found_ >= kUnconfirmedS)) {
+            if (found_ && (filter_.state.confirmed() ||
+                           (!filter_.state.aligning() && epoch.time - *found_ >= kUnconfirmedS))) {
                 gap_end_.reset();
                 found_.reset();
             }
