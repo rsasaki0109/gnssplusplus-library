@@ -55,6 +55,7 @@ nav:
       - "Is the FIX wrong, or the reference?": reference_phase_check.md
       - Signal simulation and map-aided ranging: signal_simulation.md
       - Attitude from several antennas: multi_antenna_attitude.md
+      - Attitude from several antennas on real receivers: multi_antenna_hardware.md
       - Street-level GNSS visibility map: city_visibility.md
       - GNSS radio propagation in the city: city_propagation.md
       - GPS spoofing attack and detection: spoofing.md

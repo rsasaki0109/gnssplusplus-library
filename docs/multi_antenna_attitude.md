@@ -28,6 +28,8 @@ several raw GNSS antennas and an independent attitude was found. The method
 without IMU was tried on [one real recording](#one-real-recording), a turntable
 on the ground, which has no independent attitude either.
 
+To try it yourself: [what to buy, where to put it, how to check it](multi_antenna_hardware.md).
+
 ## How it works
 
 - **The shape fixes the integers.** Antennas 0.4 m apart are two wavelengths
@@ -208,27 +210,28 @@ right and how much the result scatters, not its error. Over 7732 s of standstill
 
 | Antennas | Method | Attitude given | More than 10° off the median of its standstill | Deviation p95, roll / pitch / heading |
 |---|---|---|---|---|
-| all five | antennas | 98.0 % | 0 | 1.9° / 0.7° / 0.3° |
-| | pairs | 98.9 % | 0 | 1.9° / 0.7° / 0.4° |
-| A1 A2 A3 A4 | antennas | 97.4 % | 0 | 2.3° / 0.7° / 0.3° |
-| A1 A2 A5 | antennas | 93.1 % | 11 | 2.4° / 0.9° / 0.4° |
-| | pairs | 86.2 % | 5 | 2.4° / 0.8° / 0.4° |
-| A3 A4 A5 | antennas | 93.5 % | 3 | 2.6° / 1.0° / 0.6° |
+| all five | antennas | 99.9 % | 0 | 1.7° / 0.6° / 0.3° |
+| | pairs | 99.8 % | 0 | 1.9° / 0.7° / 0.4° |
+| A1 A2 A3 A4 | antennas | 99.7 % | 0 | 2.1° / 0.7° / 0.3° |
+| A1 A2 A5 | antennas | 96.1 % | 11 | 2.3° / 0.8° / 0.4° |
+| | pairs | 94.6 % | 5 | 2.3° / 0.8° / 0.4° |
+| A3 A4 A5 | antennas | 93.7 % | 3 | 2.6° / 1.0° / 0.6° |
 
 A5 was switched on 5 min after the start, which costs the groups of three about 4 %.
+The table was computed again after satellites whose half cycle is still open are left out, which gave an attitude more often.
 
 - **The turns come out as 90°**: 89.7° to 90.2° with all five antennas. How exact the
   turns of the platform were is not known. The first heading, 333.0°, agrees with the -27.1° of the paper.
   Before the first turn the board was turned by 90° and straight back; the solution shows that too.
   During the turns up to 6 s pass without an answer.
-- **Two groups of antennas that share only one** (A1 A2 A5 and A3 A4 A5) were never
-  more than 10° apart at 7003 common epochs. The median difference was 0.7° in pitch and 0.2° in heading, but
-  2.2° in roll, and up to 4° for a whole standstill: reflections and the phase centres of
+- **Two groups of antennas that share only one** (A1 A2 A5 and A3 A4 A5) were
+  more than 10° apart at one of 7231 common epochs. The median difference was 0.7° in pitch and 0.2° in heading, but
+  2.1° in roll, and up to 4° for a whole standstill: reflections and the phase centres of
   three antenna types stay the same while the platform stands. Across 0.3 m, 1 cm is 2°.
-- **The stated uncertainty is for the scatter, not for that.** Within a standstill 82 to
+- **The stated uncertainty is for the scatter, not for that.** Within a standstill 83 to
   90 % of the epochs were inside one sigma, 98 % or more inside two. The constant part comes on top.
-- **Pairs did as well with five antennas**: no wrong epoch and an attitude slightly more often. With
-  three antennas they gave one less often.
+- **Pairs did as well with five antennas**: no wrong epoch and an attitude as often. With
+  three antennas they gave one slightly less often.
 - **A fault was found.** Whenever only two of the antennas had data, the search still
   gave an attitude, with any roll: 272 wrong epochs with A1 A2 A5, most of them before A5 was
   switched on. The simulated flights never had that. Such epochs are refused now, also in the check
@@ -248,7 +251,8 @@ gnss multi-antenna-live --out attitude.csv --reconnect \
     --obs serial:///dev/ttyACM0?baud=460800 --antenna -0.2,-0.2,0
 ```
 
-- **Epochs are put together by their time tag.** One is solved when every antenna has sent it, or 0.1 s after the
+- **Ephemerides**: streams without them need `--nav`. The u-blox ZED-F9P sends measurements only; [here](multi_antenna_hardware.md#step-4-live) is what to do.
+- **Epochs are put together by their time tag**, which may be off by some milliseconds from one receiver to the next. One is solved when every antenna has sent it, or 0.1 s after the
   first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
   row by that much; one whose connection drops is left out until it is back (`--reconnect`).
 - **It does not fall behind.** An epoch more than 1 s late (`--max-lag-ms`) is skipped when a newer one is ready.
@@ -263,7 +267,7 @@ over TCP on one machine at the pace they were recorded; so the latency has no ra
 | Simulated flight, 4 antennas, 10 Hz | 396 of 396 | 2.1 ms | 3.0 ms |
 | The same, antennas up to 90 ms late | 396 of 396 | 48 ms | 78 ms |
 | The same, one antenna silent for 10 s | 396 of 396 | 2.2 ms | 102 ms |
-| Real recording, 5 antennas, 2 Hz | 77 of 81 | 7.3 ms | 16 ms |
+| Real recording, 5 antennas, 2 Hz | 80 of 81 | 6.2 ms | 12 ms |
 
 The same epochs are solved as from the files, and with all antennas there the angles are within 0.05° of those: RTCM
 rounds the carrier phase to 0.14 mm. To repeat it, for every antenna `k`:
@@ -406,9 +410,10 @@ A drone that hardly moves takes longer, up to 10 s with tilts of a few degrees: 
   have phase centres that move by millimetres; on a 0.4 m frame 3 mm is 0.4°.
 - GPS L1 C/A only in the simulation. Galileo E1 was used in the real recording; QZSS L1 is
   read but not tried.
-- The receivers must sample at the same time. Offsets between receiver clocks of
-  a millisecond are not corrected for the vehicle's own motion.
+- The receivers must be set to sample at the same time. Clocks off by milliseconds are found from the pseudoranges (time tags up to
+  9 ms apart), and what the vehicle moves in the millisecond at most that is left is taken out with the Doppler. Tried on
+  simulated data only: at 15 m/s with receivers up to 1 ms apart, 95 % of the epochs are within 0.56° as with none, and were within 1.09° before.
 - With four satellites, one antenna + IMU gets no velocity (the filter wants
   five), so there it is the IMU alone.
 - The filter needs the vehicle to stand still for `--rest` seconds at the start.
-- No comparison with an IMU and magnetometer, the usual sensor of a drone.
+- The comparison [with a magnetometer](#against-a-magnetometer) is simulated.

@@ -172,7 +172,7 @@ std::vector<std::vector<libgnss::ObservationData>> readObservations(const std::v
         const libgnss::GNSSTime time = *earliest;
         std::vector<libgnss::ObservationData> row;
         for (std::size_t a = 0; a < paths.size(); ++a) {
-            if (next[a] < per_antenna[a].size() && std::abs(per_antenna[a][next[a]].time - time) < 1e-3) {
+            if (next[a] < per_antenna[a].size() && std::abs(per_antenna[a][next[a]].time - time) < libgnss::attitude::kSameEpochS) {
                 row.push_back(std::move(per_antenna[a][next[a]]));
                 ++next[a];
             } else {
@@ -194,7 +194,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: cannot read navigation file " << o.nav_path << "\n";
             return 1;
         }
-        const auto epochs = readObservations(o.obs_paths);
+        auto epochs = readObservations(o.obs_paths);
         libgnss::ImuSeries imu;
         if (!o.imu_path.empty()) {
             const auto loaded = libgnss::loadImuCsv(o.imu_path, imu);
@@ -217,15 +217,18 @@ int main(int argc, char* argv[]) {
         std::size_t next_imu = 0;
         std::size_t written = 0;
         std::size_t fixed = 0;
-        for (const auto& antennas : epochs) {
-            const libgnss::GNSSTime time = antennas.front().time;
-            for (; next_imu < imu.samples.size() && imu.samples[next_imu].time <= time; ++next_imu) {
-                filter.processImu(imu.samples[next_imu]);
-            }
+        for (auto& antennas : epochs) {
             for (const auto& antenna : antennas) {
                 if (libgnss::attitude::approximatePosition(antenna, nav, &position)) {
                     break;
                 }
+            }
+            if (position.norm() >= 1.0) {
+                libgnss::attitude::alignReceiverClocks(antennas, nav, position);
+            }
+            const libgnss::GNSSTime time = antennas.front().time;
+            for (; next_imu < imu.samples.size() && imu.samples[next_imu].time <= time; ++next_imu) {
+                filter.processImu(imu.samples[next_imu]);
             }
             if (position.norm() < 1.0) {
                 continue;

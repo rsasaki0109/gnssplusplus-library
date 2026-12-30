@@ -1,5 +1,6 @@
 #pragma once
 
+#include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/core/observation.hpp>
 
 #include <algorithm>
@@ -36,13 +37,13 @@ public:
 
     explicit MultiAntennaSynchronizer(std::size_t antennas,
                                       double max_wait_s = std::numeric_limits<double>::infinity(),
-                                      double tolerance_s = 1e-3)
+                                      double tolerance_s = kSameEpochS)
         : max_wait_s_(max_wait_s), tolerance_s_(tolerance_s), sources_(antennas) {}
 
     void push(std::size_t antenna, ObservationData epoch, double now_s) {
         Source& source = sources_[antenna];
         if ((last_out_ && epoch.time - *last_out_ < tolerance_s_) ||
-            (source.newest && epoch.time - *source.newest < tolerance_s_)) {
+            (source.newest && epoch.time - *source.newest < 1e-3)) {
             ++late_;
             return;
         }

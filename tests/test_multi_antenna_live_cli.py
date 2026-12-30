@@ -99,6 +99,34 @@ class MultiAntennaLiveTest(unittest.TestCase):
         self.assert_same_attitude(live)
         self.assertTrue(all(r["antennas"] == "4" and float(r["latency_ms"]) >= 0.0 for r in live.values()))
 
+    def test_receiver_clocks_off_by_whole_milliseconds(self):
+        # As in the RXM-RAWX of u-blox receivers: time tag, pseudorange and carrier phase move together.
+        for ms in ((0, 3, -2, 6), (6, 0, 1, 0)):
+            command = [APPS / "gnss_multi_antenna", "--nav", NAV, "--out", self.dir / "clocks.csv", "--quiet"]
+            for k, late in enumerate(ms, 1):
+                lines, header = [], True
+                for line in (FLIGHT / f"ant{k}.obs").read_text().splitlines():
+                    if header:
+                        header = "END OF HEADER" not in line
+                    elif line[0] == ">":
+                        minutes, seconds = int(line[13:15]) * 60 + int(line[16:18]), float(line[18:29]) + late * 1e-3
+                        minutes, seconds = minutes + int(seconds // 60), seconds % 60
+                        line = f"{line[:13]}{minutes // 60:02d} {minutes % 60:02d}{seconds:11.7f}{line[29:]}"
+                    else:  # C1C, L1C
+                        code, phase = float(line[3:17]) + late * 299792.458, float(line[19:33]) + late * 1575420.0
+                        line = f"{line[:3]}{code:14.3f}{line[17:19]}{phase:14.3f}{line[33:]}"
+                    lines.append(line)
+                moved = self.dir / f"clock{k}.obs"
+                moved.write_text("\n".join(lines) + "\n")
+                command += ["--obs", moved, "--antenna", PLACES[k - 1]]
+            subprocess.run([str(c) for c in command], check=True)
+            # The time comes back to GPS time. Those of the class are of the first 15 s.
+            files = {f"{float(t):.2f}": r for t, r in self.files.items()}
+            found = {f"{float(t):.2f}": r for t, r in rows(self.dir / "clocks.csv").items()}
+            found = {t: r for t, r in found.items() if float(t) <= max(map(float, files))}
+            self.assertEqual(found.keys(), files.keys())
+            self.assert_same_attitude(found, files)
+
     def test_with_an_imu_two_antennas_give_the_same(self):
         live, _ = self.finish(self.live(self.rtcm[:2], "--nav", str(NAV), "--imu", str(self.imu)))
         self.assertGreater(len(live), 120)
