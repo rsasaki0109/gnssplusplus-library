@@ -11,7 +11,7 @@ const enu = (v) => new THREE.Vector3(v[0], v[2], -v[1]);
 const rgb = (c) => { const k = new THREE.Color(c); return [k.r, k.g, k.b]; };
 
 /** `label`: size of the name tags, `village`: see buildVillage; both only for the film of scripts/promo/drone_page. */
-export function makeDroneView(canvas, { label = 1, village = { houses: 170, trees: 420, ball: [9, 6] } } = {}) {
+export function makeDroneView(canvas, { label = 1, frame = TEAL, village = { houses: 170, trees: 420, ball: [9, 6] } } = {}) {
   const gl = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, preserveDrawingBuffer: true });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -29,7 +29,7 @@ export function makeDroneView(canvas, { label = 1, village = { houses: 170, tree
   const waves = layer(glass(), 2), ghosts = layer(glass({ depthWrite: true }), 1), answer = layer(glass({ depthTest: false }), 4);
   const redo = (mesh, pos, col) => { mesh.geometry.dispose(); mesh.geometry = geometry(pos, col, true); mesh.visible = pos.length > 0; };
   const quad = (pos, col, a, b, c, d, k) => { for (const p of [a, b, c, c, b, d]) { pos.push(p.x, p.y, p.z); col.push(...k); } };
-  const teal = rgb(TEAL), arm = rgb('#6f7779');
+  const teal = rgb(TEAL), answered = rgb(frame), arm = rgb('#6f7779');
 
   /** Wave fronts of one satellite between `near` and `far` metres, `half` = half the width of a front. */
   function fronts(pos, col, u, shift, near, far, half, alpha, rim) {
@@ -65,7 +65,7 @@ export function makeDroneView(canvas, { label = 1, village = { houses: 170, tree
   function drawAnswer() {
     const [pos, col] = [[], []];
     if (frameR) {
-      const P = (p) => at.clone().add(enu(apply(frameR, p))), k = [...teal, 1], half = Math.max(...places.map((p) => Math.hypot(p[0], p[1]))) / Math.SQRT2, tip = 1.8 * half;
+      const P = (p) => at.clone().add(enu(apply(frameR, p))), k = [...answered, 1], half = Math.max(...places.map((p) => Math.hypot(p[0], p[1]))) / Math.SQRT2, tip = 1.8 * half;
       const line = (p, q) => { const d = q.clone().sub(p), side = d.clone().cross(camera.position.clone().sub(p)).normalize().multiplyScalar(0.0035 * reach); quad(pos, col, p.clone().add(side), q.clone().add(side), p.clone().sub(side), q.clone().sub(side), k); };
       places.forEach((p, i) => line(P(p), P(places[(i + 1) % places.length]))); line(P([0, 0, 0]), P([tip, 0, 0])); for (const s of [-1, 1]) line(P([tip, 0, 0]), P([tip - 0.04 * reach, 0.025 * s * reach, 0])); line(P([0, 0, 0]), P([0, 0, 1.3 * half]));
     }
