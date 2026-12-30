@@ -146,6 +146,48 @@ What this says:
 one with four satellites as a video: the satellites the tilted antennas lose, the
 phases at each antenna and the error of all five methods.
 
+### Against a magnetometer
+
+Most drones find their heading with a magnetometer. `scripts/analysis/compare_magnetometer.py` flies 60 new flights of 120 s
+(seeds 301–320, three kinds) with one: an error-state filter of IMU, magnetometer and the velocity of one receiver, with the
+Earth's field and the offset of the magnetometer among its states. It is written for this comparison, it is not the filter of an
+autopilot. Two settings were chosen on seeds 1–5: *trusting*, the best in a clean field, and *cautious*, the best on average over all fields.
+The antennas run in `gnss multi-antenna-live`. Angle error, 95th percentile:
+
+| Method | Magnetic field | hovering | calm | aggressive |
+|---|---|---|---|---|
+| 4 antennas + IMU | any | **0.74°** | **0.47°** | 0.41° |
+| 2 antennas + IMU | any | **0.72°** | 0.53° | 0.43° |
+| 1 antenna + IMU | any | 2.38° | 0.79° | 0.53° |
+| magnetometer, trusting | clean | 1.07° | 0.55° | **0.39°** |
+| | motors 5 % | 3.25° | 0.73° | 0.73° |
+| | motors 30 % | 94° | 34° | 70° |
+| | steel | 13.0° | 0.98° | 0.53° |
+| magnetometer, cautious | clean | 2.19° | 0.70° | 0.43° |
+| | motors 5 % | 2.72° | 0.75° | 0.45° |
+| | motors 30 % | 8.77° | 1.54° | 0.83° |
+| | steel | 2.23° | 0.70° | 0.43° |
+
+The same flights without any satellite from 40 s to 100 s, rows of those 60 s:
+
+| Method | Magnetic field | hovering | calm | aggressive |
+|---|---|---|---|---|
+| 4 antennas + IMU | any | 5.23° | 3.18° | 3.00° |
+| magnetometer, trusting | clean | **2.85°** | **0.79°** | **0.70°** |
+| | motors 5 % | 3.30° | 0.91° | 1.16° |
+
+- **In a clean field and in motion a magnetometer is as good**: 0.39–0.55° against 0.41–0.47°, and it needs one receiver, not four.
+- **Antennas win while hovering** (better in all 20 flights in every field) and **wherever the field is disturbed**. They do not feel it at all.
+- **Without satellites the magnetometer wins** in a clean or slightly disturbed field. The antennas leave the IMU on its own.
+- The two fail for different reasons, so a drone gains from having both. `gnss multi-antenna` does not take a magnetometer.
+
+*Motors*: a field of the motor currents, fixed to the body, 5 % or 30 % of the Earth's while hovering and growing with thrust; ArduPilot
+calls [less than 30 % acceptable](https://ardupilot.org/copter/docs/common-compass-setup-advanced.html) (measured at 50–75 % throttle). No
+compensation for the current is applied, which autopilots offer. *Steel*: a dipole 5 m beside the middle of the path, at most 10 µT, a value chosen here and not measured.
+After calibration 0.3 µT of offset and 0.5 % of scale are left, and a sample has 0.3 µT of noise. The magnetometer's filter gets the exact
+Earth's field to start with and a velocity with white noise only, which favours it. The errors above 30° come from a filter that goes on
+trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer and radio signals are simulated.
+
 ## One real recording
 
 Kapralov and Kozlov published the observations of
