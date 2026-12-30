@@ -4295,6 +4295,8 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         libgnss::NavigationData nav_data;
+        nav_data.setSatelliteStateCacheLimit(
+            libgnss::NavigationData::kSequentialStateCacheLimit);
         if (input_failed(libgnss_apps::readRinexNavigation(nav_reader, nav_data, config.nav_path))) {
             return 1;
         }

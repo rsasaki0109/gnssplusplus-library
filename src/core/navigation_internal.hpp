@@ -8,6 +8,7 @@
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/algorithms/ppp_env_overrides.hpp>
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <cctype>
 #include <ctime>
@@ -1035,6 +1036,36 @@ inline void ecefToGeodetic(const Vector3d& ecef, double& lat, double& lon, doubl
     const double sin_lat = std::sin(lat);
     const double n = kWgs84A / std::sqrt(1.0 - kWgs84E2 * sin_lat * sin_lat);
     h = p / std::cos(lat) - n;
+}
+
+/// ecefToGeodetic() and the sines and cosines of the result.
+struct GeodeticFrame {
+    double sin_lat = 0.0;
+    double cos_lat = 1.0;
+    double sin_lon = 0.0;
+    double cos_lon = 1.0;
+};
+
+/// The frame at `ecef`. An epoch asks for the same receiver position once per
+/// satellite, so the last one of this thread is kept. The result does not
+/// depend on it.
+inline const GeodeticFrame& geodeticFrame(const Vector3d& ecef) {
+    struct Memo {
+        double key[3];
+        bool valid = false;
+        GeodeticFrame frame;
+    };
+    thread_local Memo memo;
+    if (!memo.valid || std::memcmp(memo.key, ecef.data(), sizeof(memo.key)) != 0) {
+        double lat = 0.0;
+        double lon = 0.0;
+        double height = 0.0;
+        ecefToGeodetic(ecef, lat, lon, height);
+        memo.frame = {std::sin(lat), std::cos(lat), std::sin(lon), std::cos(lon)};
+        std::memcpy(memo.key, ecef.data(), sizeof(memo.key));
+        memo.valid = true;
+    }
+    return memo.frame;
 }
 
 }  // namespace navigation_internal

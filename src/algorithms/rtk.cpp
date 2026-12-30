@@ -105,6 +105,7 @@ void RTKProcessor::reset() {
                          lock_count_l5_.size());
     wide_lane_mw_arc_bank_.reset();
     filter_state_ = RTKState{};
+    state_layout_ = StateLayout{};
     filter_state_.next_state_idx = REAL_STATES + IONO_STATES;
     ambiguity_states_.clear();
     lock_count_l1_.clear();
@@ -335,12 +336,12 @@ PositionSolution RTKProcessor::generateSolution(const GNSSTime& time, SolutionSt
     solution.rtk_update_rejected_by_innovation_gate =
         current_update_diagnostics_.rejected_by_innovation_gate ? 1 : 0;
     if (rtk_config_.enable_velocity_states &&
-        filter_state_.state.size() >= VELOCITY_STATE_INDEX + VELOCITY_STATES &&
+        filter_state_.state.size() >= velocityStateIndex() + VELOCITY_STATES &&
         filter_state_.covariance.rows() == filter_state_.state.size()) {
-        const Vector3d velocity = filter_state_.state.segment<3>(VELOCITY_STATE_INDEX);
+        const Vector3d velocity = filter_state_.state.segment<3>(velocityStateIndex());
         const Matrix3d velocity_covariance =
             filter_state_.covariance.block<3, 3>(
-                VELOCITY_STATE_INDEX, VELOCITY_STATE_INDEX);
+                velocityStateIndex(), velocityStateIndex());
         if (velocity.allFinite() && velocity_covariance.allFinite() &&
             velocity_covariance.diagonal().minCoeff() > 0.0) {
             solution.velocity_ecef = velocity;

@@ -435,7 +435,7 @@ void RTKProcessor::resetPositionToSPP(
                   position_velocity_process_noise_ecef,
                   velocity_initial_covariance_ecef,
                   rtk_config_.ins_time_update_position_q_floor_m2,
-                  VELOCITY_STATE_INDEX)
+                  velocityStateIndex())
             : rtk_ins_time_update::apply(
                   filter_state_.state, filter_state_.covariance,
                   position_delta_ecef, position_process_noise_ecef,

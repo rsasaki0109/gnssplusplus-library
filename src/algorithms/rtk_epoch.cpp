@@ -246,6 +246,8 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
             }
         }
 
+        updateStateLayout(rover_obs);
+
         const auto reset_started = std::chrono::steady_clock::now();
         resetPositionToSPP(rover_obs, nav);
         debug_telemetry_.rover_seed_from_base_fallback = rover_seed_from_base_fallback_;

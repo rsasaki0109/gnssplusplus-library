@@ -759,10 +759,10 @@ void RTKProcessor::applyHoldAmbiguity() {
             v(r) = held[r] - (x(rows[r].first) - x(rows[r].second));
         }
         std::vector<bool> force_active;
-        if (rtk_config_.enable_velocity_states && n >= VELOCITY_STATE_INDEX + VELOCITY_STATES) {
+        if (rtk_config_.enable_velocity_states && n >= velocityStateIndex() + VELOCITY_STATES) {
             force_active.assign(n, false);
             for (int i = 0; i < VELOCITY_STATES; ++i) {
-                force_active[VELOCITY_STATE_INDEX + i] = true;
+                force_active[velocityStateIndex() + i] = true;
             }
         }
         kalmanFilter(x, P, H, v, VAR_HOLDAMB * MatrixXd::Identity(m, m), force_active);

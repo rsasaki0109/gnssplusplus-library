@@ -52,10 +52,10 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
         rtk_config_.enable_doppler_measurement_rows &&
         doppler_baseline_gate_passes &&
         rtk_config_.enable_velocity_states &&
-        filter_state_.state.size() >= VELOCITY_STATE_INDEX + VELOCITY_STATES &&
-        filter_state_.covariance(VELOCITY_STATE_INDEX, VELOCITY_STATE_INDEX) > 0.0;
+        filter_state_.state.size() >= velocityStateIndex() + VELOCITY_STATES &&
+        filter_state_.covariance(velocityStateIndex(), velocityStateIndex()) > 0.0;
     const Vector3d velocity_estimate =
-        build_doppler_rows ? Vector3d(filter_state_.state.segment<3>(VELOCITY_STATE_INDEX))
+        build_doppler_rows ? Vector3d(filter_state_.state.segment<3>(velocityStateIndex()))
                            : Vector3d::Zero();
     // Predicted range rate at the current velocity estimate (RTKLIB resdop
     // form): e.(v_sat - v_rx) + Sagnac rate term - c * sat clock drift. The
@@ -402,7 +402,7 @@ std::vector<rtk_measurement::MeasurementBlock> RTKProcessor::buildMeasurementBlo
                     // stay zero: baseline_coefficients untouched.
                     for (int axis = 0; axis < 3; ++axis) {
                         doppler_row.state_coefficients.push_back(
-                            {VELOCITY_STATE_INDEX + axis,
+                            {velocityStateIndex() + axis,
                              e_ref_doppler(axis) - e_sat(axis)});
                     }
                     doppler_row.reference_variance = ref_doppler_variance;
@@ -535,10 +535,10 @@ bool RTKProcessor::updateFilter(const std::map<SatelliteId, SatelliteData>& sat_
     }
     std::vector<bool> force_active;
     if (rtk_config_.enable_velocity_states &&
-        filter_state_.state.size() >= VELOCITY_STATE_INDEX + VELOCITY_STATES) {
+        filter_state_.state.size() >= velocityStateIndex() + VELOCITY_STATES) {
         force_active.assign(filter_state_.state.size(), false);
         for (int i = 0; i < VELOCITY_STATES; ++i) {
-            force_active[VELOCITY_STATE_INDEX + i] = true;
+            force_active[velocityStateIndex() + i] = true;
         }
     }
     // navi.776 C: position before the measurement update, for the Kalman

@@ -84,6 +84,7 @@ nav:
       - Broadcast kinematic PPP (urban): broadcast_kinematic_ppp.md
       - RTK tuning gates: rtk_tuning_gates.md
       - PPC reproduction: ppc_reproduction.md
+      - CPU and memory on small devices: edge_devices.md
       - Real-time stress harness: realtime_stress.md
       - Architecture: architecture.md
       - IMU fusion: imu_fusion.md

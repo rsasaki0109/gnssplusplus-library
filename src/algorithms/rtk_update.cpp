@@ -73,6 +73,12 @@ InnovationStats computeInnovationStats(const Eigen::VectorXd& state,
         return stats;
     }
 
+    if (!compute_nis && !export_hph_diagonal) {
+        // Only the observation count was asked for.
+        stats.ok = true;
+        return stats;
+    }
+
     Eigen::MatrixXd active_design(m, static_cast<int>(active_states.size()));
     Eigen::MatrixXd active_covariance(active_states.size(), active_states.size());
     for (int col = 0; col < static_cast<int>(active_states.size()); ++col) {
@@ -258,28 +264,30 @@ FilterUpdateResult applyMeasurementUpdate(Eigen::VectorXd& state,
         measurement_system.row_outlier_thresholds);
     result.post_suppression_residual_rms_m = residualRms(measurement_system.residuals);
     result.post_suppression_residual_max_abs_m = residualMaxAbs(measurement_system.residuals);
-    const Eigen::VectorXd innovation_variances =
-        computeInnovationVariances(
-            state, covariance, measurement_system.design_matrix,
-            measurement_system.covariance);
-    Eigen::VectorXd robust_residuals =
-        measurement_system.residuals;
-    if (student_t_config.code_only &&
-        measurement_system.row_kinds.size() ==
-            static_cast<std::size_t>(robust_residuals.size())) {
-        for (Eigen::Index row = 0;
-             row < robust_residuals.size(); ++row) {
-            if (measurement_system.row_kinds[
-                    static_cast<std::size_t>(row)] !=
-                rtk_measurement::MeasurementKind::CODE) {
-                robust_residuals(row) = 0.0;
+    if (student_t_config.enabled) {
+        const Eigen::VectorXd innovation_variances =
+            computeInnovationVariances(
+                state, covariance, measurement_system.design_matrix,
+                measurement_system.covariance);
+        Eigen::VectorXd robust_residuals =
+            measurement_system.residuals;
+        if (student_t_config.code_only &&
+            measurement_system.row_kinds.size() ==
+                static_cast<std::size_t>(robust_residuals.size())) {
+            for (Eigen::Index row = 0;
+                 row < robust_residuals.size(); ++row) {
+                if (measurement_system.row_kinds[
+                        static_cast<std::size_t>(row)] !=
+                    rtk_measurement::MeasurementKind::CODE) {
+                    robust_residuals(row) = 0.0;
+                }
             }
         }
+        result.student_t = applyStudentTMeasurementWeights(
+            robust_residuals, innovation_variances,
+            measurement_system.covariance,
+            student_t_config);
     }
-    result.student_t = applyStudentTMeasurementWeights(
-        robust_residuals, innovation_variances,
-        measurement_system.covariance,
-        student_t_config);
 
     const bool can_reuse_kalman_factorization =
         reuse_kalman_factorization_for_nis &&

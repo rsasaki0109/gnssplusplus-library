@@ -33,7 +33,9 @@ using namespace rtk_internal;
 bool RTKProcessor::initializeFilter(const ObservationData& rover_obs,
     const ObservationData& base_obs, const NavigationData& nav) {
     (void)base_obs;
-    const int state_size = rtk_config_.enable_velocity_states ? NX : LEGACY_NX;
+    initializeStateLayout(rover_obs);
+    const int state_size =
+        velocityStateIndex() + (rtk_config_.enable_velocity_states ? VELOCITY_STATES : 0);
     filter_state_.state = VectorXd::Zero(state_size);
     filter_state_.covariance = MatrixXd::Zero(state_size, state_size);
     filter_state_.iono_indices.clear();

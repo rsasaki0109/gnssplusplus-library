@@ -5,6 +5,7 @@
 #include <libgnss++/core/constants.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/ionosphere.hpp>
+#include <libgnss++/models/troposphere.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 #include <set>
 
@@ -314,6 +316,32 @@ TEST(NavigationTest, SatelliteStateMemoStaysBoundedWhenALimitIsSet) {
     ASSERT_TRUE(bounded.calculateSatelliteState(eph.satellite, t, b, vb, cb, db));
     EXPECT_EQ((a - b).norm(), 0.0);
     EXPECT_EQ(ca, cb);
+}
+
+TEST(ReceiverGeometryTest, DoesNotDependOnThePositionsAskedForBefore) {
+    // Geometry and troposphere keep the terms of the last receiver positions.
+    const NavigationData nav;
+    const Vector3d satellite(-1.2e7, 1.9e7, 1.4e7);
+    const std::vector<Vector3d> receivers{Vector3d(-3957240.0, 3310370.0, 3737530.0),
+                                          Vector3d(-3957239.9999, 3310370.0, 3737530.0),
+                                          Vector3d(-3961905.0, 3348993.0, 3698211.0)};
+    std::vector<NavigationData::SatelliteGeometry> geometry;
+    std::vector<double> delay;
+    for (const auto& receiver : receivers) {
+        // A new thread starts with nothing kept.
+        std::thread([&] {
+            geometry.push_back(nav.calculateGeometry(receiver, satellite));
+            delay.push_back(models::tropDelaySaastamoinen(receiver, 0.6));
+        }).join();
+    }
+    EXPECT_NE(geometry[0].elevation, geometry[1].elevation);
+    for (const std::size_t i : {0, 1, 0, 0, 2, 1, 2, 0, 1, 1, 2}) {
+        SCOPED_TRACE(i);
+        const auto again = nav.calculateGeometry(receivers[i], satellite);
+        EXPECT_EQ(again.elevation, geometry[i].elevation);
+        EXPECT_EQ(again.azimuth, geometry[i].azimuth);
+        EXPECT_EQ(models::tropDelaySaastamoinen(receivers[i], 0.6), delay[i]);
+    }
 }
 
 TEST(IonosphereModelTest, KlobucharUsesElevationInSemicircles) {

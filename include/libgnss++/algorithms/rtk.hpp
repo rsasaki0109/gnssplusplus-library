@@ -1635,8 +1635,13 @@ public:
                      VectorXd& fixed_ambiguities,
                      double& success_rate);
 
-    static int ambiguityStateIndex(const SatelliteId& sat, int freq) { return IB(sat, freq); }
-    static int ionoStateIndex(const SatelliteId& sat) { return II(sat); }
+    /// Index in the full state layout, with a slot for every supported
+    /// satellite. A running filter holds the tracked satellites only, in this
+    /// order, so these are not positions in its state vector.
+    static int ambiguityStateIndex(const SatelliteId& sat, int freq) {
+        return REAL_STATES + IONO_STATES + freq * MAXSAT + satelliteSlot(sat);
+    }
+    static int ionoStateIndex(const SatelliteId& sat) { return REAL_STATES + satelliteSlot(sat); }
 
 private:
     // White-box unit-test access (defined in tests/test_rtk_legacy.cpp).
@@ -1715,6 +1720,10 @@ private:
     // Currently N5 entries stay 0 / unconfirmed; populated by Steps 3+ when L5 enabled.
     // Existing L1/L2-only path is unchanged: N5 slots default to 0 with zero covariance.
     // Satellite slots are system-aware so G01/E01/Q01 do not collide.
+    // This is the full layout. During processing the state and covariance keep
+    // the slots of the tracked satellites only (StateLayout), in the same
+    // relative order: 5 + 4 * satellites states instead of 1541, i.e. a
+    // covariance of about 0.1 MB instead of 19 MB.
     static constexpr int BASE_STATES = 3;
     static constexpr int GLO_HWBIAS_STATES = 2;
     static constexpr int SATS_PER_SYSTEM = 64;
@@ -1725,7 +1734,6 @@ private:
     static constexpr int FREQ_SLOTS = 3;  // L1, L2, L5 (Phase 18 Step 2)
     static constexpr int LEGACY_NX =
         REAL_STATES + IONO_STATES + MAXSAT * FREQ_SLOTS;
-    static constexpr int VELOCITY_STATE_INDEX = LEGACY_NX;
     static constexpr int VELOCITY_STATES = 3;
     static constexpr int NX = LEGACY_NX + VELOCITY_STATES;
 
@@ -1777,12 +1785,42 @@ private:
         return BASE_STATES + freq;
     }
 
-    static int II(const SatelliteId& sat) {
-        return REAL_STATES + satelliteSlot(sat);
+    /// Which satellite slots the filter state holds. Until updateStateLayout()
+    /// has run it is the full layout.
+    struct StateLayout {
+        bool compact = false;
+        std::vector<int> slots;      ///< held satelliteSlot() values, ascending
+        int satellites() const { return compact ? static_cast<int>(slots.size()) : MAXSAT; }
+        /// Position of a satelliteSlot() value among the held ones, -1 if not held.
+        int position(int slot) const;
+    };
+
+    /// Give the state a slot for every satellite the epoch can use, keeping the
+    /// estimates already held. Changes state indices, so it may only run at the
+    /// start of an epoch.
+    void updateStateLayout(const ObservationData& rover_obs);
+    /// updateStateLayout() before there is a state to keep.
+    void initializeStateLayout(const ObservationData& rover_obs);
+    /// Sorted satelliteSlot() values of the satellites the epoch can use.
+    std::vector<int> observedSlots(const ObservationData& rover_obs) const;
+    /// The held DD pairs (last_dd_pairs_) outlive an epoch: keep their slots and
+    /// point their indices into the current layout.
+    void keepHeldPairSlots(std::set<int>& slots) const;
+    void reindexHeldPairs();
+    /// Position of the satellite in the current layout; throws if it has none.
+    int layoutPosition(const SatelliteId& sat) const;
+
+    int II(const SatelliteId& sat) const {
+        return REAL_STATES + layoutPosition(sat);
     }
 
-    static int IB(const SatelliteId& sat, int freq) {
-        return REAL_STATES + IONO_STATES + freq * MAXSAT + satelliteSlot(sat);
+    int IB(const SatelliteId& sat, int freq) const {
+        return REAL_STATES + (1 + freq) * state_layout_.satellites() + layoutPosition(sat);
+    }
+
+    /// State count without the optional velocity states, which follow it.
+    int velocityStateIndex() const {
+        return REAL_STATES + (1 + FREQ_SLOTS) * state_layout_.satellites();
     }
 
     struct RTKState {
@@ -1799,6 +1837,7 @@ private:
     };
 
     RTKState filter_state_;
+    StateLayout state_layout_;
     bool filter_initialized_ = false;
 
     // Lock count per satellite per frequency (for AR eligibility)

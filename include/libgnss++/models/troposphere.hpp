@@ -13,9 +13,54 @@
 #include <array>
 #include <cmath>
 #include <algorithm>
+#include <cstring>
 
 namespace libgnss {
 namespace models {
+
+namespace detail {
+
+/// The part of the Saastamoinen model that depends on the receiver only.
+struct SaastamoinenSite {
+    double key[3] = {0.0, 0.0, 0.0};
+    bool valid = false;
+    bool in_range = false;  ///< height the standard atmosphere is used at
+    double lat = 0.0;
+    double hgt = 0.0;
+    double T = 0.0;  ///< Temperature (K)
+    double P = 0.0;  ///< Pressure (mbar)
+    double e = 0.0;  ///< Water vapour (mbar)
+};
+
+/// An epoch evaluates every satellite at the same rover and base position, so
+/// the last two of this thread are kept. The result does not depend on them.
+/// The reference is valid until the next call on this thread.
+inline const SaastamoinenSite& saastamoinenSite(const Eigen::Vector3d& pos_ecef) {
+    thread_local SaastamoinenSite sites[2];
+    thread_local int last = 0;
+    for (const int i : {last, 1 - last}) {
+        if (sites[i].valid &&
+            std::memcmp(sites[i].key, pos_ecef.data(), sizeof(sites[i].key)) == 0) {
+            last = i;
+            return sites[i];
+        }
+    }
+    last = 1 - last;
+    SaastamoinenSite& site = sites[last];
+    double lon, h;
+    ecef2geodetic(pos_ecef, site.lat, lon, h);
+    site.in_range = !(h < -100.0 || h > 10000.0);
+    const double hgt = std::max(h, 0.0);
+    site.hgt = hgt;
+    site.T = 15.0 - 6.5e-3 * hgt + 273.16;
+    site.P = 1013.25 * std::pow(1.0 - 2.2557e-5 * hgt, 5.2568);
+    site.e = 6.108 * 0.7 * std::exp((17.15 * site.T - 4684.0) / (site.T - 38.45));
+    std::memcpy(site.key, pos_ecef.data(), sizeof(site.key));
+    site.valid = true;
+    return site;
+}
+
+}  // namespace detail
 
 /**
  * @brief Saastamoinen troposphere model with 1/cos(z) mapping.
@@ -35,17 +80,13 @@ namespace models {
 inline double tropDelaySaastamoinen(const Eigen::Vector3d& pos_ecef, double elevation) {
     if (elevation <= 0.05) return 0.0;
 
-    double lat, lon, h;
-    ecef2geodetic(pos_ecef, lat, lon, h);
-
-    if (h < -100.0 || h > 10000.0) return 0.0;
-
-    double hgt = std::max(h, 0.0);
-
-    // Standard atmosphere
-    double T = 15.0 - 6.5e-3 * hgt + 273.16;                          // Temperature (K)
-    double P = 1013.25 * std::pow(1.0 - 2.2557e-5 * hgt, 5.2568);     // Pressure (mbar)
-    double e = 6.108 * 0.7 * std::exp((17.15 * T - 4684.0) / (T - 38.45)); // Water vapour (mbar)
+    const detail::SaastamoinenSite& site = detail::saastamoinenSite(pos_ecef);
+    if (!site.in_range) return 0.0;
+    const double lat = site.lat;
+    const double hgt = site.hgt;
+    const double T = site.T;
+    const double P = site.P;
+    const double e = site.e;
 
     // Zenith angle and 1/cos(z) mapping
     double z = M_PI / 2.0 - elevation;
