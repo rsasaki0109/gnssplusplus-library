@@ -23,9 +23,9 @@ h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-sha
 </head><body>
 <canvas id="view" width="1080" height="1920"></canvas><div class="shade"></div><div id="full"></div><img id="logo" alt="">
 <div class="s top" id="p1"><h1 id="h1"></h1></div><div class="s top" id="a"><h1 id="h2"></h1></div><div class="s top" id="o"><h1 id="h3"></h1></div>
-<div class="s top" id="w"><h1 id="h4"></h1></div><div class="s top" id="q"><h1 id="h5"></h1></div>
+<div class="s top" id="w"><h1 id="h4"></h1></div><div class="s top" id="n1"><h1 id="hn1"></h1></div><div class="s top" id="n2"><h1 id="hn2"></h1></div><div class="s top" id="n3"><h1 id="hn3"></h1></div><div class="s top" id="n4"><h1 id="hn4"></h1></div><div class="s top" id="q"><h1 id="h5"></h1></div>
 <div class="s" id="lp" style="top:1130px"><div class="panel"><div class="rows" id="rows"></div><div id="plot"></div></div></div>
-<div class="s" id="wp" style="top:560px"><div class="panel" id="bars"></div></div>
+<div class="s" id="wp" style="top:480px"><div class="panel" id="how"></div></div><div class="s" id="sp" style="top:1290px"><div class="panel" id="stairs"></div></div>
 <div class="s" id="qp" style="top:560px"><div class="panel" id="table"></div></div>
 <div class="s" id="f" style="top:600px"><h1 style="font-size:104px" id="h6"></h1><div class="btn" id="btn"></div>
  <p style="margin-top:44px;font-size:38px;color:#c4cede">github.com/rsasaki0109/gnssplusplus-library</p></div>
@@ -87,13 +87,14 @@ function show(t,o={}){const high=o.high??0,p=walk(t),z=p[2]+.12;lit.opacity=high
  for(const[k,c]of[['true',-1],['bad',DEMO],['ours',ROBOT]]){const e=c<0?[0,0]:err(t,c);PIN[k].visible=!o.far&&(k!=='ours'||!!o.ours);PIN[k].position.set(p[0]+e[0],p[1]+e[1],z)}
  const e=err(t,DEMO);o.far?gap():gap([p[0],p[1],z],[p[0]+e[0],p[1]+e[1],z]);const v={...NEAR,...o.view};orbit(o.at??HOME,o.z??z+.2,v.tilt,v.az,v.dist,v.y);R.render(sc,cam)}
 const span=(c,s)=>`<span class="${c}">${s}</span>`,m2=v=>v.toFixed(2),worst=len(HOLD,DEMO),own=len(HOLD,ROBOT),cm=v=>Math.round(100*v);
-const rate=q=>Math.round(100*q.share),us=D.totals[ROBOT],SG=D.signals,far=SG.map(q=>q[2]),shut=SG.map(q=>q[3]);
+const rate=q=>Math.round(100*q.share),us=D.totals[ROBOT],SG=D.signals,shut=SG.map(q=>q[3]);
 $('h0').innerHTML=tx(`「FIX」なのに、<br>${span('w big',m2(worst)+' m')}<br>ズレている。`,`RTK says FIX.<br>It is ${span('w','off by')}<br>${span('w big',m2(worst)+' m')}`);
 $('two').innerHTML=`<div>RTKLIB demo5<b class="w">${m2(worst)} m</b>FIX</div><div>libgnss++<b class="m">${m2(own)} m</b>FIX</div>`;
 $('h1').innerHTML=tx(`香港を、ロボットが<br>${span('y','62 分走った記録。')}`,`A robot drove Hong<br>Kong for ${span('y','62 minutes.')}`);
 $('h2').innerHTML=tx(`「FIX」と出たまま、<br>${span('w','位置がズレていく。')}`,`It keeps saying FIX<br>${span('w','while it drifts away.')}`);
 $('h3').innerHTML=tx(`同じ記録、同じ数秒を<br>${span('m','libgnss++ で。')}`,`Same log, same time,<br>${span('m','with libgnss++.')}`);
-$('h4').innerHTML=tx(`衛星を 1 機ずつ疑わず、<br>${span('m','全部まとめて照合。')}`,`Do not judge satellites<br>alone. ${span('m','Check them all<br>against one motion.')}`);
+$('h4').innerHTML=tx(`そもそも FIX とは。<br>${span('m','波の数が決まること。')}`,`What is a FIX?<br>${span('m','Counting waves.')}`);
+[[`① 急ブレーキを<br>${span('m','途切れと間違えない。')}`,`1. Braking is not<br>${span('m','a broken signal.')}`],[`② 毎秒やり直さず、<br>${span('m','前の位置から続ける。')}`,`2. Do not start over.<br>${span('m','Carry on.')}`],[`③ 使える電波は増やし、<br>${span('m','悪い電波は捨てる。')}`,`3. More good signals,<br>${span('m','fewer bad ones.')}`],[`④ 邪魔な 1 機を、<br>${span('m','見つけて外す。')}`,`4. Find the one bad<br>satellite. ${span('m','Leave it out.')}`]].forEach((q,i)=>{$('hn'+(i+1)).innerHTML=tx(...q)});
 $('h5').innerHTML=tx(`${span('m',`FIX 率 ${rate(us)}%。`)}<br>50 cm 超のズレ、${span('m',us.wrong+' 回。')}`,`${span('m',`FIX ${rate(us)}%`)} of the time.<br>Off by &gt; 50 cm: ${span('m',us.wrong+'.')}`);
 $('h6').innerHTML=tx(`ロボットに、<br>${span('m','間違った位置を<br>信じさせない。')}`,`Don’t let a robot<br>trust ${span('m','a wrong<br>position.')}`);$('btn').textContent=tx('オープンソース libgnss++','Open source: libgnss++');
 function panel(t,ours){const row=(n,c,k)=>`<div class="row"><span class="${k}">${n}</span><i class="${fix(t,c)?'':'no'}">${fix(t,c)?'FIX':'FLOAT'}</i><b class="${k}">${m2(len(t,c))}<small> m</small></b></div>`;
@@ -102,33 +103,66 @@ function panel(t,ours){const row=(n,c,k)=>`<div class="row"><span class="${k}">$
  let s=`<svg width="1000" height="262" style="font-family:inherit;font-weight:700">`;for(const v of[0,.5,1])s+=`<path d="M60 ${y(v)}H950" stroke="#5b7fc4" stroke-opacity="${v?.45:1}" stroke-width="2"/><text x="50" y="${y(v)+9}" text-anchor="end" font-size="24" fill="#a9b7d0">${v}</text>`;
  s+=`<path d="${path(DEMO)}" fill="none" stroke="${BAD}" stroke-width="9" stroke-linejoin="round"/>`;if(ours)s+=`<path d="${path(ROBOT)}" fill="none" stroke="${OURS}" stroke-width="9" stroke-linejoin="round"/>`;
  $('plot').innerHTML=s+`<text x="950" y="250" text-anchor="end" font-size="26" fill="#a9b7d0">${tx('8 秒間のズレ (m)','8 seconds, distance off (m)')}</text></svg>`}
-// One bar per carrier signal: off its own Doppler prediction, then off the one motion that all of them share.
-function bars(k){const w=900/SG.length,Y=v=>650-v*480,g=ease(k/.7),h=ease((k-2.2)/.9);let s=`<svg width="1000" height="830" style="font-family:inherit;font-weight:700"><text x="50" y="80" font-size="42" fill="${h>.5?OURS:'#ffe04d'}">${h>.5?tx('全信号に共通の動きからのズレ','Off the motion shared by all signals'):tx('1 機ずつ：ドップラーの予測からのズレ','One by one: off the Doppler prediction')}</text>`;
- SG.forEach((q,i)=>{const v=mix(q[2],q[3],h)*g,H=Math.max(3,650-Y(v));s+=`<rect x="${50+i*w}" y="${650-H}" width="${w*.7}" height="${H}" rx="3" fill="${h>.5?OURS:'#ffe04d'}"/>`});
- s+=`<path d="M50 650H950" stroke="#5b7fc4" stroke-width="3"/><text x="50" y="700" font-size="34" fill="#c9d4ea">${tx(`同じ 1 秒の ${SG.length} 信号`,`${SG.length} signals in the same second`)}</text>`;
- s+=`<text x="50" y="784" font-size="62" font-weight="900" fill="${h>.5?OURS:'#ffe04d'}">${h>.5?tx(`最大 ${cm(Math.max(...shut))} cm。スリップなし。`,`Max ${cm(Math.max(...shut))} cm. No slips.`):tx(`${cm(Math.min(...far))}〜${cm(Math.max(...far))} cm。全部スリップ扱い。`,`${cm(Math.min(...far))}–${cm(Math.max(...far))} cm. All flagged.`)}</text>`;$('bars').innerHTML=s+'</svg>'}
+// How it works, drawn: k is the time in the scene. 0 says what a FIX is, 1 to 4 are the steps of D.steps. Only the numbers are measured.
+const YEL='#ffe04d',INK='#c9d4ea',txt=(x,y,size,fill,t,a='middle')=>`<text x="${x}" y="${y}" text-anchor="${a}" font-size="${size}" fill="${fill}">${t}</text>`;
+const satIcon=(x,y,c,o=1)=>`<g transform="translate(${x} ${y})" opacity="${o}"><path d="M-46-12h28v24h-28zM18-12h28v24h-28z" fill="#5b7fc4"/><rect x="-14" y="-18" width="28" height="36" rx="6" fill="${c}"/></g>`;
+const robot=(x,y,lean=0)=>`<g transform="translate(${x} ${y}) rotate(${lean})"><path d="M0-62V-104" stroke="#fff" stroke-width="7"/><ellipse cx="0" cy="-108" rx="24" ry="9" fill="#fff"/><rect x="-66" y="-62" width="132" height="44" rx="14" fill="#fff"/><circle cx="-38" cy="-10" r="20" fill="#8fa3c8"/><circle cx="38" cy="-10" r="20" fill="#8fa3c8"/></g>`;
+const SKY=[...Array(8)].map((_,i)=>{const a=(158-i*136/7)*Math.PI/180;return[500+430*Math.cos(a),590-460*Math.sin(a)]}),GY=640;
+const ray=(q,x,c,w=5,o=1,d='')=>`<path d="M${q[0]} ${q[1]+20}L${x} ${GY-112}" stroke="${c}" stroke-width="${w}" opacity="${o}" ${d&&`stroke-dasharray="${d}"`} fill="none"/>`,ground=`<path d="M40 ${GY+12}H960" stroke="#5b7fc4" stroke-width="3"/>`;
+const SAY=(t,c)=>txt(500,740,44,c,t);
+const HOW=[k=>{ // the waves between one satellite and the robot
+  const n=Math.floor(cl(k/2.2)*13),a=[190,110],b=[720,GY-112],L=Math.hypot(b[0]-a[0],b[1]-a[1]),g=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI;let p='';for(let i=0;i<=13*20;i++){const x=40+(L-60)*i/260;p+=`${i?'L':'M'}${x.toFixed(1)} ${(-30*Math.sin(i/20*2*Math.PI)).toFixed(1)}`}
+  let m='';for(let i=0;i<n;i++)m+=`<circle cx="${40+(L-60)*(i+.5)/13}" cy="0" r="7" fill="${OURS}"/>`;
+  return ground+robot(720,GY)+satIcon(...a,'#fff')+`<g transform="translate(${a}) rotate(${g})"><path d="${p}" stroke="${YEL}" stroke-width="6" fill="none"/>${m}</g>`+txt(940,170,40,INK,tx('波 1 つ = 19 cm','1 wave = 19 cm'),'end')+txt(940,228,40,INK,tx('衛星まで 約 1 億個','about 100 million'),'end')+(EN?txt(940,280,40,INK,'to the satellite','end'):'')+
+   (k<2.3?SAY(tx('波の数を、整数でぴったり当てる','Find the exact whole number of waves'),'#fff'):SAY(tx('数え続ける限り cm。途切れたら、やり直し','Lose count, and you start over'),YEL))},
+ k=>{ // braking: judged one by one, then together
+  const b=ease(k/.9),x=380+120*b,lean=7*Math.sin(Math.PI*cl((k-.35)/.9)),all=ease((k-3)/.35);let s=ground;
+  SKY.forEach((q,i)=>{const bad=k>1+.1*i,c=all>.5?OURS:bad?BAD:'#8fa3c8';s+=ray(q,x,c,all>.5?7:5)+satIcon(...q,'#fff');if(bad&&all<.5)s+=txt(q[0],q[1]-32,46,BAD,'✕')});
+  s+=robot(x,GY,lean)+(all>0?`<g opacity="${all}"><path d="M${x+90} ${GY-40}h${150*all}" stroke="${OURS}" stroke-width="16"/><path d="M${x+240} ${GY-68}l44 28l-44 28z" fill="${OURS}"/>${txt(x+330,GY-90,34,OURS,tx('共通の動き 1 つ','one shared motion'))}</g>`:'');
+  return s+(k<3?SAY(tx(`1 機ずつ：${SG.length} 信号が全部「途切れた」扱い`,`One by one: all ${SG.length} signals look broken`),BAD):SAY(tx(`まとめて：動いただけ。残りは最大 ${cm(Math.max(...shut))} cm`,`Together: it just moved. ${cm(Math.max(...shut))} cm left at most`),OURS))},
+ k=>{ // seen from above: a new rough start every second, or carried over
+  const X=i=>110+i*156,Y=i=>420-90*Math.sin(i*.75),off=[[-40,95],[55,-120],[-70,-85],[30,125],[-50,105],[45,-110]],on=k>=2.5,n=(on?k-2.6:k-.2)/.33;let s='',p='';for(let i=0;i<=50;i++)p+=`${i?'L':'M'}${X(i/10)} ${Y(i/10)}`;s+=`<path d="${p}" stroke="#fff" stroke-width="6" opacity=".55" fill="none"/>`;
+  for(let i=0;i<6;i++){if(i>n)break;if(on){if(i&&i<=n)s+=`<path d="M${X(i-1)} ${Y(i-1)}L${X(i)} ${Y(i)}" stroke="${OURS}" stroke-width="10"/>`;s+=`<circle cx="${X(i)}" cy="${Y(i)}" r="34" fill="${OURS}" opacity=".25"/><circle cx="${X(i)}" cy="${Y(i)}" r="15" fill="${OURS}"/>`}
+   else s+=`<circle cx="${X(i)+off[i][0]*.4}" cy="${Y(i)+off[i][1]*.4}" r="150" fill="${YEL}" opacity=".13"/><path d="M${X(i)} ${Y(i)}l${off[i]}" stroke="${YEL}" stroke-width="4" stroke-dasharray="9 9"/><circle cx="${X(i)+off[i][0]}" cy="${Y(i)+off[i][1]}" r="15" fill="${YEL}"/>`}
+  s+=txt(50,80,36,INK,tx('上から見た図。白 = 本当の道、点 = 1 秒ごとの出発点','From above. White: true path. Dots: start of each second'),'start').replace('font-size="36"',EN?'font-size="33"':'font-size="36"');
+  return s+(on?SAY(tx('前の位置 + 測った速度 から始める','Last position + measured speed'),OURS):SAY(tx('毎秒、粗い測位（数 m）からやり直していた','Before: a rough guess every second'),YEL))},
+ k=>{ // three bands, and the reflected signal
+  const on=k>=2.7,x=500;let s=ground+`<rect x="850" y="330" width="110" height="${GY+12-330}" fill="#46598a"/>`;
+  [1,3,5].forEach((j,i)=>{const q=SKY[j];['#8fa3c8','#8fa3c8',OURS].forEach((c,b)=>{const o=b<2?1:ease((k-.6-.25*i)/.4);s+=`<path d="M${q[0]+(b-1)*17} ${q[1]+20}L${x+(b-1)*17} ${GY-112}" stroke="${c}" stroke-width="7" opacity="${o}"/>`});s+=satIcon(...q,'#fff')});
+  const cut=ease((k-3.2)/.4);s+=satIcon(820,150,'#fff',1-.6*cut)+`<path d="M820 170L850 420L${x+17} ${GY-108}" stroke="${on?BAD:YEL}" stroke-width="5" stroke-dasharray="14 12" fill="none" opacity="${1-.75*cut}"/>`+(cut>0?txt(690,500,80*Math.max(.01,cut),BAD,'✕'):'')+robot(x,GY);
+  return s+(on?SAY(tx('ビルで反射して弱った電波は、捨てる','Drop signals weakened by a reflection'),OURS):SAY(tx('衛星 1 機から、2 種類 → 3 種類の電波','2 → 3 signals from each satellite'),OURS))},
+ k=>{ // the fraction left of each satellite's count, as a clock hand; straight up = whole number
+  const BADI=4,on=k>=1.7,tryI=on?Math.min(BADI,Math.floor((k-1.7)/.28)):-1,got=ease((k-1.7-.28*BADI-.1)/.3),off=[70,-95,120,-60,150,-130,85,-75];let s=txt(500,80,36,INK,tx('針 = 各衛星の波の数の端数。真上 = 整数','Hand: fraction of a wave left. Up: whole number'));
+  for(let i=0;i<8;i++){const x=155+(i%4)*230,y=230+Math.floor(i/4)*250,out=i===tryI,c=out?BAD:got>.5?OURS:YEL,wob=on&&got===0?18*Math.sin(tryI*2+i):0,a=out?off[i]:(off[i]+wob)*(1-got);s+=`<g opacity="${out?.45:1}"><circle cx="${x}" cy="${y}" r="88" fill="none" stroke="${c}" stroke-width="7"/><path d="M${x} ${y}v-66" stroke="${c}" stroke-width="11" stroke-linecap="round" transform="rotate(${a} ${x} ${y})"/><circle cx="${x}" cy="${y}" r="9" fill="${c}"/></g>`;if(out)s+=txt(x,y+42,120,BAD,'✕')}
+  const n=Math.floor(cl((k-3.5)/.9,0,1)*3+.001);if(k>3.4)s+=`<g opacity="${ease((k-3.4)/.2)}">${[0,1,2].map(i=>`<circle cx="${380+i*120}" cy="640" r="30" fill="${i<n?OURS:'none'}" stroke="${OURS}" stroke-width="5"/>${txt(380+i*120,653,36,i<n?'#060a13':OURS,(i+1)+'')}`).join('')}</g>`;
+  return s+(k<1.7?SAY(tx('1 機が乱れると、全員の整数が決まらない','One bad satellite spoils all the numbers'),YEL):k<3.4?SAY(tx('1 機ずつ外して、解き直す','Leave one out, solve again'),got>.5?OURS:YEL):SAY(tx('同じ答えが 3 秒続いたら FIX','Same answer for 3 seconds: FIX'),OURS))}];
+const how=(n,k)=>{$('how').innerHTML=`<svg width="1000" height="780" style="font-family:inherit;font-weight:900">${HOW[n](k)}</svg>`};
+// The measured FIX rate with the steps up to n; the last column of a scene grows during it.
+function stairs(n,k){let s=`<svg width="1000" height="310" style="font-family:inherit;font-weight:900">`;s+=txt(40,40,34,INK,tx('libgnss++ の FIX 率','FIX rate of libgnss++'),'start');const nm=[tx('工夫なし','Before'),'①','②','③','④'];
+ D.steps.forEach((v,i)=>{const x=40+i*188,g=i<n?1:i===n?ease((k-[0,3,2.6,3.2,3.4][n])/.6):0,h=165*v*g,c=i===n?OURS:'#5b7fc4';s+=`<rect x="${x}" y="${250-h}" width="168" height="${h}" rx="8" fill="${c}"/>`+txt(x+84,292,32,i===n?OURS:INK,nm[i])+(g>.3?txt(x+84,238-h,50,i===n?OURS:'#fff',rate({share:v})+'%'):'')});$('stairs').innerHTML=s+'</svg>'}
 function table(k){const order=[ROBOT,2,0,1],name={[ROBOT]:['libgnss++','--preset robot'],2:['demo5',tx('f9p 用設定','f9p config')],0:['demo5',tx('septentrio 用設定','septentrio config')],1:['demo5',tx('trimble 用設定','trimble config')]};
  let s=`<svg width="1000" height="850" style="font-family:inherit;font-weight:900"><text x="640" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('FIX 率','FIX rate')}</text><text x="950" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('50 cm 超のズレ','Off &gt; 50 cm')}</text>`;
  order.forEach((c,i)=>{const q=D.totals[c],y=100+i*186,a=ease((k-.15*i)/.35),col=c===ROBOT?OURS:'#ffffff',num=c===ROBOT?OURS:BAD;s+=`<g opacity="${a}">${c===ROBOT?`<rect x="20" y="${y}" width="960" height="170" rx="20" fill="#0f3a36"/>`:`<path d="M40 ${y}H960" stroke="#46598a" stroke-width="2"/>`}<text x="50" y="${y+80}" font-size="54" fill="${col}">${name[c][0]}</text><text x="50" y="${y+132}" font-size="34" fill="#c9d4ea" font-weight="700">${name[c][1]}</text><text x="680" y="${y+120}" text-anchor="end" font-size="104" fill="${col}">${rate(q)}%</text><text x="950" y="${y+120}" text-anchor="end" font-size="80" fill="${num}">${q.wrong}</text></g>`});$('table').innerHTML=s+'</svg>'}
 
-const seg={p1:[0,3],a:[3,9.4],o:[9.4,14],w:[14,19.4],q:[19.4,24.2],f:[24.2,27]},COVER=1;window.DURATION=27+COVER;
-const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f)),IDS=['p1','a','o','w','q','f','lp','wp','qp','full'];
+const seg={p1:[0,2.6],a:[2.6,7.8],o:[7.8,11.6],w:[11.6,16.2],n1:[16.2,21.6],n2:[21.6,26.4],n3:[26.4,31.2],n4:[31.2,36.4],q:[36.4,40.6],f:[40.6,43.4]},COVER=1;window.DURATION=43.4+COVER;
+const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f)),NS=['w','n1','n2','n3','n4'],IDS=['p1','a','o',...NS,'q','f','lp','wp','sp','qp','full'];
 const credit=tx('走行データ: FieldNav ／ 比較: RTKLIB EX 2.5.1（demo5）付属の urban 設定','Robot log: FieldNav ／ Compared: RTKLIB EX 2.5.1 (demo5), its own urban configs')+'<br>3D models: Open3Dhk (3d.map.gov.hk) ／ Aerial Photograph from Lands Department<br>© The Government of the Hong Kong SAR, CSDI Portal';
 window.renderAt=t=>{
  for(const i of IDS)$(i).style.opacity=0;$('cover').style.opacity=t<COVER?1:0;$('logo').style.opacity=1;
  if(t<COVER){show(HOLD,{ours:1,view:{dist:6.9,y:1115,az:222}});$('foot').innerHTML=tx('同じロボットの公開記録、同じ 1 秒。白 = 本当の位置、赤 = demo5、緑 = libgnss++。マスは 1 m','Same log, same second. White: true position. Red: demo5. Green: libgnss++')+'<br>'+credit;return}
- t-=COVER;for(const i of['p1','a','o','w','q'])$(i).style.opacity=vis(t,seg[i]);
+ t-=COVER;for(const i of['p1','a','o',...NS,'q'])$(i).style.opacity=vis(t,seg[i]);
  const play=(k,d)=>mix(HOLD-7,HOLD,cl(k/d));
- if(t<seg.p1[1]){const k=ease((t-1.1)/1.9),e=1-Math.pow(1-k,2);show(HOLD-7,{upto:mix(T[0][0],t1,ease(t/1.2)),far:k<.85,line:k<.7?3.4*Math.exp(-6*k):0,high:1-ease((k-.45)/.4),at:[mix(mid[0],HOME[0],e),mix(mid[1],HOME[1],e)],z:(HOME[2]+.32)*k,view:{tilt:NEAR.tilt*k,az:mix(360,NEAR.az,k),dist:Math.exp(mix(Math.log(ALL*wide),Math.log(NEAR.dist),k))}})}
- else if(t<seg.w[0]){const o=t>=seg.o[0],k=t-(o?seg.o[0]:seg.a[0]),u=o?play(k-.3,2.6):play(k-.5,4);show(u,{ours:o,view:{az:NEAR.az+1.2*(t-3)}});$('lp').style.opacity=Math.max(vis(t,seg.a),vis(t,seg.o));panel(u,o)}
- $('full').style.opacity=Math.max(.8*vis(t,seg.w),.8*vis(t,seg.q),cl((t-seg.f[0]+.1)/.3));if(t>=seg.f[0]+.3)$('logo').style.opacity=0;
+ if(t<seg.p1[1]){const k=ease((t-.9)/1.7),e=1-Math.pow(1-k,2);show(HOLD-7,{upto:mix(T[0][0],t1,ease(t/1.2)),far:k<.85,line:k<.7?3.4*Math.exp(-6*k):0,high:1-ease((k-.45)/.4),at:[mix(mid[0],HOME[0],e),mix(mid[1],HOME[1],e)],z:(HOME[2]+.32)*k,view:{tilt:NEAR.tilt*k,az:mix(360,NEAR.az,k),dist:Math.exp(mix(Math.log(ALL*wide),Math.log(NEAR.dist),k))}})}
+ else if(t<seg.w[0]){const o=t>=seg.o[0],k=t-(o?seg.o[0]:seg.a[0]),u=o?play(k-.2,2.3):play(k-.3,3.6);show(u,{ours:o,view:{az:NEAR.az+1.2*(t-3)}});$('lp').style.opacity=Math.max(vis(t,seg.a),vis(t,seg.o));panel(u,o)}
+ $('full').style.opacity=Math.max(.86*vis(t,[seg.w[0],seg.q[1]]),cl((t-seg.f[0]+.1)/.3));if(t>=seg.f[0]+.3)$('logo').style.opacity=0;
  if(t>=seg.w[0]&&t<seg.f[0])show(HOLD,{ours:1,view:{az:NEAR.az+13}});
- if(t>=seg.w[0]&&t<seg.w[1]){$('wp').style.opacity=vis(t,seg.w);bars(t-seg.w[0])}
+ NS.forEach((id,n)=>{const g=seg[id];if(t<g[0]||t>=g[1])return;$('wp').style.opacity=vis(t,g);how(n,t-g[0]);$('sp').style.opacity=cl((t-seg.n1[0])/.3)*vis(t,[0,seg.n4[1]]);stairs(n,t-g[0])});
  if(t>=seg.q[0]&&t<seg.q[1]){$('qp').style.opacity=vis(t,seg.q);table(t-seg.q[0])}
  $('f').style.opacity=cl((t-seg.f[0]-.1)/.35);
  $('foot').innerHTML=(t<seg.p1[1]?tx('航空写真に、62 分の実際の走行位置を重ねたもの','Where the robot really drove, on an aerial photo')
   :t<seg.w[0]?tx('白 = 本当の位置、マスは 1 m。1 秒ごとの答えを線でつないで表示。demo5 は trimble 用設定','White: true position. 1 m grid. One answer per second, joined. demo5: trimble config')
-  :t<seg.q[0]?tx('以前の libgnss++ は、1 機ずつの検査でこの 1 秒を全部誤判定していた（demo5 の方法とは別）','Older libgnss++ checked one by one and got this second wrong (demo5 differs)')
+  :t<seg.n1[0]?tx('仕組みの図は説明用のイメージ','The drawings are only illustrations')
+  :t<seg.q[0]?tx('同じ 62 分の記録で、工夫を①から順に足して実測。「工夫なし」は low-cost 設定','Measured on the same 62-minute log, steps added in turn. Before: low-cost preset')+'<br>'+tx('図はイメージ。demo5 の方法との比較ではない','Not how demo5 works. The drawings are only illustrations')
   :t<seg.f[0]?tx('調整にも使った 1 Hz の記録。5 Hz の車の記録 6 本では、FIX 率 89% 対 88%、<br>50 cm 超のズレ 1003 回 対 2358 回（demo5 は septentrio 用設定）','1 Hz log, also used for tuning. Six car logs at 5 Hz: FIX 89% vs 88%,<br>off by &gt; 50 cm 1003 vs 2358 times (demo5: septentrio config)')
   :tx('1 秒に 1 回の記録での結果','Results on a log with one measurement per second'))+'<br>'+credit}
 

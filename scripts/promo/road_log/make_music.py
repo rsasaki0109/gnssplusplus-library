@@ -3,6 +3,7 @@
 
     make_music.py <work>/music.wav            scene.html
     make_music.py <work>/music.wav blame      blame.html
+    make_music.py <work>/music.wav trust      trust.html
 """
 
 import sys
@@ -16,6 +17,8 @@ if sys.argv[2:] == ["blame"]:
     DUR, CUTS = 25.0, [5.0, 8.6, 12.0, 16.0, 17.8, 20.0, 22.4]
 if sys.argv[2:] == ["why"]:  # why.html
     DUR, CUTS = 28.0, [1.0, 4.0, 7.6, 9.6, 12.1, 14.2, 18.0, 22.2, 25.4]
+if sys.argv[2:] == ["trust"]:  # trust.html
+    DUR, CUTS = 44.4, [1.0, 3.6, 8.8, 12.6, 17.2, 22.6, 27.4, 32.2, 37.4, 41.6]
 HIT = 2.6 if sys.argv[2:] == ["blame"] else None  # the robot meets the wall
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
