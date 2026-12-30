@@ -426,17 +426,12 @@ size_t NTRIPClient::consumeBufferedMessages(std::vector<RTCMMessage>& messages) 
             break;
         }
 
-        auto decoded = processor_.decode(buffer_.data() + offset, total_length);
-        if (!decoded.empty()) {
-            messages.insert(messages.end(),
-                            std::make_move_iterator(decoded.begin()),
-                            std::make_move_iterator(decoded.end()));
-            offset += total_length;
-            consumed = offset;
-            continue;
+        RTCMMessage message;
+        const auto status = processor_.decodeFrame(buffer_.data() + offset, total_length, message);
+        if (status == RTCMProcessor::FrameStatus::DECODED) {
+            messages.push_back(std::move(message));
         }
-
-        ++offset;
+        offset += status == RTCMProcessor::FrameStatus::NOT_A_FRAME ? 1U : total_length;
         consumed = offset;
     }
 

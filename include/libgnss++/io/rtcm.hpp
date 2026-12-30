@@ -166,6 +166,19 @@ public:
      * @return Vector of decoded messages
      */
     std::vector<RTCMMessage> decode(const uint8_t* buffer, size_t size);
+
+    enum class FrameStatus {
+        DECODED,
+        UNUSABLE,     ///< intact, but without a payload that can be used
+        NOT_A_FRAME,  ///< damaged, or a 0xD3 that starts no frame: look on from the next byte
+    };
+    /**
+     * @brief Decode the one frame that spans exactly [frame, frame + total_len).
+     *
+     * For readers that find the frames themselves. Unlike decode() it does not look for
+     * frames inside a damaged one, which would hide from the caller where they end.
+     */
+    FrameStatus decodeFrame(const uint8_t* frame, size_t total_len, RTCMMessage& message);
     
     
     /**

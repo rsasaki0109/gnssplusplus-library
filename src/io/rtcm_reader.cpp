@@ -120,14 +120,15 @@ bool RTCMReader::readMessage(RTCMMessage& message) {
         return ntrip_client_->readMessage(message);
     }
 
-    auto tryDecodeBufferedMessage = [&]() -> bool {
+    // At the end of the data, a 0xD3 whose frame would reach past it is not waited for.
+    auto tryDecodeBufferedMessage = [&](bool at_end = false) -> bool {
         while (buffer_pos_ < buffer_.size()) {
             if (buffer_[buffer_pos_] != kRTCMPreamble) {
                 ++buffer_pos_;
                 continue;
             }
 
-            if (buffer_pos_ + 5 > buffer_.size()) {
+            if (buffer_pos_ + 6 > buffer_.size()) {
                 return false;
             }
 
@@ -135,17 +136,18 @@ bool RTCMReader::readMessage(RTCMMessage& message) {
                 static_cast<uint16_t>(((buffer_[buffer_pos_ + 1] & 0x03U) << 8) | buffer_[buffer_pos_ + 2]);
             const size_t total_length = 3U + payload_length + 3U;
             if (buffer_pos_ + total_length > buffer_.size()) {
+                if (at_end) {
+                    ++buffer_pos_;
+                    continue;
+                }
                 return false;
             }
 
-            auto decoded = processor_.decode(buffer_.data() + buffer_pos_, total_length);
-            if (!decoded.empty()) {
-                message = std::move(decoded.front());
-                buffer_pos_ += total_length;
+            const auto status = processor_.decodeFrame(buffer_.data() + buffer_pos_, total_length, message);
+            buffer_pos_ += status == RTCMProcessor::FrameStatus::NOT_A_FRAME ? 1U : total_length;
+            if (status == RTCMProcessor::FrameStatus::DECODED) {
                 return true;
             }
-
-            ++buffer_pos_;
         }
         return false;
     };
@@ -169,7 +171,7 @@ bool RTCMReader::readMessage(RTCMMessage& message) {
     if (stream_fd < 0) {
         while (!tryDecodeBufferedMessage()) {
             if (!readFileChunk()) {
-                return false;
+                return tryDecodeBufferedMessage(true);
             }
         }
         return true;
@@ -244,7 +246,7 @@ bool RTCMReader::readMessage(RTCMMessage& message) {
                 stream_fd = tcp_fd_;
                 continue;
             }
-            return tryDecodeBufferedMessage();
+            return tryDecodeBufferedMessage(true);
         }
         buffer_.insert(buffer_.end(), chunk.begin(), chunk.begin() + count);
     }

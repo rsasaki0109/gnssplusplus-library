@@ -67,55 +67,70 @@ std::vector<RTCMMessage> RTCMProcessor::decode(const uint8_t* buffer, size_t siz
             break;
         }
 
-        ++stats_.total_messages;
-
-        const uint32_t calculated_crc = calculateCRC24(buffer + i, 3 + payload_len);
-        const uint8_t* received_crc_ptr = buffer + i + 3 + payload_len;
-        const uint32_t received_crc =
-            (static_cast<uint32_t>(received_crc_ptr[0]) << 16) |
-            (static_cast<uint32_t>(received_crc_ptr[1]) << 8) |
-            static_cast<uint32_t>(received_crc_ptr[2]);
-
-        if (calculated_crc != received_crc) {
-            ++stats_.crc_errors;
+        RTCMMessage message;
+        const FrameStatus status = decodeFrame(buffer + i, total_len, message);
+        if (status == FrameStatus::NOT_A_FRAME) {
             ++i;
             continue;
         }
-
-        RTCMMessage message;
-        message.type = message_type;
-        message.length = payload_len;
-        message.data = extractPayload(buffer + i, total_len);
-        message.crc = received_crc;
-        message.valid = !message.data.empty();
-
-        if (!message.valid || message.data.size() != payload_len) {
-            ++stats_.decode_errors;
-            i += total_len;
-            continue;
+        if (status == FrameStatus::DECODED) {
+            messages.push_back(std::move(message));
         }
-
-        ++stats_.valid_messages;
-        ++stats_.message_counts[message.type];
-
-        if (rtcm_utils::isStationMessage(message.type)) {
-            Vector3d station_position = Vector3d::Zero();
-            if (decodeReferenceStationPosition(message, station_position)) {
-                setReferencePosition(station_position);
-            }
-        } else if (message.type == RTCMMessageType::RTCM_1020) {
-            NavigationData nav_data;
-            (void)decodeEphemerisMessage(message, nav_data);
-        }
-
-        messages.push_back(std::move(message));
         i += total_len;
     }
 
     return messages;
 }
 
+RTCMProcessor::FrameStatus RTCMProcessor::decodeFrame(const uint8_t* frame, size_t total_len,
+                                                      RTCMMessage& message) {
+    RTCMMessageType message_type = RTCMMessageType::RTCM_UNKNOWN;
+    uint16_t payload_len = 0;
+    if (total_len < 6U || !parseHeader(frame, message_type, payload_len) ||
+        total_len != 3U + payload_len + 3U) {
+        return FrameStatus::NOT_A_FRAME;
+    }
 
+    ++stats_.total_messages;
+
+    const uint32_t calculated_crc = calculateCRC24(frame, 3 + payload_len);
+    const uint8_t* received_crc_ptr = frame + 3 + payload_len;
+    const uint32_t received_crc =
+        (static_cast<uint32_t>(received_crc_ptr[0]) << 16) |
+        (static_cast<uint32_t>(received_crc_ptr[1]) << 8) |
+        static_cast<uint32_t>(received_crc_ptr[2]);
+
+    if (calculated_crc != received_crc) {
+        ++stats_.crc_errors;
+        return FrameStatus::NOT_A_FRAME;
+    }
+
+    message = RTCMMessage{};
+    message.type = message_type;
+    message.length = payload_len;
+    message.data = extractPayload(frame, total_len);
+    message.crc = received_crc;
+    message.valid = !message.data.empty();
+
+    if (!message.valid || message.data.size() != payload_len) {
+        ++stats_.decode_errors;
+        return FrameStatus::UNUSABLE;
+    }
+
+    ++stats_.valid_messages;
+    ++stats_.message_counts[message.type];
+
+    if (rtcm_utils::isStationMessage(message.type)) {
+        Vector3d station_position = Vector3d::Zero();
+        if (decodeReferenceStationPosition(message, station_position)) {
+            setReferencePosition(station_position);
+        }
+    } else if (message.type == RTCMMessageType::RTCM_1020) {
+        NavigationData nav_data;
+        (void)decodeEphemerisMessage(message, nav_data);
+    }
+    return FrameStatus::DECODED;
+}
 
 bool RTCMProcessor::decodeObservationData(const RTCMMessage& message, ObservationData& obs_data) {
     return decodeObservationMessage(message, obs_data);
