@@ -28,8 +28,8 @@ public:
     static constexpr double kUnconfirmedS = 1.0;
 
     MultiAntennaPredictor(const Eigen::Matrix3Xd& antennas_body, const MultiAntennaConfig& antennas,
-                          const MultiAntennaInertialConfig& config)
-        : filter_{{antennas_body, antennas, config}, {}}, now_(filter_) {}
+                          const MultiAntennaInertialConfig& config, const AntennaPhaseMap& map = {})
+        : filter_{{antennas_body, antennas, config, map}, {}}, now_(filter_) {}
 
     /// False: dropped, not newer than the last sample or than the last epoch.
     bool addImu(const ImuSample& sample) {

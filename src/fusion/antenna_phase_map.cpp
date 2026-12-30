@@ -1,5 +1,7 @@
 #include <libgnss++/fusion/antenna_phase_map.hpp>
 
+#include <libgnss++/fusion/attitude.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -17,6 +19,7 @@ namespace {
 constexpr int kMostDegree = 12;
 constexpr double kSigmaM = 0.003;     // of the map, per degree up to kSmooth, less above
 constexpr double kSmooth = 3.0;
+constexpr double kNearRad = 0.05;     // the map moves the attitude by less
 constexpr std::size_t kMostParts = 32;
 constexpr int kFolds = 8;
 constexpr double kOutlierM = 0.04;    // a difference this far off says nothing sure about its integer
@@ -89,7 +92,24 @@ MultiAntennaFix solveMultiAntennaAttitude(const MultiAntennaEpoch& epoch, const 
     if (map.degree < 1 || !fix.fixed) {
         return fix;
     }
-    return solveMultiAntennaAttitude(withoutAntennaPhase(epoch, map, fix.q), antennas_body, prior, config);
+    const MultiAntennaEpoch corrected = withoutAntennaPhase(epoch, map, fix.q);
+    if (prior.q || prior.up_body) {
+        return solveMultiAntennaAttitude(corrected, antennas_body, prior, config);
+    }
+    // Near the first answer only: a search over all attitudes again would take as long as the first.
+    AttitudePrior near;
+    near.q = fix.q;
+    near.covariance = Eigen::Matrix3d::Identity() * kNearRad * kNearRad;
+    MultiAntennaFix again = solveMultiAntennaAttitude(corrected, antennas_body, near, config);
+    if (!again.fixed) {
+        return again;
+    }
+    // That prior is no knowledge: the best attitude of the carrier phase alone.
+    const Eigen::Vector3d step = again.information.ldlt().solve(again.gradient);
+    again.q = (again.q * smallAngleQuaternion(step)).normalized();
+    again.gradient.setZero();
+    again.margin = std::min(fix.margin, again.margin);
+    return again;
 }
 
 AntennaPhaseCalibrator::AntennaPhaseCalibrator(const Eigen::Matrix3Xd& antennas_body, int degree)

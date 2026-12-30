@@ -49,6 +49,7 @@ class Case:
     status: bool = False
     swapped: bool = False
     max_tilt_deg: int = 60  # the default
+    mapped: bool = False  # with --antenna-map
 
 
 CASES = [
@@ -56,11 +57,14 @@ CASES = [
     Case("0.4 m, 4 antennas", 0.4),
     Case("0.4 m, 4 antennas, connection check", 0.4, status=True),
     Case("0.4 m, 4 antennas, connection check, two swapped", 0.4, status=True, swapped=True),
+    Case("0.4 m, 4 antennas, antenna map", 0.4, mapped=True),
     Case("1 m, 4 antennas", 1.0),
     Case("1 m, 4 antennas, --max-tilt 20", 1.0, max_tilt_deg=20),
     Case("2 m, 4 antennas", 2.0),
+    Case("2 m, 4 antennas, antenna map", 2.0, mapped=True),
     Case("2 m, 4 antennas, --max-tilt 20", 2.0, max_tilt_deg=20),
     Case("0.4 m, 4 antennas and IMU", 0.4, imu=True),
+    Case("0.4 m, 4 antennas and IMU, antenna map", 0.4, imu=True, mapped=True),
     Case("0.4 m, 2 antennas and IMU", 0.4, antennas=2, imu=True),
     Case("2 m, 4 antennas and IMU", 2.0, imu=True),
 ]
@@ -116,6 +120,9 @@ def measure(apps: Path, case: Case, folder: Path, work: Path, live: bool) -> dic
     command = [str(apps / "gnss_multi_antenna_live"), "--nav", str(NAV), "--out", str(out)]
     if case.max_tilt_deg != 60:
         command += ["--max-tilt", str(case.max_tilt_deg)]
+    if case.mapped:  # what it says does not matter for the time
+        (work / "map.csv").write_text(f"# antenna phase map\n8,{case.antennas}\n" + (",".join(["0"] * case.antennas) + "\n") * 80)
+        command += ["--antenna-map", str(work / "map.csv")]
     if case.status:
         command += ["--status", str(work / "status.jsonl")]
 

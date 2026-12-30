@@ -259,7 +259,7 @@ the map from a flight of 2 min an hour earlier (`scripts/analysis/study_antenna_
 | Angle error, 95 % (median) | Without a map | With the map | Nothing to correct in the simulation |
 |---|---|---|---|
 | Antennas only | 1.80° (0.97°) | 0.64° (0.33°) | 0.56° (0.27°) |
-| With IMU | 0.58° (0.25°) | 0.50° (0.21°) | 0.45° (0.20°) |
+| With IMU | 0.58° (0.25°) | 0.46° (0.21°) | 0.45° (0.20°) |
 
 **Real**, the recording above: for each of the seven standstills the map came from the other six
 (`scripts/analysis/study_antenna_map_turntable.py`). There is no true attitude, so this is how far two groups of three antennas that share only one, A1 A2 A5 and
@@ -267,13 +267,15 @@ A3 A4 A5, are apart:
 
 | Apart, median (95 %) | Roll | Pitch | Heading |
 |---|---|---|---|
-| Without a map | 2.15° (5.1°) | 0.63° (1.8°) | 0.24° (0.7°) |
-| With the map | 1.39° (4.5°) | 0.52° (1.6°) | 0.28° (0.7°) |
+| Without a map | 2.16° (5.1°) | 0.63° (1.8°) | 0.24° (0.7°) |
+| With the map | 1.41° (4.6°) | 0.52° (1.6°) | 0.29° (0.7°) |
 
 So on real signals it helped far less: a third less in roll, nothing in heading, and one standstill stayed 3.6° apart. A map of degree 1,
 which only moves the antennas by some millimetres, did as well there. The board never tilted and stood in four headings only, and
 reflections off the ground stay with the ground, not with the board. Whether a real drone gains what the simulated one does is open.
-`gnss multi-antenna-live` does not take a map yet.
+
+`gnss multi-antenna-live --antenna-map map.csv` takes the same file and gives what `gnss multi-antenna` gives from a recording. The
+epoch is solved again near its first answer, which adds some 1 to 2 ms (Intel Xeon, 2.3 GHz; `scripts/ci/attitude_speed.py`).
 
 ## While the data arrive
 

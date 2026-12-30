@@ -4,13 +4,16 @@
 #include "cli_numbers.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <iomanip>
 #include <optional>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include <libgnss++/fusion/antenna_phase_map.hpp>
 #include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_inertial.hpp>
@@ -29,6 +32,18 @@ inline std::optional<libgnss::Vector3d> parseAntennaPlace(const std::string& opt
         return std::nullopt;
     }
     return libgnss::Vector3d(v[0], v[1], v[2]);
+}
+
+/// The map of --antenna-map; none (degree 0) without a path.
+inline libgnss::attitude::AntennaPhaseMap loadAntennaMap(const std::string& path, std::size_t antennas) {
+    libgnss::attitude::AntennaPhaseMap map;
+    if (!path.empty()) {
+        std::ifstream in(path);
+        if (!libgnss::attitude::readAntennaPhaseMap(in, &map) || map.metres.cols() != static_cast<Eigen::Index>(antennas)) {
+            throw std::runtime_error("no antenna map of " + std::to_string(antennas) + " antennas: " + path);
+        }
+    }
+    return map;
 }
 
 inline Eigen::Matrix3Xd antennaShape(const std::vector<libgnss::Vector3d>& antennas) {

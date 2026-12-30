@@ -43,6 +43,7 @@ struct Options {
     std::vector<bool> ubx;  // per source: u-blox UBX, else RTCM
     std::vector<libgnss::Vector3d> antennas;
     std::string nav_path;
+    std::string map_path;
     std::string imu_source;
     double rate_hz = 0.0;
     std::string out_path = "-";
@@ -76,6 +77,8 @@ void printUsage(const char* name) {
         << "                          gnss multi-antenna; without names: GPS time of week (s), GPS week,\n"
         << "                          acceleration x y z (m/s2), angular rate x y z (deg/s). x forward, y left,\n"
         << "                          z up. The vehicle stands still for --rest seconds at the start\n"
+        << "  --antenna-map <csv>     Take out what each antenna adds to the carrier phase by the direction in the\n"
+        << "                          vehicle, as gnss multi-antenna --antenna-map-out found it in a recording\n"
         << "  --rate <Hz>             With --imu: rows at the time of the IMU samples, at most this many a\n"
         << "                          second, also while the antennas are silent (default: one row per epoch)\n"
         << "  --out <csv>             One row per attitude, written at once (default: -, stdout)\n"
@@ -148,6 +151,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.antennas.push_back(*place);
         } else if (arg == "--nav") {
             o.nav_path = value;
+        } else if (arg == "--antenna-map") {
+            o.map_path = value;
         } else if (arg == "--imu") {
             o.imu_source = value;
         } else if (arg == "--rate") {
@@ -570,6 +575,7 @@ int main(int argc, char* argv[]) {
             reference = libgnss::GNSSTime::fromSystemTime(std::chrono::system_clock::now());
         }
 
+        const auto map = libgnss_apps::loadAntennaMap(o.map_path, o.antennas.size());
         Readers readers;
         const bool with_imu = !o.imu_source.empty();
         std::size_t live_sources = 0;
@@ -658,7 +664,7 @@ int main(int argc, char* argv[]) {
             o.sources.size(), live ? o.max_wait_ms * 1e-3 : std::numeric_limits<double>::infinity());
         libgnss::Vector3d position = libgnss::Vector3d::Zero();
         using Epoch = libgnss::attitude::MultiAntennaSynchronizer::Epoch;
-        libgnss::attitude::MultiAntennaPredictor predictor(body, o.config, o.inertial);
+        libgnss::attitude::MultiAntennaPredictor predictor(body, o.config, o.inertial, map);
         ImuLines imu_lines;
         bool imu_open = with_imu;
         bool clock_warning = false;
@@ -771,7 +777,7 @@ int main(int argc, char* argv[]) {
             // While there is no filter to rely on, three antennas do without.
             const bool alone = !filtered && o.sources.size() >= 3 && (!imu_alive || predictor.atEpoch().initialized());
             if (alone) {
-                fix = libgnss::attitude::solveMultiAntennaAttitude(prepared, body, {}, o.config);
+                fix = libgnss::attitude::solveMultiAntennaAttitude(prepared, body, {}, o.config, map);
             }
             status.add(raw, epoch.antennas, &prepared, filtered || (alone && fix.fixed), fix.fixed);
             last_fix = fix;
