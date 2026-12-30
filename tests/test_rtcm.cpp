@@ -2650,7 +2650,66 @@ TEST(RTCMReaderTest, ReadsFramesThatStraddleFileBlocks) {
     std::filesystem::remove(temp_path);
 }
 
+// Frames between bytes that look like the start of longer ones: 0xD3 0x01 announces more than 256
+// bytes, so the frames after it lie inside or across the end of what is no frame.
+std::vector<uint8_t> framesBetweenFalsePreambles(int frames) {
+    std::vector<uint8_t> stream;
+    for (int i = 0; i < frames; ++i) {
+        const auto frame = buildRtcm1005(10.0 + i, 20.0, 30.0);
+        if (i % 3 != 0) stream.push_back(0xD3);
+        if (i % 3 == 2) stream.push_back(0x01);
+        stream.insert(stream.end(), frame.begin(), frame.end());
+    }
+    return stream;
+}
+
+// Every frame in order, by the station position it carries.
+void expectAllFrames(io::RTCMReader& reader, int frames) {
+    io::RTCMMessage message;
+    for (int i = 0; i < frames; ++i) {
+        ASSERT_TRUE(reader.readMessage(message)) << i;
+        Vector3d position;
+        ASSERT_TRUE(io::RTCMProcessor().decodeStationPosition(message, position));
+        EXPECT_NEAR(position.x(), 10.0 + i, 1e-3);
+    }
+    EXPECT_FALSE(reader.readMessage(message));
+    const auto stats = reader.getStats();
+    EXPECT_EQ(stats.valid_messages, static_cast<size_t>(frames));
+    EXPECT_EQ(stats.total_messages, stats.valid_messages + stats.crc_errors);
+}
+
+TEST(RTCMReaderTest, FalsePreamblesInAFileHideNoFrames) {
+    const auto stream = framesBetweenFalsePreambles(300);
+    const std::filesystem::path temp_path =
+        std::filesystem::temp_directory_path() / "libgnss_test_rtcm_false_preambles.bin";
+    std::ofstream(temp_path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(stream.data()), static_cast<std::streamsize>(stream.size()));
+    io::RTCMReader reader;
+    ASSERT_TRUE(reader.open(temp_path.string()));
+    expectAllFrames(reader, 300);
+    std::filesystem::remove(temp_path);
+}
+
 #ifndef _WIN32
+TEST(RTCMReaderTest, FalsePreamblesInATcpStreamHideNoFrames) {
+    LocalTcpServer server(framesBetweenFalsePreambles(300));
+    ASSERT_TRUE(server.isReady());
+    io::RTCMReader reader;
+    ASSERT_TRUE(reader.open("tcp://127.0.0.1:" + std::to_string(server.port())));
+    expectAllFrames(reader, 300);
+}
+
+TEST(RTCMReaderTest, FalsePreamblesInAnNtripStreamHideNoFrames) {
+    // The last frames only leave the buffer when what follows shows that a 0xD3 started nothing.
+    auto stream = framesBetweenFalsePreambles(300);
+    stream.insert(stream.end(), 1100, 0x00);
+    LocalNtripServer server(stream);
+    ASSERT_TRUE(server.isReady());
+    io::RTCMReader reader;
+    ASSERT_TRUE(reader.open("ntrip://127.0.0.1:" + std::to_string(server.port()) + "/MOUNT1"));
+    expectAllFrames(reader, 300);
+}
+
 TEST(RTCMReaderTest, ReadsNamedPipeWhileItIsWritten) {
     const std::filesystem::path pipe_path =
         std::filesystem::temp_directory_path() / ("libgnss_test_rtcm_pipe_" + std::to_string(::getpid()));
