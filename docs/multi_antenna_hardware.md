@@ -1,0 +1,118 @@
+# Trying the attitude on real receivers
+
+What to buy, where to put it, and how to get from cables to roll, pitch and heading with
+[`gnss multi-antenna`](multi_antenna_attitude.md). Start on the ground with recordings, then live, then fly.
+
+**Nobody has done this with this software yet.** The commands were tried on simulated flights, on a real recording of five
+antennas from survey receivers, and on made-up u-blox files. What a drone's own motors and radios do to the signals is unknown here.
+
+## What you need
+
+| Part | Example | Price seen in December 2026 | Weight |
+|---|---|---|---|
+| 3 or 4 receivers that give raw carrier phase | u-blox ZED-F9P board: [simpleRTK2B Budget](https://www.ardusimple.com/product/simplertk2b/) or [SparkFun GPS-RTK-SMA](https://www.sparkfun.com/sparkfun-gps-rtk-sma-breakout-zed-f9p-qwiic.html) | about €175, or $260 each | 7 g (SparkFun) |
+| 3 or 4 antennas of one type | Helical: [ArduSimple](https://ardusimple.com/product/helical-antenna) or [SparkFun](https://www.sparkfun.com/gnss-multi-band-l1-l2-l5-helical-antenna-sma.html) | about 100, or $120 each | 18 g |
+| A small Linux computer with a USB port per receiver | Anything that builds this repository | what you have | |
+| A stiff frame or board | Plywood for the first test | | |
+
+That is about €800 to $1150 for three and €1100 to $1550 for four, without computer, cables and shipping. Check the prices, they
+change. **Three antennas are enough; the fourth makes it surer and covers for one that fails.**
+
+Only GPS L1 C/A and Galileo E1 are used, so a cheaper receiver for L1 alone would do if it gives raw carrier phase of both. The
+receivers need no RTK corrections and no common clock.
+
+## Where to put the antennas
+
+- **Far apart.** A phase error of 1 cm tilts a 0.4 m frame by 1.4° and a 0.9 m one by 0.6°. Start with 0.4 m or more.
+- **Never all on one line**, with three as with four: the turn about the line would stay unknown. The corners of a square are good.
+- **All alike and turned the same way**: same type, connector to the same side. What the phase centre does is then nearly the same in each and drops out.
+- **Free view of the sky, at one height**, above propellers, battery and people's heads. Flat patch antennas want
+  [a ground plane of 100 to 150 mm](https://core-electronics.com.au/attachments/localcontent/ZED-F9P_Integration_Manual_994432cec37.pdf); helical ones do not.
+- **Away from noise**: USB 3 cables, the computer, motor controllers, transmitters.
+- **Rigid.** An arm that bends by 5 mm looks like a tilt of 0.7° at 0.4 m.
+
+Measure the places from any one point of the vehicle to 2 or 3 mm: **x forward, y left, z up**, in metres. On a 0.4 m square
+around the centre the front left one is `0.2,0.2,0`. Label receivers and cables, for swapping two is the easiest mistake to make.
+
+## Step 1: record on the ground
+
+Set every receiver the same, in u-center or with `ubxtool`, and save it to flash:
+
+| Setting | Value |
+|---|---|
+| `CFG-RATE-MEAS` | 200 ms (5 a second) |
+| `CFG-RATE-TIMEREF` | GPS |
+| `CFG-MSGOUT-UBX_RXM_RAWX_USB` | 1 (the raw measurements) |
+| `CFG-MSGOUT-UBX_RXM_SFRBX_USB` | 1 (the orbits, one receiver is enough) |
+
+Put the board outdoors, away from walls, on something you can turn. Record 10 minutes: 5 at rest, a turn by 90°, 5 at rest again.
+The names below `by-path` stay with the USB port, while `ttyACM0` may change.
+
+```bash
+ls /dev/serial/by-path/
+i=0
+for port in <port of 1> <port of 2> <port of 3>; do
+    i=$((i+1)); stty -F "$port" raw -echo; cat "$port" > ant$i.ubx &
+done
+sleep 600; kill $(jobs -p)
+```
+
+## Step 2: compute
+
+```bash
+gnss convert --format ubx --input ant1.ubx --obs-out ant1.obs --nav-rinex-out nav.rnx --quiet
+gnss convert --format ubx --input ant2.ubx --obs-out ant2.obs --quiet
+gnss convert --format ubx --input ant3.ubx --obs-out ant3.obs --quiet
+
+gnss multi-antenna --nav nav.rnx --out attitude.csv \
+    --obs ant1.obs --antenna 0.2,0.2,0 \
+    --obs ant2.obs --antenna 0.2,-0.2,0 \
+    --obs ant3.obs --antenna -0.2,-0.2,0
+```
+
+The last line says at how many epochs there is an attitude. The clocks of these receivers run freely and their time tags are off by whole
+milliseconds; the command takes that out. The same files also go into [the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html), once
+the site has this version.
+
+## Step 3: is it right?
+
+| Check | Good | If not |
+|---|---|---|
+| Epochs with an attitude, at rest under open sky | more than 95 % | Swapped cables, wrong places, a wall nearby, or `satellites` below 6 |
+| Scatter at rest, 95 % | 2 to 3° in roll and pitch on 0.4 m, and no jumps of more than 10° | Reflections, a loose antenna, noise |
+| Roll and pitch on a level | within about 3° of 0; turn the board by 180° and the sign of a real tilt changes, that of an antenna error does not | Heights measured wrongly, antennas not turned alike |
+| Turn by 90° | heading changes by 90° within 1 or 2° | Places wrong, or x and y mixed up |
+| Turn to the right | heading grows | y is left, not right |
+| Heading along a road or wall | that of the map: true north, not magnetic | Places turned by 90° or 180° |
+| Leave one of four antennas out | the same attitude within 2 or 3° | That antenna or its place |
+
+"Good" is what the simulated flight and the real recording give ([there](multi_antenna_attitude.md#one-real-recording) three
+antennas gave an attitude at 94 to 96 % of the epochs and with four or five at 99.7 % or more), not a promise.
+
+## Step 4: live
+
+The ZED-F9P sends RTCM 3 measurements but no orbits, so `--nav` is needed: `nav.rnx` from step 2 if it is
+less than two hours old, otherwise a new recording of a few minutes. For longer runs start again with a new file.
+
+Switch on `CFG-MSGOUT-RTCM_3X_TYPE1077_USB` (GPS), `CFG-MSGOUT-RTCM_3X_TYPE1097_USB` (Galileo) and `CFG-USBOUTPROT-RTCM3X`. Take
+these MSM7 messages, not MSM4 (1074, 1094), which has no Doppler; motion and an IMU need it.
+
+```bash
+gnss multi-antenna-live --nav nav.rnx --out - \
+    --obs "serial://<port of 1>?baud=460800" --antenna 0.2,0.2,0 \
+    --obs "serial://<port of 2>?baud=460800" --antenna 0.2,-0.2,0 \
+    --obs "serial://<port of 3>?baud=460800" --antenna -0.2,-0.2,0 \
+  | tee live.csv | gnss attitude-view - --antenna 0.2,0.2,0 --antenna 0.2,-0.2,0 --antenna -0.2,-0.2,0 --open
+```
+
+Tilt the board by hand and watch the page. `antennas` should be 3 in every row and `latency_ms` small; if one is often missing, raise `--max-wait-ms`.
+
+## Step 5: on the drone
+
+1. **Motors off**, then **motors running and the drone tied down**, propellers off. Compare `S1C` in the `.obs` files: a drop of more than about 3 dB-Hz is interference.
+   Move antennas and cables until it is gone.
+2. **Fly low and record only.** Do not let an autopilot steer by this attitude. Keep its own next to it and compare afterwards.
+3. **Then add an IMU** (`--imu`). It carries the attitude through tilts that hide satellites and roughly halves the error in the simulation. Its samples
+   need GPS time, for example from the pulse per second of a receiver, and the drone stands still for the first 2 s.
+
+Follow the flight rules of your country.

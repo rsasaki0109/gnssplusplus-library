@@ -10,6 +10,7 @@
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <random>
@@ -510,6 +511,70 @@ TEST(MultiAntennaPredictorTest, WithoutEpochsOnlyRecentSamplesAreKept) {
     }
     EXPECT_FALSE(predictor.processEpoch(turningEpoch(2.5, rng)));
     EXPECT_TRUE(predictor.processEpoch(turningEpoch(4.0, rng)));
+}
+
+/// What a receiver writes that measures `late_s` after `t` and whose time tag is `ahead_s` ahead of GPS time.
+ObservationData withClock(const Flight& flight, const signal::SignalSimulator& sim, double t, int salt, double late_s,
+                          double ahead_s) {
+    ObservationData out = toObservations(flight, sim, t + late_s, salt);
+    out.time = out.time + ahead_s;
+    for (auto& obs : out.observations) {
+        obs.pseudorange += ahead_s * constants::SPEED_OF_LIGHT;
+        obs.carrier_phase += ahead_s * constants::GPS_L1_FREQ;
+    }
+    return out;
+}
+
+TEST(MultiAntennaAttitudeTest, ReceiverClocksOffByMillisecondsDoNotMatter) {
+    const Flight flight;
+    // A fast vehicle: 1 ms is 3 cm.
+    const auto fast = [&flight](int a) {
+        auto config = flight.config(a);
+        const auto slow = config.receiver_motion;
+        const Vector3d north = enu2ecef(Vector3d(0.0, 30.0, 0.0), flight.lat, flight.lon);
+        config.receiver_motion = [slow, north](double t) { return Vector3d(slow(t) + t * north); };
+        return config;
+    };
+    const double late[] = {0.0, 0.5e-3, -0.5e-3, 0.3e-3};
+    const double ahead[] = {0.0, 2.5e-3, -1.5e-3, 5.7e-3};
+    std::vector<ObservationData> antennas;
+    for (int a = 0; a < 4; ++a) {
+        const signal::SignalSimulator sim(fast(a), flight.nav);
+        antennas.push_back(withClock(flight, sim, 1.7, a, late[a], ahead[a]));
+    }
+    Vector3d position;
+    ASSERT_TRUE(approximatePosition(antennas[1], flight.nav, &position));
+    alignReceiverClocks(antennas, flight.nav, position);
+    for (const auto& antenna : antennas) {
+        EXPECT_FALSE(antenna.observations.empty());
+        EXPECT_LT(std::abs(antenna.time - (flight.start + 1.7)), 1.01e-3);
+    }
+    const auto fix = solveMultiAntennaAttitude(prepareMultiAntennaEpoch(antennas, flight.nav, position, {}), square(), {}, {});
+    ASSERT_TRUE(fix.fixed);
+    EXPECT_LT(fix.q.angularDistance(Flight::attitude(1.7)) / kDeg, 0.05);
+}
+
+TEST(MultiAntennaAttitudeTest, AReceiverThatMeasuresAtAnotherTimeIsLeftOut) {
+    const Flight flight;
+    std::vector<ObservationData> antennas;
+    for (int a = 0; a < 3; ++a) {
+        const signal::SignalSimulator sim(flight.config(a), flight.nav);
+        antennas.push_back(withClock(flight, sim, 1.0, a, a == 2 ? 5e-3 : 0.0, 0.0));
+    }
+    const ObservationData first = antennas[0];
+    Vector3d position;
+    ASSERT_TRUE(approximatePosition(antennas[0], flight.nav, &position));
+    alignReceiverClocks(antennas, flight.nav, position);
+    EXPECT_FALSE(antennas[1].observations.empty());
+    EXPECT_TRUE(antennas[2].observations.empty());
+    // A clock that is right stays as it is.
+    EXPECT_EQ(antennas[0].time.tow, first.time.tow);
+    EXPECT_EQ(antennas[0].observations[0].carrier_phase, first.observations[0].carrier_phase);
+    antennas[1].observations[0].lli = 0x02U;  // half a wave open
+    const auto epoch = prepareMultiAntennaEpoch(antennas, flight.nav, position, {});
+    const auto column = std::find(epoch.satellites.begin(), epoch.satellites.end(), antennas[1].observations[0].satellite);
+    ASSERT_NE(column, epoch.satellites.end());
+    EXPECT_TRUE(std::isnan(epoch.carrier_m(1, column - epoch.satellites.begin())));
 }
 
 TEST(MultiAntennaSignalTest, ReceiverTracksAMovingAntennaToTheCarrierPhase) {

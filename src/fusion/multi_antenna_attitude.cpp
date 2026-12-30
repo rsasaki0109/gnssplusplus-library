@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 
 namespace libgnss {
 namespace attitude {
@@ -597,6 +598,43 @@ void searchGrid(const AttitudePrior& prior, double step, double max_tilt, GridSe
     }
 }
 
+bool isL1(SignalType signal) {
+    return signal == SignalType::GPS_L1CA || signal == SignalType::GAL_E1 || signal == SignalType::QZS_L1CA;
+}
+
+/// How far the receiver's time tag is ahead of GPS time (s), good to the atmosphere and
+/// the position: about 0.1 microseconds.
+std::optional<double> clockOffset(const ObservationData& observations, const NavigationData& nav,
+                                  const Vector3d& position_ecef) {
+    const double c = constants::SPEED_OF_LIGHT;
+    std::vector<double> offsets;
+    for (const auto& obs : observations.observations) {
+        if (!obs.valid || !obs.has_pseudorange || obs.pseudorange <= 1e6 || !isL1(obs.signal)) {
+            continue;
+        }
+        const Ephemeris* eph = nav.getEphemeris(obs.satellite, observations.time);
+        Vector3d pos;
+        Vector3d vel;
+        double clk = 0.0;
+        double drift = 0.0;
+        const GNSSTime sent = observations.time - obs.pseudorange / c;
+        if (eph == nullptr || !eph->calculateSatelliteState(sent, pos, vel, clk, drift) ||
+            !eph->calculateSatelliteState(sent - clk, pos, vel, clk, drift)) {
+            continue;
+        }
+        const double a = constants::OMEGA_E * (pos - position_ecef).norm() / c;
+        const Vector3d rotated(std::cos(a) * pos.x() + std::sin(a) * pos.y(),
+                               -std::sin(a) * pos.x() + std::cos(a) * pos.y(), pos.z());
+        offsets.push_back((obs.pseudorange + c * clk - (rotated - position_ecef).norm()) / c);
+    }
+    if (offsets.empty()) {
+        return std::nullopt;
+    }
+    const auto middle = offsets.begin() + static_cast<std::ptrdiff_t>(offsets.size() / 2);
+    std::nth_element(offsets.begin(), middle, offsets.end());
+    return *middle;
+}
+
 }  // namespace
 
 bool approximatePosition(const ObservationData& observations, const NavigationData& nav,
@@ -655,6 +693,43 @@ bool approximatePosition(const ObservationData& observations, const NavigationDa
     return false;
 }
 
+void alignReceiverClocks(std::vector<ObservationData>& antennas, const NavigationData& nav,
+                         const Vector3d& position_ecef) {
+    constexpr double kMillisecond = 1e-3;
+    constexpr double kApartS = 1.5e-3;  // both within 0.5 ms of the epoch, and a little
+    const ObservationData* first = nullptr;
+    for (ObservationData& antenna : antennas) {
+        const auto offset = clockOffset(antenna, nav, position_ecef);
+        const double milliseconds = offset ? std::round(*offset / kMillisecond) : 0.0;
+        if (milliseconds != 0.0) {
+            const double seconds = milliseconds * kMillisecond;
+            antenna.time = antenna.time - seconds;
+            for (Observation& obs : antenna.observations) {
+                obs.pseudorange -= obs.has_pseudorange ? seconds * constants::SPEED_OF_LIGHT : 0.0;
+                if (obs.has_carrier_phase && isL1(obs.signal)) {
+                    obs.carrier_phase -= seconds * constants::GPS_L1_FREQ;
+                }
+            }
+        }
+        if (antenna.observations.empty()) {
+            continue;
+        }
+        if (first == nullptr) {
+            first = &antenna;
+        } else if (std::abs(antenna.time - first->time) > kApartS) {
+            antenna.observations.clear();
+        }
+    }
+    // An epoch has the time of its first antenna, also when that one is silent.
+    if (first != nullptr) {
+        for (ObservationData& antenna : antennas) {
+            if (antenna.observations.empty()) {
+                antenna.time = first->time;
+            }
+        }
+    }
+}
+
 MultiAntennaEpoch prepareMultiAntennaEpoch(const std::vector<ObservationData>& antennas,
                                            const NavigationData& nav, const Vector3d& position_ecef,
                                            const MultiAntennaConfig& config) {
@@ -674,10 +749,9 @@ MultiAntennaEpoch prepareMultiAntennaEpoch(const std::vector<ObservationData>& a
     std::map<SatelliteId, std::vector<const Observation*>> seen;
     for (std::size_t i = 0; i < antennas.size(); ++i) {
         for (const auto& obs : antennas[i].observations) {
-            const bool l1 = obs.signal == SignalType::GPS_L1CA || obs.signal == SignalType::GAL_E1 ||
-                            obs.signal == SignalType::QZS_L1CA;
-            if (!l1 || !obs.valid || !obs.has_carrier_phase || !obs.has_pseudorange ||
+            if (!isL1(obs.signal) || !obs.valid || !obs.has_carrier_phase || !obs.has_pseudorange ||
                 obs.carrier_phase == 0.0 || obs.pseudorange < 1e6 ||
+                (obs.lli & 0x02U) != 0U ||  // may be off by half a wave
                 (obs.snr > 0.0 && obs.snr < config.min_cn0_dbhz)) {
                 continue;
             }
@@ -708,6 +782,17 @@ MultiAntennaEpoch prepareMultiAntennaEpoch(const std::vector<ObservationData>& a
         }
         return tau * c - c * clk;
     };
+
+    // When each antenna measured, after the first one with a clock.
+    std::vector<double> later(antennas.size(), 0.0);
+    std::optional<GNSSTime> reference;
+    for (std::size_t i = 0; i < antennas.size(); ++i) {
+        if (const auto offset = clockOffset(antennas[i], nav, position_ecef)) {
+            const GNSSTime measured = antennas[i].time - *offset;
+            reference = reference ? *reference : measured;
+            later[i] = measured - *reference;
+        }
+    }
 
     struct Column {
         SatelliteId sat;
@@ -747,10 +832,11 @@ MultiAntennaEpoch prepareMultiAntennaEpoch(const std::vector<ObservationData>& a
             }
             column.direction = ecef2enu(ecef, lat, lon);
             usable = column.direction.z() > std::sin(config.elevation_mask_deg * kDeg);
-            column.carrier.push_back(row[i]->carrier_phase * out.wavelength_m - r);
             column.rate.push_back(row[i]->has_doppler
                                       ? -row[i]->doppler * out.wavelength_m - (after - before) / 0.1
                                       : nan);
+            const double moved = row[i]->has_doppler ? column.rate.back() * later[i] : 0.0;
+            column.carrier.push_back(row[i]->carrier_phase * out.wavelength_m - r - moved);
             column.sigma.push_back(config.carrier_sigma_m / std::sqrt(std::max(column.direction.z(), 0.05)));
         }
         if (usable) {

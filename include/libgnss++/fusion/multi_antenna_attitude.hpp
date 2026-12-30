@@ -86,9 +86,22 @@ struct MultiAntennaFix {
 bool approximatePosition(const ObservationData& observations, const NavigationData& nav,
                          Vector3d* position_ecef);
 
+/// Time tags of receivers closer than this may belong to one epoch: some, such
+/// as those of u-blox in RXM-RAWX, are off by whole milliseconds.
+constexpr double kSameEpochS = 9e-3;
+
+/// Takes the whole milliseconds a receiver's clock is off out of its time tag,
+/// pseudoranges and carrier phases, so that the tags are GPS time to 0.5 ms.
+/// Antennas that measured at another time than the first then lose their
+/// observations. Receivers that keep GPS time stay as they are.
+void alignReceiverClocks(std::vector<ObservationData>& antennas, const NavigationData& nav,
+                         const Vector3d& position_ecef);
+
 /// Satellite geometry removed from the observations of the antennas (same
 /// epoch, one receiver each or one clock for all). `position_ecef` only needs
-/// to be good to some tens of metres.
+/// to be good to some tens of metres. What the vehicle moved between the
+/// antennas' times of measurement, up to a millisecond apart, is taken out
+/// with the Doppler.
 MultiAntennaEpoch prepareMultiAntennaEpoch(const std::vector<ObservationData>& antennas,
                                            const NavigationData& nav, const Vector3d& position_ecef,
                                            const MultiAntennaConfig& config);

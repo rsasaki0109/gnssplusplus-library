@@ -544,12 +544,12 @@ export async function runSmoke(factoryFor, log = console.log, options = {}) {
     assert.equal(flight.n, epochs);
     assert.ok(Math.abs(errors.p95 - p95) < 0.02, `drone attitude: p95 ${errors.p95}, native ${p95}`);
   }
-  // Five real antennas on a platform turned by about 90 degrees (native: 77 epochs, 89.60 degrees).
+  // Five real antennas on a platform turned by about 90 degrees (native: 80 epochs, 89.72 degrees).
   await run(buildMultiAntennaCommand({ ...TURN_SAMPLE, out: 'turntable_attitude.csv' }));
   const platform = parseFlight('turntable_attitude.csv', text('turntable_attitude.csv'));
   log(`Real platform: ${platform.n} epochs, turned by ${headingChange(platform).toFixed(1)} degrees`);
-  assert.equal(platform.n, 77);
-  assert.ok(Math.abs(headingChange(platform) - 89.6) < 0.05, `platform turned by ${headingChange(platform)}`);
+  assert.equal(platform.n, 80);
+  assert.ok(Math.abs(headingChange(platform) - 89.72) < 0.05, `platform turned by ${headingChange(platform)}`);
 
   // Argument errors come back as a non-zero exit code, not a crash.
   const bad = await runTool(await factoryFor('gnss_solve'), { args: ['--no-such-option'] });

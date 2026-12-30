@@ -16,7 +16,7 @@ ObservationData part(double tow) {
 TEST(MultiAntennaSyncTest, AnEpochGoesOutWhenEveryAntennaHasSentIt) {
     MultiAntennaSynchronizer sync(3, 0.1);
     sync.push(0, part(10.0), 0.00);
-    sync.push(2, part(10.0004), 0.01);  // receivers do not agree on the time to the last digit
+    sync.push(2, part(10.006), 0.01);  // whole milliseconds off, as receivers without clock steering are
     EXPECT_FALSE(sync.pop(0.02));
     sync.push(1, part(10.0), 0.03);
     const auto epoch = sync.pop(0.03);

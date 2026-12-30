@@ -95,7 +95,7 @@ The page has two samples:
 - **a simulated flight** of 40 s with four antennas (`tests/fixtures/multi_antenna_flight`): 95 % of the epochs are within
   2.2° of the true attitude, with the simulated IMU within 1.1°;
 - **a real recording** of 40 s (`tests/fixtures/multi_antenna_turntable`, Kapralov and Kozlov, CC BY 4.0): five antennas on
-  a platform turned by about 90°. The heading changes by 89.6°; how exactly the platform turned is not known. It has no true attitude, so the page states no error.
+  a platform turned by about 90°. The heading changes by 89.7°; how exactly the platform turned is not known. It has no true attitude, so the page states no error.
 
 For your own data, drop one RINEX observation file per antenna, a navigation file and, if there is one, an IMU CSV, and
 enter where each antenna is on the vehicle. The files stay in the browser. Three antennas are enough without IMU, two

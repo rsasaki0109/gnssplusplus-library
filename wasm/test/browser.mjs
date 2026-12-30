@@ -687,8 +687,8 @@ try {
   await solvedNow('^Within 1\\.1° for 95%');
   assert.match(page.url(), /imu=1/);
   await page.click('[data-sample="turn"]'); // the real recording has no truth
-  await solvedNow('^A turn of about 90° comes out as 89\\.6°$');
-  assert.match(await text('#detail'), /^Attitude at 77 of 81 epochs/);
+  await solvedNow('^A turn of about 90° comes out as 89\\.7°$');
+  assert.match(await text('#detail'), /^Attitude at 80 of 81 epochs/);
   assert.match(await text('#source'), /Kapralov.*CC BY 4\.0/);
   assert.equal(await page.isVisible('#error-box'), false);
   assert.match(page.url(), /data=turn/);

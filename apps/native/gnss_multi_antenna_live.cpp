@@ -500,7 +500,7 @@ int main(int argc, char* argv[]) {
             latency_ms.push_back(latency);
         };
 
-        const auto solve = [&](const Epoch& epoch) {
+        const auto solve = [&](Epoch& epoch) {
             ++epochs;
             incomplete += epoch.present < o.sources.size() ? 1 : 0;
             for (const auto& antenna : epoch.antennas) {
@@ -511,6 +511,8 @@ int main(int argc, char* argv[]) {
             if (position.norm() < 1.0) {
                 return;
             }
+            libgnss::attitude::alignReceiverClocks(epoch.antennas, nav, position);
+            epoch.time = epoch.antennas.front().time;
             const auto prepared = libgnss::attitude::prepareMultiAntennaEpoch(epoch.antennas, nav, position, o.config);
             libgnss::attitude::MultiAntennaFix fix;
             const bool imu_alive = with_imu && predictor.alive(epoch.time);

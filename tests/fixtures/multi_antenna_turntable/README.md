@@ -18,6 +18,6 @@
 | `ant4.obs` | A4 | 0.0007, -0.315, 0.0063 |
 | `ant5.obs` | A5 | 0.2892, -0.157, 0.0985 |
 
-There is no true attitude with it. `gnss multi-antenna` gives 77 of the 81 epochs and a change of heading of 89.6° between
+There is no true attitude with it. `gnss multi-antenna` gives 80 of the 81 epochs and a change of heading of 89.7° between
 the medians of the first and the last 8 s (89.9° between those of the five minutes before and after the turn). `web/drone.html` shows it as its second sample, and the WebAssembly smoke test
 runs it.
