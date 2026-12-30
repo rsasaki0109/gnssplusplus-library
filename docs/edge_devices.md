@@ -4,19 +4,20 @@ What the positioning tools need, for choosing a board or sharing one with
 other work. Measured on an x86-64 cloud machine (one core, GCC, Release build);
 no ARM board was measured, so take the CPU times as relative and time your own.
 
+The six PPC drives (3.3 h at 5 Hz, GPS + GLONASS + Galileo + BeiDou + QZSS),
+mean per drive, before -> after the changes below:
+
 | Run | CPU time | Peak memory (RSS) |
 |---|---:|---:|
-| `gnss_live`, 201 rover epochs, GPS, RTCM3 | 0.24 -> 0.12 s | 27.6 -> 7.2 MB |
-| `gnss_fuse` RTK + IMU, the same drive | 0.29 -> 0.14 s | 27.9 -> 8.0 MB |
-| `gnss_solve` RTK, 3001 epochs, GPS + Galileo + QZSS | 5.7 -> 2.3 s | 69 -> 13 MB |
-| `gnss_spp`, 3001 epochs | 1.0 -> 0.5 s | 22 -> 11 MB |
-| `gnss_ppp --kinematic`, 3001 epochs | 2.2 -> 2.0 s | 35 -> 12 MB |
+| `gnss_solve --preset low-cost` | 53.1 -> 10.3 s | 286 -> 24 MB |
+| `gnss_fuse --navi776-tc` (RTK + IMU) | 69.2 -> 14.2 s | 215 -> 42 MB |
+| `gnss_spp` | 15.6 -> 2.7 s | 103 -> 30 MB |
 
-Before -> after the first three changes below, which leave the solutions
-byte-identical.
-The first two rows are `tests/fixtures/realtime_stress`; the others a 600 s,
-5 Hz `gnss city-rtk-sim` drive (the Nishi-Shinjuku command in
-[City RTK integrity](city_rtk_integrity.md)). RTK rows use `--preset low-cost`.
+RTK took 0.5 % of one core of that machine in real time. `gnss_live` on
+`tests/fixtures/realtime_stress` (201 rover epochs of RTCM3) peaked at 7.2 MB,
+27.6 MB before the first two changes.
+
+## What changed
 
 - **RTK state.** The filter holds the tracked satellites only: 5 + 4 per
   satellite states, not 1541. Its covariance was 19 MB on its own.
@@ -29,24 +30,34 @@ The first two rows are `tests/fixtures/realtime_stress`; the others a 600 s,
   computed once per position, not once per satellite, and the innovation
   variances only when the Student-t front end uses them.
 - **One SPP per RTK epoch.** The re-seed of the kinematic filter takes the SPP
-  already solved for the epoch instead of solving it again. This comes on top
-  of the table above and changes solutions slightly, because each SPP starts
-  from the one before.
+  already solved for the epoch instead of solving it again.
+- **RAIM/FDE candidates.** SPP solved the position again without each satellite
+  in turn in every epoch. It now solves only the candidates that the
+  improvement thresholds could accept.
+- **Kalman update.** Products use the non-zeros of the design matrix, about
+  seven per row, and the covariance update a Cholesky factor.
+- **Text input.** RINEX and IMU CSV numbers that are plain decimals skip
+  `strtod()`.
 
-## Effect of the single SPP on PPC
+## Effect on the solutions
 
-Six PPC runs, before -> after. Correct FIX is a 3D error below 0.5 m.
+- `gnss_spp`: none, the output of the six drives is byte-identical.
+- `gnss_solve` (low-cost, coverage, urban and `--combined` settings): the fix
+  rate, correct and wrong FIX, official score and error percentiles are
+  unchanged. The Kalman update differs in rounding only: every epoch kept its
+  status and positions moved by at most 0.1 mm.
+- `gnss_fuse --navi776-tc`: within the run-to-run spread. This setting amplifies
+  tiny differences on Tokyo run1 and run3, so it needs the nine members of
+  `scripts/analysis/ppc_fuse_spread.py`. Correct FIX / wrong FIX, mean ± SD:
 
-| Run | CPU time, mean per run | Correct FIX (% of epochs) | Wrong FIX (% of FIX) |
+| Run | Two SPP per epoch | One SPP | One SPP, new RAIM/FDE and Kalman update |
 |---|---:|---:|---:|
-| `gnss_solve --preset low-cost --no-arfilter --ratio 2.4` | 25.0 -> 19.0 s | 75.51 -> 75.51 | 5.21 -> 5.21 |
-| `gnss_solve --preset low-cost` | 24.2 -> 18.5 s | 72.33 -> 72.33 | 5.35 -> 5.35 |
-| `gnss_fuse --navi776-tc` | about the same | 68.09 ± 0.21 -> 67.84 ± 0.23 | 7.13 ± 0.17 -> 7.13 ± 0.20 |
+| tokyo/run1 | 73.14 ± 2.27 / 7.15 ± 2.33 | 71.19 ± 2.12 / 7.54 ± 2.76 | 73.60 ± 1.83 / 6.81 ± 2.41 |
+| tokyo/run2 | 81.39 ± 1.24 / 2.89 ± 1.15 | 81.37 ± 1.16 / 2.84 ± 0.99 | 81.52 ± 0.85 / 2.80 ± 1.00 |
+| tokyo/run3 | 76.06 ± 2.47 / 5.60 ± 1.18 | 76.53 ± 3.30 / 5.27 ± 1.62 | 77.90 ± 1.69 / 4.84 ± 1.44 |
 
-The `--navi776-tc` row is the nine-member mean ± standard error of
-`scripts/analysis/ppc_fuse_spread.py`; its difference, −0.25 ± 0.31 pp, is
-within the spread. Tokyo run1 moves most (73.14 ± 2.27 -> 71.19 ± 2.12, mean ±
-SD). The IMU time update replaces the re-seed there, so it had little to save.
+The Nagoya runs score the same in all three; the last column was checked there
+with the nominal lever arm only.
 
 ## Settings
 
