@@ -1,0 +1,77 @@
+name: Field test of the antenna attitude
+description: Tell how `gnss antenna-field-test` went with your real receivers, whatever came out.
+title: "[field test] "
+labels: ["help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying the [half hour with real receivers](https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/).
+        A test that failed helps as much as one that went well, and so does one that stopped halfway.
+
+        **Issues are public. Your recordings (`.ubx`, `.obs`) hold the place where they were made to some metres, and `.obs` and
+        `.nav` files the time.** They are not needed here. `report.txt` holds neither.
+  - type: textarea
+    id: report
+    attributes:
+      label: What the command said
+      description: Paste `report.txt` from the result folder, or the last lines on the screen if there is none.
+      placeholder: |
+        good   Recordings:             all complete
+        good   Signal strength:        all alike
+        ...
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: receivers
+    attributes:
+      label: Receivers and antennas
+      description: How many, which type of each, and ground planes if any.
+      placeholder: "4 x ZED-F9P (simpleRTK2B), 4 x helical antenna"
+    validations:
+      required: true
+  - type: textarea
+    id: places
+    attributes:
+      label: Antenna places and board
+      description: The `--antenna` values (m; x forward, y left, z up), what the board is made of, and what else is on it.
+      placeholder: "0.2,0.2,0 / 0.2,-0.2,0 / -0.2,-0.2,0 / -0.2,0.2,0; plywood 12 mm, small computer in the middle"
+    validations:
+      required: true
+  - type: dropdown
+    id: surroundings
+    attributes:
+      label: Surroundings
+      options:
+        - Open sky, nothing within 10 m
+        - Some trees, cars or walls within 10 m
+        - Close to a wall or between buildings
+        - Other, described below
+    validations:
+      required: true
+  - type: textarea
+    id: remarks
+    attributes:
+      label: What was hard or went differently
+      description: Steps that were unclear, that you skipped or did otherwise, and anything you noticed. A photo of the board helps if it does not show where you live.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `git rev-parse --short HEAD`, or the release.
+    validations:
+      required: true
+  - type: dropdown
+    id: recordings
+    attributes:
+      label: Would you share the recordings?
+      description: Optional. Please do not attach them here unless you want the place to be public.
+      options:
+        - "No"
+        - "Perhaps, ask me here"
+        - "Yes, they are from a place that may be public"
+    validations:
+      required: true

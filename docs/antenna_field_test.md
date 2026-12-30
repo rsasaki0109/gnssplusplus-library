@@ -4,7 +4,8 @@ One recording on the ground that says whether the [attitude from several antenna
 its error is, and whether an [antenna map](multi_antenna_attitude.md#a-map-of-what-the-vehicle-adds) helps. No reference instrument is needed.
 What to buy, where to put the antennas and how to set the receivers: [the guide](multi_antenna_hardware.md), up to its step 1.
 
-**So far this ran on simulated recordings only.** If you do it with real ones, the result is news either way.
+**So far this ran on simulated recordings only.** If you do it with real ones, the result is news either way:
+[tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml), also if it failed.
 
 <video src="../antenna_field_test.mp4" poster="../antenna_field_test.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A wooden figure holds a board with four antennas above its head. Then the board lies on a taped cross and is turned to the right by a quarter four times, is tilted and turned in the hands while a chart of the directions signals came from fills up, and lies on the cross in four directions again. At the end five checks are good and the error of roll and pitch is 1.5 degrees without a map and 0.5 with it."></video>
 
@@ -14,6 +15,7 @@ computed attitude with its error made eight times as large. Made with `scripts/p
 ## Take along
 
 - the board with three or four antennas, receivers and computer, all fixed so that nothing moves when you tilt it
+- libgnss++ [built](quickstart.md) on that computer and tried once at home, for there may be no network outside
 - the measured places of the antennas, and labels on antennas, cables and ports
 - tape or chalk, and something with a right angle
 - power for an hour
@@ -76,6 +78,8 @@ If the map helps and both rounds are alike, use `field/result/map.csv` with `--a
 
 **Keep the folder `field`**, with the measured places and a photo of the board and its surroundings: the recordings can be judged again with a later version.
 They hold the place where they were made to some metres. Think of that before you pass them on.
+
+**[Tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml):** paste `field/result/report.txt`, which holds neither place nor time, and say which receivers and antennas you have.
 
 ## How it can know without a reference
 

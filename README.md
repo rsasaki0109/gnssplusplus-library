@@ -126,6 +126,16 @@ Not for boats, aircraft or robots that slide or turn in place. A drive that star
 [Use and limits](docs/imu_fusion.md#one-preset-for-road-vehicles---preset-vehicle-attitude). For a drone with several antennas there is
 `gnss multi-antenna`, checked on [simulated flights and one real recording](docs/multi_antenna_attitude.md) of a turntable, not in real flight.
 
+### Have three or four receivers? Please try it
+
+<a href="https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/"><img src="docs/antenna_field_test.jpg" width="240" alt="Simulated: a wooden figure holds a board with four antennas above its head, with roll, pitch and heading below. Opens the page with the film"></a>
+
+The attitude from several antennas has never been tried on somebody's own receivers. With three or four that give raw carrier phase
+(such as the u-blox ZED-F9P), a board and an open sky, half an hour and one command tell how large its error is, with no reference instrument:
+
+- [Film and one-page instructions](https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/) (the picture and the film are simulated)
+- [Tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml), also if it failed. The recordings hold your place and are not needed
+
 ## Use the C++20 library
 
 The install exports a standard CMake package and the `libgnsspp::gnss_lib`
