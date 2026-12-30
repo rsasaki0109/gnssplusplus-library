@@ -1,3 +1,4 @@
+#include <libgnss++/core/plain_decimal.hpp>
 #include <libgnss++/io/android_clock_arithmetic.hpp>
 #include <libgnss++/io/imu.hpp>
 
@@ -50,14 +51,17 @@ std::string normalizeHeader(const std::string& name) {
 
 std::vector<std::string> splitCsvLine(const std::string& line) {
     std::vector<std::string> fields;
-    std::stringstream stream(line);
-    std::string field;
-    while (std::getline(stream, field, ',')) {
-        fields.push_back(field);
+    if (line.empty()) return fields;
+    // Keeps the final empty CSV field. Smartphone logs commonly end with
+    // unavailable optional metadata (including position columns).
+    fields.reserve(static_cast<size_t>(std::count(line.begin(), line.end(), ',')) + 1U);
+    size_t begin = 0;
+    for (size_t comma = line.find(','); comma != std::string::npos;
+         comma = line.find(',', begin)) {
+        fields.emplace_back(line, begin, comma - begin);
+        begin = comma + 1;
     }
-    // Preserve the final empty CSV field. Smartphone logs commonly end
-    // with unavailable optional metadata (including position columns).
-    if (!line.empty() && line.back() == ',') fields.emplace_back();
+    fields.emplace_back(line, begin, std::string::npos);
     return fields;
 }
 
@@ -80,6 +84,14 @@ std::string findColumn(const HeaderLookup& lookup,
 }
 
 double parseDouble(const std::string& text, bool& ok) {
+    const char* first = text.data();
+    const char* const last = first + text.size();
+    while (first != last && *first == ' ') ++first;
+    double plain = 0.0;
+    if (parsePlainDecimal(first, last, plain)) {
+        ok = true;
+        return plain;
+    }
     try {
         size_t consumed = 0;
         double value = std::stod(text, &consumed);

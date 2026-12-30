@@ -1,3 +1,4 @@
+#include <libgnss++/core/plain_decimal.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/io/rinex4.hpp>
 #include <libgnss++/algorithms/ppp_env_overrides.hpp>
@@ -2112,10 +2113,13 @@ bool RINEXReader::parseObservationSatelliteRecord(
             continue;
         }
 
-        std::string obs_str = row.substr(col_start, 14);
-        obs_str.erase(0, obs_str.find_first_not_of(' '));
-        if (!obs_str.empty()) {
-            obs_str.erase(obs_str.find_last_not_of(' ') + 1);
+        const char* field_begin = row.data() + col_start;
+        const char* field_end = field_begin + 14;
+        while (field_begin != field_end && *field_begin == ' ') ++field_begin;
+        while (field_begin != field_end && field_end[-1] == ' ') --field_end;
+        if (field_begin != field_end &&
+            !parsePlainDecimal(field_begin, field_end, obs_values[i])) {
+            const std::string obs_str(field_begin, field_end);
             try {
                 size_t consumed = 0;
                 const double value = std::stod(obs_str, &consumed);

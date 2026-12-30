@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <libgnss++/algorithms/kalman.hpp>
 #include <libgnss++/algorithms/rtk_update.hpp>
 
 #include <cmath>
+#include <random>
 
 namespace libgnss {
 namespace {
@@ -404,6 +406,75 @@ TEST(RTKUpdateTest, HuberModelIsContinuousAtActivationThreshold) {
     EXPECT_NEAR(result.minimum_weight, 0.5, 1e-12);
     EXPECT_NEAR(covariance(0, 0), 1.0, 1e-12);
     EXPECT_NEAR(covariance(1, 1), 2.0, 1e-12);
+}
+
+struct SparseUpdateCase {
+    Eigen::VectorXd x, v;
+    Eigen::MatrixXd P, H, R;
+};
+
+SparseUpdateCase makeSparseUpdateCase(int rows, int states) {
+    std::mt19937 generator(static_cast<unsigned>(rows * 1000 + states));
+    std::normal_distribution<double> normal;
+    const auto draw = [&]() { return normal(generator); };
+    SparseUpdateCase c;
+    c.x = Eigen::VectorXd::NullaryExpr(states, draw);
+    c.v = Eigen::VectorXd::NullaryExpr(rows, draw);
+    const Eigen::MatrixXd a = Eigen::MatrixXd::NullaryExpr(states, states, draw);
+    c.P = a * a.transpose() + Eigen::MatrixXd::Identity(states, states);
+    c.P = ((c.P + c.P.transpose()) * 0.5).eval();
+    c.H = Eigen::MatrixXd::Zero(rows, states);
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < 3; ++col) c.H(row, col) = draw();
+        c.H(row, 3 + row % (states - 3)) = 0.19;
+        c.H(row, states - 1) = -0.19;
+    }
+    c.R = Eigen::MatrixXd::Constant(rows, rows, 0.1);
+    c.R.diagonal().array() += 0.3;
+    return c;
+}
+
+TEST(KalmanFilterTest, SparseDesignProductsMatchTheDenseOnes) {
+    for (const auto& [rows, states] : {std::pair<int, int>{2, 5}, {17, 31}, {58, 90}}) {
+        const auto c = makeSparseUpdateCase(rows, states);
+        const SparseDesign design(c.H);
+        const Eigen::MatrixXd left = c.H.transpose() * c.R;
+        EXPECT_TRUE(design.times(c.P).isApprox(c.H * c.P, 1e-13));
+        EXPECT_TRUE(design.timesTranspose(c.P).isApprox(c.P * c.H.transpose(), 1e-13));
+        EXPECT_TRUE(design.leftTimes(left).isApprox(left * c.H, 1e-13));
+        // A NaN in a column that the design does not touch is not hidden.
+        Eigen::MatrixXd broken = c.P;
+        broken(0, 0) = std::nan("");
+        EXPECT_FALSE(design.times(broken).allFinite());
+    }
+}
+
+TEST(KalmanFilterTest, MatchesTheTextbookUpdate) {
+    for (const auto& [rows, states] : {std::pair<int, int>{2, 5}, {17, 31}, {58, 90}}) {
+        const auto c = makeSparseUpdateCase(rows, states);
+        const Eigen::MatrixXd innovation = c.H * c.P * c.H.transpose() + c.R;
+        const Eigen::MatrixXd gain = c.P * c.H.transpose() * innovation.inverse();
+        Eigen::VectorXd x = c.x, weighted;
+        Eigen::MatrixXd P = c.P;
+        ASSERT_EQ(kalmanFilter(x, P, c.H, c.v, c.R, {}, &weighted), 0);
+        EXPECT_TRUE(x.isApprox(c.x + gain * c.v, 1e-9));
+        EXPECT_TRUE(P.isApprox(c.P - gain * c.H * c.P, 1e-9));
+        EXPECT_TRUE(P.isApprox(P.transpose(), 0.0));
+        EXPECT_TRUE(weighted.isApprox(innovation.inverse() * c.v, 1e-9));
+    }
+}
+
+TEST(KalmanFilterTest, FallsBackToLuWhenTheInnovationIsNotPositiveDefinite) {
+    auto c = makeSparseUpdateCase(17, 31);
+    c.R.setZero();
+    c.R.diagonal().setConstant(-1e4);
+    const Eigen::MatrixXd innovation = c.H * c.P * c.H.transpose() + c.R;
+    const Eigen::MatrixXd gain = c.P * c.H.transpose() * innovation.inverse();
+    Eigen::VectorXd x = c.x;
+    Eigen::MatrixXd P = c.P;
+    ASSERT_EQ(kalmanFilter(x, P, c.H, c.v, c.R), 0);
+    EXPECT_TRUE(x.isApprox(c.x + gain * c.v, 1e-9));
+    EXPECT_TRUE(P.isApprox(c.P - gain * c.H * c.P, 1e-9));
 }
 
 }  // namespace

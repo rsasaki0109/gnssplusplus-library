@@ -284,7 +284,8 @@ inline bool galileoSkip(const SatelliteId& sat, const Ephemeris& eph,
     if (sat.system != GNSSSystem::Galileo) {
         return false;
     }
-    if (!pppEnvOverrides().gal_inav) {
+    static const bool gal_inav = pppEnvOverrides().gal_inav;
+    if (!gal_inav) {
         return inav_only && !(eph.data_source_code & kGalInavClockBit);
     }
     if (!(eph.data_source_code & kGalInavClockBit)) {

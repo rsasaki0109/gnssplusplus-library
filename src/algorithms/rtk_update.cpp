@@ -90,8 +90,9 @@ InnovationStats computeInnovationStats(const Eigen::VectorXd& state,
         }
     }
 
+    const SparseDesign design(active_design);
     const Eigen::MatrixXd innovation_covariance =
-        active_design * active_covariance * active_design.transpose() + measurement_covariance;
+        design.timesTranspose(design.times(active_covariance)) + measurement_covariance;
     if (export_hph_diagonal) {
         stats.hph_diagonal =
             innovation_covariance.diagonal() - measurement_covariance.diagonal();
