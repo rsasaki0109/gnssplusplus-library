@@ -238,7 +238,16 @@ gnss attitude-view --demo --open
 flies the simulated flight again and again: the four receivers and the IMU send over TCP, `gnss multi-antenna-live`
 computes, and a page on your own machine (`http://127.0.0.1:8088/`) shows the drone with the computed attitude as a green frame. Switch
 antennas and the IMU off there while it flies: with two antennas it goes on, without any on the IMU alone, and with neither the green frame is
-gone. For your own receivers, let it read the output:
+gone.
+
+<video src="../attitude_live.mp4" poster="../attitude_live.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone flies above a village with a green frame, the computed attitude, on top of it. Its four antennas are struck out one after the other and the frame stays; it disappears when the IMU is struck out too and returns with the signals"></video>
+
+[Film](attitude_live.mp4) (21 s, no sound): one simulated flight at real speed, computed by `gnss multi-antenna-live` while the
+antennas were switched off one by one. On the IMU alone the attitude stays within 0.6° for 5 s; without the IMU, too, there is none; 0.1 s after
+the signals are back it is found again, at first with errors up to 2.7°. That fewer antennas do no worse here is chance: it is a
+single flight. Made with `scripts/promo/attitude_live/`.
+
+For your own receivers, let it read the output:
 
 ```bash
 gnss multi-antenna-live ... --out - | gnss attitude-view - --antenna 0.2,0.2,0 --antenna -0.2,-0.2,0 --open
