@@ -5,7 +5,7 @@ What to buy, where to put it, and how to get from cables to roll, pitch and head
 
 **In a hurry?** [One recording of 13 minutes](antenna_field_test.md) and one command judge the whole thing, with this page up to step 1 as preparation.
 
-**Nobody has done this with this software yet.** The commands were tried on simulated flights, on a real recording of five
+**Nobody has done this with this software yet**, as far as we know; if you do, [tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml). The commands were tried on simulated flights, on a real recording of five
 antennas from survey receivers, and on u-blox data made up from both, also through simulated serial ports. What a drone's own motors and radios do to the signals is unknown here.
 
 ## What you need
