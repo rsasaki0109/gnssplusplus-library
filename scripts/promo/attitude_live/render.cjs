@@ -1,4 +1,5 @@
 // Render the vertical film of film.js: node render.cjs DATA_DIR OUT.mp4 [ja|en] [only these frames, e.g. 30,280,500]
+// FILM=attitude_gap renders the film of that folder beside this one instead.
 //
 // DATA_DIR holds live.csv, made with `bash make_data.sh DATA_DIR`. Needs Playwright with Chromium and ffmpeg.
 // With a list of frames it writes OUT.mp4.<frame>.jpg instead.
@@ -29,7 +30,7 @@ async function main() {
     const browser = await chromium.launch(); // one each: pages of one browser draw one after the other
     const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
     page.on('pageerror', (error) => { console.error(error.message); process.exitCode = 1; });
-    await page.goto(`http://127.0.0.1:${server.address().port}/scripts/promo/attitude_live/index.html?lang=${lang}`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/scripts/promo/${process.env.FILM || 'attitude_live'}/index.html?lang=${lang}`);
     await page.waitForFunction('window.ready');
     return page;
   }));
