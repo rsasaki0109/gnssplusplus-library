@@ -134,7 +134,6 @@ The attitude from several antennas has never been tried on somebody's own receiv
 (such as the u-blox ZED-F9P), a board and an open sky, half an hour and one command tell how large its error is, with no reference instrument:
 
 - [Film and one-page instructions](https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/) (the picture and the film are simulated)
-- [Tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml), also if it failed. The recordings hold your place and are not needed
 
 ## Use the C++20 library
 

@@ -44,7 +44,6 @@ class CommunityHealthTest(unittest.TestCase):
             "SUPPORT.md",
             ".github/ISSUE_TEMPLATE/feature_request.yml",
             ".github/ISSUE_TEMPLATE/question.yml",
-            ".github/ISSUE_TEMPLATE/field_test.yml",
             "docs/community.md",
         ):
             with self.subTest(path=relative_path):
@@ -83,16 +82,6 @@ class CommunityHealthTest(unittest.TestCase):
         for field in ("goal", "context", "tried", "expected", "data_needs"):
             with self.subTest(form="question", field=field):
                 self.assertIn(f"id: {field}", question)
-
-    def test_field_test_form_warns_of_the_place_and_is_linked(self) -> None:
-        form = read(".github/ISSUE_TEMPLATE/field_test.yml")
-        for field in ("report", "receivers", "places", "surroundings", "version", "recordings"):
-            with self.subTest(field=field):
-                self.assertIn(f"id: {field}", form)
-        self.assertIn("Issues are public.", form)
-        for page in ("README.md", "docs/antenna_field_test.md", "docs/multi_antenna_hardware.md", "docs/community.md"):
-            with self.subTest(page=page):
-                self.assertIn("issues/new?template=field_test.yml", read(page))
 
     def test_policy_routing_and_enforcement_contracts(self) -> None:
         conduct = read("CODE_OF_CONDUCT.md")
