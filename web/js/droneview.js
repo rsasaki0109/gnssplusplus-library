@@ -10,7 +10,8 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const enu = (v) => new THREE.Vector3(v[0], v[2], -v[1]);
 const rgb = (c) => { const k = new THREE.Color(c); return [k.r, k.g, k.b]; };
 
-export function makeDroneView(canvas) {
+/** `label`: size of the name tags, `village`: see buildVillage; both only for the film of scripts/promo/drone_page. */
+export function makeDroneView(canvas, { label = 1, village = { houses: 170, trees: 420, ball: [9, 6] } } = {}) {
   const gl = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, preserveDrawingBuffer: true });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -21,7 +22,7 @@ export function makeDroneView(canvas) {
   const sun = new THREE.DirectionalLight(0xffeccf, 2.4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 5, far: 12 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.004; // the drone's own shadow; the ground is too far down to matter
   sun.target.position.copy(at); sun.position.copy(at).add(new THREE.Vector3(3.8, 7.8, 3.3)); scene.add(sun, sun.target);
-  buildVillage(scene, { houses: 170, trees: 420, ball: [9, 6] });
+  buildVillage(scene, village);
   let drone = null; let places = []; let reach = 1; // how much larger than a 40 cm drone
   const glass = (more = {}) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, ...more });
   const layer = (material, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.frustumCulled = false; m.renderOrder = order; scene.add(m); return m; };
@@ -85,7 +86,7 @@ export function makeDroneView(canvas) {
     for (const n of used) if (n !== wave) { const u = enu(SATELLITES[n].dir); const facing = clamp((0.75 - camera.position.clone().sub(at).normalize().dot(u)) / 0.3, 0, 1); if (facing) fronts(pos, col, u, shift, 0.35, 2.6, 0.085, 0.16 * facing, 0.85 * facing); }
     if (wave !== null) fronts(pos, col, enu(SATELLITES[wave].dir), shift, -0.6, 1.7, 0.42, 0.09, 0.9);
     redo(waves, pos, col); drawAnswer(); renderer.render(scene, camera);
-    const ctx = canvas.getContext('2d'); ctx.drawImage(gl, 0, 0); const q = scale * clamp(canvas.clientWidth / 760, 0.72, 1.1);
+    const ctx = canvas.getContext('2d'); ctx.drawImage(gl, 0, 0); const q = label * scale * clamp(canvas.clientWidth / 760, 0.72, 1.1);
     const pill = (text, x, y, color, r) => { ctx.font = `700 ${14 * q}px ${FONT}`; const w = Math.max(2 * r, ctx.measureText(text).width + 16 * q); ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x - w / 2, y - r, w, 2 * r, r); ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + q); };
     const placed = [];
     for (const n of used) {
@@ -98,7 +99,7 @@ export function makeDroneView(canvas) {
     });
   }
   return {
-    draw, setPlaces, setFits,
+    draw, setPlaces, setFits, view,
     turn(dx, dy) { view.az = (view.az + dx * 0.4 + 360) % 360; view.el = clamp(view.el + dy * 0.3, -12, 85); },
     zoom(k) { view.dist = clamp(view.dist * k, 1, 6); },
   };
