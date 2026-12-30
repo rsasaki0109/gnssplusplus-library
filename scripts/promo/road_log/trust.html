@@ -12,9 +12,10 @@ canvas{position:absolute;inset:0}
 .s{position:absolute;left:0;right:0;opacity:0;text-align:center}.top{top:200px}
 h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-shadow:0 4px 30px #060a13c0,0 0 10px #060a13}
 .m{color:#4df0b4}.w{color:#ff6b78}.y{color:#ffe04d}.g{color:#a9b7d0}
-#cover{position:absolute;inset:0;opacity:0;text-align:center}#cover h1{position:absolute;left:0;right:0;top:150px;font-size:134px;line-height:1.14}#cover .big{font-size:250px}
-#cover .two{position:absolute;left:60px;right:60px;top:1375px;display:grid;grid-template-columns:1fr 1fr;gap:24px;font-size:42px;line-height:1.3}#cover .two div{background:#0a1220f0;border-radius:26px;padding:22px 0 26px}#cover .two b{display:block;font-size:92px;font-weight:900}
-#foot{position:absolute;left:30px;right:30px;bottom:110px;text-align:center;font-size:24px;line-height:1.5;color:#d3dcea}
+#cover{position:absolute;inset:0;opacity:0;text-align:center}#hook{position:absolute;inset:0;width:1080px;height:1920px}#cover svg{position:absolute;inset:0;font-family:inherit;font-weight:900}
+#cover:before{content:'';position:absolute;inset:0;z-index:1;background:linear-gradient(#060a13b0 0,#060a1368 22%,#060a1300 38%,#060a1300 74%,#060a13d0 88%,#060a13f0 100%)}#cover>*{z-index:2}#cover #hook{z-index:0}
+#cover h1{position:absolute;left:0;right:0;top:150px;font-size:138px;line-height:1.16}
+#foot{position:absolute;z-index:3;left:30px;right:30px;bottom:110px;text-align:center;font-size:24px;line-height:1.5;color:#d3dcea}
 .panel{width:1000px;margin:auto;background:#0a1220f2;border-radius:30px}
 .rows{padding:22px 40px 12px}.row{display:grid;grid-template-columns:1fr 200px 270px;align-items:center;text-align:left;font-size:50px;font-weight:900;height:104px}.row i{font-style:normal;text-align:center;border-radius:16px;background:#fff;color:#060a13;padding:6px 0;font-size:46px}.row i.no{background:#46598a;color:#fff}.row b{text-align:right;font-size:78px;font-variant-numeric:tabular-nums}.row small{font-size:42px}
 #logo{position:absolute;left:36px;top:36px;width:84px;border-radius:10px;opacity:0}#full{position:absolute;inset:0;background:#060a13;opacity:0}
@@ -29,13 +30,13 @@ h1{font-size:88px;line-height:1.28;font-weight:900;letter-spacing:.01em;text-sha
 <div class="s" id="qp" style="top:560px"><div class="panel" id="table"></div></div>
 <div class="s" id="f" style="top:600px"><h1 style="font-size:104px" id="h6"></h1><div class="btn" id="btn"></div>
  <p style="margin-top:44px;font-size:38px;color:#c4cede">github.com/rsasaki0109/gnssplusplus-library</p></div>
-<div id="cover"><h1 id="h0"></h1><div class="two" id="two"></div></div>
+<div id="cover"><img id="hook" alt=""><svg id="tag" width="1080" height="1920"></svg><h1 id="h0"></h1></div>
 <div id="foot"></div>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-// What a robot is told while RTK says FIX. Data: prepare_trust.py (after prepare_why.py). Japanese, or English with ?lang=en.
+// What a robot is told while RTK says FIX. Data: prepare_trust.py (after prepare_why.py); the opening: robots.py. Japanese, or English with ?lang=en.
 const EN=new URLSearchParams(location.search).get('lang')==='en',tx=(ja,en)=>EN?en:ja,$=i=>document.getElementById(i),get=async u=>(await fetch(u)).json(),P=await get('/why/data.json'),D=await get('/trust/data.json'),G=P.photo;
 if(EN)document.documentElement.lang='en';
 await Promise.all(['700','900'].flatMap(w=>[document.fonts.load(w+' 40px NS','走'),document.fonts.load(w+' 40px NL','a')]));
@@ -88,8 +89,15 @@ function show(t,o={}){const high=o.high??0,p=walk(t),z=p[2]+.12;lit.opacity=high
  const e=err(t,DEMO);o.far?gap():gap([p[0],p[1],z],[p[0]+e[0],p[1]+e[1],z]);const v={...NEAR,...o.view};orbit(o.at??HOME,o.z??z+.2,v.tilt,v.az,v.dist,v.y);R.render(sc,cam)}
 const span=(c,s)=>`<span class="${c}">${s}</span>`,m2=v=>v.toFixed(2),worst=len(HOLD,DEMO),own=len(HOLD,ROBOT),cm=v=>Math.round(100*v);
 const rate=q=>Math.round(100*q.share),us=D.totals[ROBOT],SG=D.signals,shut=SG.map(q=>q[3]);
-$('h0').innerHTML=tx(`「FIX」なのに、<br>${span('w big',m2(worst)+' m')}<br>ズレている。`,`RTK says FIX.<br>It is ${span('w','off by')}<br>${span('w big',m2(worst)+' m')}`);
-$('two').innerHTML=`<div>RTKLIB demo5<b class="w">${m2(worst)} m</b>FIX</div><div>libgnss++<b class="m">${m2(own)} m</b>FIX</div>`;
+$('h0').innerHTML=tx(`どっちも「FIX」。<br>${span('w','1 台は、ウソ。')}`,`Both say FIX.<br>${span('w','One is lying.')}`);
+// The opening: frames of robots.py, 30 a second, and in tags.json where the robots stand in them.
+const HK=await get('/hook/tags.json'),FRAMES=Object.keys(HK).length;
+async function hook(t){const f=Math.min(FRAMES-1,Math.round(t*30)),q=HK[f],k=q.k;$('hook').src=`/hook/${String(f).padStart(4,'0')}.jpg`;await $('hook').decode();
+ const tag=(p,word,sub,c,o)=>`<g opacity="${o}" transform="translate(${p[0]} ${p[1]-26})"><path d="M0 0l-16-20h32z" fill="${c}"/><rect x="-98" y="-112" width="196" height="94" rx="20" fill="${c}"/><text y="-44" text-anchor="middle" font-size="66" fill="#060a13">${word}</text>${sub?`<text y="-134" text-anchor="middle" font-size="46" fill="${c}" stroke="#060a13" stroke-width="10" paint-order="stroke">${sub}</text>`:''}</g>`;
+ const a=q.gt,b=q.gf,d=ease((t-1.7)/.35),e=[mix(a[0],b[0],d),mix(a[1],b[1],d)],m=[(a[0]+b[0])/2,(a[1]+b[1])/2],on=ease((t-1.95)/.2);
+ $('tag').innerHTML=(d>0?`<path d="M${a}L${e}" stroke="#060a13" stroke-width="20" stroke-linecap="round" opacity=".5"/><path d="M${a}L${e}" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-dasharray="2 22"/>`:'')
+  +tag(q.true,'FIX',k>.5?tx('本物','real'):'',k>.5?OURS:'#fff',1)+tag(q.fake,'FIX',k>.5?tx('ウソ','not here'):'',k>.5?BAD:'#fff',1)
+  +`<text x="${m[0]}" y="${m[1]+235}" text-anchor="middle" font-size="150" fill="#fff" stroke="#060a13" stroke-width="22" paint-order="stroke" opacity="${on}">${m2(worst)} m</text>`}
 $('h1').innerHTML=tx(`香港を、ロボットが<br>${span('y','62 分走った記録。')}`,`A robot drove Hong<br>Kong for ${span('y','62 minutes.')}`);
 $('h2').innerHTML=tx(`「FIX」と出たまま、<br>${span('w','位置がズレていく。')}`,`It keeps saying FIX<br>${span('w','while it drifts away.')}`);
 $('h3').innerHTML=tx(`同じ記録、同じ数秒を<br>${span('m','libgnss++ で。')}`,`Same log, same time,<br>${span('m','with libgnss++.')}`);
@@ -144,12 +152,12 @@ function table(k){const order=[ROBOT,2,0,1],name={[ROBOT]:['libgnss++','--preset
  let s=`<svg width="1000" height="850" style="font-family:inherit;font-weight:900"><text x="640" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('FIX 率','FIX rate')}</text><text x="950" y="70" text-anchor="end" font-size="34" fill="#c9d4ea">${tx('50 cm 超のズレ','Off &gt; 50 cm')}</text>`;
  order.forEach((c,i)=>{const q=D.totals[c],y=100+i*186,a=ease((k-.15*i)/.35),col=c===ROBOT?OURS:'#ffffff',num=c===ROBOT?OURS:BAD;s+=`<g opacity="${a}">${c===ROBOT?`<rect x="20" y="${y}" width="960" height="170" rx="20" fill="#0f3a36"/>`:`<path d="M40 ${y}H960" stroke="#46598a" stroke-width="2"/>`}<text x="50" y="${y+80}" font-size="54" fill="${col}">${name[c][0]}</text><text x="50" y="${y+132}" font-size="34" fill="#c9d4ea" font-weight="700">${name[c][1]}</text><text x="680" y="${y+120}" text-anchor="end" font-size="104" fill="${col}">${rate(q)}%</text><text x="950" y="${y+120}" text-anchor="end" font-size="80" fill="${num}">${q.wrong}</text></g>`});$('table').innerHTML=s+'</svg>'}
 
-const seg={p1:[0,2.6],a:[2.6,7.8],o:[7.8,11.6],w:[11.6,16.2],n1:[16.2,21.6],n2:[21.6,26.4],n3:[26.4,31.2],n4:[31.2,36.4],q:[36.4,40.6],f:[40.6,43.4]},COVER=1;window.DURATION=43.4+COVER;
+const seg={p1:[0,2.6],a:[2.6,7.8],o:[7.8,11.6],w:[11.6,16.2],n1:[16.2,21.6],n2:[21.6,26.4],n3:[26.4,31.2],n4:[31.2,36.4],q:[36.4,40.6],f:[40.6,43.4]},COVER=FRAMES/30;window.DURATION=43.4+COVER;
 const vis=(t,[a,b],f=.25)=>cl(Math.min((t-a)/f+(a===0?1:0),(b-t)/f)),NS=['w','n1','n2','n3','n4'],IDS=['p1','a','o',...NS,'q','f','lp','wp','sp','qp','full'];
 const credit=tx('走行データ: FieldNav ／ 比較: RTKLIB EX 2.5.1（demo5）付属の urban 設定','Robot log: FieldNav ／ Compared: RTKLIB EX 2.5.1 (demo5), its own urban configs')+'<br>3D models: Open3Dhk (3d.map.gov.hk) ／ Aerial Photograph from Lands Department<br>© The Government of the Hong Kong SAR, CSDI Portal';
-window.renderAt=t=>{
+window.renderAt=async t=>{
  for(const i of IDS)$(i).style.opacity=0;$('cover').style.opacity=t<COVER?1:0;$('logo').style.opacity=1;
- if(t<COVER){show(HOLD,{ours:1,view:{dist:6.9,y:1115,az:222}});$('foot').innerHTML=tx('同じロボットの公開記録、同じ 1 秒。白 = 本当の位置、赤 = demo5、緑 = libgnss++。マスは 1 m','Same log, same second. White: true position. Red: demo5. Green: libgnss++')+'<br>'+credit;return}
+ if(t<COVER){await hook(t);$('foot').innerHTML=tx('ロボットの姿と場面はイメージ。1.29 m のズレは実際の記録から（次の場面）','The robots and the scene are illustrations. The 1.29 m is from a real log (next)')+`<br>${tx('ロボット','Robot')}: Unitree A1 ／ 3D models: Open3Dhk (3d.map.gov.hk)<br>© The Government of the Hong Kong SAR, CSDI Portal`;return}
  t-=COVER;for(const i of['p1','a','o',...NS,'q'])$(i).style.opacity=vis(t,seg[i]);
  const play=(k,d)=>mix(HOLD-7,HOLD,cl(k/d));
  if(t<seg.p1[1]){const k=ease((t-.9)/1.7),e=1-Math.pow(1-k,2);show(HOLD-7,{upto:mix(T[0][0],t1,ease(t/1.2)),far:k<.85,line:k<.7?3.4*Math.exp(-6*k):0,high:1-ease((k-.45)/.4),at:[mix(mid[0],HOME[0],e),mix(mid[1],HOME[1],e)],z:(HOME[2]+.32)*k,view:{tilt:NEAR.tilt*k,az:mix(360,NEAR.az,k),dist:Math.exp(mix(Math.log(ALL*wide),Math.log(NEAR.dist),k))}})}

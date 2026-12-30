@@ -18,8 +18,8 @@ if sys.argv[2:] == ["blame"]:
 if sys.argv[2:] == ["why"]:  # why.html
     DUR, CUTS = 28.0, [1.0, 4.0, 7.6, 9.6, 12.1, 14.2, 18.0, 22.2, 25.4]
 if sys.argv[2:] == ["trust"]:  # trust.html
-    DUR, CUTS = 44.4, [1.0, 3.6, 8.8, 12.6, 17.2, 22.6, 27.4, 32.2, 37.4, 41.6]
-HIT = 2.6 if sys.argv[2:] == ["blame"] else None  # the robot meets the wall
+    DUR, CUTS = 47.2, [3.8, 6.4, 11.6, 15.4, 20.0, 25.4, 30.2, 35.0, 40.2, 44.4]
+HIT = {"blame": 2.6, "trust": 1.3}.get("".join(sys.argv[2:]))  # the robot meets the wall; one robot turns red
 rng = np.random.default_rng(1)
 n = int(SR * DUR)
 t = np.arange(n) / SR
