@@ -546,6 +546,14 @@ public:
      * dropped when it reaches that many entries; results are unaffected, only recomputed.
      */
     void setSatelliteStateCacheLimit(size_t max_entries) { satellite_state_cache_limit_ = max_entries; }
+
+    /**
+     * @brief Limit for programs that go through the epochs once, in order.
+     *
+     * An epoch adds about 100 entries of 150 bytes and never reads those of
+     * earlier epochs, so this many (0.3 MB) hold any single epoch.
+     */
+    static constexpr size_t kSequentialStateCacheLimit = 2048;
     size_t satelliteStateCacheSize() const { return satellite_state_cache_.size(); }
 
 private:

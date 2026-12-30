@@ -380,6 +380,21 @@ bool RTKProcessor::applyDopplerTimeUpdate(const ObservationData& rover_obs,
         sigma * sigma * Matrix3d::Identity(), 0.0);
 }
 
+PositionSolution RTKProcessor::epochSpp(
+    const ObservationData& rover_obs,
+    const NavigationData& nav) {
+    if (epoch_spp_solved_) {
+        return current_spp_solution_;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    auto spp = spp_processor_.processEpoch(rover_obs, nav);
+    debug_telemetry_.stage_spp_ms +=
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started)
+            .count();
+    return spp;
+}
+
 void RTKProcessor::resetPositionToSPP(
     const ObservationData& rover_obs,
     const NavigationData& nav) {
@@ -435,7 +450,7 @@ void RTKProcessor::resetPositionToSPP(
                   position_velocity_process_noise_ecef,
                   velocity_initial_covariance_ecef,
                   rtk_config_.ins_time_update_position_q_floor_m2,
-                  VELOCITY_STATE_INDEX)
+                  velocityStateIndex())
             : rtk_ins_time_update::apply(
                   filter_state_.state, filter_state_.covariance,
                   position_delta_ecef, position_process_noise_ecef,
@@ -489,12 +504,7 @@ void RTKProcessor::resetPositionToSPP(
     // relative baseline and only uses absolute rover hints when they exist.
     Vector3d rover_pos;
     double var_pos = moving_base_mode ? 25.0 : 900.0;
-    const auto spp_started = std::chrono::steady_clock::now();
-    const auto spp = spp_processor_.processEpoch(rover_obs, nav);
-    debug_telemetry_.stage_spp_ms +=
-        std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - spp_started)
-            .count();
+    const auto spp = epochSpp(rover_obs, nav);
     if (moving_base_mode) {
         if (rover_obs.receiver_position.norm() > 1e6) {
             rover_pos = rover_obs.receiver_position;

@@ -102,8 +102,18 @@ struct RTKProcessorTestAccess {
 
     using DDPair = RTKProcessor::DDPair;
     static constexpr int kStateCount = RTKProcessor::NX;
+    // Full-layout index, for a state the test builds itself. After
+    // processRTKEpoch() read n1_indices / n2_indices instead: the filter then
+    // holds the tracked satellites only.
     static int ambiguityIndex(const SatelliteId& satellite, int freq) {
-        return RTKProcessor::IB(satellite, freq);
+        return RTKProcessor::ambiguityStateIndex(satellite, freq);
+    }
+    static const std::vector<int>& layoutSlots(const RTKProcessor& processor) {
+        return processor.state_layout_.slots;
+    }
+    static void resetLayout(RTKProcessor& processor) { processor.state_layout_ = {}; }
+    static int layoutIndex(const RTKProcessor& processor, const SatelliteId& satellite, int freq) {
+        return processor.IB(satellite, freq);
     }
 };
 
@@ -199,7 +209,6 @@ TEST(RTKIteratedUpdateTest, RelinearizationFromPriorDoesNotRecountEpochMeasureme
     const auto prns = synthetic_rtk_scene::visible(
         nav, synthetic_rtk_scene::epochTime(0), rover_position, 15);
     ASSERT_GE(prns.size(), 6U);
-    const int reference = Peer::ambiguityIndex(SatelliteId(GNSSSystem::GPS, prns[0]), 0);
     auto run = [&](int kf_iterations, bool relinearize_from_prior) {
         RTKProcessor processor;
         auto config = processor.getRTKConfig();
@@ -233,6 +242,8 @@ TEST(RTKIteratedUpdateTest, RelinearizationFromPriorDoesNotRecountEpochMeasureme
     const auto single = run(1, true);
     const auto iterated = run(4, true);
     const auto legacy = run(4, false);
+    // The three runs track the same satellites, so they share one layout.
+    const int reference = single.n1_indices.at(SatelliteId(GNSSSystem::GPS, prns[0]));
     EXPECT_EQ(run(1, false).covariance, single.covariance);
     for (int axis = 0; axis < 3; ++axis) {
         SCOPED_TRACE(axis);
@@ -244,13 +255,105 @@ TEST(RTKIteratedUpdateTest, RelinearizationFromPriorDoesNotRecountEpochMeasureme
                2.0 * state.covariance(reference, index);
     };
     for (std::size_t i = 1; i < prns.size(); ++i) {
-        const int index = Peer::ambiguityIndex(SatelliteId(GNSSSystem::GPS, prns[i]), 0);
+        const int index = single.n1_indices.at(SatelliteId(GNSSSystem::GPS, prns[i]));
         SCOPED_TRACE(static_cast<int>(prns[i]));
         ASSERT_NE(single.state(index), 0.0);
         EXPECT_NEAR(ddVariance(iterated, index) / ddVariance(single, index), 1.0, 1e-3);
         EXPECT_NEAR(ddVariance(legacy, index) / ddVariance(single, index), 0.5, 0.01);
         EXPECT_NEAR(iterated.state(reference) - iterated.state(index),
                     single.state(reference) - single.state(index), 1e-3);
+    }
+}
+
+TEST(RTKStateLayoutTest, HoldsTrackedSatellitesOnlyAndSurvivesASatelliteChange) {
+    // The filter keeps slots for the tracked satellites, not for all 384. When
+    // the set changes it has to end where a filter with the full layout ends.
+    const auto nav = synthetic_rtk_scene::constellation();
+    const Vector3d base_position(6378137, 0, 0);
+    const Vector3d rover_position = base_position + Vector3d(40, 30, 10);
+    const auto all = synthetic_rtk_scene::visible(
+        nav, synthetic_rtk_scene::epochTime(0), rover_position, 15);
+    ASSERT_GE(all.size(), 7U);
+    auto makeProcessor = [&](RTKProcessor& processor) {
+        auto config = processor.getRTKConfig();
+        config.elevation_mask = 5 * M_PI / 180;
+        processor.setRTKConfig(config);
+        ProcessorConfig spp_config;
+        spp_config.elevation_mask = 5;
+        spp_config.use_ionosphere_model = false;
+        spp_config.use_troposphere_model = false;
+        ASSERT_TRUE(processor.initialize(spp_config));
+        processor.setBasePosition(base_position);
+    };
+    auto process = [&](RTKProcessor& processor, int epoch, const std::vector<uint8_t>& prns) {
+        const auto time = synthetic_rtk_scene::epochTime(epoch);
+        return processor.processRTKEpoch(
+            synthetic_rtk_scene::observations(nav, time, rover_position, 30, prns, 0),
+            synthetic_rtk_scene::observations(nav, time, base_position, 10, prns, 500), nav);
+    };
+    // Rewrites the filter to the full layout, as every epoch used to hold it.
+    auto expand = [&](RTKProcessor& processor) {
+        const auto slots = Peer::layoutSlots(processor);
+        const auto compact = Peer::filter_state_(processor);
+        const int n = static_cast<int>(slots.size());
+        std::vector<int> full{0, 1, 2, 3, 4};
+        for (int block = 0; block < 4; ++block) {
+            for (int slot : slots) full.push_back(5 + block * 384 + slot);
+        }
+        ASSERT_EQ(compact.state.size(), 5 + 4 * n);
+        auto& state = Peer::filter_state_(processor);
+        const int size = 5 + 4 * 384;
+        state.state = VectorXd::Zero(size);
+        state.covariance = MatrixXd::Zero(size, size);
+        for (std::size_t row = 0; row < full.size(); ++row) {
+            state.state(full[row]) = compact.state(row);
+            for (std::size_t col = 0; col < full.size(); ++col) {
+                state.covariance(full[row], full[col]) = compact.covariance(row, col);
+            }
+        }
+        for (auto& [sat, index] : state.n1_indices) index = Peer::ambiguityIndex(sat, 0);
+        for (auto& [sat, index] : state.n2_indices) index = Peer::ambiguityIndex(sat, 1);
+        for (auto& pair : Peer::last_dd_pairs_(processor)) {
+            pair.ref_idx = Peer::ambiguityIndex(pair.ref_sat, pair.freq);
+            pair.sat_idx = Peer::ambiguityIndex(pair.sat, pair.freq);
+        }
+        Peer::resetLayout(processor);
+    };
+
+    // The lowest PRN comes in later, so every slot moves; the highest goes.
+    const std::vector<uint8_t> first(all.begin() + 1, all.end());
+    const std::vector<uint8_t> second(all.begin(), all.end() - 1);
+    RTKProcessor processor;
+    RTKProcessor rebuilt;
+    makeProcessor(processor);
+    makeProcessor(rebuilt);
+    for (int epoch = 0; epoch < 4; ++epoch) {
+        process(processor, epoch, first);
+        process(rebuilt, epoch, first);
+    }
+    EXPECT_EQ(Peer::filter_state_(processor).state.size(),
+              5 + 4 * static_cast<int>(first.size()));
+    expand(rebuilt);
+    for (int epoch = 4; epoch < 8; ++epoch) {
+        SCOPED_TRACE(epoch);
+        const auto solution = process(processor, epoch, second);
+        const auto reference = process(rebuilt, epoch, second);
+        ASSERT_TRUE(solution.isValid());
+        EXPECT_EQ(solution.status, reference.status);
+        EXPECT_EQ(solution.position_ecef, reference.position_ecef);
+        EXPECT_EQ(solution.position_covariance, reference.position_covariance);
+    }
+    const auto& state = Peer::filter_state_(processor);
+    EXPECT_EQ(state.n1_indices.size(), second.size());
+    EXPECT_LE(state.state.size(), 5 + 4 * static_cast<int>(all.size()));
+    for (const auto& [sat, index] : state.n1_indices) {
+        EXPECT_EQ(index, Peer::layoutIndex(processor, sat, 0));
+        EXPECT_NE(state.state(index), 0.0) << sat.toString();
+        EXPECT_GT(state.covariance(index, index), 0.0) << sat.toString();
+    }
+    for (const auto& pair : Peer::last_dd_pairs_(processor)) {
+        EXPECT_EQ(pair.ref_idx, Peer::layoutIndex(processor, pair.ref_sat, pair.freq));
+        EXPECT_EQ(pair.sat_idx, Peer::layoutIndex(processor, pair.sat, pair.freq));
     }
 }
 

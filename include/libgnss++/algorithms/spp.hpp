@@ -538,6 +538,25 @@ namespace spp_utils {
         GNSSSystem clock_group = GNSSSystem::UNKNOWN;
     };
 
+    /**
+     * @brief Which leave-one-out candidates selectRaimFdeCandidate() could pick.
+     *
+     * A re-solve without row i cannot leave a smaller residual RMS than the
+     * unweighted least-squares fit of the other rows, which one factorization
+     * gives for every i. Candidates whose bound misses the improvement
+     * thresholds, with a margin for the linearization, need no re-solve.
+     *
+     * @param rows All rows of the solution; variances are not used.
+     * @param use_fit_bound false: only the bound of zero is used, for callers
+     * whose re-solve could also drop other rows.
+     * @return One flag per row; true when the re-solve is needed.
+     */
+    std::vector<bool> raimFdeCandidatesToSolve(double baseline_rms,
+                                               const std::vector<FaultTestRow>& rows,
+                                               double min_improvement_ratio,
+                                               double min_improvement_m,
+                                               bool use_fit_bound = true);
+
     struct FaultSearch {
         int max_exclusions = 0;
         double test_sigma = 3.0;  ///< chi-square limit as a normal quantile

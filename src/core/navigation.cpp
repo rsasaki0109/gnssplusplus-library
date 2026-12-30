@@ -284,7 +284,8 @@ inline bool galileoSkip(const SatelliteId& sat, const Ephemeris& eph,
     if (sat.system != GNSSSystem::Galileo) {
         return false;
     }
-    if (!pppEnvOverrides().gal_inav) {
+    static const bool gal_inav = pppEnvOverrides().gal_inav;
+    if (!gal_inav) {
         return inav_only && !(eph.data_source_code & kGalInavClockBit);
     }
     if (!(eph.data_source_code & kGalInavClockBit)) {
@@ -512,15 +513,8 @@ NavigationData::SatelliteGeometry NavigationData::calculateGeometry(
     Vector3d los = satellite_pos - receiver_pos;
     geom.distance = los.norm();
     
-    double lat = 0.0;
-    double lon = 0.0;
-    double height = 0.0;
-    ecefToGeodetic(receiver_pos, lat, lon, height);
-
-    const double sin_lat = std::sin(lat);
-    const double cos_lat = std::cos(lat);
-    const double sin_lon = std::sin(lon);
-    const double cos_lon = std::cos(lon);
+    const auto [sin_lat, cos_lat, sin_lon, cos_lon] =
+        navigation_internal::geodeticFrame(receiver_pos);
 
     Vector3d east(-sin_lon, cos_lon, 0.0);
     Vector3d north(-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat);

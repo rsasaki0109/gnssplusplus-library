@@ -23,6 +23,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <stdexcept>
 
 #include "rtk_internal.hpp"
 
@@ -66,6 +67,138 @@ double RTKProcessor::varerr(double elevation, bool is_phase, double snr_dbhz) co
         }
     }
     return variance;
+}
+
+// ============================================================
+// State layout: slots for the tracked satellites only
+// ============================================================
+int RTKProcessor::StateLayout::position(int slot) const {
+    if (!compact) return slot;
+    const auto it = std::lower_bound(slots.begin(), slots.end(), slot);
+    return it != slots.end() && *it == slot ? static_cast<int>(it - slots.begin()) : -1;
+}
+
+int RTKProcessor::layoutPosition(const SatelliteId& sat) const {
+    const int position = state_layout_.position(satelliteSlot(sat));
+    if (position < 0) {
+        throw std::logic_error("RTK state has no slot for " + sat.toString());
+    }
+    return position;
+}
+
+std::vector<int> RTKProcessor::observedSlots(const ObservationData& rover_obs) const {
+    // collectSatelliteData() can only return satellites that pass these tests.
+    std::vector<int> slots;
+    slots.reserve(rover_obs.observations.size());
+    for (const auto& obs : rover_obs.observations) {
+        if (!isEnabledRTKSystem(rtk_config_, obs.satellite.system) ||
+            !isUsableRTKSatellite(obs.satellite)) {
+            continue;
+        }
+        slots.push_back(satelliteSlot(obs.satellite));
+    }
+    std::sort(slots.begin(), slots.end());
+    slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+    return slots;
+}
+
+void RTKProcessor::initializeStateLayout(const ObservationData& rover_obs) {
+    const std::vector<int> observed = observedSlots(rover_obs);
+    std::set<int> kept(observed.begin(), observed.end());
+    keepHeldPairSlots(kept);
+    state_layout_.slots.assign(kept.begin(), kept.end());
+    state_layout_.compact = true;
+    reindexHeldPairs();
+}
+
+void RTKProcessor::keepHeldPairSlots(std::set<int>& slots) const {
+    for (const auto& pair : last_dd_pairs_) {
+        slots.insert(satelliteSlot(pair.ref_sat));
+        slots.insert(satelliteSlot(pair.sat));
+    }
+}
+
+void RTKProcessor::reindexHeldPairs() {
+    for (auto& pair : last_dd_pairs_) {
+        pair.ref_idx = IB(pair.ref_sat, pair.freq);
+        pair.sat_idx = IB(pair.sat, pair.freq);
+    }
+}
+
+void RTKProcessor::updateStateLayout(const ObservationData& rover_obs) {
+    const std::vector<int> observed = observedSlots(rover_obs);
+    if (state_layout_.compact &&
+        std::includes(state_layout_.slots.begin(), state_layout_.slots.end(),
+                      observed.begin(), observed.end())) {
+        return;
+    }
+
+    const int old_satellites = state_layout_.satellites();
+    const int old_velocity_index = velocityStateIndex();
+    const int old_size = static_cast<int>(filter_state_.state.size());
+    const int velocity_states = old_size - old_velocity_index;
+    if (velocity_states < 0) return;
+
+    // Keep the observed satellites and every one something still refers to.
+    std::set<int> kept(observed.begin(), observed.end());
+    for (const auto* indices : {&filter_state_.iono_indices, &filter_state_.n1_indices,
+                                &filter_state_.n2_indices, &filter_state_.n5_indices}) {
+        for (const auto& entry : *indices) kept.insert(satelliteSlot(entry.first));
+    }
+    keepHeldPairSlots(kept);
+    for (int position = 0; position < old_satellites; ++position) {
+        for (int block = 0; block < 1 + FREQ_SLOTS; ++block) {
+            const int index = REAL_STATES + block * old_satellites + position;
+            if (filter_state_.state(index) != 0.0 ||
+                filter_state_.covariance(index, index) != 0.0) {
+                kept.insert(state_layout_.compact ? state_layout_.slots[position] : position);
+                break;
+            }
+        }
+    }
+
+    StateLayout layout;
+    layout.compact = true;
+    layout.slots.assign(kept.begin(), kept.end());
+    const int satellites = layout.satellites();
+    const int velocity_index = REAL_STATES + (1 + FREQ_SLOTS) * satellites;
+    const int size = velocity_index + velocity_states;
+
+    // moved[old index] = new index, -1 for a dropped slot.
+    std::vector<int> moved(static_cast<size_t>(old_size), -1);
+    for (int i = 0; i < REAL_STATES; ++i) moved[i] = i;
+    for (int position = 0; position < old_satellites; ++position) {
+        const int target =
+            layout.position(state_layout_.compact ? state_layout_.slots[position] : position);
+        if (target < 0) continue;
+        for (int block = 0; block < 1 + FREQ_SLOTS; ++block) {
+            moved[REAL_STATES + block * old_satellites + position] =
+                REAL_STATES + block * satellites + target;
+        }
+    }
+    for (int i = 0; i < velocity_states; ++i) {
+        moved[old_velocity_index + i] = velocity_index + i;
+    }
+
+    VectorXd state = VectorXd::Zero(size);
+    MatrixXd covariance = MatrixXd::Zero(size, size);
+    for (int col = 0; col < old_size; ++col) {
+        if (moved[col] < 0) continue;
+        state(moved[col]) = filter_state_.state(col);
+        for (int row = 0; row < old_size; ++row) {
+            if (moved[row] >= 0) {
+                covariance(moved[row], moved[col]) = filter_state_.covariance(row, col);
+            }
+        }
+    }
+    filter_state_.state = std::move(state);
+    filter_state_.covariance = std::move(covariance);
+    state_layout_ = std::move(layout);
+    for (auto& [sat, index] : filter_state_.iono_indices) index = II(sat);
+    for (auto& [sat, index] : filter_state_.n1_indices) index = IB(sat, 0);
+    for (auto& [sat, index] : filter_state_.n2_indices) index = IB(sat, 1);
+    for (auto& [sat, index] : filter_state_.n5_indices) index = IB(sat, 2);
+    reindexHeldPairs();
 }
 
 // ============================================================

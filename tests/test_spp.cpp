@@ -3,19 +3,24 @@
 #include <libgnss++/algorithms/spp.hpp>
 #include <libgnss++/core/coordinates.hpp>
 #include <libgnss++/core/constants.hpp>
+#include <libgnss++/core/plain_decimal.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/models/ionosphere.hpp>
+#include <libgnss++/models/troposphere.hpp>
 
 #include <algorithm>
 #include <array>
 #include <iostream>
 #include <memory>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <random>
 #include <string>
+#include <thread>
 #include <vector>
 #include <set>
 
@@ -316,6 +321,32 @@ TEST(NavigationTest, SatelliteStateMemoStaysBoundedWhenALimitIsSet) {
     EXPECT_EQ(ca, cb);
 }
 
+TEST(ReceiverGeometryTest, DoesNotDependOnThePositionsAskedForBefore) {
+    // Geometry and troposphere keep the terms of the last receiver positions.
+    const NavigationData nav;
+    const Vector3d satellite(-1.2e7, 1.9e7, 1.4e7);
+    const std::vector<Vector3d> receivers{Vector3d(-3957240.0, 3310370.0, 3737530.0),
+                                          Vector3d(-3957239.9999, 3310370.0, 3737530.0),
+                                          Vector3d(-3961905.0, 3348993.0, 3698211.0)};
+    std::vector<NavigationData::SatelliteGeometry> geometry;
+    std::vector<double> delay;
+    for (const auto& receiver : receivers) {
+        // A new thread starts with nothing kept.
+        std::thread([&] {
+            geometry.push_back(nav.calculateGeometry(receiver, satellite));
+            delay.push_back(models::tropDelaySaastamoinen(receiver, 0.6));
+        }).join();
+    }
+    EXPECT_NE(geometry[0].elevation, geometry[1].elevation);
+    for (const std::size_t i : {0, 1, 0, 0, 2, 1, 2, 0, 1, 1, 2}) {
+        SCOPED_TRACE(i);
+        const auto again = nav.calculateGeometry(receivers[i], satellite);
+        EXPECT_EQ(again.elevation, geometry[i].elevation);
+        EXPECT_EQ(again.azimuth, geometry[i].azimuth);
+        EXPECT_EQ(models::tropDelaySaastamoinen(receivers[i], 0.6), delay[i]);
+    }
+}
+
 TEST(IonosphereModelTest, KlobucharUsesElevationInSemicircles) {
     const double latitude = 35.0 * M_PI / 180.0;
     const double longitude = 139.0 * M_PI / 180.0;
@@ -416,6 +447,98 @@ TEST(SPPUtilsTest, SelectRaimFdeCandidateRequiresMeaningfulImprovement) {
     EXPECT_EQ(spp_utils::selectRaimFdeCandidate(
                   0.0, {1.0, 2.0}, 0.25, 1.0),
               -1);
+}
+
+namespace {
+
+// Unweighted least-squares residual RMS of the rows other than `excluded`.
+double fitRmsWithout(const std::vector<spp_utils::FaultTestRow>& rows, std::size_t excluded) {
+    std::map<GNSSSystem, int> columns;
+    for (const auto& row : rows) {
+        columns.emplace(row.clock_group, 3 + static_cast<int>(columns.size()));
+    }
+    const int n = static_cast<int>(rows.size()) - 1;
+    MatrixXd design = MatrixXd::Zero(n, 3 + static_cast<int>(columns.size()));
+    VectorXd residuals(n);
+    int out = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (i == excluded) continue;
+        design.row(out).head<3>() = -rows[i].los.transpose();
+        design(out, columns[rows[i].clock_group]) = 1.0;
+        residuals(out++) = rows[i].residual_m;
+    }
+    const VectorXd fit = design * design.colPivHouseholderQr().solve(residuals);
+    return std::sqrt((residuals - fit).squaredNorm() / n);
+}
+
+}  // namespace
+
+TEST(SPPUtilsTest, RaimFdeSkipsOnlyCandidatesThatCannotBeAccepted) {
+    std::mt19937 generator(7);
+    std::normal_distribution<double> normal;
+    std::uniform_int_distribution<int> pick(0, 11);
+    int solved = 0;
+    int skipped = 0;
+    for (int trial = 0; trial < 300; ++trial) {
+        std::vector<spp_utils::FaultTestRow> rows(12);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            rows[i].los = Vector3d(normal(generator), normal(generator),
+                                   0.2 + std::abs(normal(generator))).normalized();
+            rows[i].residual_m = 2.0 * normal(generator);
+            rows[i].variance_m2 = 1.0;
+            rows[i].clock_group = i % 2 ? GNSSSystem::GPS : GNSSSystem::Galileo;
+        }
+        if (trial % 2 == 0) rows[static_cast<std::size_t>(pick(generator))].residual_m = 40.0;
+        double sum_sq = 0.0;
+        for (const auto& row : rows) sum_sq += row.residual_m * row.residual_m;
+        const double baseline = std::sqrt(sum_sq / static_cast<double>(rows.size()));
+        const auto solve = spp_utils::raimFdeCandidatesToSolve(baseline, rows, 0.25, 1.0);
+        ASSERT_EQ(solve.size(), rows.size());
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            solve[i] ? ++solved : ++skipped;
+            if (!solve[i]) {
+                EXPECT_EQ(spp_utils::selectRaimFdeCandidate(
+                              baseline, {fitRmsWithout(rows, i)}, 0.25, 1.0), -1);
+            }
+        }
+    }
+    EXPECT_GT(solved, 0);
+    EXPECT_GT(skipped, 0);
+
+    std::vector<spp_utils::FaultTestRow> rows(8);
+    // No candidate can improve an RMS of 0.9 m by the required 1 m.
+    EXPECT_EQ(spp_utils::raimFdeCandidatesToSolve(0.9, rows, 0.25, 1.0, false),
+              std::vector<bool>(8, false));
+    // Without the fit bound, and with unusable rows, every candidate is solved.
+    EXPECT_EQ(spp_utils::raimFdeCandidatesToSolve(5.0, rows, 0.25, 1.0, false),
+              std::vector<bool>(8, true));
+    rows[3].residual_m = std::nan("");
+    EXPECT_EQ(spp_utils::raimFdeCandidatesToSolve(5.0, rows, 0.25, 1.0),
+              std::vector<bool>(8, true));
+}
+
+TEST(PlainDecimalTest, GivesTheValueOfStrtodOrDeclines) {
+    const auto parse = [](const std::string& text, double& value) {
+        return parsePlainDecimal(text.data(), text.data() + text.size(), value);
+    };
+    std::mt19937_64 generator(3);
+    double value = 0.0;
+    for (int i = 0; i < 200000; ++i) {
+        std::string text = std::to_string(generator() % 1000000000000000ULL);
+        text.insert(generator() % (text.size() + 1U), ".");
+        if (generator() % 2U) text.insert(0, "-");
+        ASSERT_TRUE(parse(text, value)) << text;
+        ASSERT_EQ(value, std::strtod(text.c_str(), nullptr)) << text;
+    }
+    for (const char* text : {"0", "-0.000", "+5", "007.50", "0.000000000000001", "7."}) {
+        ASSERT_TRUE(parse(text, value)) << text;
+        EXPECT_EQ(value, std::strtod(text, nullptr)) << text;
+        EXPECT_EQ(std::signbit(value), text[0] == '-') << text;
+    }
+    for (const char* text : {"", "-", ".", "1e5", "1 2", " 1", "1.2.3", "nan", "2197abc4.560",
+                             "1234567890.1234567", "0x10"}) {
+        EXPECT_FALSE(parse(text, value)) << text;
+    }
 }
 
 TEST(SPPUtilsTest, PseudorangeVariancePenalizesLowElevationAndWeakSnr) {

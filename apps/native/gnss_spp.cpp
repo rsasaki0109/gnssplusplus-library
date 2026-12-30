@@ -995,6 +995,8 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         libgnss::NavigationData nav_data;
+        nav_data.setSatelliteStateCacheLimit(
+            libgnss::NavigationData::kSequentialStateCacheLimit);
         if (!nav_reader.readNavigationData(nav_data)) {
             std::cerr << "Error: failed to read navigation data: " << options.nav_path << "\n";
             return 1;

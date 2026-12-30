@@ -2,12 +2,95 @@
 
 #include <Eigen/Dense>
 
+#include <cstddef>
 #include <vector>
 
 namespace libgnss {
 
 using Eigen::VectorXd;
 using Eigen::MatrixXd;
+
+/**
+ * Products with a mostly zero m x n design matrix, over its non-zeros only.
+ *
+ * A double-difference row touches about seven states. Each sum runs over the
+ * non-zeros only, so results equal the dense product to rounding. Matrices
+ * that are tiny, or not sparse enough to gain, use the dense product, and so
+ * does a non-finite factor, where a skipped zero would hide a NaN.
+ */
+class SparseDesign {
+public:
+    explicit SparseDesign(const MatrixXd& design) : dense_(design) {
+        const Eigen::Index m = design.rows();
+        const Eigen::Index n = design.cols();
+        starts_.assign(static_cast<std::size_t>(m) + 1U, 0);
+        for (Eigen::Index row = 0; row < m; ++row) {
+            for (Eigen::Index col = 0; col < n; ++col) {
+                const double value = design(row, col);
+                if (value != 0.0) {
+                    entries_.push_back({col, value});
+                }
+            }
+            starts_[static_cast<std::size_t>(row) + 1U] = entries_.size();
+        }
+        sparse_ = m + n >= 20 && 4 * entries_.size() <= static_cast<std::size_t>(m * n) &&
+                  design.allFinite();
+    }
+
+    /// left * H'
+    MatrixXd timesTranspose(const MatrixXd& left) const {
+        if (!usable(left)) return left * dense_.transpose();
+        MatrixXd result = MatrixXd::Zero(left.rows(), dense_.rows());
+        for (Eigen::Index row = 0; row < dense_.rows(); ++row) {
+            for (std::size_t e = begin(row); e < end(row); ++e) {
+                result.col(row) += left.col(entries_[e].col) * entries_[e].value;
+            }
+        }
+        return result;
+    }
+
+    /// H * right
+    MatrixXd times(const MatrixXd& right) const {
+        if (!usable(right)) return dense_ * right;
+        MatrixXd result(dense_.rows(), right.cols());
+        for (Eigen::Index col = 0; col < right.cols(); ++col) {
+            for (Eigen::Index row = 0; row < dense_.rows(); ++row) {
+                double sum = 0.0;
+                for (std::size_t e = begin(row); e < end(row); ++e) {
+                    sum += entries_[e].value * right(entries_[e].col, col);
+                }
+                result(row, col) = sum;
+            }
+        }
+        return result;
+    }
+
+    /// left * H
+    MatrixXd leftTimes(const MatrixXd& left) const {
+        if (!usable(left)) return left * dense_;
+        MatrixXd result = MatrixXd::Zero(left.rows(), dense_.cols());
+        for (Eigen::Index row = 0; row < dense_.rows(); ++row) {
+            for (std::size_t e = begin(row); e < end(row); ++e) {
+                result.col(entries_[e].col) += left.col(row) * entries_[e].value;
+            }
+        }
+        return result;
+    }
+
+private:
+    struct Entry {
+        Eigen::Index col;
+        double value;
+    };
+    std::size_t begin(Eigen::Index row) const { return starts_[static_cast<std::size_t>(row)]; }
+    std::size_t end(Eigen::Index row) const { return starts_[static_cast<std::size_t>(row) + 1U]; }
+    bool usable(const MatrixXd& other) const { return sparse_ && other.allFinite(); }
+
+    const MatrixXd& dense_;
+    std::vector<Entry> entries_;
+    std::vector<std::size_t> starts_;
+    bool sparse_ = false;
+};
 
 /**
  * Kalman filter measurement update, compatible with RTKLIB's filter() behavior.
@@ -22,7 +105,7 @@ using Eigen::MatrixXd;
  *   x_ = x[ix],  P_ = P[ix,ix],  H_ = H[:,ix]
  *   F  = P_ * H_'
  *   Q  = H_ * P_ * H_' + R
- *   K  = F * Q^{-1}          (solved via LU factorization)
+ *   K  = F * Q^{-1}          (via the Cholesky factor of Q, or LU if it has none)
  *   x_ = x_ + K * v
  *   P_ = (I - K * H_) * P_
  *   Write back: x[ix] = x_, P[ix,ix] = P_
@@ -79,36 +162,50 @@ inline int kalmanFilter(VectorXd& x, MatrixXd& P,
     }
 
     // F = P_ * H_'  (k x m)
-    MatrixXd F = P_ * H_.transpose();
+    const SparseDesign design(H_);
+    MatrixXd F = design.timesTranspose(P_);
 
     // Q = H_ * P_ * H_' + R = H_ * F + R  (m x m)
-    MatrixXd Q = H_ * F + R;
+    MatrixXd Q = design.times(F) + R;
     if (hph_diagonal != nullptr) {
         *hph_diagonal = Q.diagonal() - R.diagonal();
     }
 
-    // K = F * Q^{-1}  =>  Q' * K' = F'  =>  K' = Q^{-T} * F'
-    // Since Q is symmetric: K' = Q^{-1} * F', so K = (Q^{-1} * F')'
-    // Equivalently: solve Q * K' = F' for K', then transpose
-    Eigen::PartialPivLU<MatrixXd> lu(Q);
-    MatrixXd Kt = lu.solve(F.transpose());  // (m x k)
-    if (!Kt.allFinite()) return -1;
-    if (weighted_innovation != nullptr) {
-        *weighted_innovation = lu.solve(v);
-        if (!weighted_innovation->allFinite()) return -1;
+    VectorXd xp;
+    MatrixXd Pp;
+    // Q = L * L' and Y = L^{-1} * F' give K * v = Y' * L^{-1} * v and
+    // (I - K * H_) * P_ = P_ - Y' * Y.
+    const Eigen::LLT<MatrixXd> llt(Q);
+    if (llt.info() == Eigen::Success) {
+        const MatrixXd Y = llt.matrixL().solve(F.transpose());  // (m x k)
+        if (!Y.allFinite()) return -1;
+        VectorXd whitened = llt.matrixL().solve(v);
+        xp = x_ + Y.transpose() * whitened;
+        if (weighted_innovation != nullptr) {
+            *weighted_innovation = llt.matrixU().solve(whitened);
+            if (!weighted_innovation->allFinite()) return -1;
+        }
+        Pp = P_;
+        Pp.selfadjointView<Eigen::Lower>().rankUpdate(Y.transpose(), -1.0);
+        Pp.triangularView<Eigen::StrictlyUpper>() = Pp.transpose();
+    } else {
+        // Q is not numerically positive definite. LU needs only that it is
+        // invertible: Q * K' = F' because Q is symmetric.
+        const Eigen::PartialPivLU<MatrixXd> lu(Q);
+        const MatrixXd Kt = lu.solve(F.transpose());  // (m x k)
+        if (!Kt.allFinite()) return -1;
+        if (weighted_innovation != nullptr) {
+            *weighted_innovation = lu.solve(v);
+            if (!weighted_innovation->allFinite()) return -1;
+        }
+        const MatrixXd K = Kt.transpose();  // (k x m)
+        xp = x_ + K * v;
+        const MatrixXd IKH = MatrixXd::Identity(k, k) - design.leftTimes(K);
+        Pp = IKH * P_;
+        // Only the active block changed. Symmetrize that block before write-back
+        // instead of re-symmetrizing the full covariance matrix every update.
+        Pp = ((Pp + Pp.transpose()) * 0.5).eval();
     }
-    MatrixXd K = Kt.transpose();  // (k x m)
-
-    // State update: xp = x_ + K * v
-    VectorXd xp = x_ + K * v;
-
-    // Covariance update: Pp = (I - K * H_) * P_
-    MatrixXd IKH = MatrixXd::Identity(k, k) - K * H_;
-    MatrixXd Pp = IKH * P_;
-
-    // Only the active block changed. Symmetrize that block before write-back
-    // instead of re-symmetrizing the full covariance matrix every update.
-    Pp = (Pp + Pp.transpose()) * 0.5;
 
     // Write back to full state
     for (int i = 0; i < k; ++i) {

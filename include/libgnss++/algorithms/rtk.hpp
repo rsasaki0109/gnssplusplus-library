@@ -322,11 +322,11 @@ public:
         /// the velocity covariance. Never participates in AR, slip, or
         /// lock counting. Off by default; bit-identical when off.
         bool enable_doppler_measurement_rows = false;
-        /// Reuse the Kalman update's LU factorization for diagnostic NIS and
+        /// Reuse the Kalman update's factorization for diagnostic NIS and
         /// HPH row statistics. This preserves the state-update operation
         /// order while avoiding a separate innovation LDLT. It is used only
-        /// when both update/fixed NIS gates are disabled.
-        bool reuse_kalman_factorization_for_nis = false;
+        /// when both update/fixed NIS gates are disabled. Off: factorize again.
+        bool reuse_kalman_factorization_for_nis = true;
         /// Apply phase/code and Doppler blocks as two sequential Kalman
         /// updates. Their measurement covariance is block diagonal; this
         /// reduces the cubic measurement-space solve cost.
@@ -1474,6 +1474,8 @@ public:
      * the RTK solution.
      */
     const PositionSolution& currentSpp() const { return current_spp_solution_; }
+    /// Statistics of the internal SPP, which runs once per epoch.
+    ProcessorStats sppStats() const { return spp_processor_.getStats(); }
 
     void setBasePosition(const Vector3d& base_position) {
         base_position_ = base_position;
@@ -1635,8 +1637,13 @@ public:
                      VectorXd& fixed_ambiguities,
                      double& success_rate);
 
-    static int ambiguityStateIndex(const SatelliteId& sat, int freq) { return IB(sat, freq); }
-    static int ionoStateIndex(const SatelliteId& sat) { return II(sat); }
+    /// Index in the full state layout, with a slot for every supported
+    /// satellite. A running filter holds the tracked satellites only, in this
+    /// order, so these are not positions in its state vector.
+    static int ambiguityStateIndex(const SatelliteId& sat, int freq) {
+        return REAL_STATES + IONO_STATES + freq * MAXSAT + satelliteSlot(sat);
+    }
+    static int ionoStateIndex(const SatelliteId& sat) { return REAL_STATES + satelliteSlot(sat); }
 
 private:
     // White-box unit-test access (defined in tests/test_rtk_legacy.cpp).
@@ -1715,6 +1722,10 @@ private:
     // Currently N5 entries stay 0 / unconfirmed; populated by Steps 3+ when L5 enabled.
     // Existing L1/L2-only path is unchanged: N5 slots default to 0 with zero covariance.
     // Satellite slots are system-aware so G01/E01/Q01 do not collide.
+    // This is the full layout. During processing the state and covariance keep
+    // the slots of the tracked satellites only (StateLayout), in the same
+    // relative order: 5 + 4 * satellites states instead of 1541, i.e. a
+    // covariance of about 0.1 MB instead of 19 MB.
     static constexpr int BASE_STATES = 3;
     static constexpr int GLO_HWBIAS_STATES = 2;
     static constexpr int SATS_PER_SYSTEM = 64;
@@ -1725,7 +1736,6 @@ private:
     static constexpr int FREQ_SLOTS = 3;  // L1, L2, L5 (Phase 18 Step 2)
     static constexpr int LEGACY_NX =
         REAL_STATES + IONO_STATES + MAXSAT * FREQ_SLOTS;
-    static constexpr int VELOCITY_STATE_INDEX = LEGACY_NX;
     static constexpr int VELOCITY_STATES = 3;
     static constexpr int NX = LEGACY_NX + VELOCITY_STATES;
 
@@ -1777,12 +1787,42 @@ private:
         return BASE_STATES + freq;
     }
 
-    static int II(const SatelliteId& sat) {
-        return REAL_STATES + satelliteSlot(sat);
+    /// Which satellite slots the filter state holds. Until updateStateLayout()
+    /// has run it is the full layout.
+    struct StateLayout {
+        bool compact = false;
+        std::vector<int> slots;      ///< held satelliteSlot() values, ascending
+        int satellites() const { return compact ? static_cast<int>(slots.size()) : MAXSAT; }
+        /// Position of a satelliteSlot() value among the held ones, -1 if not held.
+        int position(int slot) const;
+    };
+
+    /// Give the state a slot for every satellite the epoch can use, keeping the
+    /// estimates already held. Changes state indices, so it may only run at the
+    /// start of an epoch.
+    void updateStateLayout(const ObservationData& rover_obs);
+    /// updateStateLayout() before there is a state to keep.
+    void initializeStateLayout(const ObservationData& rover_obs);
+    /// Sorted satelliteSlot() values of the satellites the epoch can use.
+    std::vector<int> observedSlots(const ObservationData& rover_obs) const;
+    /// The held DD pairs (last_dd_pairs_) outlive an epoch: keep their slots and
+    /// point their indices into the current layout.
+    void keepHeldPairSlots(std::set<int>& slots) const;
+    void reindexHeldPairs();
+    /// Position of the satellite in the current layout; throws if it has none.
+    int layoutPosition(const SatelliteId& sat) const;
+
+    int II(const SatelliteId& sat) const {
+        return REAL_STATES + layoutPosition(sat);
     }
 
-    static int IB(const SatelliteId& sat, int freq) {
-        return REAL_STATES + IONO_STATES + freq * MAXSAT + satelliteSlot(sat);
+    int IB(const SatelliteId& sat, int freq) const {
+        return REAL_STATES + (1 + freq) * state_layout_.satellites() + layoutPosition(sat);
+    }
+
+    /// State count without the optional velocity states, which follow it.
+    int velocityStateIndex() const {
+        return REAL_STATES + (1 + FREQ_SLOTS) * state_layout_.satellites();
     }
 
     struct RTKState {
@@ -1799,6 +1839,7 @@ private:
     };
 
     RTKState filter_state_;
+    StateLayout state_layout_;
     bool filter_initialized_ = false;
 
     // Lock count per satellite per frequency (for AR eligibility)
@@ -1836,6 +1877,9 @@ private:
     bool epoch_spp_valid_ = false;
     // Raw SPP solution of the latest epoch call (see currentSpp()).
     PositionSolution current_spp_solution_;
+    // True only while an RTK epoch that has solved its SPP is being processed;
+    // epochSpp() then returns that solution instead of solving it again.
+    bool epoch_spp_solved_ = false;
     // True when the latest kinematic re-seed took rover_pos from the final
     // base_position_ fallback (RTKConfig::reject_float_seeded_at_base).
     bool rover_seed_from_base_fallback_ = false;
@@ -2249,6 +2293,9 @@ private:
      */
     bool applyDopplerTimeUpdate(const ObservationData& rover_obs, const NavigationData& nav);
     void resetPositionToSPP(const ObservationData& rover_obs, const NavigationData& nav);
+    /// SPP of the rover epoch: the one already solved for the epoch being
+    /// processed, or a new solve when called outside processRTKEpoch().
+    PositionSolution epochSpp(const ObservationData& rover_obs, const NavigationData& nav);
 
     /**
      * RTKConfig::road_height_sigma_m: scalar update of the rover height toward

@@ -1920,7 +1920,39 @@ PositionSolution SPPProcessor::solvePositionLS(const std::vector<SPPObservation>
         // The candidate re-solves start from the converged position.
         position_is_cold_start_seed_ = false;
 
+        // Most epochs have no candidate that could be accepted; do not solve
+        // those that cannot. The fit bound needs every re-solve to keep the
+        // same rows, so it is off when a gate depends on the position.
+        constexpr double kElevationMaskMarginRad = 0.1 * kDegreesToRadians;
+        const double configured_elevation_mask =
+            spp_config_.elevation_mask_override_deg >= 0.0
+                ? spp_config_.elevation_mask_override_deg
+                : config_.elevation_mask;
+        const double lowest_safe_elevation =
+            elevationMaskRadians(configured_elevation_mask) + kElevationMaskMarginRad;
+        bool same_rows = spp_config_.large_residual_exclusion_m <= 0.0 &&
+                         !spp_config_.mrtklib_clas_snr_mask;
+        std::vector<spp_utils::FaultTestRow> rows;
+        rows.reserve(final_measurements.size());
+        for (std::size_t i = 0; i < final_measurements.size(); ++i) {
+            const auto& measurement = final_measurements[i];
+            same_rows = same_rows && measurement.elevation > lowest_safe_elevation;
+            rows.push_back({(measurement.satellite_position - position).normalized(),
+                            final_residuals(static_cast<int>(i)), measurement.variance,
+                            measurement.clock_group});
+        }
+        const auto worth_solving = spp_utils::raimFdeCandidatesToSolve(
+            final_residual_rms, rows, spp_config_.raim_fde_min_rms_improvement_ratio,
+            spp_config_.raim_fde_min_rms_improvement_m, same_rows);
+
         for (size_t excluded = 0; excluded < final_observations.size(); ++excluded) {
+            if (final_observations.size() < 5U) {
+                continue;
+            }
+            ++raim_attempts;
+            if (!worth_solving[excluded]) {
+                continue;
+            }
             std::vector<SPPObservation> candidate_observations;
             candidate_observations.reserve(final_observations.size() - 1U);
             for (size_t i = 0; i < final_observations.size(); ++i) {
@@ -1928,16 +1960,12 @@ PositionSolution SPPProcessor::solvePositionLS(const std::vector<SPPObservation>
                     candidate_observations.push_back(final_observations[i]);
                 }
             }
-            if (candidate_observations.size() < 4U) {
-                continue;
-            }
 
             estimated_position_ = position;
             receiver_clock_bias_ = clock_bias;
             system_biases_ = saved_system_biases;
             auto candidate_solution = solvePositionLS(
                 candidate_observations, nav, time, false);
-            ++raim_attempts;
             if (candidate_solution.isValid() &&
                 std::isfinite(candidate_solution.residual_rms)) {
                 candidate_rms[excluded] = candidate_solution.residual_rms;
@@ -2705,6 +2733,22 @@ std::vector<bool> calculateResidualInlierMask(const std::vector<double>& residua
     return inlier_count >= 4U ? inlier_mask : std::vector<bool>(residuals.size(), true);
 }
 
+namespace {
+
+double requiredRaimFdeImprovement(double baseline_rms,
+                                  double min_improvement_ratio,
+                                  double min_improvement_m) {
+    if (!std::isfinite(min_improvement_ratio) || min_improvement_ratio < 0.0) {
+        min_improvement_ratio = 0.0;
+    }
+    if (!std::isfinite(min_improvement_m) || min_improvement_m < 0.0) {
+        min_improvement_m = 0.0;
+    }
+    return std::max(min_improvement_m, baseline_rms * min_improvement_ratio);
+}
+
+}  // namespace
+
 int selectRaimFdeCandidate(double baseline_rms,
                            const std::vector<double>& candidate_rms_values,
                            double min_improvement_ratio,
@@ -2727,17 +2771,75 @@ int selectRaimFdeCandidate(double baseline_rms,
         return -1;
     }
 
-    if (!std::isfinite(min_improvement_ratio) || min_improvement_ratio < 0.0) {
-        min_improvement_ratio = 0.0;
+    const double improvement = baseline_rms - best_rms;
+    return improvement >= requiredRaimFdeImprovement(baseline_rms, min_improvement_ratio,
+                                                     min_improvement_m)
+               ? best_index
+               : -1;
+}
+
+std::vector<bool> raimFdeCandidatesToSolve(double baseline_rms,
+                                           const std::vector<FaultTestRow>& rows,
+                                           double min_improvement_ratio,
+                                           double min_improvement_m,
+                                           bool use_fit_bound) {
+    // An RMS is not negative, so no candidate improves by more than the
+    // baseline itself.
+    const double largest_accepted_rms =
+        baseline_rms - requiredRaimFdeImprovement(baseline_rms, min_improvement_ratio,
+                                                  min_improvement_m);
+    if (!(largest_accepted_rms >= 0.0)) {
+        return std::vector<bool>(rows.size(), false);
     }
-    if (!std::isfinite(min_improvement_m) || min_improvement_m < 0.0) {
-        min_improvement_m = 0.0;
+    std::vector<bool> solve(rows.size(), true);
+    // Beyond this the re-solve can move far enough for the linearization, and
+    // the atmosphere corrections that follow the position, to matter.
+    constexpr double kMaxBaselineRmsM = 1000.0;
+    if (!use_fit_bound || rows.size() < 2U || baseline_rms > kMaxBaselineRmsM) {
+        return solve;
     }
 
-    const double improvement = baseline_rms - best_rms;
-    const double required_improvement =
-        std::max(min_improvement_m, baseline_rms * min_improvement_ratio);
-    return improvement >= required_improvement ? best_index : -1;
+    // One clock per group. The solver has at most these unknowns, so its fit
+    // is no better than this one.
+    std::map<GNSSSystem, int> clock_columns;
+    for (const auto& row : rows) {
+        clock_columns.emplace(row.clock_group, 3 + static_cast<int>(clock_columns.size()));
+    }
+    const int n = static_cast<int>(rows.size());
+    const int unknowns = 3 + static_cast<int>(clock_columns.size());
+    MatrixXd design = MatrixXd::Zero(n, unknowns);
+    VectorXd residuals(n);
+    for (int i = 0; i < n; ++i) {
+        const auto& row = rows[static_cast<std::size_t>(i)];
+        design.row(i).head<3>() = -row.los.transpose();
+        design(i, clock_columns[row.clock_group]) = 1.0;
+        residuals(i) = row.residual_m;
+    }
+    const MatrixXd normal = design.transpose() * design;
+    const Eigen::LDLT<MatrixXd> factor(normal);
+    constexpr double kMinReciprocalCondition = 1e-6;
+    if (!design.allFinite() || !residuals.allFinite() || factor.info() != Eigen::Success ||
+        !factor.isPositive() || !(factor.rcond() > kMinReciprocalCondition)) {
+        return solve;
+    }
+    const VectorXd fit_residuals =
+        residuals - design * factor.solve(design.transpose() * residuals);
+    const double fit_sum_sq = fit_residuals.squaredNorm();
+    const double limit = largest_accepted_rms + 0.05 + 0.02 * baseline_rms;
+    // A row the others barely determine leaves them a poor geometry.
+    constexpr double kMinRedundancy = 1e-2;
+    for (int i = 0; i < n; ++i) {
+        const VectorXd row = design.row(i).transpose();
+        const double redundancy = 1.0 - row.dot(factor.solve(row));
+        if (!(redundancy > kMinRedundancy)) {
+            continue;
+        }
+        const double sum_sq =
+            fit_sum_sq - fit_residuals(i) * fit_residuals(i) / redundancy;
+        const double rms = std::sqrt(std::max(0.0, sum_sq) / static_cast<double>(n - 1));
+        solve[static_cast<std::size_t>(i)] = !(rms > limit);
+    }
+    return solve;
 }
 
 } // namespace spp_utils

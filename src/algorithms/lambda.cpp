@@ -150,8 +150,8 @@ static int search(int n, int m, const double* L, const double* D,
     return 0;
 }
 
-// Back-transform one integer candidate from z-space by solving Z' * f = e.
-static int solveZt(int n, const double* Z, const double* e, double* f) {
+// Back-transform m integer candidates from z-space by solving Z' * f = e.
+static int solveZt(int n, int m, const double* Z, const double* E, double* F) {
     // Build Eigen matrices (column-major, matching RTKLIB storage)
     Eigen::Map<const Eigen::MatrixXd> Zm(Z, n, n);
     Eigen::MatrixXd Zt = Zm.transpose();
@@ -160,12 +160,20 @@ static int solveZt(int n, const double* Z, const double* e, double* f) {
     Eigen::PartialPivLU<Eigen::MatrixXd> lu(Zt);
     if (lu.matrixLU().diagonal().cwiseAbs().minCoeff() <= 0.0) return -1;
 
-    const Eigen::Map<const Eigen::VectorXd> rhs(e, n);
-    const Eigen::VectorXd solution = lu.solve(rhs);
-    if (!solution.array().isFinite().all()) return -1;
-    for (int i = 0; i < n; ++i) f[i] = solution(i);
+    for (int candidate = 0; candidate < m; ++candidate) {
+        const Eigen::Map<const Eigen::VectorXd> rhs(E + candidate * n, n);
+        const Eigen::VectorXd solution = lu.solve(rhs);
+        if (!solution.array().isFinite().all()) return -1;
+        for (int i = 0; i < n; ++i) F[i + candidate * n] = solution(i);
+    }
     return 0;
 }
+
+// with_transform: also fill the decorrelated quantities and the success rate,
+// which only lambdaSearchTopK() returns.
+static bool searchTopK(const VectorXd& float_amb, const MatrixXd& Q_amb,
+                       int candidate_count, bool with_transform,
+                       LambdaCandidateDiagnostics& diagnostics);
 
 bool lambdaSearch(const VectorXd& float_amb, const MatrixXd& Q_amb,
                   VectorXd& fixed_amb, double& ratio) {
@@ -178,7 +186,7 @@ bool lambdaSearchCandidates(const VectorXd& float_amb, const MatrixXd& Q_amb,
                             VectorXd& best_amb, VectorXd& second_amb,
                             double& ratio) {
     LambdaCandidateDiagnostics diagnostics;
-    if (!lambdaSearchTopK(float_amb, Q_amb, 2, diagnostics)) {
+    if (!searchTopK(float_amb, Q_amb, 2, /*with_transform=*/false, diagnostics)) {
         return false;
     }
     best_amb = diagnostics.candidates.col(0);
@@ -354,6 +362,13 @@ int successRateCriterionSubsetSize(
 bool lambdaSearchTopK(const VectorXd& float_amb, const MatrixXd& Q_amb,
                       int candidate_count,
                       LambdaCandidateDiagnostics& diagnostics) {
+    return searchTopK(float_amb, Q_amb, candidate_count, /*with_transform=*/true,
+                      diagnostics);
+}
+
+static bool searchTopK(const VectorXd& float_amb, const MatrixXd& Q_amb,
+                       int candidate_count, bool with_transform,
+                       LambdaCandidateDiagnostics& diagnostics) {
     int n = float_amb.size();
     const int m = candidate_count;
     if (n <= 0 || m <= 0 ||
@@ -396,14 +411,21 @@ bool lambdaSearchTopK(const VectorXd& float_amb, const MatrixXd& Q_amb,
 
     // Back-transform all candidates. Their component-wise disagreement is
     // available to partial-AR and temporal multi-hypothesis shadow policies.
-    for (int candidate = 0; candidate < m; ++candidate) {
-        info = solveZt(n, Z.data(), E.data() + candidate * n,
-                       F.data() + candidate * n);
-        if (info != 0) return false;
-    }
+    info = solveZt(n, m, Z.data(), E.data(), F.data());
+    if (info != 0) return false;
 
     diagnostics.candidates.resize(n, m);
     diagnostics.squared_residuals.resize(m);
+    for (int candidate = 0; candidate < m; ++candidate) {
+        diagnostics.squared_residuals(candidate) = s[candidate];
+        for (int i = 0; i < n; ++i) {
+            diagnostics.candidates(i, candidate) = F[i + candidate * n];
+        }
+    }
+    if (!with_transform) {
+        return true;
+    }
+
     diagnostics.conditional_variances.resize(n);
     const Eigen::Map<const Eigen::MatrixXd> decorrelation_transform(
         Z.data(), n, n);
@@ -413,13 +435,6 @@ bool lambdaSearchTopK(const VectorXd& float_amb, const MatrixXd& Q_amb,
     diagnostics.decorrelated_covariance =
         decorrelation_transform.transpose() * Q_amb *
         decorrelation_transform;
-    for (int candidate = 0; candidate < m; ++candidate) {
-        diagnostics.squared_residuals(candidate) = s[candidate];
-        for (int i = 0; i < n; ++i) {
-            diagnostics.candidates(i, candidate) = F[i + candidate * n];
-        }
-    }
-
     for (int i = 0; i < n; ++i) {
         diagnostics.conditional_variances(i) = D[i];
     }

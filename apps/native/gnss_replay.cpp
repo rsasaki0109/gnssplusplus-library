@@ -783,6 +783,8 @@ size_t runReplay(const ReplayConfig& config) {
     std::vector<libgnss::ObservationData> rover_epochs;
     std::vector<libgnss::ObservationData> base_epochs;
     libgnss::NavigationData nav_data;
+    nav_data.setSatelliteStateCacheLimit(
+        libgnss::NavigationData::kSequentialStateCacheLimit);
     Eigen::Vector3d base_position = Eigen::Vector3d::Zero();
     bool have_base_position = false;
     // Causal, base RTCM: the stream time the station position arrived at.

@@ -48,6 +48,7 @@ PositionSolution RTKProcessor::processRTKEpoch(const ObservationData& rover_obs,
         }
     }
     PositionSolution solution = processRTKEpochInternal(rover_obs, base_obs, nav);
+    epoch_spp_solved_ = false;
 
     // Doppler-derived velocity: SPPProcessor now populates has_velocity on
     // its own solutions (spp.cpp), so the fallback-to-SPP paths inside
@@ -117,6 +118,7 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
     epoch_satellites_ = 0;
     epoch_spp_valid_ = false;
     current_spp_solution_ = PositionSolution{};
+    epoch_spp_solved_ = false;
     has_first_pass_covariance_ = false;
     PositionSolution solution;
     solution.time = rover_obs.time;
@@ -156,6 +158,7 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
                 std::chrono::steady_clock::now() - spp_started)
                 .count();
         current_spp_solution_ = current_spp;
+        epoch_spp_solved_ = true;
         epoch_spp_valid_ = current_spp.isValid() &&
             current_spp.position_ecef.allFinite() &&
             current_spp.position_covariance.allFinite();
@@ -245,6 +248,8 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
                 return fallback_spp();
             }
         }
+
+        updateStateLayout(rover_obs);
 
         const auto reset_started = std::chrono::steady_clock::now();
         resetPositionToSPP(rover_obs, nav);
@@ -836,12 +841,7 @@ PositionSolution RTKProcessor::processRTKEpochInternal(const ObservationData& ro
         }
     } catch (const std::exception& e) {
         std::cerr << "RTK exception: " << e.what() << std::endl;
-        const auto spp_started = std::chrono::steady_clock::now();
-        auto spp = spp_processor_.processEpoch(rover_obs, nav);
-        debug_telemetry_.stage_spp_ms +=
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - spp_started)
-                .count();
+        auto spp = epochSpp(rover_obs, nav);
         if (!spp.isValid()) {
             spp = makeSafeFloatContinuity(rover_obs.time);
         }

@@ -242,7 +242,8 @@ experiments and are documented by `gnss_fuse --help-advanced`.
 
 The individual optimization flags are
 `--tc-reuse-update-factorization` and
-`--tc-sequential-doppler-update`. Both default off outside the preset.
+`--tc-sequential-doppler-update`. The first is on by default, the second only
+in the preset.
 The reuse path automatically stays off when the immediate NIS gate needs
 its legacy pre-update calculation.
 

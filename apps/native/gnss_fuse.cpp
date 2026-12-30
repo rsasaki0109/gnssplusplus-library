@@ -156,7 +156,7 @@ struct FuseOptions {
     // navi.776 B2: SD Doppler rows making the M4 velocity states directly
     // observable. Requires --tc-velocity-states.
     bool tc_doppler_rows = false;
-    bool tc_reuse_update_factorization = false;
+    bool tc_reuse_update_factorization = true;
     bool tc_sequential_doppler_update = false;
     double tc_doppler_sigma_mps = 0.2;
     double tc_doppler_max_baseline_m = 0.0;
@@ -855,8 +855,8 @@ void printAdvancedUsage(const char* program_name) {
         << "                                observation rows (velocity observability). Requires\n"
         << "                                --tc-velocity-states. Default: off.\n"
         << "  --tc-reuse-update-factorization\n"
-        << "                                Reuse the Kalman LU for NIS/row diagnostics when\n"
-        << "                                NIS gates are disabled. Default: off.\n"
+        << "                                Reuse the Kalman factorization for NIS/row diagnostics\n"
+        << "                                when NIS gates are disabled. Default: on.\n"
         << "  --tc-sequential-doppler-update\n"
         << "                                Apply phase/code and Doppler blocks sequentially\n"
         << "                                to reduce dense KF cost. Default: off.\n"
@@ -2821,6 +2821,8 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         libgnss::NavigationData nav_data;
+        nav_data.setSatelliteStateCacheLimit(
+            libgnss::NavigationData::kSequentialStateCacheLimit);
         if (!nav_reader.readNavigationData(nav_data)) {
             std::cerr << "Error: failed to read navigation data: " << options.nav_path << "\n";
             return 1;
