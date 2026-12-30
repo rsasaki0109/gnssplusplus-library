@@ -4,6 +4,8 @@
 
 #include <Eigen/Dense>
 
+#include <array>
+#include <cstddef>
 #include <iosfwd>
 #include <vector>
 
@@ -62,6 +64,26 @@ private:
     std::vector<Part> parts_;
     int epochs_in_part_ = 1;
     int in_last_ = 0;
+};
+
+/// From which directions in the vehicle every antenna has received signals: the part of the sky a map can be
+/// found for.  The upper half of the sphere is cut into cells of about the same size, in rings of
+/// kRingDeg of elevation from the horizon of the vehicle up; in a ring they go from the front to the left.
+class AntennaCoverage {
+public:
+    static constexpr double kRingDeg = 15.0;
+    static constexpr std::array<int, 6> kCells{24, 22, 19, 15, 9, 3};  ///< per ring
+
+    explicit AntennaCoverage(std::size_t antennas);
+    /// `q`: body to world.
+    void add(const MultiAntennaEpoch& epoch, const Eigen::Quaterniond& q);
+    /// By antenna, then by cell.
+    const std::vector<std::vector<bool>>& seen() const { return seen_; }
+    /// -1 below the horizon of the vehicle.
+    static int cell(const Eigen::Vector3d& direction_body);
+
+private:
+    std::vector<std::vector<bool>> seen_;
 };
 
 /// Text: a line `degree,antennas`, then one line per coefficient.

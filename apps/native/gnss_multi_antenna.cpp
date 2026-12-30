@@ -21,10 +21,6 @@
 
 namespace {
 
-// For --antenna-map-out: the errors of the attitude that the map must not take for its own.
-constexpr double kAloneSigmaRad = 0.1;
-constexpr double kInertialSigmaRad = 0.005;
-constexpr double kCalibrationIntervalS = 0.09;
 
 struct Options {
     std::vector<std::string> obs_paths;
@@ -226,8 +222,7 @@ int main(int argc, char* argv[]) {
         }
         const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
         const auto map = libgnss_apps::loadAntennaMap(o.map_path, o.antennas.size());
-        libgnss::attitude::AntennaPhaseCalibrator calibrator(body);
-        libgnss::GNSSTime calibrated;
+        libgnss_apps::AntennaCalibration calibration(body);
         std::ofstream out(o.out_path);
         if (!out) {
             std::cerr << "Error: cannot write " << o.out_path << "\n";
@@ -280,10 +275,8 @@ int main(int argc, char* argv[]) {
                     covariance = libgnss_apps::multiAntennaCovariance(fix);
                 }
             }
-            if (!o.map_out_path.empty() && fix.fixed &&
-                (calibrator.epochs() == 0 || time - calibrated > kCalibrationIntervalS)) {
-                calibrator.add(epoch, q, o.imu_path.empty() ? kAloneSigmaRad : kInertialSigmaRad);
-                calibrated = time;
+            if (!o.map_out_path.empty() && fix.fixed) {
+                calibration.add(epoch, q, !o.imu_path.empty());
             }
             libgnss_apps::writeAttitude(out, time, q, covariance, fix, epoch.satellites.size());
             out << "\n";
@@ -291,16 +284,9 @@ int main(int argc, char* argv[]) {
             fixed += fix.fixed ? 1 : 0;
         }
         if (!o.map_out_path.empty()) {
-            const auto found = calibrator.solve();
-            if (found.degree == 0) {
-                std::cerr << "Error: no antenna map from this recording: none foretells the parts of it that were left out. "
-                          << "Turn and tilt the vehicle more, or for longer\n";
-                return 1;
-            }
-            std::ofstream map_out(o.map_out_path);
-            libgnss::attitude::writeAntennaPhaseMap(map_out, found);
-            if (!map_out.flush()) {
-                std::cerr << "Error: cannot write " << o.map_out_path << "\n";
+            const std::string problem = calibration.save(o.map_out_path);
+            if (!problem.empty()) {
+                std::cerr << "Error: " << problem << "\n";
                 return 1;
             }
         }

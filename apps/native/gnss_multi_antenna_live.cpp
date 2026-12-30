@@ -44,6 +44,7 @@ struct Options {
     std::vector<libgnss::Vector3d> antennas;
     std::string nav_path;
     std::string map_path;
+    std::string map_out_path;
     std::string imu_source;
     double rate_hz = 0.0;
     std::string out_path = "-";
@@ -79,6 +80,7 @@ void printUsage(const char* name) {
         << "                          z up. The vehicle stands still for --rest seconds at the start\n"
         << "  --antenna-map <csv>     Take out what each antenna adds to the carrier phase by the direction in the\n"
         << "                          vehicle, as gnss multi-antenna --antenna-map-out found it in a recording\n"
+        << "  --antenna-map-out <csv> Find that map while the vehicle turns and tilts, and write it at the end\n"
         << "  --rate <Hz>             With --imu: rows at the time of the IMU samples, at most this many a\n"
         << "                          second, also while the antennas are silent (default: one row per epoch)\n"
         << "  --out <csv>             One row per attitude, written at once (default: -, stdout)\n"
@@ -151,6 +153,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.antennas.push_back(*place);
         } else if (arg == "--nav") {
             o.nav_path = value;
+        } else if (arg == "--antenna-map-out") {
+            o.map_out_path = value;
         } else if (arg == "--antenna-map") {
             o.map_path = value;
         } else if (arg == "--imu") {
@@ -185,6 +189,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.imu_source.empty() && o.sources.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
+    }
+    if (!o.map_out_path.empty() && o.sources.size() < 2) {
+        argumentError("an antenna map needs two antennas or more", argv[0]);
     }
     if (std::count(o.sources.begin(), o.sources.end(), "-") + (o.imu_source == "-" ? 1 : 0) > 1) {
         argumentError("only one source can be stdin", argv[0]);
@@ -379,8 +386,8 @@ private:
 /// The lines of --status.
 class Status {
 public:
-    Status(const Eigen::Matrix3Xd& body, const libgnss::attitude::MultiAntennaConfig& config)
-        : config_(config), diagnosis_(body, config) {}
+    Status(const Eigen::Matrix3Xd& body, const libgnss::attitude::MultiAntennaConfig& config, bool mapping)
+        : mapping_(mapping), config_(config), diagnosis_(body, config), coverage_(static_cast<std::size_t>(body.cols())) {}
 
     bool open(const std::string& path) {
         out_.open(path);
@@ -388,14 +395,14 @@ public:
     }
     bool wanted() const { return out_.is_open(); }
 
-    /// `solved`: there is an attitude; `fixed`: from the carrier phase of this epoch.
+    /// `q`: the attitude, if there is one; `fixed`: from the carrier phase of this epoch.
     void add(const std::vector<libgnss::ObservationData>& raw, const std::vector<libgnss::ObservationData>& aligned,
-             const libgnss::attitude::MultiAntennaEpoch* prepared, bool solved, bool fixed) {
+             const libgnss::attitude::MultiAntennaEpoch* prepared, const std::optional<Eigen::Quaterniond>& q, bool fixed) {
         if (!wanted()) {
             return;
         }
         ++epochs_;
-        solved_ += solved ? 1 : 0;
+        solved_ += q ? 1 : 0;
         fixed_ += fixed ? 1 : 0;
         raw_ = raw;
         prepared_.reset();
@@ -404,6 +411,9 @@ public:
             return;
         }
         prepared_ = *prepared;
+        if (q && fixed) {
+            coverage_.add(*prepared, *q);
+        }
         for (std::size_t a = 0; a < raw.size(); ++a) {
             apart_[a] = !raw[a].observations.empty() && aligned[a].observations.empty();
         }
@@ -432,7 +442,11 @@ public:
             if (a < raw_.size()) {
                 writeSatellites(a, nav);
             }
-            out_ << "]}";
+            out_ << "],\"seen\":\"";
+            for (const bool seen : coverage_.seen()[a]) {
+                out_ << (seen ? '1' : '0');
+            }
+            out_ << "\"}";
         }
         const auto& result = result_;
         out_ << "],\"orders\":[";
@@ -443,7 +457,7 @@ public:
             }
             out_ << "]";
         }
-        out_ << "],\"without\":" << result.without << "}" << std::endl;
+        out_ << "],\"without\":" << result.without << ",\"mapping\":" << (mapping_ ? "true" : "false") << "}" << std::endl;
         if (epochs_ == 0) {
             raw_.clear();  // nothing came: do not show the old again
             prepared_.reset();
@@ -509,8 +523,10 @@ private:
         }
     }
 
+    bool mapping_;  // --antenna-map-out
     libgnss::attitude::MultiAntennaConfig config_;
     libgnss::attitude::MultiAntennaDiagnosis diagnosis_;
+    libgnss::attitude::AntennaCoverage coverage_;  // since the start
     std::ofstream out_;
     std::size_t lines_since_ = 0;  // the last look for swapped antennas
     std::size_t epochs_ = 0;
@@ -653,7 +669,8 @@ int main(int argc, char* argv[]) {
         }
 
         const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
-        Status status(body, o.config);
+        Status status(body, o.config, !o.map_out_path.empty());
+        libgnss_apps::AntennaCalibration calibration(body);
         if (!o.status_path.empty() && !status.open(o.status_path)) {
             std::cerr << "Error: cannot write " << o.status_path << "\n";
             return 1;
@@ -748,7 +765,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (position.norm() < 1.0) {
-                status.add(epoch.antennas, {}, nullptr, false, false);
+                status.add(epoch.antennas, {}, nullptr, std::nullopt, false);
                 return;
             }
             const auto raw = status.wanted() ? epoch.antennas : std::vector<libgnss::ObservationData>{};
@@ -762,7 +779,7 @@ int main(int argc, char* argv[]) {
                 const auto processed = predictor.processEpoch(prepared);
                 if (!processed) {
                     ++behind;
-                    status.add(raw, epoch.antennas, &prepared, false, false);
+                    status.add(raw, epoch.antennas, &prepared, std::nullopt, false);
                     return;
                 }
                 fix = *processed;
@@ -779,7 +796,16 @@ int main(int argc, char* argv[]) {
             if (alone) {
                 fix = libgnss::attitude::solveMultiAntennaAttitude(prepared, body, {}, o.config, map);
             }
-            status.add(raw, epoch.antennas, &prepared, filtered || (alone && fix.fixed), fix.fixed);
+            std::optional<Eigen::Quaterniond> attitude;
+            if (filtered) {
+                attitude = predictor.atEpoch().attitude();
+            } else if (alone && fix.fixed) {
+                attitude = fix.q;
+            }
+            status.add(raw, epoch.antennas, &prepared, attitude, fix.fixed);
+            if (!o.map_out_path.empty() && attitude && fix.fixed) {
+                calibration.add(prepared, *attitude, filtered);
+            }
             last_fix = fix;
             last_epoch = epoch.time;
             last_satellites = prepared.satellites.size();
@@ -933,6 +959,10 @@ int main(int argc, char* argv[]) {
         if (!live) {
             warnMissing();
         }
+        std::string map_problem;
+        if (!o.map_out_path.empty()) {
+            map_problem = calibration.save(o.map_out_path);
+        }
         if (!o.quiet) {
             std::cerr << epochs << " epochs of " << o.sources.size() << " antennas: "
                       << (o.rate_hz > 0.0 ? "rows " : "attitude at ") << latency_ms.size() << ", " << incomplete << " epochs without all antennas, " << sync.late()
@@ -951,6 +981,10 @@ int main(int argc, char* argv[]) {
                           << quantile(latency_ms, 1.0) << " ms";
             }
             std::cerr << "\n";
+        }
+        if (!map_problem.empty()) {
+            std::cerr << "Error: " << map_problem << "\n";
+            return 1;
         }
         return 0;
     } catch (const std::exception& e) {

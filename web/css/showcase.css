@@ -265,6 +265,14 @@ body.daylight {
 .bars i, .bar-key i { background: #b9b4a8; }
 .bars i.used, .bar-key i.used { background: #14685f; }
 .bars i.no_orbit, .bar-key i.no_orbit { background: #d99a2b; }
+.bar-key i.unseen { background: #e4dfd3; }
+#map { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+#map .ports { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+#map summary { cursor: pointer; }
+#map summary .big { margin-left: 10px; }
+.sky-cells { display: block; width: 100%; max-width: 190px; margin: 8px auto 0; }
+.sky-cells path { fill: #e4dfd3; stroke: #fffefa; stroke-width: 0.016; }
+.sky-cells path.seen { fill: #14685f; }
 .bar-key { margin: 8px 0 0; }
 .bar-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; }
 @media (max-width: 700px) { .check { margin: 0 12px 12px; } }

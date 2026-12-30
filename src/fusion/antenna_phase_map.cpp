@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <istream>
 #include <limits>
+#include <numeric>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -110,6 +111,36 @@ MultiAntennaFix solveMultiAntennaAttitude(const MultiAntennaEpoch& epoch, const 
     again.gradient.setZero();
     again.margin = std::min(fix.margin, again.margin);
     return again;
+}
+
+AntennaCoverage::AntennaCoverage(std::size_t antennas)
+    : seen_(antennas, std::vector<bool>(static_cast<std::size_t>(std::accumulate(kCells.begin(), kCells.end(), 0)))) {}
+
+int AntennaCoverage::cell(const Eigen::Vector3d& direction_body) {
+    const Eigen::Vector3d u = direction_body.normalized();
+    if (!(u.z() >= 0.0)) {
+        return -1;
+    }
+    const double elevation_deg = std::asin(std::min(u.z(), 1.0)) * 180.0 / M_PI;
+    const std::size_t ring = std::min(static_cast<std::size_t>(elevation_deg / kRingDeg), kCells.size() - 1);
+    const double turn = std::atan2(u.y(), u.x()) / (2.0 * M_PI);  // from the front to the left
+    const int along = static_cast<int>((turn < 0.0 ? turn + 1.0 : turn) * kCells[ring]);
+    return std::accumulate(kCells.begin(), kCells.begin() + static_cast<std::ptrdiff_t>(ring), 0) +
+           std::min(along, kCells[ring] - 1);
+}
+
+void AntennaCoverage::add(const MultiAntennaEpoch& epoch, const Eigen::Quaterniond& q) {
+    if (epoch.carrier_m.rows() != static_cast<Eigen::Index>(seen_.size())) {
+        return;
+    }
+    for (Eigen::Index j = 0; j < epoch.carrier_m.cols(); ++j) {
+        const int at = cell(q.conjugate() * epoch.direction.col(j));
+        for (std::size_t a = 0; at >= 0 && a < seen_.size(); ++a) {
+            if (std::isfinite(epoch.carrier_m(static_cast<Eigen::Index>(a), j))) {
+                seen_[a][static_cast<std::size_t>(at)] = true;
+            }
+        }
+    }
 }
 
 AntennaPhaseCalibrator::AntennaPhaseCalibrator(const Eigen::Matrix3Xd& antennas_body, int degree)

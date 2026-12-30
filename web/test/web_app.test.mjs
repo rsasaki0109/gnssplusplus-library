@@ -42,7 +42,7 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
-import { judge } from '../js/live_check.js';
+import { cellOutlines, coverage, judge, RINGS } from '../js/live_check.js';
 import { LiveFlight, quantile } from '../js/live_data.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
@@ -1660,6 +1660,18 @@ test('live page: what is wrong with the connections', () => {
   assert.deepEqual(judge(line({}, { ...none, orders: [[2, 0, 1, 3]] })).findings[0].moved, [[1, 3], [2, 1], [3, 2]]);
   assert.deepEqual(keys(line({}, { ...none, without: 2 })), ['oddOne3']);
   assert.deepEqual([keys(line({}, none)), keys(line({}, { fixed: 2 }))], [['noFit'], ['rarely']]);
+});
+
+test('live page: how much of the sky an antenna map would know', () => {
+  const header = readFileSync(new URL('../../include/libgnss++/fusion/antenna_phase_map.hpp', import.meta.url), 'utf8');
+  assert.deepEqual(RINGS, header.match(/kCells\{([^}]*)\}/)[1].split(',').map(Number));
+  assert.equal(cellOutlines().length, 92);
+  const sky = (full) => RINGS.map((n, ring) => (full.includes(ring) ? '1' : '0').repeat(n)).join('');
+  const of = (...skies) => coverage({ antennas: skies.map((seen) => ({ seen })) });
+  assert.deepEqual([of(sky([])), of(sky([]), sky([])).state, of(sky([]), sky([])).advice], [null, 'wait', 'turn']); // one antenna has no map
+  assert.deepEqual([of(sky([2, 3]), sky([1, 2, 3])).advice, of(sky([2, 3]), sky([1, 2, 3])).state], ['tilt', 'wait']);
+  const enough = of(sky([0, 1, 2, 3]), sky([0, 1, 2, 3, 4, 5])); assert.deepEqual([enough.state, enough.advice], ['good', null]); assert.ok(Math.abs(enough.share - 80 / 92) < 1e-12);
+  assert.equal(coverage({ antennas: [{}, {}] }), null); // of an older version
 });
 
 test('drone page: reading the result and scoring it', () => {

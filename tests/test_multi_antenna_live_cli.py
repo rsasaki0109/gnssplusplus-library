@@ -149,6 +149,21 @@ class MultiAntennaLiveTest(unittest.TestCase):
             live, err = self.finish(self.live(self.rtcm, "--nav", str(NAV), "--antenna-map", str(found), *imu))
             self.assertEqual(live.keys(), rows(out).keys(), err)
             self.assert_same_attitude(live, rows(out))
+        # It finds a map itself, the one the same files give, and says from where signals have come.
+        own, status = self.dir / "own.csv", self.dir / "map_status.jsonl"
+        self.finish(self.live(self.rtcm, "--nav", str(NAV), "--imu", str(self.imu), "--antenna-map-out", str(own), "--status", str(status)))
+        subprocess.run([*recorded[:4], *recorded[6:], "--imu", self.imu, "--out", out, "--antenna-map-out", found], check=True, timeout=60)
+        size, *live = own.read_text().splitlines()[1:]
+        self.assertEqual(size, found.read_text().splitlines()[1])
+        for a, b in zip(live, found.read_text().splitlines()[2:]):
+            for x, y in zip(a.split(","), b.split(",")):
+                self.assertAlmostEqual(float(x), float(y), delta=3e-4)
+        lines = [json.loads(line) for line in status.read_text().splitlines()]
+        counts = [[a["seen"].count("1") for a in line["antennas"]] for line in lines]
+        self.assertTrue(all(line["mapping"] for line in lines))
+        self.assertEqual({len(a["seen"]) for a in lines[-1]["antennas"]}, {92})
+        self.assertTrue(all(x <= y for a, b in zip(counts, counts[1:]) for x, y in zip(a, b)))
+        self.assertGreater(min(counts[-1]), 30)
         process = self.live(self.rtcm, "--nav", str(NAV), "--antenna-map", str(FLIGHT / "truth.csv"))
         self.assertIn("no antenna map of 4 antennas", process.communicate(timeout=60)[1])
         self.assertEqual(process.returncode, 1)
