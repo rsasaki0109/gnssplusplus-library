@@ -18,8 +18,8 @@ constexpr double kLongGapS = 0.5;  // the vehicle may have turned anywhere
 
 MultiAntennaInertial::MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body,
                                            const MultiAntennaConfig& antennas,
-                                           const MultiAntennaInertialConfig& config)
-    : antennas_body_(antennas_body), antennas_(antennas), config_(config) {}
+                                           const MultiAntennaInertialConfig& config, const AntennaPhaseMap& map)
+    : antennas_body_(antennas_body), antennas_(antennas), config_(config), map_(map) {}
 
 void MultiAntennaInertial::initialize(const Eigen::Quaterniond& q, const Eigen::Matrix3d& covariance) {
     q_ = q.normalized();
@@ -220,7 +220,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
                                        std::pow(1e-3 * waited, 2));
         MultiAntennaConfig config = antennas_;
         config.min_dof = 1;  // the level counts too
-        fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config);
+        fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config, map_);
         if (!fix.fixed) {
             return fix;
         }
@@ -234,7 +234,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
     } else if (antennas_body_.cols() >= 2) {
         MultiAntennaFix alone;
         if (bridged_s_ > 0.0 && antennas_body_.cols() >= 3) {
-            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_);
+            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_, map_);
         }
         if (alone.fixed && bridged_s_ >= kLongGapS) {
             // It may have turned farther than any search about the prediction goes.
@@ -250,7 +250,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         if (alignment_) {
             good_time_ = epoch.time;
         } else {
-            fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config);
+            fix = solveMultiAntennaAttitude(map_.degree > 0 ? withoutAntennaPhase(epoch, map_, q_) : epoch, antennas_body_, prior, config);
         }
         const double inflation =
             interval > 0.0 ? std::max(1.0, 2.0 * config_.multipath_time_s / interval) : 1.0;
@@ -268,7 +268,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         const bool lost = epoch.time - good_time_ > config_.restart_after_s;
         if (antennas_body_.cols() >= 3 && (lost || epoch.time - check_time_ >= config_.check_interval_s)) {
             check_time_ = epoch.time;
-            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_);
+            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_, map_);
             if (alone.fixed) {
                 const bool apart = q_.angularDistance(alone.q) > kApartRad;
                 disagreements_ = apart ? disagreements_ + 1 : 0;

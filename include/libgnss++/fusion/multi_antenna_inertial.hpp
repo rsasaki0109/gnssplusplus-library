@@ -1,5 +1,6 @@
 #pragma once
 
+#include <libgnss++/fusion/antenna_phase_map.hpp>
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/fusion/velocity_alignment.hpp>
 #include <libgnss++/io/imu.hpp>
@@ -48,7 +49,7 @@ public:
     static constexpr double kFoundRad = 0.05;
 
     MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body, const MultiAntennaConfig& antennas,
-                         const MultiAntennaInertialConfig& config);
+                         const MultiAntennaInertialConfig& config, const AntennaPhaseMap& map = {});
 
     void processImu(const ImuSample& sample);
     /// Samples are missing for this long: what the vehicle did meanwhile is not
@@ -86,6 +87,7 @@ private:
     Eigen::Matrix3Xd antennas_body_;
     MultiAntennaConfig antennas_;
     MultiAntennaInertialConfig config_;
+    AntennaPhaseMap map_;
     // Errors: attitude (body), velocity (world), gyro bias, accelerometer bias.
     Eigen::Quaterniond q_ = Eigen::Quaterniond::Identity();
     Eigen::Vector3d v_ = Eigen::Vector3d::Zero();

@@ -144,6 +144,9 @@ old, it starts at once. The page says how many orbits are there.
 A receiver that sends RTCM 3 instead goes in with `--obs`. The ZED-F9P has no orbits in it, so it needs `--nav`, and
 MSM7 messages (1077, 1097), not MSM4, which has no Doppler; motion and an IMU need it.
 
+To try the [map of what the vehicle adds](multi_antenna_attitude.md#a-map-of-what-the-vehicle-adds), make it with step 2 and `--antenna-map-out map.csv` from a
+recording in which the vehicle turned and tilted, and add `--antenna-map map.csv` here. Compare with and without: on real signals it is little tested.
+
 Tilt the board by hand and watch the page. In `live.csv`, `antennas` should be 3 in every row and `latency_ms` small; if one is often missing, raise `--max-wait-ms`.
 
 ## Step 5: on the drone

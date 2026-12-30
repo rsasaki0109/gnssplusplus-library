@@ -140,6 +140,18 @@ class MultiAntennaLiveTest(unittest.TestCase):
         subprocess.run([*command, "--out", out, "--antenna-map", found], check=True, timeout=60)
         self.assertEqual(rows(out).keys() & self.files.keys(), self.files.keys())
         self.assertNotEqual(rows(out)[min(self.files)], self.files[min(self.files)])
+        # The live version, with and without the IMU, as from the same files.
+        recorded = [APPS / "gnss_multi_antenna", "--nav", NAV, "--quiet", "--antenna-map", found]
+        for k, place in enumerate(PLACES, 1):
+            recorded += ["--obs", self.dir / f"ant{k}.obs", "--antenna", place]
+        for imu in ([], ["--imu", str(self.imu)]):
+            subprocess.run([*recorded, *imu, "--out", out], check=True, timeout=60)
+            live, err = self.finish(self.live(self.rtcm, "--nav", str(NAV), "--antenna-map", str(found), *imu))
+            self.assertEqual(live.keys(), rows(out).keys(), err)
+            self.assert_same_attitude(live, rows(out))
+        process = self.live(self.rtcm, "--nav", str(NAV), "--antenna-map", str(FLIGHT / "truth.csv"))
+        self.assertIn("no antenna map of 4 antennas", process.communicate(timeout=60)[1])
+        self.assertEqual(process.returncode, 1)
         for wrong in (FLIGHT / "truth.csv", self.dir / "none.csv"):
             done = subprocess.run([*command, "--out", out, "--antenna-map", wrong], capture_output=True, text=True, timeout=60)
             self.assertEqual(done.returncode, 1)

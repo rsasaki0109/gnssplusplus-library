@@ -225,14 +225,7 @@ int main(int argc, char* argv[]) {
             imu.sortByTime();
         }
         const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
-        libgnss::attitude::AntennaPhaseMap map;
-        if (!o.map_path.empty()) {
-            std::ifstream in(o.map_path);
-            if (!libgnss::attitude::readAntennaPhaseMap(in, &map) || map.metres.cols() != body.cols()) {
-                std::cerr << "Error: no antenna map of " << body.cols() << " antennas: " << o.map_path << "\n";
-                return 1;
-            }
-        }
+        const auto map = libgnss_apps::loadAntennaMap(o.map_path, o.antennas.size());
         libgnss::attitude::AntennaPhaseCalibrator calibrator(body);
         libgnss::GNSSTime calibrated;
         std::ofstream out(o.out_path);
@@ -243,7 +236,7 @@ int main(int argc, char* argv[]) {
         out << libgnss_apps::kAttitudeColumns << "\n" << std::fixed;
 
         libgnss::Vector3d position = libgnss::Vector3d::Zero();
-        libgnss::attitude::MultiAntennaInertial filter(body, o.config, o.inertial);
+        libgnss::attitude::MultiAntennaInertial filter(body, o.config, o.inertial, map);
         std::size_t next_imu = 0;
         std::size_t written = 0;
         std::size_t fixed = 0;
@@ -269,9 +262,7 @@ int main(int argc, char* argv[]) {
             Eigen::Quaterniond q;
             Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
             if (!o.imu_path.empty()) {
-                fix = filter.processEpoch(map.degree > 0 && filter.initialized()
-                                              ? libgnss::attitude::withoutAntennaPhase(epoch, map, filter.attitude())
-                                              : epoch);
+                fix = filter.processEpoch(epoch);
                 if (!filter.initialized()) {
                     continue;
                 }
