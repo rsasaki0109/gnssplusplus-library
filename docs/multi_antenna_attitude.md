@@ -229,6 +229,25 @@ gnss multi-antenna-live --nav base.nav --obs tcp://127.0.0.1:5001 --antenna 0.2,
 
 RTCM has the time of the week only. For a recording give `--nav` or `--gps-week`.
 
+### Watch it in 3D
+
+```bash
+gnss attitude-view --demo --open
+```
+
+flies the simulated flight again and again: the four receivers and the IMU send over TCP, `gnss multi-antenna-live`
+computes, and a page on your own machine (`http://127.0.0.1:8088/`) shows the drone with the computed attitude as a green frame. Switch
+antennas and the IMU off there while it flies: with two antennas it goes on, without any on the IMU alone, and with neither the green frame is
+gone. For your own receivers, let it read the output:
+
+```bash
+gnss multi-antenna-live ... --out - | gnss attitude-view - --antenna 0.2,0.2,0 --antenna -0.2,-0.2,0 --open
+```
+
+A CSV that is being written works in place of `-`. The picture stays behind the data by one row and the unevenness of their
+arrival, 0.1 s at most as a rule. Only this machine can open the page, unless `--host` says otherwise. It needs the source tree (`web/`); an
+installed libgnss++ does not have it.
+
 ### With an IMU
 
 `--imu` takes the inertial data as lines of text over TCP, a serial port or stdin (`-`): the columns of the IMU file by
