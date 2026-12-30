@@ -9,6 +9,7 @@
 #include <libgnss++/signal/software_receiver.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <string>
 #include <vector>
@@ -82,6 +83,27 @@ TEST(MultiAntennaAttitudeTest, OneEpochGivesTheAttitudeWithoutAPrior) {
         EXPECT_TRUE(pairs.fixed) << k;
         EXPECT_LT(pairs.q.angularDistance(truth) / kDeg, 1.5) << k;
     }
+}
+
+TEST(MultiAntennaAttitudeTest, ReceiversMayCountCyclesFromAnywhere) {
+    // Whole cycles between the antennas beyond what 32 bits hold, on a platform of 1.4 m.
+    std::mt19937 rng(7);
+    const Eigen::Matrix3Xd body = 2.5 * square();
+    const Eigen::Quaterniond truth = pose(140.0, 12.0, 60.0);
+    auto epoch = makeEpoch(truth, body, 8, rng);
+    const auto near = solveMultiAntennaAttitude(epoch, body, {}, {});
+    EXPECT_TRUE(near.fixed);
+    EXPECT_LT(near.q.angularDistance(truth) / kDeg, 0.6);
+    std::uniform_int_distribution<std::int64_t> integer(-5000000000LL, 5000000000LL);
+    for (int i = 0; i < body.cols(); ++i) {
+        for (Eigen::Index j = 0; j < epoch.carrier_m.cols(); ++j) {
+            epoch.carrier_m(i, j) += epoch.wavelength_m * static_cast<double>(integer(rng));
+        }
+    }
+    const auto far = solveMultiAntennaAttitude(epoch, body, {}, {});
+    EXPECT_TRUE(far.fixed);
+    EXPECT_LT(far.q.angularDistance(near.q) / kDeg, 0.001);
+    EXPECT_NEAR(far.margin, near.margin, 0.01);
 }
 
 TEST(MultiAntennaAttitudeTest, ABadSatelliteIsDroppedAndGapsAreAllowed) {
