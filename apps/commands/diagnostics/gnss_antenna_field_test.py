@@ -7,7 +7,8 @@ No reference is needed.  The board lies on marks on the ground in four direction
 right, is then tilted and turned by hand, and lies in the four directions again (docs/antenna_field_test.md).  On the same
 ground it can only have one slope, and each turn is 90 degrees: what differs from that is error.  The map comes from the part
 in the hands, which leaves a constant lean open; that comes from the four directions.  The lean found in one round is judged on the
-other.  One thing stays unseen: an error of the heading that is the same in all four directions.
+other.  The error is that of roll and pitch.  The heading is held against the marks, and an error of it that is the same in all
+four directions stays unseen.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ STILL_DEG, POSE_S, EDGE_S, LEVEL_DEG = 4.0, 20.0, 5.0, 15.0
 HAND_S = 40.0
 QUARTER_DEG = 15.0  # a turn may differ this much from a quarter
 HELPS, HURTS = 0.8, 1.25  # error with the map over that without
+MATTERS_DEG = 0.1  # smaller differences are none
+TURN_DEG = 2.0  # what simulated boards stay below, with room
+APART_DEG = 0.25
 NO_MAP = "no antenna map from this recording"
 GPS_EPOCH = datetime.datetime(1980, 1, 6)
 
@@ -118,6 +122,22 @@ def strengths(path: Path) -> dict[str, float]:
     return {name: float(np.median(values)) for name, values in seen.items()}
 
 
+def silences(path: Path, times: np.ndarray) -> np.ndarray:
+    """At which of these times (0.1 s) this antenna has fewer than four satellites."""
+    heard, tow, count = set(), None, 0
+    header = True
+    for line in path.open():
+        if header:
+            header = "END OF HEADER" not in line
+        elif line.startswith(">"):
+            tow, count = round(10 * epoch_tow(line)), 0
+        elif line.strip():
+            count += 1
+            if count == 4:
+                heard.add(tow)
+    return np.array([t not in heard for t in times])
+
+
 class Judge:
     """The poses against one slope and quarter turns."""
 
@@ -147,27 +167,36 @@ class Judge:
 
 
 class Laid:
-    """The attitudes of some poses against one slope and quarter turns."""
+    """The attitudes of some poses against one slope and quarter turns.
+
+    Roll and pitch count for the error, for they need the ground alone; the turns are only as good as the board lay on its marks.
+    """
 
     def __init__(self, judge: Judge, which: list[int], tow: np.ndarray, turns: np.ndarray, keep: np.ndarray) -> None:
         self.quarters = [judge.quarters[i] for i in which]
         self.turns = [turns[keep & (tow >= judge.poses[i][0]) & (tow <= judge.poses[i][1])] for i in which]
         share = np.array([1.0 / self.quarters.count(k) for k in self.quarters])  # every direction counts the same
-        self.means = [mean_rotation(t) for t in self.turns]
-        self.ground = mean_rotation(np.array([m @ quarter_turn(k).T for m, k in zip(self.means, self.quarters)]), share)
         self.share = share / share.sum()
+        self.means = [mean_rotation(t) for t in self.turns]
+        down = np.average([m[:, 2] for m in self.means], axis=0, weights=self.share)
+        self.down = down / np.linalg.norm(down)  # of the ground: what turns with the board cancels over the four directions
 
     def lean(self) -> np.ndarray:
         """The error that turns with the board (rad about its front and right); one about its vertical is not to be told from the marks."""
-        off = [(self.ground @ quarter_turn(k)).T @ m for m, k in zip(self.means, self.quarters)]
-        e = np.average([[o[2, 1] - o[1, 2], o[0, 2] - o[2, 0]] for o in off], axis=0, weights=self.share) / 2.0
-        return np.array([e[0], e[1], 0.0])
+        seen = np.average([m.T @ self.down for m in self.means], axis=0, weights=self.share)
+        return np.array([seen[1], -seen[0], 0.0])
 
     def errors(self, lean: np.ndarray) -> tuple[list[float], list[np.ndarray]]:
-        """Degrees without that lean: of the mean of every pose, and at every epoch."""
-        back = small_turn(-lean)
-        expected = [self.ground @ quarter_turn(k) for k in self.quarters]
-        return ([float(angle_deg(m @ back, x)) for m, x in zip(self.means, expected)], [angle_deg(t @ back, x) for t, x in zip(self.turns, expected)])
+        """Degrees of roll and pitch together, without that lean: of the mean of every pose, and at every epoch."""
+        axis = small_turn(-lean)[:, 2]
+        off = [np.degrees(np.arccos(np.clip(np.vstack([t @ axis, [m @ axis]]) @ self.down, -1.0, 1.0))) for t, m in zip(self.turns, self.means)]
+        return [float(e[-1]) for e in off], [e[:-1] for e in off]
+
+    def turned(self) -> list[float]:
+        """Degrees that each heading is off the quarter turns that fit all of them best."""
+        away = [(np.degrees(np.arctan2(m[1, 0], m[0, 0])) - 90.0 * k + 180.0) % 360.0 for m, k in zip(self.means, self.quarters)]
+        away = [(a - away[0] + 180.0) % 360.0 - 180.0 for a in away]
+        return [float(a - np.average(away, weights=self.share)) for a in away]
 
 
 def small_turn(v: np.ndarray) -> np.ndarray:
@@ -198,7 +227,8 @@ def rms(values: Any) -> float:
 def compare_map(before: list[float], after: list[float]) -> dict[str, Any]:
     better = sum(b < a for a, b in zip(before, after))
     ratio, n = rms(after) / rms(before), len(before)
-    verdict = "helps" if ratio < HELPS and better >= n - 1 else "hurts" if ratio > HURTS and better <= 1 else "unclear"
+    matters = abs(rms(after) - rms(before)) >= MATTERS_DEG
+    verdict = "helps" if matters and ratio < HELPS and better >= n - 1 else "hurts" if matters and ratio > HURTS and better <= 1 else "unclear"
     return {"verdict": verdict, "ratio": ratio, "better_poses": better, "poses": n, "deg_without": before, "deg_with": after}
 
 
@@ -248,9 +278,21 @@ class Test:
                  ("all alike" if gaps[worst] < 3 else f"antenna {worst + 1} is {gaps[worst]:.0f} dB below the others") if np.isfinite(gaps[worst]) else "an antenna shares no satellite with the others",
                  f"check the cable and place of antenna {worst + 1}, and electronics nearby")
 
+    def complete(self, observations: list[Path]) -> None:
+        """Did every receiver record all the time?"""
+        times = np.array(sorted({round(10 * epoch_tow(line)) for path in observations for line in path.open() if line.startswith(">")}))
+        missing = [silences(path, times) for path in observations]
+        worst = int(np.argmax([m.mean() for m in missing]))
+        share = 100 * float(missing[worst].mean())
+        gone = (times[missing[worst]] - times[0]) / 600 if len(times) else np.zeros(0)
+        self.say("ok" if share < 1 else "look" if share < 5 else "bad", "Recordings",
+                 "all complete" if share < 1 else f"antenna {worst + 1} is without signals {share:.0f} % of the time, between minute {gone[0]:.1f} and {gone[-1]:.1f}",
+                 f"check cable, plug and power of antenna {worst + 1}")
+
     def go(self) -> dict[str, Any]:
         self.out.mkdir(parents=True, exist_ok=True)
         observations = self.prepare()
+        self.complete(observations)
         self.signals(observations)
         result: dict[str, Any] = {"antennas": self.args.antenna, "map": None}
         plain = self.out / "attitude_without_map.csv"
@@ -277,15 +319,19 @@ class Test:
         if turned and sum(k == 3 for k in turned) > sum(k == 1 for k in turned):
             self.say("bad", "Turns to the right", "the heading went to the left", "y is left on the board, not right; or it was turned to the left")
         if not judge.complete:
-            self.say("bad", "Four directions", f"{len(set(judge.quarters))} found", "lay the board in all four, or its errors cannot be told from the slope of the ground")
+            self.say("bad", "Four directions", f"{len(set(judge.quarters))} found", "lay the board in all four; if you did, the attitude was too unsteady there: more open sky, away from walls")
             return result
-        means, errors = Laid(judge, list(range(len(judge.poses))), tow, turns, np.ones(len(tow), bool)).errors(np.zeros(3))
+        laid = Laid(judge, list(range(len(judge.poses))), tow, turns, np.ones(len(tow), bool))
+        means, errors = laid.errors(np.zeros(3))
+        turned = laid.turned()
         p95 = float(np.percentile(np.concatenate(errors), 95))
-        result.update(quarters=judge.quarters, p95=p95, pose_deg=means)
+        result.update(quarters=judge.quarters, p95=p95, pose_deg=means, turned_deg=turned)
         size = max(np.linalg.norm(np.subtract(a, b)) for a in self.args.antenna for b in self.args.antenna)
         limit = 3.5 * 0.566 / size  # what simulated boards of 0.4 m stay below, with room
-        self.say("ok" if p95 < limit else "look" if p95 < 2 * limit else "bad", "Attitude error", f"95 % within {p95:.1f}° over {len(errors)} times at rest",
+        self.say("ok" if p95 < limit else "look" if p95 < 2 * limit else "bad", "Attitude error", f"roll and pitch 95 % within {p95:.1f}° over {len(errors)} times at rest",
                  f"less than {limit:.1f}° is expected with antennas this far apart: measure the places again, look for walls and loose antennas")
+        off = max(map(abs, turned))
+        self.say("ok" if off < TURN_DEG else "look", "Quarter turns", f"heading within {off:.1f}° of them", "the board lay off its marks, or the heading is wrong: check the marks and the places")
         self.map(observations, judge, tow, turns, result)
         return result
 
@@ -328,6 +374,9 @@ class Test:
         judged.update(p95_without=float(np.percentile(np.concatenate([e for _, every in raw for e in every]), 95)), p95_with=float(np.percentile(epochs, 95)),
                       ratio_lean_alone=rms(crossed(old)[0]) / rms(before), harmonics=not done.returncode)
         lean = np.mean([one.lean() for one in new], axis=0)
+        apart = float(np.degrees(max(np.linalg.norm(a.lean() - b.lean()) for a in new for b in new)))
+        judged["lean_apart_deg"] = apart
+        self.say("ok" if apart < APART_DEG else "look", "Both rounds alike", f"the board leans {apart:.1f}° differently in the second", "an antenna moved in between, a wall is near, or the ground is uneven: look, and repeat the test before relying on the map")
         judged["lean_deg"] = np.degrees(lean[:2]).tolist()
         add_lean(found, lean, self.args.antenna)
         self.solve(observations, mapped, "--antenna-map", found)
