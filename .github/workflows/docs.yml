@@ -58,7 +58,8 @@ permissions:
 
 concurrency:
   group: pages-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main or develop runs to its end; only the newest of those waiting follows it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Official Emscripten SDK image used for the browser build (docs/web_app.md).
