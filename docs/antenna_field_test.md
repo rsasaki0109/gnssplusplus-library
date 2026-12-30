@@ -92,16 +92,18 @@ out of the other, so that nothing is judged on what it was made from; the file g
 Simulated sessions, twelve of each kind, with the truth at hand (`scripts/analysis/study_antenna_field_test.py`). Boards of 0.4 m, GPS and Galileo, places
 measured to 2 mm, every antenna with a reflecting surface of its own next to it; or no reflections and exact places, so that no map can help. Median of the errors of roll and pitch that 95 % of the epochs at rest stay below:
 
-| Board | Verdict on the map | Without map: found / true | With map: found / true |
+| Board | Verdict on the map | Without map: found / true | Another recording: without / with the map |
 |---|---|---|---|
-| 4 antennas, reflections | helps, 12 of 12 | 1.5° / 1.6° | 0.7° / 0.7° |
-| 3 antennas, reflections | helps, 12 of 12 | 2.2° / 2.3° | 0.9° / 1.0° |
-| 4 antennas, nothing to correct | unclear, 12 of 12 | 0.7° / 0.6° | 0.7° / 0.6° |
+| 4 antennas, reflections | helps, 12 of 12 | 1.4° / 1.5° | 1.6° / 0.6° |
+| 3 antennas, reflections | helps, 12 of 12 | 2.1° / 2.3° | 2.3° / 0.9° |
+| 4 antennas, nothing to correct | unclear, 12 of 12 | 0.6° / 0.6° | 0.6° / 0.6° |
 
-And with things going wrong as they do outdoors (`--trouble`; ten boards with reflections each, 40 s per direction). The last column is the same board on another day in a good place: 95 % of its error without the map from
+The other recording is of the same board in a good place, facing another way under the same satellites, and has no part in the map.
+
+And with things going wrong as they do outdoors (`--trouble`; ten boards with reflections each, 40 s per direction). The last column is again the other recording in a good place, without the map from
 the troubled session / with it, in the median:
 
-| What went wrong | Verdict on the map | What else the command says | Another day |
+| What went wrong | Verdict on the map | What else the command says | Another recording |
 |---|---|---|---|
 | nothing | helps, 10 of 10 | nothing | 1.4° / 0.6° |
 | the board lies some 3° off its marks | helps, 9; unclear, 1 | `Quarter turns`, 10 of 10 | 1.4° / 0.6° |
@@ -111,8 +113,8 @@ the troubled session / with it, in the median:
 | antenna 2 is knocked by 14 mm in the hands | helps, 6; unclear, 4 | `Both rounds alike`, 10 of 10 | 1.4° / 1.1° |
 | a wall 3 m away | helps, 6; unclear, 3; not judged, 1 | mostly `Both rounds alike` or `Satellites used` | 1.5° / 1.0° |
 
-In 24 sessions with such troubles or none, on boards without reflections of their own, it never said "helps". No "helps" was followed by a larger error on the other day.
+In 24 sessions with such troubles or none, on boards without reflections of their own, it never said "helps". No "helps" was followed by a larger error in the other recording.
 Near a wall the error found was up to 1.9° smaller than the true one: keep away from walls.
 
-A single session is off by up to 0.6°, mostly to the good side, for the constant error of the heading is not seen. The simulation has no walls, people, cables, or
-antennas that differ by type, and its reflections stay the same all the time. Real ones will be less tidy.
+Without trouble a single session was off by up to 0.7°, mostly to the good side. The troubles are simple models of ours, the simulation has no antennas that differ by type and no radio noise, and what the
+board itself reflects stays the same all the time. Real sessions will be less tidy.

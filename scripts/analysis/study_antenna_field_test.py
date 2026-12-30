@@ -57,7 +57,7 @@ def main() -> None:
             folder, other = Path(tmp) / f"{trouble}{seed}", Path(tmp) / f"{trouble}{seed}next"
             subprocess.run([*simulate, "--out", str(folder), "--seed", str(seed), "--pose-seconds", str(args.pose_seconds), "--hand-seconds", str(args.hand_seconds),
                             *(x for name in trouble.split("+") if name for x in ("--trouble", name))], check=True)
-            # The same board on another day, in a good place: is its map any use there?
+            # The same board again, in a good place and facing another way: is its map any use there?
             subprocess.run([*simulate, "--out", str(other), "--seed", str(seed + 1000), "--board", str(seed), "--pose-seconds", "15", "--hand-seconds", "60"], check=True)
             ruler = random.Random(seed)
             given = [",".join(f"{v + (0 if args.clean else ruler.gauss(0, 2e-3)):.5f}" for v in p) for p in json.loads((folder / "session.json").read_text())["places"]]
@@ -85,7 +85,7 @@ def main() -> None:
                     [f"{c['name']}: {c['found']}" for c in report["checks"] if c["level"] != "ok"]]
 
         rows = list(pool.map(one, [(t, s) for t in args.trouble or [""] for s in range(args.first, args.first + args.sessions)]))
-    print("trouble            session  poses  verdict  ratio  better apart | 95 % of roll and pitch without a map: found, true | on another day: without, with the map (deg)")
+    print("trouble            session  poses  verdict  ratio  better apart | 95 % of roll and pitch without a map: found, true | another recording: without, with the map (deg)")
     for trouble, seed, poses, judged, p95, a, b, c, notes in rows:
         print(f"{trouble:18} {seed:7}  {poses:5}  {judged['verdict']:8} {judged.get('ratio', float('nan')):4.2f}  {judged.get('better_poses', 0):6} {judged.get('lean_apart_deg', float('nan')):5.2f} | {p95:5.2f} {a:5.2f} | {b:5.2f} {c:5.2f}"
               + (("  " + "; ".join(notes)) if args.say else f"  {len(notes)} remarks"))
