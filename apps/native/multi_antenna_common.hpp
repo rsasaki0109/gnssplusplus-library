@@ -13,6 +13,7 @@
 
 #include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_inertial.hpp>
 
 namespace libgnss_apps {
 
@@ -51,6 +52,31 @@ inline bool parseMultiAntennaOption(const std::string& option, const std::string
         return false;
     }
     *target = optionDouble(option, value);
+    return true;
+}
+
+/// The options of the filter with an IMU; false if `option` is none of them.
+inline bool parseMultiAntennaInertialOption(const std::string& option, const std::string& value,
+                                            libgnss::attitude::MultiAntennaInertialConfig* config) {
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const auto number = [&] { return optionDouble(option, value); };
+    if (option == "--initial-heading") {
+        config->initial_yaw_rad = (90.0 - number()) * kDeg;
+    } else if (option == "--initial-heading-sigma") {
+        config->initial_yaw_sigma_rad = number() * kDeg;
+    } else if (option == "--rest") {
+        config->rest_s = number();
+    } else if (option == "--range-rate-sigma") {
+        config->range_rate_sigma_mps = number();
+    } else if (option == "--gyro-noise") {
+        config->gyro_noise = number();
+    } else if (option == "--accel-noise") {
+        config->accel_noise = number();
+    } else if (option == "--multipath-time") {
+        config->multipath_time_s = number();
+    } else {
+        return false;
+    }
     return true;
 }
 

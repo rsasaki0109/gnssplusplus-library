@@ -2,6 +2,7 @@
 
 #include <libgnss++/fusion/attitude.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace libgnss {
@@ -80,6 +81,12 @@ void MultiAntennaInertial::processImu(const ImuSample& sample) {
     }
     state_time_ = sample.time;
     last_ = sample;
+}
+
+void MultiAntennaInertial::bridgeGap(double seconds) {
+    // As if turning at 1 rad/s and accelerating at 5 m/s^2, either way.
+    p_.block<3, 3>(0, 0) += std::pow(std::min(seconds, 0.5), 2) * Eigen::Matrix3d::Identity();
+    p_.block<3, 3>(3, 3) += std::pow(5.0 * std::min(seconds, 4.0), 2) * Eigen::Matrix3d::Identity();
 }
 
 void MultiAntennaInertial::update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual,

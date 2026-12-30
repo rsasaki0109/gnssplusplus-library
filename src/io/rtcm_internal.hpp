@@ -1006,6 +1006,12 @@ inline speed_t baudRateConstant(int baud) {
         case 57600: return B57600;
         case 115200: return B115200;
         case 230400: return B230400;
+#ifdef B460800
+        case 460800: return B460800;
+#endif
+#ifdef B921600
+        case 921600: return B921600;
+#endif
         default:
             throw std::invalid_argument("unsupported serial baud rate");
     }

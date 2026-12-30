@@ -47,6 +47,10 @@ public:
                          const MultiAntennaInertialConfig& config);
 
     void processImu(const ImuSample& sample);
+    /// Samples are missing for this long: what the vehicle did meanwhile is not
+    /// known, so the attitude (to at most 0.5 rad) and velocity become uncertain.
+    /// To be called before the first sample after the gap.
+    void bridgeGap(double seconds);
     /// The epoch must not be older than the last IMU sample.
     MultiAntennaFix processEpoch(const MultiAntennaEpoch& epoch);
 

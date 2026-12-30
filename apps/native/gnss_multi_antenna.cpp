@@ -20,8 +20,6 @@
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-
 struct Options {
     std::vector<std::string> obs_paths;
     std::vector<libgnss::Vector3d> antennas;
@@ -80,7 +78,6 @@ void printUsage(const char* name) {
 
 Options parseArguments(int argc, char* argv[]) {
     Options o;
-    const double deg = kPi / 180.0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
@@ -112,23 +109,10 @@ Options parseArguments(int argc, char* argv[]) {
             o.out_path = value;
         } else if (arg == "--method") {
             o.method = value;
-        } else if (arg == "--initial-heading") {
-            o.inertial.initial_yaw_rad = (90.0 - number()) * deg;
-        } else if (arg == "--initial-heading-sigma") {
-            o.inertial.initial_yaw_sigma_rad = number() * deg;
-        } else if (arg == "--rest") {
-            o.inertial.rest_s = number();
-        } else if (arg == "--range-rate-sigma") {
-            o.inertial.range_rate_sigma_mps = number();
-        } else if (arg == "--gyro-noise") {
-            o.inertial.gyro_noise = number();
-        } else if (arg == "--accel-noise") {
-            o.inertial.accel_noise = number();
-        } else if (arg == "--multipath-time") {
-            o.inertial.multipath_time_s = number();
         } else if (arg == "--baseline-ratio") {
             o.baseline.min_ratio = number();
-        } else if (!libgnss_apps::parseMultiAntennaOption(arg, value, &o.config)) {
+        } else if (!libgnss_apps::parseMultiAntennaOption(arg, value, &o.config) &&
+                   !libgnss_apps::parseMultiAntennaInertialOption(arg, value, &o.inertial)) {
             argumentError("unknown option: " + arg, argv[0]);
         }
     }
