@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/analysis/simulate_drone_flight.py and compare_drone_attitude.py."""
+"""Tests for scripts/analysis/simulate_drone_flight.py , compare_drone_attitude.py and study_antenna_loss.py."""
 
 from pathlib import Path
 import json
@@ -14,6 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "analysis"
 sys.path.insert(0, str(SCRIPTS))
 import compare_drone_attitude as compare  # noqa: E402
 import simulate_drone_flight as flight  # noqa: E402
+import study_antenna_loss as study  # noqa: E402
 
 
 class FlightTest(unittest.TestCase):
@@ -59,6 +60,45 @@ class ErrorsTest(unittest.TestCase):
             b = compare.errors(out / "b.csv", out / "truth.csv")
             self.assertLessEqual(len(b["angle"]), b["epochs"] / 2 + 1)
             self.assertAlmostEqual(np.median(b["angle"]), 3, places=2)
+
+
+class BiasWalkTest(unittest.TestCase):
+    def test_the_bias_drifts_only_when_asked_and_the_flight_stays(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            for name, more in (("a", []), ("b", ["--gyro-bias-walk", "0.5"])):
+                subprocess.run([sys.executable, str(SCRIPTS / "simulate_drone_flight.py"), "--out", f"{d}/{name}",
+                                "--seconds", "20", *more], check=True, stdout=subprocess.DEVNULL)
+            self.assertEqual(*(Path(d, n, "truth.csv").read_bytes() for n in "ab"))
+            a, b = (np.genfromtxt(Path(d, n, "imu.csv"), delimiter=",", skip_header=1) for n in "ab")
+            apart = np.abs(b - a).max(axis=1)
+            self.assertLess(apart[:20].max(), 0.5)
+            self.assertGreater(apart[-20:].max(), 0.2)
+
+
+class StudyTest(unittest.TestCase):
+    def test_spans_and_moments(self) -> None:
+        self.assertTrue(study.silent((30, 33), 30.0))
+        self.assertFalse(study.silent((30, 33), 33.0))
+        self.assertFalse(study.silent(None, 31.0))
+        row = {"x": {"since": [1.0, 1.1, 1.2], "angle": [5, 6, 7]}}
+        self.assertEqual(study.pick(row, "x", 1.1, 1.2).tolist(), [6])
+        low, high = study.interval([np.full(50, v) for v in (1.0, 1.0, 1.0, 3.0)])
+        self.assertEqual((low, high), (1.0, 3.0))
+
+    def test_report_counts_missing_rows_and_waits(self) -> None:
+        def flight_row(seed: int, wait: float) -> dict:
+            since = np.round(np.arange(0, 1200) / 10, 1)
+            row = {"flight": "calm", "imu": "constant bias", "seed": seed}
+            for case in study.CASES:
+                keep = since[(since < 30) | (since >= 33 + wait)] if case == "nothing" else since
+                value = np.full(len(keep), 0.5).tolist()
+                row[case] = {"since": keep.tolist(), "angle": value, "tilt": value, "heading": value}
+            return row
+
+        text = study.report([flight_row(1, 0.0), flight_row(2, 4.0)])
+        self.assertIn("| calm (2) | constant bias | 2 antennas | 100.0 % | 0.50° | 0.50° (0.50–0.50)", text)
+        self.assertIn("| calm (2) | constant bias | 4, silent as well | 2.0 / 4.0 s | 80% |", text)
+        self.assertNotIn("aggressive", text)
 
 
 if __name__ == "__main__":

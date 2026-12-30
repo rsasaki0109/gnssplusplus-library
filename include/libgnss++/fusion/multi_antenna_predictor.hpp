@@ -23,6 +23,9 @@ public:
     /// standard deviation down again: to kFoundRad, or near what it was before.
     static constexpr double kLongestGapS = 0.1;
     static constexpr double kFoundRad = 0.05;
+    /// Where the antennas alone cannot confirm it (fewer than three with data), the standard
+    /// deviation has to stay down this long.
+    static constexpr double kUnconfirmedS = 1.0;
 
     MultiAntennaPredictor(const Eigen::Matrix3Xd& antennas_body, const MultiAntennaConfig& antennas,
                           const MultiAntennaInertialConfig& config)
@@ -65,8 +68,16 @@ public:
         use(epoch.time);
         const MultiAntennaFix fix = filter_.state.processEpoch(epoch);
         epoch_ = epoch.time;
-        if (gap_end_ && epoch.time >= *gap_end_ && largestSigma(filter_.state) <= enough_rad_) {
-            gap_end_.reset();
+        if (gap_end_ && epoch.time >= *gap_end_) {
+            if (largestSigma(filter_.state) > enough_rad_) {
+                found_.reset();
+            } else if (!found_) {
+                found_ = epoch.time;
+            }
+            if (found_ && (filter_.state.confirmed() || epoch.time - *found_ >= kUnconfirmedS)) {
+                gap_end_.reset();
+                found_.reset();
+            }
         }
         now_ = filter_;
         for (const ImuSample& sample : waiting_) {
@@ -127,6 +138,7 @@ private:
     std::optional<GNSSTime> epoch_;
     std::size_t dropped_ = 0;
     std::optional<GNSSTime> gap_end_;
+    std::optional<GNSSTime> found_;  // since then the standard deviation is small enough
     double enough_rad_ = 0.0;
 };
 

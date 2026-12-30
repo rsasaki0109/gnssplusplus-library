@@ -104,6 +104,11 @@ class MultiAntennaLiveTest(unittest.TestCase):
         self.assertGreater(len(live), 120)
         self.assertEqual(live.keys(), self.files_imu.keys())
         self.assert_same_attitude(live, self.files_imu)
+        # With a rate, the samples of a file take their place between the epochs.
+        steady, _ = self.finish(self.live(self.rtcm[:2], "--nav", str(NAV), "--imu", str(self.imu), "--rate", "10"))
+        self.assertGreater(len(steady), 120)
+        self.assertLess(max(float(r["epoch_age_s"]) for r in list(steady.values())[:-15]), 0.11)
+        self.assert_same_attitude({t: r for t, r in steady.items() if t in self.files_imu}, self.files_imu, limit=3.0)
         *antennas, imu = self.replay("--imu", str(self.imu), "--delay-ms", "10,40", antennas=2)
         live, err = self.finish(self.live(antennas, "--nav", str(NAV), "--imu", imu,
                                           "--max-wait-ms", "5000", "--max-lag-ms", "60000"))

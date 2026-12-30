@@ -50,6 +50,19 @@ def rotation(roll, pitch, heading):
                      [-sp, cp * sr, cp * cr]]).transpose(2, 0, 1)
 
 
+def difference(a: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Angle, tilt and heading error (deg) of the rows `a` against the truth `t`, which has a row at each of their times."""
+    i = np.rint((a["tow"] - t["tow"][0]) / (t["tow"][1] - t["tow"][0])).astype(int)
+    est = rotation(a["roll_deg"], a["pitch_deg"], a["heading_deg"])
+    ref = rotation(t["roll_deg"][i], t["pitch_deg"][i], t["heading_deg"][i])
+    e = est @ ref.transpose(0, 2, 1)
+    vee = np.stack([e[:, 2, 1] - e[:, 1, 2], e[:, 0, 2] - e[:, 2, 0], e[:, 1, 0] - e[:, 0, 1]], 1) / 2
+    length = np.linalg.norm(vee, axis=1)
+    angle = np.arctan2(length, (np.trace(e, axis1=1, axis2=2) - 1) / 2)
+    vector = np.degrees(vee * (angle / np.maximum(length, 1e-12))[:, None])
+    return np.degrees(angle), np.hypot(vector[:, 0], vector[:, 1]), np.abs(vector[:, 2])
+
+
 def errors(estimate: Path, truth: Path) -> dict:
     """Angle, tilt and heading error (deg) at every epoch, and the share of epochs."""
     a = np.atleast_1d(np.genfromtxt(estimate, delimiter=",", names=True))
@@ -59,16 +72,20 @@ def errors(estimate: Path, truth: Path) -> dict:
     a = a[(a["tow"] >= begin) & (a["tow"] < begin + epochs / 10 - 1e-6)] if a.size else a
     if not a.size:
         return {"epochs": epochs, "angle": [], "tilt": [], "heading": []}
-    i = np.rint((a["tow"] - t["tow"][0]) / (t["tow"][1] - t["tow"][0])).astype(int)
-    est = rotation(a["roll_deg"], a["pitch_deg"], a["heading_deg"])
-    ref = rotation(t["roll_deg"][i], t["pitch_deg"][i], t["heading_deg"][i])
-    e = est @ ref.transpose(0, 2, 1)
-    vee = np.stack([e[:, 2, 1] - e[:, 1, 2], e[:, 0, 2] - e[:, 2, 0], e[:, 1, 0] - e[:, 0, 1]], 1) / 2
-    length = np.linalg.norm(vee, axis=1)
-    angle = np.arctan2(length, (np.trace(e, axis1=1, axis2=2) - 1) / 2)
-    vector = np.degrees(vee * (angle / np.maximum(length, 1e-12))[:, None])
-    return {"epochs": epochs, "angle": np.degrees(angle).tolist(),
-            "tilt": np.hypot(vector[:, 0], vector[:, 1]).tolist(), "heading": np.abs(vector[:, 2]).tolist()}
+    angle, tilt, heading = difference(a, t)
+    return {"epochs": epochs, "angle": angle.tolist(), "tilt": tilt.tolist(), "heading": heading.tolist()}
+
+
+def receive(args, out: Path, info: dict, k: int, seed: int, loss: float, mask: float) -> Path:
+    """What the receiver at antenna k of the flight in `out` measures, as RINEX."""
+    # Every antenna stands on its own spot of the frame, with its own reflection.
+    spot = random.Random(100 * seed + k)
+    command = [args.bin / "gnss_signal_sim", "--nav", args.nav, "--motion", out / f"ant{k}.csv", "--gps-week", info["week"],
+               "--tow", info["tow"], "--duration", info["seconds"], "--elevation-mask-deg", mask, "--antenna-edge-loss", 6,
+               "--body-reflector", f"{spot.uniform(0.03, 0.10):.4f},{loss + spot.uniform(-2, 2):.1f}",
+               "--seed", 10 * seed + k, "--obs-out", out / f"{k}.obs", "--quiet"]
+    subprocess.run([str(c) for c in command], check=True, stdout=subprocess.DEVNULL)
+    return out / f"{k}.obs"
 
 
 def fly(job) -> dict:
@@ -82,13 +99,8 @@ def fly(job) -> dict:
     places = info["antennas_m"]
     antennas = []
     for k, place in enumerate(places):
-        # Every antenna stands on its own spot of the frame, with its own reflection.
-        spot = random.Random(100 * seed + k)
-        run(args.bin / "gnss_signal_sim", "--nav", args.nav, "--motion", out / f"ant{k}.csv", "--gps-week", info["week"],
-            "--tow", info["tow"], "--duration", seconds, "--elevation-mask-deg", mask, "--antenna-edge-loss", 6,
-            "--body-reflector", f"{spot.uniform(0.03, 0.10):.4f},{loss + spot.uniform(-2, 2):.1f}",
-            "--seed", 10 * seed + k, "--obs-out", out / f"{k}.obs", "--quiet")
-        antennas.append(["--obs", out / f"{k}.obs", "--antenna", ",".join(map(str, place))])
+        obs = receive(args, out, info, k, seed, loss, mask)
+        antennas.append(["--obs", obs, "--antenna", ",".join(map(str, place))])
     far = max(((a, b) for a in range(len(places)) for b in range(a)),
               key=lambda ab: np.linalg.norm(np.subtract(places[ab[0]], places[ab[1]])))
     heading = np.genfromtxt(out / "truth.csv", delimiter=",", names=True)["heading_deg"][0]
