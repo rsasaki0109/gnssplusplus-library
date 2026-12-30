@@ -3,6 +3,7 @@
 What the positioning tools need, for choosing a board or sharing one with
 other work. Measured on an x86-64 cloud machine (one core, GCC, Release build);
 no ARM board was measured, so take the CPU times as relative and time your own.
+Only the attitude from several antennas was timed on an ARM server (below).
 
 The six PPC drives (3.3 h at 5 Hz, GPS + GLONASS + Galileo + BeiDou + QZSS),
 mean per drive, before -> after the changes below:
@@ -16,6 +17,32 @@ mean per drive, before -> after the changes below:
 RTK took 0.5 % of one core of that machine in real time. `gnss_live` on
 `tests/fixtures/realtime_stress` (201 rover epochs of RTCM3) peaked at 7.2 MB,
 27.6 MB before the first two changes.
+
+## Attitude from several antennas
+
+`gnss multi-antenna-live` on GitHub's ARM64 runner (Neoverse N2, a server processor), simulated u-blox data of
+four antennas at the corners of a square, GPS + Galileo, 10 satellites, 10 epochs a second for 20 s over local TCP:
+
+| Side of the square | Share of one core | Delay: median | Largest | Epochs skipped | Memory |
+|---|---:|---:|---:|---:|---:|
+| 0.4 m | 2.8 % | 2.6 ms | 5.4 ms | 0 of 200 | 4.7 MB |
+| 0.4 m, with `--status` (connection check) | 11.7 % | 2.7 ms | 3.0 ms | 0 | 4.9 MB |
+| 0.4 m, with IMU | 1.7 % | 1.4 ms | 5.4 ms | 0 | 4.8 MB |
+| 1 m | 12.4 % | 12 ms | 13 ms | 0 | 6.5 MB |
+| 2 m | 47.5 % | 47 ms | 51 ms | 0 | 11.8 MB |
+| 2 m, `--max-tilt 20` | 22.3 % | 22 ms | 24 ms | 0 | 4.8 MB |
+| 2 m, with IMU | 5.4 % | 5.3 ms | 49 ms | 0 | 11.7 MB |
+
+The delay is from the first data of an epoch to its row, without the serial line or radio. A Raspberry Pi or a
+flight computer is probably slower than this processor, by how much was not measured: at 2 m without an IMU there is room for a
+factor of two only. Without an IMU the search grows fast with the distance between the antennas; `--max-tilt` for
+vehicles that stay level, an IMU, or fewer epochs a second make it lighter.
+
+Before a table of lower bounds by direction was added to the search, the 2 m square took 143 ms per epoch, more than the
+100 ms there are, and 53 of 200 epochs were skipped; now it takes 46 ms, and 1 m 11 instead of 21 ms. The solutions are the same.
+
+To time your own board: `python3 scripts/ci/attitude_speed.py` (needs numpy; build `gnss_multi_antenna_live` and
+`gnss_signal_sim`).
 
 ## Running for weeks
 

@@ -257,6 +257,7 @@ gnss multi-antenna-live --out attitude.csv --reconnect \
   first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
   row by that much; one whose connection drops is left out until it is back (`--reconnect`).
 - **It does not fall behind.** An epoch more than 1 s late (`--max-lag-ms`) is skipped when a newer one is ready.
+  How much of an ARM processor it needs is in [CPU and memory on small devices](edge_devices.md#attitude-from-several-antennas).
 - The columns are those of `gnss multi-antenna`, then `antennas` (that had data), `latency_ms`, from the arrival of
   the first antenna's data to the row, and `epoch_age_s` (0 unless `--rate` is used).
 
