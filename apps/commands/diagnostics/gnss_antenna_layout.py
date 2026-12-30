@@ -6,8 +6,8 @@
     gnss antenna-layout --size 0.5x0.4 --layout "arms:0.3,0,0;-0.2,0.2,0;-0.2,-0.2,0"
 
 Flies the same simulated flights with every layout, simulates what a receiver at each antenna measures, and solves the
-attitude with gnss multi-antenna, with and without an IMU: under open sky, with five satellites, and with one antenna
-broken. The result is a table and a page (--out). Everything is simulated: use it to compare layouts, not as a promise.
+attitude with gnss multi-antenna, with and without an IMU: under open sky, with the high satellites only, and with one
+antenna broken. The result is a table and a page (--out). Everything is simulated: use it to compare layouts, not as a promise.
 """
 
 from __future__ import annotations
@@ -35,13 +35,28 @@ from support.gnss_runtime import application_root, load_python_module, resolve_g
 ROOT_DIR = application_root(__file__)
 ANALYSIS = ROOT_DIR / "scripts" / "analysis"
 NAV = ROOT_DIR / "tests" / "fixtures" / "signal_sim" / "base.nav"
+GALILEO_NAV = ROOT_DIR / "tests" / "fixtures" / "sky_forecast" / "brdc_2024205_thin.nav"  # of the same day
 START_S = 5.0  # scored from here on: take-off is at 3 s
 WRONG_DEG = 10.0
-MASKS = {"open": 10, "few": 32}  # elevation mask (deg): 10 and 5 GPS satellites at the simulated place and time
+MASKS = {"open": 10, "few": 32}  # elevation mask (deg)
+SATELLITES = {"gps": {"open": 10, "few": 5}, "gps+galileo": {"open": 18, "few": 10}}  # above it at the simulated place and time
 CONDITIONS = ("open", "few", "lost")
 MOTIONS = {"level": 0.3, "drone": 1.0, "aggressive": 2.0}  # how hard it flies; tilts to some 9, 30 and 55 deg
 IMU_EPOCH_S, ALONE_EPOCH_S = 0.1, 0.5  # without an IMU the epochs are independent, and fewer do
 Place = tuple[float, float, float]
+
+
+def write_navigation(path: Path, systems: str) -> None:
+    """The orbits of the simulation: GPS, and Galileo without the two satellites on stray orbits, which many receivers leave out."""
+    text = NAV.read_text()
+    if systems == "gps+galileo":
+        taken = False
+        for line in GALILEO_NAV.read_text().partition("END OF HEADER")[2].splitlines()[1:]:
+            if line[:1] != " ":
+                taken = line[0] == "E" and line[:3] not in ("E14", "E18")
+            if taken:
+                text += line + "\n"
+    path.write_text(text)
 
 
 def standard_layouts(length: float, width: float, most: int) -> dict[str, list[Place]]:
@@ -98,8 +113,9 @@ def on_a_line(places: list[Place]) -> bool:
 
 
 class Study:
-    def __init__(self, layouts: dict[str, list[Place]], motion: str, seconds: float, place_error_m: float) -> None:
+    def __init__(self, layouts: dict[str, list[Place]], motion: str, seconds: float, place_error_m: float, systems: str = "gps") -> None:
         self.layouts, self.motion, self.seconds, self.place_error_m = layouts, motion, seconds, place_error_m
+        self.systems = systems
         self.places = list(dict.fromkeys(place for places in layouts.values() for place in places))
         self.flight = load_python_module("gnssplusplus_simulate_drone_flight", ANALYSIS / "simulate_drone_flight.py")
         self.compare = load_python_module("gnssplusplus_compare_drone_attitude", ANALYSIS / "compare_drone_attitude.py")
@@ -117,6 +133,7 @@ class Study:
                             "--agility", str(MOTIONS[self.motion])]
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.flight.main()
+                write_navigation(work / str(seed) / "sky.nav", self.systems)
         finally:
             sys.argv = argv
 
@@ -138,16 +155,17 @@ class Study:
         reflector = f"{spot.uniform(0.03, 0.10):.4f},{16 + spot.uniform(-2, 2):.1f}"
         for sky, mask in MASKS.items():
             for name, interval in (("imu", IMU_EPOCH_S), ("alone", ALONE_EPOCH_S)):
-                self.run(folder, "signal-sim", "--nav", NAV, "--motion", f"ant{k}.csv", "--gps-week", info["week"], "--tow", info["tow"],
+                self.run(folder, "signal-sim", "--nav", "sky.nav", "--motion", f"ant{k}.csv", "--gps-week", info["week"], "--tow", info["tow"],
                          "--duration", self.seconds, "--elevation-mask-deg", mask, "--antenna-edge-loss", 6, "--body-reflector", reflector,
-                         "--seed", 100 * seed + k, "--obs-interval", interval, "--obs-out", f"{k}_{sky}_{name}.obs", "--quiet")
+                         "--seed", 100 * seed + k, "--obs-interval", interval, "--obs-out", f"{k}_{sky}_{name}.obs", "--quiet",
+                         *(["--galileo"] if self.systems == "gps+galileo" else []))
 
     def solve(self, folder: Path, seed: int, layout: str, condition: str, imu: bool, lost: int | None) -> dict[str, Any]:
         """Angle errors (deg) at the epochs with an attitude."""
         places = self.layouts[layout]
         measured = random.Random(f"{seed} {layout}")  # the places as measured with a ruler
         tag = "_".join([str(list(self.layouts).index(layout)), condition, "imu" if imu else "alone", str(lost)])
-        command: list[Any] = ["multi-antenna", "--nav", NAV, "--out", f"{tag}.csv", "--quiet"]
+        command: list[Any] = ["multi-antenna", "--nav", "sky.nav", "--out", f"{tag}.csv", "--quiet"]
         left = 0
         for n, place in enumerate(places):
             given = ",".join(f"{v + measured.gauss(0, self.place_error_m):.5f}" for v in place)
@@ -247,10 +265,11 @@ def cell(case: dict[str, Any]) -> str:
     return f"{case['p95_deg']:.2f}" + (f" ({100 * case['share']:.0f} %)" if case["share"] < 0.95 else "") + (f" !{case['wrong']}" if case["wrong"] else "")
 
 
-def table(rows: list[dict[str, Any]]) -> str:
+def table(rows: list[dict[str, Any]], systems: str = "gps") -> str:
     lines = []
+    few = f"{SATELLITES[systems]['few']} satellites"
     for mode, title in (("imu", "With IMU"), ("alone", "Without IMU")):
-        lines += [f"{title}: angle error, 95th percentile (deg)", f"  {'layout':22}{'open sky':>16}{'5 satellites':>16}{'one broken':>16}{'ms/epoch':>10}"]
+        lines += [f"{title}: angle error, 95th percentile (deg)", f"  {'layout':22}{'open sky':>16}{few:>16}{'one broken':>16}{'ms/epoch':>10}"]
         for row in rows:
             part = row[mode]
             load = "–" if part["cpu_ms"] is None else f"{part['cpu_ms']:.1f}"
@@ -264,7 +283,7 @@ def table(rows: list[dict[str, Any]]) -> str:
 NAMES_JA = {"2 front-rear": "2本 前後", "2 diagonal": "2本 対角", "3 triangle": "3本 三角", "3 corners": "3本 角", "4 half size": "4本 半分の間隔",
             "4 cross": "4本 十字", "4 corners": "4本 四隅", "5 corners + middle": "5本 四隅と中央", "6 corners + sides": "6本 四隅と左右"}
 COLORS = {"open": "s1", "few": "s2", "lost": "s3"}
-LABELS = {"open": ("空が開けている", "Open sky"), "few": ("衛星が5機だけ", "Five satellites"), "lost": ("1本が故障", "One broken")}
+LABELS = {"open": ("空が開けている", "Open sky"), "few": ("高い衛星だけ", "High satellites only"), "lost": ("1本が故障", "One broken")}
 
 
 def two(ja: str, en: str) -> str:
@@ -349,13 +368,15 @@ def page(result: dict[str, Any]) -> str:
             sections.append(f'<div class="row">{drawing(r["antennas_m"], half)}<div><h3>{named(r["name"])}</h3><small>{info}</small></div><div class="bars">{bars(r[mode], most, target)}</div></div>')
     legend = "".join(f'<span><i class="{COLORS[c]}"></i>{two(*LABELS[c])}</span>' for c in CONDITIONS)
     length, width = result["size_m"]
+    many, few = (SATELLITES[result["systems"]][c] for c in ("open", "few"))
+    used_ja, used_en = ("GPSだけ", "GPS only") if result["systems"] == "gps" else ("GPSとGalileo", "GPS and Galileo")
     notes = [
         ("棒は姿勢の誤差で、時刻の95 %がこれより小さいという値。短いほど良い。細い線は飛行を選び直したときの幅（90 %）で、この幅より小さな差に意味はありません。点線は目標で、IMUありとなしでは目盛りが違います。",
          "Bars: attitude error that 95 % of the epochs stay below; shorter is better. The thin line is its 90 % range when other flights are drawn: smaller differences mean nothing. Dashed: the target; the scale with an IMU is another one than without."),
         ("「1本が故障」は、壊れるといちばん困る1本が最初から使えない場合。残り1本のときは、正しい向きから始めています。",
          "“One broken”: the antenna that hurts most is missing from the start. With one antenna left the true heading is given at the start."),
-        (f"すべて模擬: {result['flights']}回の飛行、各{result['seconds']:g}秒、GPSだけ（10機、少ないときは5機）。アンテナごとに違う機体の反射、位置の測り間違い {result['place_error_mm']:g} mm（標準偏差）を入れています。",
-         f"Everything is simulated: {result['flights']} flights of {result['seconds']:g} s, GPS only (10 satellites, or 5), a reflection off the vehicle that differs from antenna to antenna, places measured to {result['place_error_mm']:g} mm (standard deviation)."),
+        (f"すべて模擬: {result['flights']}回の飛行、各{result['seconds']:g}秒、{used_ja}（{many}機。「高い衛星だけ」は仰角 {MASKS['few']}° より上の{few}機）。アンテナごとに違う機体の反射、位置の測り間違い {result['place_error_mm']:g} mm（標準偏差）を入れています。",
+         f"Everything is simulated: {result['flights']} flights of {result['seconds']:g} s, {used_en} ({many} satellites; “High satellites only”: the {few} above {MASKS['few']}°), a reflection off the vehicle that differs from antenna to antenna, places measured to {result['place_error_mm']:g} mm (standard deviation)."),
         ("入っていないもの: モーターや無線の雑音、周りの建物の反射、枠のたわみ、アンテナの個体差。実機の誤差はこれより大きいと考えてください。比べる目安に使うものです。",
          "Not included: noise of motors and radios, reflections off buildings, a frame that bends, differences between antennas. Expect larger errors on a real vehicle. Use this to compare."),
         ("計算の時間は、このページを作った機械で1回の姿勢にかかったCPU時間です。", "Computing: processor time per epoch on the machine that made this page."),
@@ -375,6 +396,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="gnss antenna-layout", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--size", type=parse_size, required=True, metavar="LxW", help="room for antennas, front to rear by side to side (m), 0.1 to 5")
     parser.add_argument("--motion", choices=list(MOTIONS), default="drone", help="how it moves: level tilts to some 9 deg, drone 30, aggressive 55")
+    parser.add_argument("--systems", choices=list(SATELLITES), default="gps", help="satellites the receivers use (default: gps)")
     parser.add_argument("--max-antennas", type=int, choices=range(2, 7), default=4, help="of the layouts that are tried by themselves (default: 4)")
     parser.add_argument("--layout", type=parse_layout, action="append", default=[], metavar="NAME:X,Y,Z;...", help="compare this one too (m, x forward, y left, z up)")
     parser.add_argument("--target-deg", type=float, default=1.0, help="wanted angle error, 95th percentile (default: 1)")
@@ -396,11 +418,11 @@ def main() -> int:
             parser.error(f"there is a layout {name!r} already")
         layouts[name] = places
     print(f"{len(layouts)} layouts, {args.flights} flights of {args.seconds:g} s ...", file=sys.stderr)
-    rows = compare_layouts(Study(layouts, args.motion, args.seconds, args.place_error_mm * 1e-3), list(range(1, args.flights + 1)), args.jobs)
+    rows = compare_layouts(Study(layouts, args.motion, args.seconds, args.place_error_mm * 1e-3, args.systems), list(range(1, args.flights + 1)), args.jobs)
     choice = {mode: (choose(rows, mode, args.target_deg) or {"name": None})["name"] for mode in ("imu", "alone")}
-    result = {"size_m": list(args.size), "motion": args.motion, "flights": args.flights, "seconds": args.seconds, "target_deg": args.target_deg,
+    result = {"size_m": list(args.size), "motion": args.motion, "systems": args.systems, "flights": args.flights, "seconds": args.seconds, "target_deg": args.target_deg,
               "place_error_mm": args.place_error_mm, "simulated": True, "choice": choice, "layouts": rows}
-    print(table(rows))
+    print(table(rows, args.systems))
     for mode, title in (("imu", "with IMU"), ("alone", "without IMU")):
         print(f"Fewest antennas within {args.target_deg:g} deg in every condition, {title}: {choice[mode] or 'none of these'}")
     args.out.write_text(page(result), encoding="utf-8")

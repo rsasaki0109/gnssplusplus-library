@@ -50,6 +50,12 @@ For 0.5 m by 0.4 m, 12 flights, tilts to about 30°, angle error that 95 % of th
 | 4 corners | 0.54° / 0.59° / 0.60° | 1.9° / 2.2° (73 %) / 3.2° |
 
 So with an IMU three are enough here and the distance matters little; without one, take four and put them as far apart as you can.
+The table is for GPS alone. `--systems gps+galileo` adds Galileo: 18 satellites instead of 10, and 10 instead of five with a poor sky.
+It mostly helps with a poor sky and without an IMU, where three antennas in the corners then have an attitude at every epoch instead of 43 %
+(3.2°), and four instead of 73 % (1.9°). Under an open sky it changes little (four without an IMU 1.9° to 1.7°, no gain with one): there
+the reflections off the vehicle itself dominate, and more satellites do not average them out. With no such reflection simulated, four
+antennas without an IMU reach 0.9° with GPS and 0.8° with both.
+
 Motor noise, reflections off buildings and a frame that bends are not simulated: expect more on a real vehicle.
 
 <video src="../antenna_layout.mp4" poster="../antenna_layout.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone over a village aims a beam at a round target 50 m away. With four antennas close together the hits lie up to 4 m off, with four in the corners and with three they gather nearer the middle, with two there is no attitude, and with three and an IMU all hits are at the middle"></video>
