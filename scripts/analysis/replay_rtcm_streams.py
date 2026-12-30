@@ -61,6 +61,7 @@ class Stream(threading.Thread):
         self.random = random.Random(seed)
         self.client: socket.socket | None = None
         self.greeting = greeting
+        self.muted = False  # by hand, while it runs
 
     def welcome(self) -> None:
         self.client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -75,7 +76,7 @@ class Stream(threading.Thread):
             since = t - self.first
             due = self.start_time + since / self.speed + self.delay_s + self.random.uniform(0.0, self.jitter_s)
             time.sleep(max(due - time.monotonic(), 0.0))
-            if any(a <= since < b for a, b in self.silent):
+            if self.muted or any(a <= since < b for a, b in self.silent):
                 continue
             if self.disconnect and since >= self.disconnect[0]:
                 self.disconnect.pop(0)
@@ -96,6 +97,19 @@ class Stream(threading.Thread):
                 self.client = None
         if self.client is not None:
             self.client.close()
+
+
+def serve(streams: list[Stream], speed: float = 1.0) -> None:
+    """Wait for a client on every port, then send everything."""
+    for stream in streams:
+        stream.client = stream.listener.accept()[0]
+        stream.welcome()
+    first = min(stream.epochs[0][0] for stream in streams)
+    start = time.monotonic() + 0.1
+    for stream in streams:
+        stream.begin(start, first, speed)
+    for stream in streams:
+        stream.join()
 
 
 def main() -> int:
@@ -146,15 +160,7 @@ def main() -> int:
         rows = [row for row in rows if row[0] >= first - 5.0]
         streams.append(Stream(listener, rows, args.imu_delay_ms / 1e3, 0.0, silent[count],
                               sorted(disconnect[count]), seed=count, greeting=names))
-    for stream in streams:
-        stream.client = stream.listener.accept()[0]
-        stream.welcome()
-    first = min(stream.epochs[0][0] for stream in streams)
-    start = time.monotonic() + 0.1
-    for stream in streams:
-        stream.begin(start, first, args.speed)
-    for stream in streams:
-        stream.join()
+    serve(streams, args.speed)
     return 0
 
 

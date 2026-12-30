@@ -163,7 +163,7 @@ def main() -> int:
     out = args.out
     if out.exists():
         shutil.rmtree(out)
-    shutil.copytree(WEB_DIR, out, ignore=shutil.ignore_patterns("test", "README.md"))
+    shutil.copytree(WEB_DIR, out, ignore=shutil.ignore_patterns("test", "README.md", "live.html", "live_*.js"))
 
     wasm_out = out / "wasm"
     wasm_out.mkdir()
