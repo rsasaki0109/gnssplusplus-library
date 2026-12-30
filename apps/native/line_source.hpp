@@ -20,6 +20,7 @@
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -44,7 +45,8 @@ public:
             live_ = true;
         } else if (source.rfind("serial://", 0) == 0 || source.rfind("/dev/", 0) == 0) {
             fd_ = ::open(resolveSerialPath(source).c_str(), O_RDONLY | O_NOCTTY);
-            live_ = true;
+            struct stat about {};
+            live_ = fd_ < 0 || ::fstat(fd_, &about) != 0 || !S_ISREG(about.st_mode);  // /dev/shm has files
             if (fd_ >= 0 && ::isatty(fd_) != 0 && !configureSerialPort(fd_, parseSerialBaud(source))) {
                 closeFd();
             }
