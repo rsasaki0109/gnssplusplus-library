@@ -81,7 +81,16 @@ kept in the link.
 ## Attitude from several antennas
 
 `drone.html` runs [`gnss multi-antenna`](multi_antenna_attitude.md) itself, compiled to WebAssembly, and replays roll,
-pitch and heading in 3D. It has two samples:
+pitch and heading in 3D.
+
+<video src="../drone_page.mp4" poster="../drone_page.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone tilts above a village with a green frame, the computed attitude, on top of it; a wooden platform with five antennas turns on a dial until the computed angle reads 89.6 degrees; the page scrolls on a phone"></video>
+
+[Film](drone_page.mp4) (20 s, no sound): the simulated flight, the real recording at 3.5 times its speed (data: F. Kapralov, A. Kozlov,
+[Sensors 2025, 25(21):6761](https://doi.org/10.3390/s25216761), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cut and
+thinned out) and the page. The look of the platform is made up; where no attitude was found, the turn is joined across and drawn grey.
+Made with `scripts/promo/drone_page/`.
+
+The page has two samples:
 
 - **a simulated flight** of 40 s with four antennas (`tests/fixtures/multi_antenna_flight`): 95 % of the epochs are within
   2.2° of the true attitude, with the simulated IMU within 1.1°;
@@ -90,7 +99,7 @@ pitch and heading in 3D. It has two samples:
 
 For your own data, drop one RINEX observation file per antenna, a navigation file and, if there is one, an IMU CSV, and
 enter where each antenna is on the vehicle. The files stay in the browser. Three antennas are enough without IMU, two
-with. More antennas take longer: on the machine used here 396 epochs of four took 3 s, 81 epochs of five 5 s.
+with. More antennas, and antennas further apart, take longer; both samples take a few seconds at most.
 
 ## Attitude viewer
 

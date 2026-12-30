@@ -35,6 +35,10 @@ on the ground, which has no independent attitude either.
   ambiguities. But an attitude predicts every carrier phase difference, so the
   integers follow by rounding. The search therefore runs over attitudes, three
   numbers, with every antenna and satellite at once, instead of over integers.
+- **The search is short enough for real time.** The attitudes tried lie so close that no antenna moves by more than about 4.5 cm
+  from one to the next: some 40 000 for a 0.4 m frame, 190 000 for the 0.9 m platform below. A rough cost in
+  single precision rules out nearly all of them. Without IMU, on one core of the machine used here, an epoch of four antennas on the
+  frame takes about 2 ms and an epoch of five on the platform 7 ms.
 - **Every epoch on its own.** Integers are found again at every epoch, so a
   cycle slip or a satellite lost behind a tilt does no harm afterwards.
 - **It refuses.** An attitude is given only if the next best integers fit much
@@ -184,6 +188,96 @@ A5 was switched on 5 min after the start, which costs the groups of three about 
   that restarts the filter with IMU. The table is with the correction.
 
 `scripts/promo/render_real_antennas.py` draws the turns, and the two antennas before and after the correction, as a video.
+
+## While the data arrive
+
+`gnss multi-antenna-live` takes the receivers' RTCM 3 streams (MSM and ephemerides, over TCP, NTRIP or serial) and
+writes a row as soon as an epoch is solved. Three antennas or more, or fewer [with an IMU](#with-an-imu):
+
+```bash
+gnss multi-antenna-live --out attitude.csv --reconnect \
+    --obs tcp://192.168.1.11:5000 --antenna 0.2,0.2,0 \
+    --obs tcp://192.168.1.12:5000 --antenna 0.2,-0.2,0 \
+    --obs serial:///dev/ttyACM0?baud=460800 --antenna -0.2,-0.2,0
+```
+
+- **Epochs are put together by their time tag.** One is solved when every antenna has sent it, or 0.1 s after the
+  first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
+  row by that much; one whose connection drops is left out until it is back (`--reconnect`).
+- **It does not fall behind.** An epoch more than 1 s late (`--max-lag-ms`) is skipped when a newer one is ready.
+- The columns are those of `gnss multi-antenna`, then `antennas` (that had data), `latency_ms`, from the arrival of
+  the first antenna's data to the row, and `epoch_age_s` (0 unless `--rate` is used).
+
+No receivers were connected to it yet. It was tried on the two recordings in `tests/fixtures`, converted to RTCM and sent
+over TCP on one machine at the pace they were recorded; so the latency has no radio or serial line in it:
+
+| Sent | Epochs solved | Median latency | 95 % |
+|---|---|---|---|
+| Simulated flight, 4 antennas, 10 Hz | 396 of 396 | 2.1 ms | 3.0 ms |
+| The same, antennas up to 90 ms late | 396 of 396 | 48 ms | 78 ms |
+| The same, one antenna silent for 10 s | 396 of 396 | 2.2 ms | 102 ms |
+| Real recording, 5 antennas, 2 Hz | 77 of 81 | 7.3 ms | 16 ms |
+
+The same epochs are solved as from the files, and with all antennas there the angles are within 0.05° of those: RTCM
+rounds the carrier phase to 0.14 mm. To repeat it, for every antenna `k`:
+
+```bash
+gnss rtcm-encode --obs ant$k.obs --nav base.nav --out ant$k.rtcm --index ant$k.idx
+python3 scripts/analysis/replay_rtcm_streams.py ant1.rtcm ant2.rtcm ant3.rtcm ant4.rtcm --port 5001
+gnss multi-antenna-live --nav base.nav --obs tcp://127.0.0.1:5001 --antenna 0.2,0.2,0 ...
+```
+
+RTCM has the time of the week only. For a recording give `--nav` or `--gps-week`.
+
+### Watch it in 3D
+
+```bash
+gnss attitude-view --demo --open
+```
+
+flies the simulated flight again and again: the four receivers and the IMU send over TCP, `gnss multi-antenna-live`
+computes, and a page on your own machine (`http://127.0.0.1:8088/`) shows the drone with the computed attitude as a green frame. Switch
+antennas and the IMU off there while it flies: with two antennas it goes on, without any on the IMU alone, and with neither the green frame is
+gone. For your own receivers, let it read the output:
+
+```bash
+gnss multi-antenna-live ... --out - | gnss attitude-view - --antenna 0.2,0.2,0 --antenna -0.2,-0.2,0 --open
+```
+
+A CSV that is being written works in place of `-`. The picture stays behind the data by one row and the unevenness of their
+arrival, 0.1 s at most as a rule. Only this machine can open the page, unless `--host` says otherwise. It needs the source tree (`web/`); an
+installed libgnss++ does not have it.
+
+### With an IMU
+
+`--imu` takes the inertial data as lines of text over TCP, a serial port or stdin (`-`): the columns of the IMU file by
+their names, or without names GPS time of week (s), GPS week, acceleration x y z (m/s²) and angular rate x y z (deg/s).
+**The samples need GPS time**, for example from the pulse per second of a receiver. As with files, the vehicle stands still for the first 2 s.
+
+```bash
+gnss multi-antenna-live --imu serial:///dev/ttyUSB0?baud=460800 --rate 100 --out attitude.csv \
+    --obs tcp://192.168.1.11:5000 --antenna 0.2,0.2,0 \
+    --obs tcp://192.168.1.12:5000 --antenna -0.2,-0.2,0
+```
+
+- **One row per epoch, or with `--rate` rows at the time of the IMU samples.** Those do not wait for the antennas: the
+  filter goes back to the time of an epoch when it arrives and forward again over the samples since. They go on while the
+  antennas are silent, with growing standard deviations.
+- **A gap in the IMU of 0.1 s or more** makes the attitude uncertain, for nobody saw how the vehicle turned. Until it is known
+  again there are no rows from the filter; three antennas do without the IMU meanwhile.
+
+The simulated flight sent as above, with its IMU at 200 Hz; error against the true attitude from 5 s after the start:
+
+| Sent | Rows | Error median | 95 % | Largest | Latency median |
+|---|---|---|---|---|---|
+| 4 antennas + IMU, a row per epoch | 379 | 0.47° | 1.11° | 1.6° | 0.4 ms |
+| 2 antennas + IMU | 379 | 0.51° | 1.24° | 1.5° | 0.2 ms |
+| 4 antennas 150 ms late, `--rate 100` | 3776 | 0.47° | 1.14° | 1.7° | under 0.1 ms |
+| 4 antennas, all silent for 5 s, `--rate 100` | 3791 | 0.55° | 1.12° | 1.7° | 0.1 ms |
+| 4 antennas, IMU silent for 10 s | 379 | 0.62° | 1.75° | 2.7° | 0.6 ms |
+| 2 antennas, IMU silent for 1 s | 368 | 0.58° | 1.27° | 2.9° | 0.3 ms |
+
+The first two are what the files give. The IMU is made up, with noise and constant biases (see the limits below).
 
 ## Limits
 

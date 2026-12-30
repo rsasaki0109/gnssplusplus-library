@@ -10,7 +10,8 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const enu = (v) => new THREE.Vector3(v[0], v[2], -v[1]);
 const rgb = (c) => { const k = new THREE.Color(c); return [k.r, k.g, k.b]; };
 
-export function makeDroneView(canvas) {
+/** `label`: size of the name tags, `village`: see buildVillage; both only for the film of scripts/promo/drone_page. */
+export function makeDroneView(canvas, { label = 1, village = { houses: 170, trees: 420, ball: [9, 6] } } = {}) {
   const gl = document.createElement('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, preserveDrawingBuffer: true });
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -21,7 +22,7 @@ export function makeDroneView(canvas) {
   const sun = new THREE.DirectionalLight(0xffeccf, 2.4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 5, far: 12 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.004; // the drone's own shadow; the ground is too far down to matter
   sun.target.position.copy(at); sun.position.copy(at).add(new THREE.Vector3(3.8, 7.8, 3.3)); scene.add(sun, sun.target);
-  buildVillage(scene, { houses: 170, trees: 420, ball: [9, 6] });
+  buildVillage(scene, village);
   let drone = null; let places = []; let reach = 1; // how much larger than a 40 cm drone
   const glass = (more = {}) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, ...more });
   const layer = (material, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.frustumCulled = false; m.renderOrder = order; scene.add(m); return m; };
@@ -73,8 +74,8 @@ export function makeDroneView(canvas) {
 
   const view = { az: 200, el: 14, dist: 2.45 };
   const spot = (v, W, H) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; };
-  /** state: { R (null: no vehicle to show), used: [indices], wave: index or null, shift: metres the waves have moved, spin: radians } */
-  function draw({ R, used, wave, shift, spin }) {
+  /** state: { R (null: no vehicle to show), used: [indices], wave: index or null, shift: metres the waves have moved, spin: radians, off: [indices of antennas without data] } */
+  function draw({ R, used, wave, shift, spin, off = [] }) {
     const scale = Math.min(2, window.devicePixelRatio || 1), W = Math.round(canvas.clientWidth * scale), H = Math.round(canvas.clientHeight * scale); if (!W || !H) return;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; renderer.setSize(W, H, false); }
     drone.group.visible = Boolean(R); if (R) placeDrone(drone.group, R, at); drone.rotors.forEach((r, i) => { r.rotation.y = (i % 2 ? -1 : 1) * (spin + i); });
@@ -85,7 +86,7 @@ export function makeDroneView(canvas) {
     for (const n of used) if (n !== wave) { const u = enu(SATELLITES[n].dir); const facing = clamp((0.75 - camera.position.clone().sub(at).normalize().dot(u)) / 0.3, 0, 1); if (facing) fronts(pos, col, u, shift, 0.35, 2.6, 0.085, 0.16 * facing, 0.85 * facing); }
     if (wave !== null) fronts(pos, col, enu(SATELLITES[wave].dir), shift, -0.6, 1.7, 0.42, 0.09, 0.9);
     redo(waves, pos, col); drawAnswer(); renderer.render(scene, camera);
-    const ctx = canvas.getContext('2d'); ctx.drawImage(gl, 0, 0); const q = scale * clamp(canvas.clientWidth / 760, 0.72, 1.1);
+    const ctx = canvas.getContext('2d'); ctx.drawImage(gl, 0, 0); const q = label * scale * clamp(canvas.clientWidth / 760, 0.72, 1.1);
     const pill = (text, x, y, color, r) => { ctx.font = `700 ${14 * q}px ${FONT}`; const w = Math.max(2 * r, ctx.measureText(text).width + 16 * q); ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x - w / 2, y - r, w, 2 * r, r); ctx.fill(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + q); };
     const placed = [];
     for (const n of used) {
@@ -93,15 +94,27 @@ export function makeDroneView(canvas) {
       while (placed.some(([u, v]) => Math.abs(u - x) < 48 * q && Math.abs(v - y) < 24 * q)) y -= 3 * q; placed.push([x, y]); pill(SATELLITES[n].name, x, y, TEAL, 11 * q);
     }
     if (R) places.forEach((p, k) => {
-      const [x, y] = spot(at.clone().add(enu(apply(R, p))), W, H); pill(String(k + 1), x, y - 30 * q, ANTENNA_COLORS[k], 11 * q); if (wave === null) return;
+      const [x, y] = spot(at.clone().add(enu(apply(R, p))), W, H); pill(off.includes(k) ? `${k + 1} ✕` : String(k + 1), x, y - 30 * q, off.includes(k) ? '#8b8a86' : ANTENNA_COLORS[k], 11 * q); if (wave === null) return;
       const turn = phaseTurn(R, p, wave, shift), flash = Math.exp(-turn / 0.16); ctx.strokeStyle = ANTENNA_COLORS[k]; ctx.globalAlpha = 0.35 + 0.65 * flash; ctx.lineWidth = (2 + 3 * flash) * q; ctx.beginPath(); ctx.arc(x, y, (14 + (turn < 0.5 ? 20 * (1 - flash) : 0)) * q, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
     });
   }
   return {
-    draw, setPlaces, setFits,
+    draw, setPlaces, setFits, view,
     turn(dx, dy) { view.az = (view.az + dx * 0.4 + 360) % 360; view.el = clamp(view.el + dy * 0.3, -12, 85); },
     zoom(k) { view.dist = clamp(view.dist * k, 1, 6); },
   };
+}
+
+/** Drag to turn, wheel or two fingers to zoom. */
+export function wireView(canvas, view, redraw) {
+  const fingers = new Map(); const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); });
+  canvas.addEventListener('pointermove', (e) => {
+    const from = fingers.get(e.pointerId); if (!from) return; const before = fingers.size === 2 ? spread() : 0; fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 1) view.turn(e.clientX - from[0], e.clientY - from[1]); else if (fingers.size === 2) view.zoom(before / Math.max(1, spread())); redraw();
+  });
+  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => fingers.delete(e.pointerId));
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); view.zoom(Math.exp(Math.sign(e.deltaY) * 0.12)); redraw(); }, { passive: false });
 }
 
 /** Where in the wave the antenna is, 0 to 1, as a front passes at 0. */

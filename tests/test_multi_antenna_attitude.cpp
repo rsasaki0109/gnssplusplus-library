@@ -4,11 +4,13 @@
 #include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_inertial.hpp>
+#include <libgnss++/fusion/multi_antenna_predictor.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <string>
 #include <vector>
@@ -82,6 +84,27 @@ TEST(MultiAntennaAttitudeTest, OneEpochGivesTheAttitudeWithoutAPrior) {
         EXPECT_TRUE(pairs.fixed) << k;
         EXPECT_LT(pairs.q.angularDistance(truth) / kDeg, 1.5) << k;
     }
+}
+
+TEST(MultiAntennaAttitudeTest, ReceiversMayCountCyclesFromAnywhere) {
+    // Whole cycles between the antennas beyond what 32 bits hold, on a platform of 1.4 m.
+    std::mt19937 rng(7);
+    const Eigen::Matrix3Xd body = 2.5 * square();
+    const Eigen::Quaterniond truth = pose(140.0, 12.0, 60.0);
+    auto epoch = makeEpoch(truth, body, 8, rng);
+    const auto near = solveMultiAntennaAttitude(epoch, body, {}, {});
+    EXPECT_TRUE(near.fixed);
+    EXPECT_LT(near.q.angularDistance(truth) / kDeg, 0.6);
+    std::uniform_int_distribution<std::int64_t> integer(-5000000000LL, 5000000000LL);
+    for (int i = 0; i < body.cols(); ++i) {
+        for (Eigen::Index j = 0; j < epoch.carrier_m.cols(); ++j) {
+            epoch.carrier_m(i, j) += epoch.wavelength_m * static_cast<double>(integer(rng));
+        }
+    }
+    const auto far = solveMultiAntennaAttitude(epoch, body, {}, {});
+    EXPECT_TRUE(far.fixed);
+    EXPECT_LT(far.q.angularDistance(near.q) / kDeg, 0.001);
+    EXPECT_NEAR(far.margin, near.margin, 0.01);
 }
 
 TEST(MultiAntennaAttitudeTest, ABadSatelliteIsDroppedAndGapsAreAllowed) {
@@ -260,6 +283,95 @@ TEST(MultiAntennaAttitudeTest, FilterFollowsWithoutARestart) {
     EXPECT_LT(worst, 1.0);
     EXPECT_EQ(filter.restarts(), 0);
     EXPECT_NEAR(filter.gyroBias().x(), 0.01, 0.004);
+}
+
+/// Turning at 0.5 rad/s after a rest of 3 s, not moving, IMU at 100 Hz.
+Eigen::Quaterniond turning(double t) { return pose(30.0 + std::max(t - 3.0, 0.0) * 0.5 / kDeg, 0.0, 0.0); }
+
+ImuSample turningImu(double t) {
+    ImuSample sample;
+    sample.time = GNSSTime(2300, 1000.0 + t);
+    sample.accel_raw = Eigen::Vector3d(0.0, 0.0, 9.80665);
+    sample.gyro_raw_radps = Eigen::Vector3d(0.0, 0.0, t > 3.0 ? 0.5 : 0.0);
+    return sample;
+}
+
+MultiAntennaEpoch turningEpoch(double t, std::mt19937& rng) {
+    auto epoch = makeEpoch(turning(t), square(), 8, rng);
+    epoch.time = GNSSTime(2300, 1000.0 + t);
+    return epoch;
+}
+
+TEST(MultiAntennaPredictorTest, LateEpochsGiveWhatTheyGiveInTime) {
+    std::mt19937 rng(11);
+    MultiAntennaInertial in_time(square(), {}, {});
+    MultiAntennaPredictor predictor(square(), {}, {});
+    std::vector<MultiAntennaEpoch> on_the_way;
+    for (int k = 0; k <= 800; ++k) {
+        const double t = 0.01 * k;
+        in_time.processImu(turningImu(t));
+        EXPECT_TRUE(predictor.addImu(turningImu(t)));
+        if (k % 20 == 0) {
+            on_the_way.push_back(turningEpoch(t, rng));
+            in_time.processEpoch(on_the_way.back());
+        }
+        if (k >= 30 && (k - 30) % 20 == 0) {  // 0.3 s later
+            const auto epoch = on_the_way[static_cast<std::size_t>((k - 30) / 20)];
+            EXPECT_TRUE(predictor.covers(epoch.time));
+            EXPECT_TRUE(predictor.processEpoch(epoch));
+            EXPECT_FALSE(predictor.processEpoch(epoch));  // twice
+        }
+        if (t > 4.0) {
+            ASSERT_TRUE(predictor.valid());
+            EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(t)) / kDeg, 1.5) << t;
+        }
+    }
+    for (const auto& epoch : on_the_way) {
+        predictor.processEpoch(epoch);
+    }
+    EXPECT_EQ(predictor.atEpoch().attitude().coeffs(), in_time.attitude().coeffs());
+    EXPECT_FALSE(predictor.addImu(turningImu(7.99)));
+    EXPECT_EQ(predictor.dropped(), 1u);
+}
+
+TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {
+    std::mt19937 rng(12);
+    MultiAntennaPredictor predictor(square(), {}, {});
+    bool lost = false;
+    for (int k = 0; k <= 900; ++k) {
+        const double t = 0.01 * k;
+        const bool gap = t > 5.005 && t < 5.995;  // half a radian unseen
+        if (!gap) {
+            predictor.addImu(turningImu(t));
+        }
+        const GNSSTime time(2300, 1000.0 + t);
+        if (k % 20 == 0) {
+            EXPECT_EQ(predictor.alive(time), !gap || t < 5.1) << t;
+            if (predictor.alive(time)) {
+                predictor.processEpoch(turningEpoch(t, rng));
+            }
+        }
+        if (!gap && t > 6.0) {
+            lost = lost || !predictor.valid();
+            if (predictor.valid()) {
+                EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(t)) / kDeg, 4.0) << t;
+            }
+        }
+    }
+    EXPECT_TRUE(lost);
+    EXPECT_TRUE(predictor.valid());
+    EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(9.0)) / kDeg, 1.5);
+}
+
+TEST(MultiAntennaPredictorTest, WithoutEpochsOnlyRecentSamplesAreKept) {
+    std::mt19937 rng(13);
+    MultiAntennaPredictor predictor(square(), {}, {});
+    for (int k = 0; k <= 500; ++k) {
+        predictor.addImu(turningImu(0.01 * k));
+        predictor.trim(2.0);
+    }
+    EXPECT_FALSE(predictor.processEpoch(turningEpoch(2.5, rng)));
+    EXPECT_TRUE(predictor.processEpoch(turningEpoch(4.0, rng)));
 }
 
 TEST(MultiAntennaSignalTest, ReceiverTracksAMovingAntennaToTheCarrierPhase) {

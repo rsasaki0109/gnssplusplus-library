@@ -269,6 +269,101 @@ void ImuSeries::shiftTime(double offset_s) {
     }
 }
 
+bool ImuCsvParser::parseHeader(const std::string& line, std::string* error) {
+    const std::vector<std::string> raw_headers = splitCsvLine(line);
+    HeaderLookup lookup;
+    for (size_t i = 0; i < raw_headers.size(); ++i) {
+        lookup.emplace(normalizeHeader(raw_headers[i]), i);
+    }
+
+    static const std::vector<std::string> kTimeCandidates = {
+        "gpstows", "gpstow", "gpssecondsofweek", "gpssecondsweek",
+        "tow", "tows", "time", "times", "timestamp"};
+    static const std::vector<std::string> kWeekCandidates = {"gpsweek", "week"};
+    static const std::array<std::vector<std::string>, 3> kAccelCandidates = {
+        std::vector<std::string>{"accxms2", "accx", "accelx", "accelerationx", "ax"},
+        std::vector<std::string>{"accyms2", "accy", "accely", "accelerationy", "ay"},
+        std::vector<std::string>{"acczms2", "accz", "accelz", "accelerationz", "az"},
+    };
+    static const std::array<std::vector<std::string>, 3> kGyroCandidates = {
+        std::vector<std::string>{"angratexdegs", "angratex", "angularratexdegs",
+                                 "angularratex", "gyroxdegs", "gyrox", "gyrx", "wx"},
+        std::vector<std::string>{"angrateydegs", "angratey", "angularrateydegs",
+                                 "angularratey", "gyroydegs", "gyroy", "gyry", "wy"},
+        std::vector<std::string>{"angratezdegs", "angratez", "angularratezdegs",
+                                 "angularratez", "gyrozdegs", "gyroz", "gyrz", "wz"},
+    };
+
+    ImuCsvLoadResult found;
+    found.time_column = findColumn(lookup, raw_headers, kTimeCandidates, time_index_);
+    if (found.time_column.empty()) {
+        *error = "could not find time column (tried: GPS TOW (s), tow, time, ...)";
+        return false;
+    }
+    found.week_column = findColumn(lookup, raw_headers, kWeekCandidates, week_index_);
+    if (found.week_column.empty()) {
+        *error = "could not find GPS week column (tried: GPS Week, week)";
+        return false;
+    }
+    static const char* kAxisNames[3] = {"X", "Y", "Z"};
+    for (int axis = 0; axis < 3; ++axis) {
+        found.accel_columns[axis] =
+            findColumn(lookup, raw_headers, kAccelCandidates[axis], accel_index_[axis]);
+        if (found.accel_columns[axis].empty()) {
+            *error = std::string("could not find accel ") + kAxisNames[axis] +
+                            " column (tried: Acc " + kAxisNames[axis] + " (m/s^2), ...)";
+            return false;
+        }
+        found.gyro_columns[axis] =
+            findColumn(lookup, raw_headers, kGyroCandidates[axis], gyro_index_[axis]);
+        if (found.gyro_columns[axis].empty()) {
+            *error = std::string("could not find gyro ") + kAxisNames[axis] +
+                            " column (tried: Ang Rate " + kAxisNames[axis] + " (deg/s), ...)";
+            return false;
+        }
+    }
+
+    columns_ = found;
+    column_count_ = raw_headers.size();
+    return true;
+}
+
+bool ImuCsvParser::parseRow(const std::string& line, ImuSample* sample, std::string* error) const {
+    const std::vector<std::string> fields = splitCsvLine(line);
+    if (fields.size() < column_count_) {
+        *error = "expected " + std::to_string(column_count_) + " columns, got " + std::to_string(fields.size());
+        return false;
+    }
+
+    bool ok = true;
+    const double tow = parseDouble(fields[time_index_], ok);
+    if (!ok) {
+        *error = "invalid time value";
+        return false;
+    }
+    const double week_value = parseDouble(fields[week_index_], ok);
+    if (!ok) {
+        *error = "invalid GPS week value";
+        return false;
+    }
+    *sample = ImuSample{};
+    sample->time = GNSSTime(static_cast<int>(week_value), tow);
+    for (int axis = 0; axis < 3; ++axis) {
+        sample->accel_raw(axis) = parseDouble(fields[accel_index_[axis]], ok);
+        if (!ok) {
+            *error = "invalid accel value";
+            return false;
+        }
+        const double gyro_value_degps = parseDouble(fields[gyro_index_[axis]], ok);
+        if (!ok) {
+            *error = "invalid gyro value";
+            return false;
+        }
+        sample->gyro_raw_radps(axis) = gyro_value_degps * kDegToRad;
+    }
+    return true;
+}
+
 ImuCsvLoadResult loadImuCsv(const std::string& path, ImuSeries& out) {
     ImuCsvLoadResult result;
     out.samples.clear();
@@ -293,63 +388,12 @@ ImuCsvLoadResult loadImuCsv(const std::string& path, ImuSeries& out) {
         header_line.pop_back();
     }
 
-    const std::vector<std::string> raw_headers = splitCsvLine(header_line);
-    HeaderLookup lookup;
-    for (size_t i = 0; i < raw_headers.size(); ++i) {
-        lookup.emplace(normalizeHeader(raw_headers[i]), i);
-    }
-
-    static const std::vector<std::string> kTimeCandidates = {
-        "gpstows", "gpstow", "gpssecondsofweek", "gpssecondsweek",
-        "tow", "tows", "time", "times", "timestamp"};
-    static const std::vector<std::string> kWeekCandidates = {"gpsweek", "week"};
-    static const std::array<std::vector<std::string>, 3> kAccelCandidates = {
-        std::vector<std::string>{"accxms2", "accx", "accelx", "accelerationx", "ax"},
-        std::vector<std::string>{"accyms2", "accy", "accely", "accelerationy", "ay"},
-        std::vector<std::string>{"acczms2", "accz", "accelz", "accelerationz", "az"},
-    };
-    static const std::array<std::vector<std::string>, 3> kGyroCandidates = {
-        std::vector<std::string>{"angratexdegs", "angratex", "angularratexdegs",
-                                 "angularratex", "gyroxdegs", "gyrox", "gyrx", "wx"},
-        std::vector<std::string>{"angrateydegs", "angratey", "angularrateydegs",
-                                 "angularratey", "gyroydegs", "gyroy", "gyry", "wy"},
-        std::vector<std::string>{"angratezdegs", "angratez", "angularratezdegs",
-                                 "angularratez", "gyrozdegs", "gyroz", "gyrz", "wz"},
-    };
-
-    size_t time_index = 0, week_index = 0;
-    std::array<size_t, 3> accel_index{};
-    std::array<size_t, 3> gyro_index{};
-
-    result.time_column = findColumn(lookup, raw_headers, kTimeCandidates, time_index);
-    if (result.time_column.empty()) {
-        result.error = "could not find time column (tried: GPS TOW (s), tow, time, ...)";
+    ImuCsvParser parser;
+    if (!parser.parseHeader(header_line, &result.error)) {
         return result;
     }
-    result.week_column = findColumn(lookup, raw_headers, kWeekCandidates, week_index);
-    if (result.week_column.empty()) {
-        result.error = "could not find GPS week column (tried: GPS Week, week)";
-        return result;
-    }
-    static const char* kAxisNames[3] = {"X", "Y", "Z"};
-    for (int axis = 0; axis < 3; ++axis) {
-        result.accel_columns[axis] =
-            findColumn(lookup, raw_headers, kAccelCandidates[axis], accel_index[axis]);
-        if (result.accel_columns[axis].empty()) {
-            result.error = std::string("could not find accel ") + kAxisNames[axis] +
-                            " column (tried: Acc " + kAxisNames[axis] + " (m/s^2), ...)";
-            return result;
-        }
-        result.gyro_columns[axis] =
-            findColumn(lookup, raw_headers, kGyroCandidates[axis], gyro_index[axis]);
-        if (result.gyro_columns[axis].empty()) {
-            result.error = std::string("could not find gyro ") + kAxisNames[axis] +
-                            " column (tried: Ang Rate " + kAxisNames[axis] + " (deg/s), ...)";
-            return result;
-        }
-    }
+    result = parser.columns();
 
-    const size_t required_columns = raw_headers.size();
     std::string line;
     int row_number = 1;  // header was row 0
     while (std::getline(file, line)) {
@@ -360,44 +404,12 @@ ImuCsvLoadResult loadImuCsv(const std::string& path, ImuSeries& out) {
         if (line.empty()) {
             continue;
         }
-        const std::vector<std::string> fields = splitCsvLine(line);
-        if (fields.size() < required_columns) {
-            result.error = "row " + std::to_string(row_number) +
-                            ": expected " + std::to_string(required_columns) +
-                            " columns, got " + std::to_string(fields.size());
-            return result;
-        }
-
-        bool ok = true;
         ImuSample sample;
-        double tow = parseDouble(fields[time_index], ok);
-        if (!ok) {
-            result.error = "row " + std::to_string(row_number) + ": invalid time value";
+        std::string error;
+        if (!parser.parseRow(line, &sample, &error)) {
+            result.error = "row " + std::to_string(row_number) + ": " + error;
             return result;
         }
-        double week_value = parseDouble(fields[week_index], ok);
-        if (!ok) {
-            result.error = "row " + std::to_string(row_number) + ": invalid GPS week value";
-            return result;
-        }
-        sample.time = GNSSTime(static_cast<int>(week_value), tow);
-
-        for (int axis = 0; axis < 3; ++axis) {
-            double accel_value = parseDouble(fields[accel_index[axis]], ok);
-            if (!ok) {
-                result.error = "row " + std::to_string(row_number) + ": invalid accel value";
-                return result;
-            }
-            sample.accel_raw(axis) = accel_value;
-
-            double gyro_value_degps = parseDouble(fields[gyro_index[axis]], ok);
-            if (!ok) {
-                result.error = "row " + std::to_string(row_number) + ": invalid gyro value";
-                return result;
-            }
-            sample.gyro_raw_radps(axis) = gyro_value_degps * kDegToRad;
-        }
-
         out.samples.push_back(sample);
     }
 

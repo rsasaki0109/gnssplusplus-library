@@ -1,15 +1,14 @@
 // Attitude of a small vehicle from the carrier phase of several antennas
 // (docs/multi_antenna_attitude.md).
 #include "cli_numbers.hpp"
+#include "multi_antenna_common.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -20,8 +19,6 @@
 #include <libgnss++/io/rinex.hpp>
 
 namespace {
-
-constexpr double kPi = 3.14159265358979323846;
 
 struct Options {
     std::vector<std::string> obs_paths;
@@ -81,7 +78,6 @@ void printUsage(const char* name) {
 
 Options parseArguments(int argc, char* argv[]) {
     Options o;
-    const double deg = kPi / 180.0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
@@ -100,16 +96,11 @@ Options parseArguments(int argc, char* argv[]) {
         if (arg == "--obs") {
             o.obs_paths.push_back(value);
         } else if (arg == "--antenna") {
-            std::stringstream ss(value);
-            std::string item;
-            std::vector<double> v;
-            while (std::getline(ss, item, ',')) {
-                v.push_back(libgnss_apps::optionDouble(arg, item));
-            }
-            if (v.size() != 3) {
+            const auto place = libgnss_apps::parseAntennaPlace(arg, value);
+            if (!place) {
                 argumentError("--antenna needs x,y,z", argv[0]);
             }
-            o.antennas.emplace_back(v[0], v[1], v[2]);
+            o.antennas.push_back(*place);
         } else if (arg == "--nav") {
             o.nav_path = value;
         } else if (arg == "--imu") {
@@ -118,33 +109,10 @@ Options parseArguments(int argc, char* argv[]) {
             o.out_path = value;
         } else if (arg == "--method") {
             o.method = value;
-        } else if (arg == "--initial-heading") {
-            o.inertial.initial_yaw_rad = (90.0 - number()) * deg;
-        } else if (arg == "--initial-heading-sigma") {
-            o.inertial.initial_yaw_sigma_rad = number() * deg;
-        } else if (arg == "--rest") {
-            o.inertial.rest_s = number();
-        } else if (arg == "--carrier-sigma") {
-            o.config.carrier_sigma_m = number();
-        } else if (arg == "--range-rate-sigma") {
-            o.inertial.range_rate_sigma_mps = number();
-        } else if (arg == "--gyro-noise") {
-            o.inertial.gyro_noise = number();
-        } else if (arg == "--accel-noise") {
-            o.inertial.accel_noise = number();
-        } else if (arg == "--multipath-time") {
-            o.inertial.multipath_time_s = number();
-        } else if (arg == "--min-margin") {
-            o.config.min_margin = number();
-        } else if (arg == "--max-tilt") {
-            o.config.max_tilt_deg = number();
-        } else if (arg == "--elevation-mask-deg") {
-            o.config.elevation_mask_deg = number();
-        } else if (arg == "--min-cn0") {
-            o.config.min_cn0_dbhz = number();
         } else if (arg == "--baseline-ratio") {
             o.baseline.min_ratio = number();
-        } else {
+        } else if (!libgnss_apps::parseMultiAntennaOption(arg, value, &o.config) &&
+                   !libgnss_apps::parseMultiAntennaInertialOption(arg, value, &o.inertial)) {
             argumentError("unknown option: " + arg, argv[0]);
         }
     }
@@ -236,18 +204,13 @@ int main(int argc, char* argv[]) {
             }
             imu.sortByTime();
         }
-        Eigen::Matrix3Xd body(3, static_cast<Eigen::Index>(o.antennas.size()));
-        for (std::size_t a = 0; a < o.antennas.size(); ++a) {
-            body.col(static_cast<Eigen::Index>(a)) = o.antennas[a];
-        }
+        const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
         std::ofstream out(o.out_path);
         if (!out) {
             std::cerr << "Error: cannot write " << o.out_path << "\n";
             return 1;
         }
-        out << "tow,roll_deg,pitch_deg,heading_deg,roll_sigma_deg,pitch_sigma_deg,heading_sigma_deg,"
-               "fixed,satellites,margin\n"
-            << std::fixed;
+        out << libgnss_apps::kAttitudeColumns << "\n" << std::fixed;
 
         libgnss::Vector3d position = libgnss::Vector3d::Zero();
         libgnss::attitude::MultiAntennaInertial filter(body, o.config, o.inertial);
@@ -288,21 +251,11 @@ int main(int argc, char* argv[]) {
                 }
                 q = fix.q;
                 if (o.method == "joint") {
-                    covariance = fix.information.inverse() * std::max(1.0, fix.chi2 / fix.dof);
+                    covariance = libgnss_apps::multiAntennaCovariance(fix);
                 }
             }
-            const Eigen::Vector3d rpy = libgnss::attitude::fluEnuToFrdNedRpyDegrees(q);
-            const Eigen::Vector3d sigma =
-                libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(q, covariance).diagonal().cwiseSqrt();
-            out << std::setprecision(3) << time.tow << std::setprecision(4);
-            for (int k = 0; k < 3; ++k) {
-                out << "," << rpy(k);
-            }
-            for (int k = 0; k < 3; ++k) {
-                out << "," << sigma(k);
-            }
-            out << "," << (fix.fixed ? 1 : 0) << "," << epoch.satellites.size() << "," << std::setprecision(1)
-                << std::min(fix.margin, 9999.0) << "\n";
+            libgnss_apps::writeAttitude(out, time, q, covariance, fix, epoch.satellites.size());
+            out << "\n";
             ++written;
             fixed += fix.fixed ? 1 : 0;
         }

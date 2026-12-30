@@ -1,0 +1,109 @@
+#pragma once
+// Shared by gnss_multi_antenna (files) and gnss_multi_antenna_live (streams).
+
+#include "cli_numbers.hpp"
+
+#include <algorithm>
+#include <iomanip>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <libgnss++/fusion/attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_inertial.hpp>
+
+namespace libgnss_apps {
+
+/// "x,y,z"; none if it is not three values.
+inline std::optional<libgnss::Vector3d> parseAntennaPlace(const std::string& option, const std::string& value) {
+    std::stringstream ss(value);
+    std::string item;
+    std::vector<double> v;
+    while (std::getline(ss, item, ',')) {
+        v.push_back(optionDouble(option, item));
+    }
+    if (v.size() != 3) {
+        return std::nullopt;
+    }
+    return libgnss::Vector3d(v[0], v[1], v[2]);
+}
+
+inline Eigen::Matrix3Xd antennaShape(const std::vector<libgnss::Vector3d>& antennas) {
+    Eigen::Matrix3Xd body(3, static_cast<Eigen::Index>(antennas.size()));
+    for (std::size_t a = 0; a < antennas.size(); ++a) {
+        body.col(static_cast<Eigen::Index>(a)) = antennas[a];
+    }
+    return body;
+}
+
+/// The options of the antennas-only solution; false if `option` is none of them.
+inline bool parseMultiAntennaOption(const std::string& option, const std::string& value,
+                                    libgnss::attitude::MultiAntennaConfig* config) {
+    double* target = option == "--carrier-sigma"        ? &config->carrier_sigma_m
+                     : option == "--min-margin"         ? &config->min_margin
+                     : option == "--max-tilt"           ? &config->max_tilt_deg
+                     : option == "--elevation-mask-deg" ? &config->elevation_mask_deg
+                     : option == "--min-cn0"            ? &config->min_cn0_dbhz
+                                                        : nullptr;
+    if (target == nullptr) {
+        return false;
+    }
+    *target = optionDouble(option, value);
+    return true;
+}
+
+/// The options of the filter with an IMU; false if `option` is none of them.
+inline bool parseMultiAntennaInertialOption(const std::string& option, const std::string& value,
+                                            libgnss::attitude::MultiAntennaInertialConfig* config) {
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const auto number = [&] { return optionDouble(option, value); };
+    if (option == "--initial-heading") {
+        config->initial_yaw_rad = (90.0 - number()) * kDeg;
+    } else if (option == "--initial-heading-sigma") {
+        config->initial_yaw_sigma_rad = number() * kDeg;
+    } else if (option == "--rest") {
+        config->rest_s = number();
+    } else if (option == "--range-rate-sigma") {
+        config->range_rate_sigma_mps = number();
+    } else if (option == "--gyro-noise") {
+        config->gyro_noise = number();
+    } else if (option == "--accel-noise") {
+        config->accel_noise = number();
+    } else if (option == "--multipath-time") {
+        config->multipath_time_s = number();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+inline Eigen::Matrix3d multiAntennaCovariance(const libgnss::attitude::MultiAntennaFix& fix) {
+    return fix.information.inverse() * std::max(1.0, fix.chi2 / fix.dof);
+}
+
+constexpr const char* kAttitudeColumns =
+    "tow,roll_deg,pitch_deg,heading_deg,roll_sigma_deg,pitch_sigma_deg,heading_sigma_deg,"
+    "fixed,satellites,margin";
+
+/// One row without the line end. The stream has to be std::fixed.
+inline void writeAttitude(std::ostream& out, const libgnss::GNSSTime& time, const Eigen::Quaterniond& q,
+                          const Eigen::Matrix3d& covariance, const libgnss::attitude::MultiAntennaFix& fix,
+                          std::size_t satellites) {
+    const Eigen::Vector3d rpy = libgnss::attitude::fluEnuToFrdNedRpyDegrees(q);
+    const Eigen::Vector3d sigma =
+        libgnss::attitude::fluEnuToFrdNedRpyCovarianceDeg2(q, covariance).diagonal().cwiseSqrt();
+    out << std::setprecision(3) << time.tow << std::setprecision(4);
+    for (int k = 0; k < 3; ++k) {
+        out << "," << rpy(k);
+    }
+    for (int k = 0; k < 3; ++k) {
+        out << "," << sigma(k);
+    }
+    out << "," << (fix.fixed ? 1 : 0) << "," << satellites << "," << std::setprecision(1)
+        << std::min(fix.margin, 9999.0);
+}
+
+}  // namespace libgnss_apps

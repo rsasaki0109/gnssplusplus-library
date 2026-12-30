@@ -42,6 +42,7 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
+import { LiveFlight, quantile } from '../js/live_data.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
@@ -1615,6 +1616,25 @@ test('drone page: the command of gnss multi-antenna', () => {
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: twice }), /same observation file/);
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0.2, 0.2, 0] }] }), /same place/);
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0, '', 0] }] }), /three numbers/);
+});
+
+test('live page: rows as they arrive', () => {
+  const columns = ['tow', 'roll_deg', 'pitch_deg', 'heading_deg', 'satellites', 'antennas', 'latency_ms', 'epoch_age_s'];
+  const flight = new LiveFlight({ keep: 2 }); flight.begin(columns);
+  assert.equal(flight.time(5), null);
+  // 50 rows a second, every fifth 60 ms late; the page's clock is 90 s behind the data's
+  for (let k = 0; k <= 400; k += 1) assert.equal(flight.add([100 + k / 50, 1, 2, (350 + k / 10) % 360, 8, 4, 0.2, 0], 10 + k / 50 + (k % 5 ? 0 : 0.06)), true);
+  assert.equal(flight.add([107, 1, 2, 3, 8, 4, 0.2, 0], 18), false); // older than the last
+  assert.ok(flight.t[0] >= 105 && flight.n >= 100 && flight.roll.length === flight.n);
+  assert.ok(Math.abs(flight.step - 0.02) < 1e-9);
+  assert.ok(flight.heading.at(-1) > 360, 'no step at north');
+  let shown; for (let k = 0; k < 200; k += 1) shown = flight.time(18, 0.02); // stays behind by the late rows and one step
+  assert.ok(Math.abs(shown - (108 - 0.09)) < 0.005, String(shown));
+  assert.ok(Math.abs(attitudeAt(flight, shown).heading - (350 + 5 * (shown - 100)) % 360) < 1e-6);
+  assert.equal(flight.rowAt(shown).antennas, 4);
+  assert.equal(attitudeAt(flight, flight.time(19)), null, 'no rows any more: no attitude');
+  flight.begin(columns); assert.equal(flight.n, 0);
+  assert.equal(quantile([5, 1, 3, 2, 4], 0.5), 3);
 });
 
 test('drone page: reading the result and scoring it', () => {

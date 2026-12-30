@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attitude, live | libgnss++</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/live_page.js"></script>
+</head>
+<body class="daylight antennas drone live">
+  <header class="top">
+    <span class="brand"><b>libgnss++</b> Live</span>
+    <nav>
+      <span id="link" role="status"></span>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+  <main class="stage">
+    <section class="card">
+      <div class="chips" id="switches" role="group" hidden></div>
+      <canvas class="scene" id="scene" aria-label="3D view of the vehicle"></canvas>
+      <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
+      <div class="angles">
+        <div class="angle"><h2 data-i18n="roll"></h2><b id="roll">–</b><span id="roll-sigma">&nbsp;</span></div>
+        <div class="angle"><h2 data-i18n="pitch"></h2><b id="pitch">–</b><span id="pitch-sigma">&nbsp;</span></div>
+        <div class="angle"><h2 data-i18n="heading"></h2><b id="heading">–</b><span id="heading-sigma">&nbsp;</span></div>
+      </div>
+      <p class="note"><span id="legend"></span> <span data-i18n="hint"></span></p>
+    </section>
+    <section class="card">
+      <h2 data-i18n="source"></h2>
+      <div class="big" id="verdict" role="status"></div>
+      <p class="note" id="detail">&nbsp;</p>
+      <div id="error-box" hidden>
+        <h3 data-i18n="errorTitle"></h3>
+        <canvas class="angle-chart" id="error-chart" aria-label="error over time"></canvas>
+      </div>
+      <h3 data-i18n="roll"></h3>
+      <canvas class="angle-chart" id="roll-chart" aria-label="roll over time"></canvas>
+      <h3 data-i18n="pitch"></h3>
+      <canvas class="angle-chart" id="pitch-chart" aria-label="pitch over time"></canvas>
+      <h3 data-i18n="heading"></h3>
+      <canvas class="angle-chart" id="heading-chart" aria-label="heading over time"></canvas>
+      <div class="legend" id="names"></div>
+    </section>
+  </main>
+  <footer class="note"><p id="caveat"></p><p data-i18n="credits"></p></footer>
+</body>
+</html>

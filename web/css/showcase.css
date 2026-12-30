@@ -234,3 +234,9 @@ body.daylight {
 .drone #rest { width: 5em; }
 .drone #places input:invalid { border-color: var(--bad); }
 .drone details { margin-top: 10px; }
+
+/* live.html */
+.live .scene { margin-top: 10px; aspect-ratio: 4 / 3; }
+.live #detail { min-height: 3.2em; }
+.live #verdict.none { color: var(--bad); }
+.live .angle-chart { cursor: default; }

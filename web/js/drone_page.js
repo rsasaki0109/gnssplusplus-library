@@ -3,7 +3,7 @@
 import { received, SATELLITES } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
 import { buildMultiAntennaCommand } from './commands.js';
-import { ANTENNA_COLORS, makeDroneView } from './droneview.js';
+import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary, GAP_S, headingChange, kindOf, median, parseFlight, START_S, STILL_S, TURN_SAMPLE } from './flight_data.js';
 import { $, $$, currentLang, download, downloadCanvas, readHash, run, sample, setLanguage, setupLanguage, t, text, writeHash } from './showcase.js';
 
@@ -172,20 +172,9 @@ function turns(f) {
 function setPlaying(on) { playing = on && length() > 0; if (playing && time >= length()) time = 0; stamp = performance.now(); $('#play').textContent = t(playing ? 'pause' : 'play'); if (!playing && job) save(); redraw(); }
 function seek(to) { time = Math.min(length(), Math.max(0, to)); redraw(); }
 
-function wireScene(canvas) {
-  const fingers = new Map(); const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); });
-  canvas.addEventListener('pointermove', (e) => {
-    const from = fingers.get(e.pointerId); if (!from) return; const before = fingers.size === 2 ? spread() : 0; fingers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (fingers.size === 1) view.turn(e.clientX - from[0], e.clientY - from[1]); else if (fingers.size === 2) view.zoom(before / Math.max(1, spread())); redraw();
-  });
-  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => fingers.delete(e.pointerId));
-  canvas.addEventListener('wheel', (e) => { e.preventDefault(); view.zoom(Math.exp(Math.sign(e.deltaY) * 0.12)); redraw(); }, { passive: false });
-}
-
 async function main() {
   const hash = readHash(); setupLanguage(I18N, hash.lang);
-  try { view = makeDroneView($('#scene')); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireScene($('#scene')); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+  try { view = makeDroneView($('#scene')); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   $('#play').addEventListener('click', () => setPlaying(!playing)); $('#seek').addEventListener('input', (e) => { if (playing) setPlaying(false); seek(Number(e.target.value)); }); $('#seek').addEventListener('change', () => job && save());
   for (const b of $$('#methods button')) b.addEventListener('click', () => { const imu = b.dataset.imu === '1'; if (job.own) compute({ ...job, imu }); else openSample(imu); });
   for (const b of $$('#samples button')) b.addEventListener('click', () => { time = 0; if (b.dataset.sample === 'turn') openTurn(); else openSample(false); });

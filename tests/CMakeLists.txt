@@ -71,6 +71,7 @@ if(GTest_FOUND)
         test_smartphone_upstream_state_contract.cpp
         test_attitude.cpp
         test_multi_antenna_attitude.cpp
+        test_multi_antenna_sync.cpp
         test_mechanization.cpp
         test_preintegration.cpp
         test_tight_coupling_processor.cpp
@@ -389,6 +390,22 @@ if(GTest_FOUND)
     )
     set_tests_properties(
         python_signal_sim_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_multi_antenna_live_cli_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_multi_antenna_live_cli.py
+    )
+    set_tests_properties(
+        python_multi_antenna_live_cli_tests
+        PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+    )
+    add_test(
+        NAME python_attitude_view_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_attitude_view.py
+    )
+    set_tests_properties(
+        python_attitude_view_tests
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
@@ -1016,6 +1033,8 @@ if(GTest_FOUND)
         python_cli_ux_tests
         python_fisheye_nlos_cli_tests
         python_signal_sim_cli_tests
+        python_multi_antenna_live_cli_tests
+        python_attitude_view_tests
         python_city_rtk_cli_tests
         python_rtk_plan_tests
         python_plateau_extract_route_tests

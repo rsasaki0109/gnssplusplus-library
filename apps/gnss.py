@@ -331,6 +331,16 @@ COMMANDS = {
         "target": "gnss_multi_antenna",
         "summary": "Roll, pitch and heading of a small vehicle from the carrier phase of several antennas, alone or with an IMU.",
     },
+    "multi-antenna-live": {
+        "kind": "binary",
+        "target": "gnss_multi_antenna_live",
+        "summary": "The same while the RTCM streams of the receivers arrive (TCP, NTRIP, serial).",
+    },
+    "attitude-view": {
+        "kind": "python",
+        "target": python_target("gnss_attitude_view.py"),
+        "summary": "Watch the attitude of multi-antenna-live in 3D in the browser while it is computed; --demo flies a simulated drone.",
+    },
     "city-visibility": {
         "kind": "binary",
         "target": "gnss_city_visibility",
