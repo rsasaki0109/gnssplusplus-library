@@ -339,6 +339,11 @@ flights of 120 s with drifting biases, the IMU silent five times in each. Rows f
 | 2, 8 s: before | 5.6 s | 2.01° / 17.4° | 41 | 2.4 % |
 | now | 2.3 s | 0.76° / 4.7° | 0 | under 0.01 % |
 
+<video src="../attitude_gap.mp4" poster="../attitude_gap.jpg" controls muted playsinline preload="metadata" width="360" aria-label="Two pictures of the same model drone, each with a line frame for the computed attitude. After the IMU was silent for three seconds the frame before the change comes back 14 degrees off and takes seconds to settle; the frame after the change comes back sooner and lies on the drone."></video>
+
+[Film](attitude_gap.mp4) (19 s, no sound): one of these gaps with one antenna, computed before and after the change. It is the one of the
+400 that was worst before (14.1°); most differ far less. Flight and signals are simulated. Made with `scripts/promo/attitude_gap/`.
+
 Before, the filter was linearized about whatever attitude it had after the gap, and grew too sure of a wrong one.
 A drone that hardly moves takes longer, up to 10 s with tilts of a few degrees: without sideways acceleration nothing shows the heading.
 
