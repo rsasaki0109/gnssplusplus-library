@@ -137,6 +137,25 @@ TEST(MultiAntennaDiagnosisTest, NoiseBlamesNobody) {
     EXPECT_EQ(result.without, -1);
 }
 
+TEST(MultiAntennaDiagnosisTest, OncePutRightNobodyIsBlamed) {
+    Eigen::Matrix3Xd wrong = square();
+    wrong.col(0).swap(wrong.col(1));
+    std::mt19937 rng(6);
+    MultiAntennaDiagnosis diagnosis(square(), {});
+    for (int k = 0; k < 12; ++k) {
+        diagnosis.add(measure(wrong, rng, 0.002, 90.0));
+    }
+    EXPECT_FALSE(diagnosis.result().orders.empty());
+    for (int k = 1; k <= 12; ++k) {
+        diagnosis.add(measure(square(), rng, 0.002, 90.0));
+        EXPECT_EQ(diagnosis.result().without, -1) << k;
+        if (k >= 3) {
+            EXPECT_TRUE(diagnosis.result().orders.empty()) << k;
+        }
+    }
+    EXPECT_TRUE(diagnosis.settled());
+}
+
 TEST(MultiAntennaDiagnosisTest, TooFewSatellitesSayNothing) {
     std::mt19937 rng(4);
     MultiAntennaDiagnosis diagnosis(square(), {});
