@@ -229,6 +229,38 @@ TEST(EphemerisTieBreakTest, CopyAndIfNewPathsKeepTheSameOrder) {
     }
 }
 
+TEST(EphemerisRemovalTest, DiscardsOnlyStaleRecords) {
+    const auto sat = galileo(21);
+    const auto old_sat = galileo(22);
+    const Ephemeris old_record = makeEphemeris(sat, 3600.0, 5, 1.0e-4, kInavE1bSource);
+    const Ephemeris at_limit = makeEphemeris(sat, 7200.0, 6, 2.0e-4, kInavE1bSource);
+    const Ephemeris current = makeEphemeris(sat, 28800.0, 7, 3.0e-4, kInavE1bSource);
+    const Ephemeris gone = makeEphemeris(old_sat, 3600.0, 5, 1.0e-4, kInavE1bSource);
+    Ephemeris no_week = makeEphemeris(old_sat, 3000.0, 8, 1.0e-4, kInavE1bSource);
+    no_week.toe.week = 0;
+    NavigationData nav;
+    for (const auto& eph : {old_record, at_limit, current, gone}) nav.addEphemeris(eph);
+    nav.addCnavEphemeris(old_record);
+    nav.addCnavEphemeris(current);
+
+    const std::uint64_t before = nav.getRevision();
+    EXPECT_EQ(nav.discardEphemeridesBefore(GNSSTime(2200, 3600.0)), 0U);
+    EXPECT_EQ(nav.getRevision(), before);
+    EXPECT_EQ(nav.discardEphemeridesBefore(GNSSTime(2200, 7200.0)), 3U);
+    EXPECT_GT(nav.getRevision(), before);
+    ASSERT_EQ(nav.getEphemeris(sat).size(), 2U);
+    EXPECT_EQ(nav.getEphemeris(sat).front().iode, 6);
+    EXPECT_EQ(nav.ephemeris_data.count(old_sat), 0U);
+    EXPECT_EQ(nav.cnav_ephemeris_data.at(sat).size(), 1U);
+
+    nav.addEphemeris(no_week);
+    EXPECT_EQ(nav.discardEphemeridesBefore(GNSSTime(2200, 7200.0)), 0U);
+    // No epoch that the cleanup serves can still use a record it drops.
+    Ephemeris valid = current;
+    valid.valid = true;
+    EXPECT_FALSE(valid.isValid(valid.toe + NavigationData::kStaleEphemerisAge));
+}
+
 // NavigationData::removeEphemeris erases exactly one record, identified by every field.
 TEST(EphemerisRemovalTest, ErasesExactlyTheMatchingRecord) {
     const auto sat = galileo(21);

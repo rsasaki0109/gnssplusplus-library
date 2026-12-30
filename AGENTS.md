@@ -63,6 +63,15 @@ tests (`gnss_fgo_tc`, `python_gnss_fgo_tc_cli_tests`, the GTSAM gtests).
 Changing the GTSAM version or its options means updating that workflow and
 bumping its cache key.
 
+## Memory and ARM
+
+`tests/test_live_memory.py` (label `core`, Linux) runs `gnss_live` through a
+month of data time and fails when its memory exceeds or outgrows the limits;
+`scripts/ci/live_memory_soak.py` is the same run at any length. Raise a limit
+only on purpose, and update `docs/edge_devices.md` with it.
+`.github/workflows/arm64.yml` runs the `core` label on an ARM64 runner every
+week and on demand, not on pull requests.
+
 ## Published gnss_fgo_tc figures
 
 The README and `docs/fgo_tc_port.md` quote `gnss_fgo_tc` PPC figures held in

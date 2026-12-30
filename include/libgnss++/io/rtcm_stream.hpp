@@ -63,6 +63,10 @@ public:
     bool pushFrame(const uint8_t* buffer, size_t size, std::vector<Event>& events);
 
     const NavigationData& getNavigationData() const { return navigation_data_; }
+    /** Forget the ephemerides received with a toe before `time` (NavigationData::discardEphemeridesBefore()). */
+    size_t discardEphemeridesBefore(const GNSSTime& time) {
+        return navigation_data_.discardEphemeridesBefore(time);
+    }
     bool hasStationPosition() const { return processor_.hasReferencePosition(); }
     Vector3d getStationPosition() const { return processor_.getReferencePosition(); }
     const RTCMProcessor& getProcessor() const { return processor_; }

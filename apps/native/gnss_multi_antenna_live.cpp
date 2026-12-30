@@ -3,6 +3,7 @@
 #include "cli_numbers.hpp"
 #include "line_source.hpp"
 #include "multi_antenna_common.hpp"
+#include "navigation_merge.hpp"
 #include "rtcm_frame_common.hpp"
 
 #include <atomic>
@@ -474,6 +475,7 @@ int main(int argc, char* argv[]) {
         double last_imu_s = 0.0;  // arrival
         // Epochs together with their antennas, waiting for the IMU.
         std::deque<Epoch> pending;
+        libgnss_apps::StaleEphemerisSchedule stale_ephemerides;
         // Files only: IMU samples that wait for the epochs before them, for a file is read in no time.
         std::deque<libgnss::ImuSample> held;
         std::size_t open = sources;
@@ -640,6 +642,15 @@ int main(int argc, char* argv[]) {
                     ++skipped;
                 } else {
                     solve(pending.front());
+                }
+                // Two receivers agree on the time, so a wrong clock in one of them drops nothing.
+                if (pending.front().present >= 2) {
+                    if (const auto limit = stale_ephemerides.due(pending.front().time)) {
+                        nav.discardEphemeridesBefore(*limit);
+                        for (auto& antenna : readers.antennas) {
+                            antenna->decoder.discardEphemeridesBefore(*limit);
+                        }
+                    }
                 }
                 pending.pop_front();
             }

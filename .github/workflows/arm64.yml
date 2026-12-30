@@ -1,0 +1,58 @@
+name: ARM64
+
+# The tools target small ARM boards, while the main CI lanes run on x86-64.
+# Weekly and on demand, so pull requests do not wait for another long job.
+
+on:
+  schedule:
+    - cron: "17 18 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Prepare build
+      uses: ./.github/actions/prepare-build
+      with:
+        os-name: ubuntu-24.04-arm
+        compiler: gcc
+        build-type: Release
+        install-docs-deps: "true"
+
+    - name: Run core tests
+      run: bash scripts/ci/run_core_tests.sh
+
+    - name: Run gnss_live through months of data time
+      run: |
+        set -euo pipefail
+        python3 scripts/ci/live_memory_soak.py --passes 3000 | tee live_memory.json
+
+    - name: Summarize memory
+      if: always()
+      run: |
+        if [ -s live_memory.json ]; then
+          { echo '### gnss_live memory on ARM64'; echo '```json'; cat live_memory.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Upload CTest diagnostics
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ctest-diagnostics-arm64
+        path: |
+          build/CMakeCache.txt
+          build/Testing/Temporary/LastTest.log
+          build/Testing/Temporary/LastTestsFailed.log
+        if-no-files-found: ignore

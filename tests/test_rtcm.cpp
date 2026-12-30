@@ -5,6 +5,7 @@
 #include <libgnss++/io/rtcm.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include <netinet/in.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -2620,7 +2622,64 @@ TEST(RTCMReaderTest, ReadsMessagesFromFile) {
     std::filesystem::remove(temp_path);
 }
 
+TEST(RTCMReaderTest, ReadsFramesThatStraddleFileBlocks) {
+    const std::filesystem::path temp_path =
+        std::filesystem::temp_directory_path() / "libgnss_test_rtcm_blocks.bin";
+    const auto frame = buildRtcm1005(10.0, 20.0, 30.0);
+    constexpr int kFrames = 2000;  // some 50 kB, with noise between the frames
+    {
+        std::ofstream output(temp_path, std::ios::binary);
+        ASSERT_TRUE(output.is_open());
+        for (int i = 0; i < kFrames; ++i) {
+            output.write("\x01\x02", i % 3);
+            output.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size()));
+        }
+        output.write(reinterpret_cast<const char*>(frame.data()), 7);  // cut off
+    }
+    io::RTCMReader reader;
+    ASSERT_TRUE(reader.open(temp_path.string()));
+    io::RTCMMessage message;
+    int read = 0;
+    while (reader.readMessage(message)) ++read;
+    EXPECT_EQ(read, kFrames);
+    EXPECT_FALSE(reader.readMessage(message));
+    // A reader takes another file after the end of the first one.
+    ASSERT_TRUE(reader.open(temp_path.string()));
+    EXPECT_TRUE(reader.readMessage(message));
+    EXPECT_FALSE(reader.open(temp_path.string() + ".missing"));
+    std::filesystem::remove(temp_path);
+}
+
 #ifndef _WIN32
+TEST(RTCMReaderTest, ReadsNamedPipeWhileItIsWritten) {
+    const std::filesystem::path pipe_path =
+        std::filesystem::temp_directory_path() / ("libgnss_test_rtcm_pipe_" + std::to_string(::getpid()));
+    ASSERT_EQ(::mkfifo(pipe_path.c_str(), 0600), 0);
+    const auto frame = buildRtcm1005(10.0, 20.0, 30.0);
+    std::atomic<bool> first_read{false};
+    bool first_read_in_time = false;
+    std::thread writer([&]() {
+        const int fd = ::open(pipe_path.c_str(), O_WRONLY);
+        EXPECT_EQ(::write(fd, frame.data(), frame.size()), static_cast<ssize_t>(frame.size()));
+        for (int i = 0; i < 1000 && !first_read; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        first_read_in_time = first_read;  // before the pipe closes
+        EXPECT_EQ(::write(fd, frame.data(), frame.size()), static_cast<ssize_t>(frame.size()));
+        ::close(fd);
+    });
+    io::RTCMReader reader;
+    io::RTCMMessage message;
+    EXPECT_TRUE(reader.open(pipe_path.string()));
+    EXPECT_TRUE(reader.readMessage(message));
+    first_read = true;
+    EXPECT_TRUE(reader.readMessage(message));
+    EXPECT_FALSE(reader.readMessage(message));
+    writer.join();
+    EXPECT_TRUE(first_read_in_time);
+    std::filesystem::remove(pipe_path);
+}
+
 TEST(RTCMReaderTest, ReadsMessagesFromNetworkViaNtrip) {
     const auto frame = buildRtcm1005(11.0, 22.0, 33.0);
     LocalNtripServer server(frame);

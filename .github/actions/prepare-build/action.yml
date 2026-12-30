@@ -49,9 +49,9 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.os == 'Linux' && '~/.cache/ccache' || '~/Library/Caches/ccache' }}
-        key: ${{ runner.os }}-ccache-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**') }}
+        key: ${{ runner.arch == 'ARM64' && 'arm64-' || '' }}${{ runner.os }}-ccache-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**') }}
         restore-keys: |
-          ${{ runner.os }}-ccache-
+          ${{ runner.arch == 'ARM64' && 'arm64-' || '' }}${{ runner.os }}-ccache-
 
     - name: Install dependencies (Ubuntu)
       if: ${{ startsWith(inputs.os-name, 'ubuntu') }}

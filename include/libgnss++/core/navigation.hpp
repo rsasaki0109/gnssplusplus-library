@@ -421,6 +421,22 @@ public:
     bool removeEphemeris(const Ephemeris& eph);
 
     /**
+     * @brief Age past toe [s] at which a broadcast record serves no epoch any more.
+     *
+     * Ephemeris::isValid() accepts at most 4 h; the rest is margin.
+     */
+    static constexpr double kStaleEphemerisAge = 6.0 * 3600.0;
+
+    /**
+     * @brief Drop the ephemerides (CNAV ones too) whose toe is before `time`.
+     *
+     * For receivers that run for days: a stream brings a new record per
+     * satellite every 10 min to 2 h, and all of them were kept. Records without
+     * a resolved week stay. Returns the number dropped.
+     */
+    size_t discardEphemeridesBefore(const GNSSTime& time);
+
+    /**
      * @brief Add a CNAV / CNAV-2 / B-CNAV record to cnav_ephemeris_data.
      *
      * Each satellite's records are sorted by the same total order as
