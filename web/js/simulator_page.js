@@ -16,7 +16,7 @@ import { drawSkyMap, LOS_CLASSES, losRange, parseCityGrid, timeIndexForHour, toL
 const I18N = {
   ja: {
     pageTitle: 'GPS 信号シミュレータ：道をなぞってデータを作る | libgnss++',
-    navSky: '衛星見え方マップ', navProp: '電波伝搬', navSpoof: 'スプーフィング', navLog: 'ログ診断', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navGui: 'フル機能 GUI', navDocs: 'しくみ',
+    navSky: '衛星見え方マップ', navProp: '電波伝搬', navSpoof: 'スプーフィング', navLog: 'ログ診断', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navDrone: 'ドローンの姿勢計算', navGui: 'フル機能 GUI', navDocs: 'しくみ',
     title: 'GPS 信号シミュレータ：道をなぞってデータを作る',
     lead: '街を選んで地図の道をなぞると、そこを走る受信機に何が起きるかを数秒でシミュレーションします。ビルの遮蔽と反射入り。測位のずれも、RTK がフィックスする場所も、走る前にわかります。妨害電波やスプーフィングも足せて、信号ファイル（I/Q）も作れます。受信機も SDR も要りません。計算はすべてこのブラウザの中です。',
     placeLabel: '場所', hourLabel: '現地時刻', speedLabel: '速さ', secondsLabel: '長さ', interferenceLabel: '妨害',
@@ -70,7 +70,7 @@ const I18N = {
   },
   en: {
     pageTitle: 'GPS signal simulator: draw a route, download the data | libgnss++',
-    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navAttitude: 'Car attitude in 3D', navAntennas: 'Drone attitude from waves', navGui: 'Full GUI', navDocs: 'How it works',
+    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navAttitude: 'Car attitude in 3D', navAntennas: 'Drone attitude from waves', navDrone: 'Drone attitude solver', navGui: 'Full GUI', navDocs: 'How it works',
     title: 'GPS signal simulator: draw a route, download the data',
     lead: 'Pick a city and tap along a street: in seconds, this page simulates what happens to a receiver driving there, its signals blocked and reflected by the buildings. See how far off its position is and where RTK fixes, before you drive. Add a jammer or a spoofer, or make the signal file (I/Q). No receiver or SDR needed. Everything is computed in your browser.',
     placeLabel: 'Place', hourLabel: 'Local time', speedLabel: 'Speed', secondsLabel: 'Length', interferenceLabel: 'Interference',

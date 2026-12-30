@@ -1,9 +1,9 @@
-// 3D view of antennas.html: a drone above a made-up village, the wave fronts of the satellites at true spacing and the attitudes that fit.
+// 3D view of antennas.html and drone.html: a drone above a made-up village, the wave fronts of the satellites at true spacing and the attitudes that fit.
 import * as THREE from '../vendor/three/three.min.js';
 import { apply, LAMBDA, SATELLITES } from './attitude_search.js';
-import { buildVillage, geometry, makeDrone, placeDrone } from './dronemodel.js';
+import { buildVillage, geometry, isQuad, makeDrone, makeRig, placeDrone } from './dronemodel.js';
 
-export const ANTENNA_COLORS = ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e'];
+export const ANTENNA_COLORS = ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e', '#4f7d2f', '#b0457a', '#5b6470', '#8c5a2b'];
 const TEAL = '#00897b', SKY = 0xe4e6e2, FONT = 'system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
 const MOST_GHOSTS = 400;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -22,7 +22,7 @@ export function makeDroneView(canvas) {
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 5, far: 12 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.004; // the drone's own shadow; the ground is too far down to matter
   sun.target.position.copy(at); sun.position.copy(at).add(new THREE.Vector3(3.8, 7.8, 3.3)); scene.add(sun, sun.target);
   buildVillage(scene, { houses: 170, trees: 420, ball: [9, 6] });
-  let drone = null; let places = [];
+  let drone = null; let places = []; let reach = 1; // how much larger than a 40 cm drone
   const glass = (more = {}) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, ...more });
   const layer = (material, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.frustumCulled = false; m.renderOrder = order; scene.add(m); return m; };
   const waves = layer(glass(), 2), ghosts = layer(glass({ depthWrite: true }), 1), answer = layer(glass({ depthTest: false }), 4);
@@ -49,9 +49,10 @@ export function makeDroneView(canvas) {
       add(new THREE.CylinderGeometry(0.02, 0.02, 0.008, 12), (x, y, z) => [p[0] + x, p[1] + z, y], [...rgb(ANTENNA_COLORS[n]), 0.95]);
     });
   }
-  function setPlaces(next) {
-    places = next; if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
-    drone = makeDrone(places, ANTENNA_COLORS); scene.add(drone.group); shape();
+  function setPlaces(next, scale = 1) {
+    places = next; reach = scale; const box = reach; Object.assign(sun.shadow.camera, { left: -box, right: box, top: box, bottom: -box }); sun.shadow.camera.updateProjectionMatrix();
+    if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
+    drone = isQuad(places) ? makeDrone(places, ANTENNA_COLORS) : makeRig(places, ANTENNA_COLORS); scene.add(drone.group); shape();
   }
   /** fits: [{ R }]; `known`: one answer is left, drawn as a green frame. */
   function setFits(fits, known) {
@@ -63,23 +64,23 @@ export function makeDroneView(canvas) {
   function drawAnswer() {
     const [pos, col] = [[], []];
     if (frameR) {
-      const P = (p) => at.clone().add(enu(apply(frameR, p))), k = [...teal, 1], half = Math.abs(places[0][0]), tip = 1.8 * half;
-      const line = (p, q) => { const d = q.clone().sub(p), side = d.clone().cross(camera.position.clone().sub(p)).normalize().multiplyScalar(0.0035); quad(pos, col, p.clone().add(side), q.clone().add(side), p.clone().sub(side), q.clone().sub(side), k); };
-      places.forEach((p, i) => line(P(p), P(places[(i + 1) % 4]))); line(P([0, 0, 0]), P([tip, 0, 0])); for (const s of [-1, 1]) line(P([tip, 0, 0]), P([tip - 0.04, 0.025 * s, 0])); line(P([0, 0, 0]), P([0, 0, 1.3 * half]));
+      const P = (p) => at.clone().add(enu(apply(frameR, p))), k = [...teal, 1], half = Math.max(...places.map((p) => Math.hypot(p[0], p[1]))) / Math.SQRT2, tip = 1.8 * half;
+      const line = (p, q) => { const d = q.clone().sub(p), side = d.clone().cross(camera.position.clone().sub(p)).normalize().multiplyScalar(0.0035 * reach); quad(pos, col, p.clone().add(side), q.clone().add(side), p.clone().sub(side), q.clone().sub(side), k); };
+      places.forEach((p, i) => line(P(p), P(places[(i + 1) % places.length]))); line(P([0, 0, 0]), P([tip, 0, 0])); for (const s of [-1, 1]) line(P([tip, 0, 0]), P([tip - 0.04 * reach, 0.025 * s * reach, 0])); line(P([0, 0, 0]), P([0, 0, 1.3 * half]));
     }
     redo(answer, pos, col);
   }
 
   const view = { az: 200, el: 14, dist: 2.45 };
   const spot = (v, W, H) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; };
-  /** state: { R, used: [indices], wave: index or null, shift: metres the waves have moved, spin: radians } */
+  /** state: { R (null: no vehicle to show), used: [indices], wave: index or null, shift: metres the waves have moved, spin: radians } */
   function draw({ R, used, wave, shift, spin }) {
     const scale = Math.min(2, window.devicePixelRatio || 1), W = Math.round(canvas.clientWidth * scale), H = Math.round(canvas.clientHeight * scale); if (!W || !H) return;
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; renderer.setSize(W, H, false); }
-    placeDrone(drone.group, R, at); drone.rotors.forEach((r, i) => { r.rotation.y = (i % 2 ? -1 : 1) * (spin + i); });
+    drone.group.visible = Boolean(R); if (R) placeDrone(drone.group, R, at); drone.rotors.forEach((r, i) => { r.rotation.y = (i % 2 ? -1 : 1) * (spin + i); });
     const [a, e] = [(view.az * Math.PI) / 180, (view.el * Math.PI) / 180]; const look = at.clone().add(new THREE.Vector3(0, 0.05, 0));
     camera.aspect = W / H; camera.fov = W / H < 1.2 ? 42 : 34; camera.updateProjectionMatrix();
-    camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(view.dist)); camera.lookAt(look); camera.updateMatrixWorld();
+    camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(view.dist * reach)); camera.lookAt(look); camera.updateMatrixWorld();
     const [pos, col] = [[], []];
     for (const n of used) if (n !== wave) { const u = enu(SATELLITES[n].dir); const facing = clamp((0.75 - camera.position.clone().sub(at).normalize().dot(u)) / 0.3, 0, 1); if (facing) fronts(pos, col, u, shift, 0.35, 2.6, 0.085, 0.16 * facing, 0.85 * facing); }
     if (wave !== null) fronts(pos, col, enu(SATELLITES[wave].dir), shift, -0.6, 1.7, 0.42, 0.09, 0.9);
@@ -91,7 +92,7 @@ export function makeDroneView(canvas) {
       let [x, y] = spot(at.clone().addScaledVector(enu(SATELLITES[n].dir), n === wave ? 0.8 : 0.62), W, H); if (x < 26 * q || x > W - 26 * q || y < 14 * q || y > H - 14 * q) continue;
       while (placed.some(([u, v]) => Math.abs(u - x) < 48 * q && Math.abs(v - y) < 24 * q)) y -= 3 * q; placed.push([x, y]); pill(SATELLITES[n].name, x, y, TEAL, 11 * q);
     }
-    places.forEach((p, k) => {
+    if (R) places.forEach((p, k) => {
       const [x, y] = spot(at.clone().add(enu(apply(R, p))), W, H); pill(String(k + 1), x, y - 30 * q, ANTENNA_COLORS[k], 11 * q); if (wave === null) return;
       const turn = phaseTurn(R, p, wave, shift), flash = Math.exp(-turn / 0.16); ctx.strokeStyle = ANTENNA_COLORS[k]; ctx.globalAlpha = 0.35 + 0.65 * flash; ctx.lineWidth = (2 + 3 * flash) * q; ctx.beginPath(); ctx.arc(x, y, (14 + (turn < 0.5 ? 20 * (1 - flash) : 0)) * q, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
     });

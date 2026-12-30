@@ -94,7 +94,7 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
 `web/` is an RTKLIB-style GUI (published at `/app/` by
 `.github/workflows/docs.yml`) that runs `gnss_convert`, `gnss_rinex_info`,
 `gnss_visibility`, `gnss_spp`, `gnss_solve`, `gnss_fuse`, `gnss_ppp`,
-`gnss_fgo`, `gnss_signal_sim`, `gnss_signal_rx` and `gnss_city_visibility` compiled unchanged with Emscripten (`wasm/CMakeLists.txt`,
+`gnss_fgo`, `gnss_signal_sim`, `gnss_signal_rx`, `gnss_city_visibility` and `gnss_multi_antenna` compiled unchanged with Emscripten (`wasm/CMakeLists.txt`,
 `bash wasm/build.sh`; see `wasm/README.md`).
 
 - `web/js/commands.js` maps GUI fields to CLI flags, and `web/js/options.js`
@@ -106,7 +106,7 @@ Remove the symlinks afterwards so `RTKRealDataTest.*` returns to skipping.
   solver output changes. `wasm/test/browser.mjs` then drives the assembled
   site in headless Chromium (Playwright 1.63.0) with the same wasm: every
   Post-process mode, Plot with map / error colouring / PNG, *Keep files
-  after reload*, and the `sky.html` / `prop.html` / `spoof.html` / `logcheck.html` / `simulator.html` / `attitude.html` / `antennas.html` showcase pages; it fails on page or console errors and on requests to other
+  after reload*, and the `sky.html` / `prop.html` / `spoof.html` / `logcheck.html` / `simulator.html` / `attitude.html` / `antennas.html` / `drone.html` showcase pages; it fails on page or console errors and on requests to other
   sites than the map tile hosts. Run it locally with
   `node wasm/test/browser.mjs <site dir>` after `wasm/assemble_site.py`.
   With `--samples <dir>` both also run Galileo HAS (IDD and E6-B pages),

@@ -325,7 +325,7 @@ export function niceStep(range) {
  * { t, value, sigma, color, now }: sigma (or null) draws a 1-sigma band, now is the value
  * at `time` or null.
  */
-export function drawChart(canvas, { series, start, end, time, clock, unit = '°', floor = null }) {
+export function drawChart(canvas, { series, start, end, time, clock, unit = '°', floor = null, gap = (every) => 3 + every }) {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const [w, h] = [canvas.clientWidth, canvas.clientHeight];
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
@@ -349,7 +349,7 @@ export function drawChart(canvas, { series, start, end, time, clock, unit = '°'
     const every = Math.max(1, Math.floor((to - from) / (2 * (box.right - box.left))));
     const spans = [];
     for (let i = from, last = -1; i <= to; i += every) {
-      if (last < 0 || s.t[i] - s.t[last] > 3 + every) spans.push([]);
+      if (last < 0 || s.t[i] - s.t[last] > gap(every)) spans.push([]);
       spans[spans.length - 1].push(i);
       last = i;
     }

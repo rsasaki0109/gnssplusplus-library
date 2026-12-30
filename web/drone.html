@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attitude of a drone from its antennas | libgnss++</title>
+  <meta name="description" content="Compute roll, pitch and heading of a drone from the GNSS observations of several antennas, in your browser. With a simulated flight and a real recording; use your own RINEX files.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="アンテナのデータからドローンの姿勢を計算する | libgnss++">
+  <meta property="og:description" content="アンテナ3つ以上の観測データ（RINEX）から、傾きと向きをブラウザの中で計算して3Dで再生します。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html">
+  <meta property="og:image" content="https://rsasaki0109.github.io/gnssplusplus-library/img/og-drone.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/drone_page.js"></script>
+</head>
+<body class="daylight antennas drone">
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="sky.html" data-i18n="navSky">GNSS visibility map</a>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="spoof.html" data-i18n="navSpoof">GPS spoofing demo</a>
+      <a href="logcheck.html" data-i18n="navLog">Check your log</a>
+      <a href="simulator.html" data-i18n="navSim">Signal simulator</a>
+      <a href="attitude.html" data-i18n="navAttitude">Car attitude in 3D</a>
+      <a href="antennas.html" data-i18n="navAntennas">Drone attitude from waves</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/multi_antenna_attitude/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">Attitude of a drone from its antennas</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <div class="controls" id="samples" role="group">
+        <button type="button" class="btn" data-sample="flight" data-i18n="dataFlight"></button>
+        <button type="button" class="btn" data-sample="turn" data-i18n="dataTurn"></button>
+      </div>
+      <canvas class="scene" id="scene" aria-label="3D view of the drone"></canvas>
+      <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
+      <div class="timebar">
+        <button type="button" class="btn primary" id="play"></button>
+        <input type="range" id="seek" min="0" max="0" step="0.05" value="0" aria-label="time">
+        <span class="note" id="clock">0:00</span>
+      </div>
+      <div class="controls">
+        <label><span data-i18n="speed"></span>
+          <select id="rate"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="10">10×</option><option value="60">60×</option></select></label>
+        <span class="note" id="legend"></span>
+        <span class="note" data-i18n="hint"></span>
+      </div>
+      <div class="angles">
+        <div class="angle"><h2 data-i18n="roll"></h2><b id="roll">–</b><span id="roll-sigma"></span><span data-i18n="rollNote"></span></div>
+        <div class="angle"><h2 data-i18n="pitch"></h2><b id="pitch">–</b><span id="pitch-sigma"></span><span data-i18n="pitchNote"></span></div>
+        <div class="angle"><h2 data-i18n="heading"></h2><b id="heading">–</b><span id="heading-sigma"></span><span data-i18n="headingNote"></span></div>
+      </div>
+      <p class="note" id="now"></p>
+
+      <h2 data-i18n="ownTitle"></h2>
+      <label class="drop" id="drop">
+        <input type="file" id="files" multiple>
+        <b data-i18n="dropTitle"></b>
+        <span data-i18n="dropKinds"></span>
+        <span data-i18n="dropPrivate"></span>
+      </label>
+      <div id="own" hidden>
+        <p class="note" id="own-files"></p>
+        <p class="note" data-i18n="placeNote"></p>
+        <table class="checks" id="places">
+          <thead><tr><th></th><th data-i18n="forward"></th><th data-i18n="left"></th><th data-i18n="up"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <label id="rest-box" hidden><span data-i18n="rest"></span> <input type="number" id="rest" min="0" step="0.5" value="2"> s</label>
+        <div class="controls">
+          <button type="button" class="btn primary" id="compute" data-i18n="compute"></button>
+          <button type="button" class="btn" id="sample" data-i18n="backToSample"></button>
+        </div>
+      </div>
+      <div class="status" id="status" role="status"></div>
+    </section>
+
+    <section class="card">
+      <h2 data-i18n="resultTitle"></h2>
+      <div class="big" id="verdict" role="status"></div>
+      <p class="note" id="detail"></p>
+      <div class="controls" id="methods" role="group">
+        <button type="button" class="btn" data-imu="0" data-i18n="without"></button>
+        <button type="button" class="btn" data-imu="1" data-i18n="with"></button>
+      </div>
+      <div id="error-box">
+        <h3 data-i18n="errorTitle"></h3>
+        <canvas class="angle-chart" id="error-chart" aria-label="error over time"></canvas>
+      </div>
+      <h3 data-i18n="roll"></h3>
+      <canvas class="angle-chart" id="roll-chart" aria-label="roll over time"></canvas>
+      <h3 data-i18n="pitch"></h3>
+      <canvas class="angle-chart" id="pitch-chart" aria-label="pitch over time"></canvas>
+      <h3 data-i18n="heading"></h3>
+      <canvas class="angle-chart" id="heading-chart" aria-label="heading over time"></canvas>
+      <div class="legend" id="names"></div>
+      <div class="share">
+        <button type="button" class="btn" id="save-csv" data-i18n="saveCsv" disabled></button>
+        <button type="button" class="btn" id="save-png" data-i18n="savePng"></button>
+      </div>
+      <details>
+        <summary data-i18n="command"></summary>
+        <pre class="cmdline" id="cmdline"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p id="caveat"></p>
+    <p id="source" hidden><span data-i18n="source"></span><a href="https://doi.org/10.3390/s25216761" target="_blank" rel="noreferrer">F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a><span data-i18n="changed"></span></p>
+    <p data-i18n="need"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

@@ -676,6 +676,37 @@ try {
   await fitsNow('^1つに決まった$');
   log('drone attitudes page: ok');
 
+  // Attitude of a drone: gnss multi-antenna on the simulated flight without and with IMU, then the same files as a visitor's own.
+  await page.goto(`${base}drone.html#lang=en&t=14`, { waitUntil: 'networkidle' });
+  const solvedNow = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#verdict').textContent), re, { timeout: 120000 });
+  await solvedNow('^Within 2\\.2° for 95%');
+  assert.match(await text('#detail'), /^Attitude at 396 of 396 epochs/);
+  assert.match(await text('#now'), /^At this moment: \d+ satellites, \d\.\d° from the truth$/);
+  await shot('web_app_drone.png');
+  await page.click('[data-imu="1"]');
+  await solvedNow('^Within 1\\.1° for 95%');
+  assert.match(page.url(), /imu=1/);
+  await page.click('[data-sample="turn"]'); // the real recording has no truth
+  await solvedNow('^A turn of about 90° comes out as 89\\.6°$');
+  assert.match(await text('#detail'), /^Attitude at 77 of 81 epochs/);
+  assert.match(await text('#source'), /Kapralov.*CC BY 4\.0/);
+  assert.equal(await page.isVisible('#error-box'), false);
+  assert.match(page.url(), /data=turn/);
+  await shot('web_app_drone_turn.png');
+  const droneFile = async (name) => ({ name, mimeType: 'text/plain', buffer: await (await page.request.get(`${base}samples/${name}`)).body() });
+  const droneFiles = await Promise.all(['drone_ant1.obs', 'drone_ant2.obs', 'drone_ant3.obs', 'signal_sim.nav'].map(droneFile));
+  await page.setInputFiles('#files', droneFiles.slice(0, 3));
+  await page.waitForFunction(() => /navigation file/.test(document.querySelector('#status').textContent));
+  await page.setInputFiles('#files', droneFiles);
+  await page.waitForSelector('#places tbody tr:nth-child(3)');
+  await page.click('#compute');
+  assert.match(await text('#status'), /every place/);
+  for (const [i, v] of [0.2, 0.2, 0, 0.2, -0.2, 0, -0.2, -0.2, 0].entries()) await page.locator('#places input').nth(i).fill(String(v));
+  await page.click('#compute');
+  await solvedNow('^Attitude at \\d+% of the epochs$');
+  assert.equal(await page.isVisible('#error-box'), false, 'no truth for own files');
+  log(`drone page: ${await text('#verdict')} with three antennas`);
+
   // Attitude viewer: the bundled drive plays, then files of the visitor's own.
   await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));

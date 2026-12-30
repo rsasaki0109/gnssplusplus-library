@@ -20,6 +20,7 @@ export const DISPATCH_NAMES = {
   gnss_signal_sim: 'signal-sim',
   gnss_signal_rx: 'signal-rx',
   gnss_city_visibility: 'city-visibility',
+  gnss_multi_antenna: 'multi-antenna',
 };
 
 export const POST_MODES = {
@@ -442,6 +443,35 @@ export function buildInfoCommand(opts) {
   const cmd = new Command('gnss_rinex_info');
   if (opts.countRecords) cmd.flag('--count-records');
   for (const name of opts.files) cmd.input(null, name);
+  return cmd.result();
+}
+
+/**
+ * Attitude from several antennas on one vehicle (docs/multi_antenna_attitude.md).
+ * opts: { nav, antennas: [{ obs, place: [forward, left, up] in metres }], imu, rest, out, extra, workspaceNames }
+ */
+export function buildMultiAntennaCommand(opts) {
+  const antennas = opts.antennas || [];
+  if (!opts.nav) throw new Error('choose a RINEX navigation file');
+  if (antennas.length < (opts.imu ? 2 : 3)) throw new Error('without an IMU at least three antennas are needed, with one at least two');
+  const cmd = new Command('gnss_multi_antenna');
+  cmd.input('--nav', opts.nav);
+  const places = antennas.map(({ obs, place }) => {
+    if (!obs) throw new Error('every antenna needs its observation file');
+    const xyz = (place || []).map(finite);
+    if (xyz.length !== 3 || xyz.some((v) => v === null)) throw new Error(`the place of ${obs} needs three numbers`);
+    cmd.input('--obs', obs).flag('--antenna', xyz.join(','));
+    return xyz;
+  });
+  if (new Set(antennas.map((a) => a.obs)).size !== antennas.length) throw new Error('two antennas have the same observation file');
+  if (new Set(places.map(String)).size !== places.length) throw new Error('two antennas are at the same place');
+  if (opts.imu) {
+    cmd.input('--imu', opts.imu);
+    const rest = finite(opts.rest);
+    if (rest !== null) cmd.flag('--rest', rest);
+  }
+  cmd.output('--out', opts.out || 'attitude.csv');
+  cmd.extra(opts.extra, opts.workspaceNames);
   return cmd.result();
 }
 
