@@ -16,9 +16,9 @@ const TEXT = {
     cmd: ['$ gnss multi-antenna … --antenna-map-out map.csv', '$ gnss multi-antenna-live … --antenna-map map.csv'], repo: 'github.com/rsasaki0109/gnssplusplus-library',
   },
   en: {
-    heads: [['Signals off the frame', 'spoil the attitude'], ['One flight', 'shows their pattern'], ['Take it out:', 'a third of the error']], tag: 'Simulated',
-    direct: 'straight to the antenna', bounced: 'off the vehicle', face: 'orange: reflecting faces, simulated', now: 'Error of the computed attitude', alone: 'four antennas, no IMU', recorded: (s) => `${s} s of flight recorded`, fast: 'sped up',
-    legend: 'Distance added to the signal at each antenna', legend2: 'against the mean of the four; relief exaggerated', shorter: 'shorter', longer: 'longer', trail: 'points of light: satellites seen from the vehicle',
+    heads: [['Signals off the frame', 'spoil the attitude'], ['One flight', 'shows their pattern'], ['Take it out:', 'about 1/3 the error']], tag: 'Simulated',
+    direct: 'straight there', bounced: 'off the vehicle', face: 'orange: reflecting faces, simulated', now: 'Error of the computed attitude', alone: 'four antennas, no IMU', recorded: (s) => `${s} s of flight recorded`, fast: 'sped up',
+    legend: 'Distance added to the signal at each antenna', legend2: 'Against the mean of the four, relief exaggerated', shorter: 'shorter', longer: 'longer', trail: 'Lights: satellites',
     without: 'Without the map', with: 'With the map', split: 'Another flight, 3x speed. Aiming at a target 50 m away', within: 'Attitude error (95 % within)',
     end: ['Learn what the', 'vehicle adds'], clean: 'No reflections', bars: 'Attitude error (12 simulated vehicles, 95 %)', real: 'On real signals it helps less so far', reals: ['Antennas on a board: roll disagreement 2.2° to 1.4°', 'Not tried on a real drone yet'],
     cmd: ['$ gnss multi-antenna … --antenna-map-out map.csv', '$ gnss multi-antenna-live … --antenna-map map.csv'], repo: 'github.com/rsasaki0109/gnssplusplus-library',
