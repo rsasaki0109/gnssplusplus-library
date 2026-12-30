@@ -113,6 +113,28 @@ TEST(AntennaPhaseMapTest, FindsWhatTheVehicleAdds) {
     }
 }
 
+TEST(AntennaPhaseMapTest, CoverageHasTheCellsOfTheSignals) {
+    EXPECT_EQ(AntennaCoverage::cell({0.0, 0.0, -0.1}), -1);
+    EXPECT_EQ(AntennaCoverage::cell({1.0, 0.01, 0.01}), 0);           // ahead, a little to the left
+    EXPECT_EQ(AntennaCoverage::cell({1.0, -0.01, 0.01}), 23);         // a little to the right
+    EXPECT_EQ(AntennaCoverage::cell({1.0, 0.01, 1.01}), 24 + 22 + 19);  // above 45 degrees
+    EXPECT_GE(AntennaCoverage::cell({0.0, 0.0, 1.0}), 24 + 22 + 19 + 15 + 9);
+    EXPECT_LT(AntennaCoverage::cell({0.0, 0.0, 1.0}), 92);
+
+    std::mt19937 rng(3);
+    auto epoch = makeEpoch(Eigen::Quaterniond::Identity(), rng, [](int, const Eigen::Vector3d&) { return 0.0; });
+    epoch.carrier_m(1, 0) = std::nan("");
+    AntennaCoverage coverage(4);
+    const Eigen::Quaterniond q = pose(5);
+    coverage.add(epoch, q);
+    const int cell = AntennaCoverage::cell(q.conjugate() * epoch.direction.col(0));
+    ASSERT_GE(cell, 0);
+    EXPECT_TRUE(coverage.seen()[0][static_cast<std::size_t>(cell)]);
+    const auto count = [&](std::size_t a) { return std::count(coverage.seen()[a].begin(), coverage.seen()[a].end(), true); };
+    EXPECT_LE(count(1), count(0));
+    EXPECT_LE(count(0), epoch.direction.cols());
+}
+
 TEST(AntennaPhaseMapTest, NoiseAloneMakesNoMapThatHurts) {
     const Pattern none = [](int, const Eigen::Vector3d&) { return 0.0; };
     std::mt19937 rng(2);

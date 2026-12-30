@@ -3,7 +3,7 @@ import { angleBetween, received, SATELLITES } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
 import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, GAP_S, parseFlight, START_S } from './flight_data.js';
-import { judge } from './live_check.js';
+import { cellOutlines, coverage, judge } from './live_check.js';
 import { LiveFlight, quantile } from './live_data.js';
 import { $, $$, readHash, setLanguage, setupLanguage, t } from './showcase.js';
 
@@ -26,6 +26,8 @@ const I18N = {
     orbits: '衛星の軌道を集めています（{have}/{all}機）。普通は30秒ほどかかります。1分たっても増えなければ、RXM-SFRBX を有効にするか --nav を指定してください。',
     swapped: '{pairs}が入れ替わっているようです。ケーブルか、入力した位置を確かめてください。', pair: 'アンテナ{a}と{b}', or: '、または',
     order: 'アンテナの順番が違うようです。合う並び：{moved}。', move: 'アンテナ{a}は位置{b}', comma: '、', oddOne: 'アンテナ{n}だけが合いません。入力した位置、固定のゆるみ、近くの反射を確かめてください。',
+    mapTitle: '反射の補正を作る準備', mapGood: '{p} %：足りています', mapSome: '{p} %：あと少し', mapWait: '{p} %：まだ足りません', turn: '空の開けた場所で、機首をゆっくり1周まわしてください。', tilt: '前後左右に20〜30°傾けながら、向きも変えてください。',
+    mapSaved: '終了すると、補正ファイルが保存されます。', mapUnsaved: '補正を保存するには --antenna-map-out map.csv を付けて起動してください。', keySeen: '電波を受けた方向', keyUnseen: 'まだの方向', mapHint: '機体を上から見た空（上が前、外側ほど低い方向）。85 %は模擬飛行で決めた目安。補正は、機体で跳ねた電波の影響を減らす任意の機能です。',
     noFit: '衛星は足りていますが、姿勢が決まりません。10秒ほど原因を調べます。続くなら、測った位置と周囲の壁を確かめてください。', rarely: '姿勢がときどきしか出ません。いま出ている値は間違っているかもしれません。10秒ほど原因を調べます。',
   },
   en: {
@@ -46,6 +48,8 @@ const I18N = {
     orbits: 'Collecting the orbits of the satellites ({have} of {all}), 30 s as a rule. If this does not grow for a minute, switch RXM-SFRBX on or give --nav.',
     swapped: '{pairs} seem to be swapped. Check the cables or the places given.', pair: 'Antennas {a} and {b}', or: ', or ',
     order: 'The antennas seem to be in another order. This fits: {moved}.', move: 'antenna {a} at place {b}', comma: ', ', oddOne: 'Only antenna {n} does not fit. Check the place given, whether it is loose, and reflections nearby.',
+    mapTitle: 'Ready for an antenna map?', mapGood: '{p}%: enough', mapSome: '{p}%: not much missing', mapWait: '{p}%: not enough yet', turn: 'Under open sky, turn the vehicle slowly once all the way round.', tilt: 'Tilt it by 20 to 30° to every side while turning it.',
+    mapSaved: 'The map is written when the program ends.', mapUnsaved: 'To keep the map, start with --antenna-map-out map.csv.', keySeen: 'signals received from there', keyUnseen: 'not yet', mapHint: 'The sky from above the vehicle: front up, low directions outside. 85% is a rule from simulated flights. The map is optional: it takes out reflections off the vehicle.',
     noFit: 'Enough satellites, but no attitude fits. Looking for the reason, 10 s or so. If it stays, check the places and walls nearby.', rarely: 'An attitude only now and then, and it may be wrong. Looking for the reason, 10 s or so.',
   },
 };
@@ -73,8 +77,21 @@ function finding(f) {
   if (f.key === 'order') return t('order', { moved: f.moved.map(([a, b]) => t('move', { a, b })).join(t('comma')) });
   return t(f.key, { ...f, s: f.s === undefined || f.s === null ? '' : f.s.toFixed(0), db: f.db === undefined ? '' : f.db.toFixed(0) });
 }
+const OUTLINES = cellOutlines();
+/** How much of its sky every antenna has seen, for --antenna-map-out. */
+function showMap() {
+  const seen = coverage(status), box = $('#map'); if (!seen) { box.hidden = true; return; }
+  if (box.hidden) { box.hidden = false; box.open = Boolean(status.mapping || setup.demo); }
+  const big = $('#map-verdict'); big.textContent = t({ good: 'mapGood', some: 'mapSome', wait: 'mapWait' }[seen.state], { p: Math.floor(100 * seen.share + 1e-9) }); big.className = `big ${seen.state === 'good' ? 'good' : 'wait'}`;
+  $('#map-advice').textContent = [seen.advice && t(seen.advice), t(status.mapping ? 'mapSaved' : 'mapUnsaved')].filter(Boolean).join(' ');
+  $('#map-skies').replaceChildren(...seen.antennas.map((a, i) => {
+    const port = element('div', 'port'), head = element('div', 'port-head'), name = element('b', '', t('antenna', { n: i + 1 })), dot = element('i', ''), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); dot.style.background = ANTENNA_COLORS[i % ANTENNA_COLORS.length]; name.prepend(dot); head.append(name, element('span', 'state', `${Math.floor(100 * a.share + 1e-9)} %`));
+    svg.setAttribute('viewBox', '-1.03 -1.03 2.06 2.06'); svg.setAttribute('class', 'sky-cells'); svg.setAttribute('aria-hidden', 'true');
+    svg.append(...OUTLINES.map((d, k) => { const cell = document.createElementNS('http://www.w3.org/2000/svg', 'path'); cell.setAttribute('d', d); if (a.cells[k]) cell.setAttribute('class', 'seen'); return cell; })); port.append(head, svg); return port;
+  }));
+}
 function showCheck() {
-  if (!status || !setup) return; const { antennas, findings, ready, solving } = judge(status); $('#check').hidden = false;
+  if (!status || !setup) return; showMap(); const { antennas, findings, ready, solving } = judge(status); $('#check').hidden = false;
   const bad = findings.some((f) => f.level === 'bad'), big = $('#check-verdict'); big.textContent = t(ready ? 'ready' : bad ? (solving ? 'partly' : 'notReady') : 'getting'); big.className = `big ${ready ? 'good' : bad ? 'bad' : 'wait'}`;
   const texts = findings.map(finding), list = $('#findings'); if (texts.join('\n') !== [...list.children].map((li) => li.textContent).join('\n')) list.replaceChildren(...texts.map((text) => element('li', '', text)));
   $('#ports').replaceChildren(...antennas.map((a, i) => {

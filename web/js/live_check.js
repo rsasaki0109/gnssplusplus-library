@@ -36,3 +36,23 @@ export function judge(status) {
   for (const f of findings) { if (f.key === 'swapped' && f.pairs.length === 1) for (const n of f.pairs[0]) antennas[n - 1].state = 'bad'; if (f.key === 'order') for (const [n] of f.moved) antennas[n - 1].state = 'bad'; if (f.key === 'oddOne') antennas[f.n - 1].state = 'bad'; }
   return { antennas, findings, ready: solving && !findings.length, solving };
 }
+
+/** Cells per ring of AntennaCoverage (antenna_phase_map.hpp): 15 degrees of elevation each from the horizon of the vehicle up, from the front to the left. */
+export const RINGS = [24, 22, 19, 15, 9, 3];
+/** The share of cells from which a map took more than half of the error away (scripts/analysis/study_antenna_map_coverage.py), and one where it began to help steadily. */
+export const [ENOUGH, SOME] = [0.85, 0.5];
+const mean = (list) => list.reduce((sum, x) => sum + x, 0) / Math.max(1, list.length);
+/** From where the antennas have received signals so far: { antennas: [{ share, cells }], share (of the least), state: 'good' | 'some' | 'wait', advice: 'turn' | 'tilt' | null }, or null. */
+export function coverage(status) {
+  const size = RINGS.reduce((a, b) => a + b, 0), seen = status.antennas.map((a) => a.seen); if (seen.length < 2 || seen.some((s) => typeof s !== 'string' || s.length !== size)) return null;
+  const antennas = seen.map((s) => { const cells = [...s].map((c) => c === '1'); return { cells, share: mean(cells.map(Number)) }; }), share = Math.min(...antennas.map((a) => a.share));
+  const from = RINGS[0] + RINGS[1], middle = Math.min(...antennas.map((a) => mean(a.cells.slice(from, from + RINGS[2]).map(Number)))); // a full turn fills the ring at 30 to 45 degrees, tilting the others
+  return { antennas, share, state: share >= ENOUGH ? 'good' : share >= SOME ? 'some' : 'wait', advice: share >= ENOUGH ? null : middle < 0.8 ? 'turn' : 'tilt' };
+}
+/** Outlines of the cells seen from above, front up, on a disc of radius 1: the horizon of the vehicle is its edge. */
+export function cellOutlines() {
+  return RINGS.flatMap((count, ring) => Array.from({ length: count }, (_, k) => {
+    const [out, into] = [1 - ring / RINGS.length, 1 - (ring + 1) / RINGS.length], [a, b] = [k, k + 1].map((x) => (2 * Math.PI * x) / count), at = (radius, angle) => `${(-radius * Math.sin(angle)).toFixed(4)} ${(-radius * Math.cos(angle)).toFixed(4)}`;
+    return `M${at(out, a)}A${out} ${out} 0 0 0 ${at(out, b)}L${at(into, b)}${into > 0 ? `A${into} ${into} 0 0 1 ${at(into, a)}` : ''}Z`;
+  }));
+}

@@ -46,6 +46,39 @@ inline libgnss::attitude::AntennaPhaseMap loadAntennaMap(const std::string& path
     return map;
 }
 
+/// --antenna-map-out: from the epochs whose carrier phase was fixed.
+class AntennaCalibration {
+public:
+    explicit AntennaCalibration(const Eigen::Matrix3Xd& body) : calibrator_(body) {}
+
+    void add(const libgnss::attitude::MultiAntennaEpoch& epoch, const Eigen::Quaterniond& q, bool with_imu) {
+        if (calibrator_.epochs() == 0 || epoch.time - last_ > kIntervalS) {
+            calibrator_.add(epoch, q, with_imu ? kInertialSigmaRad : kAloneSigmaRad);
+            last_ = epoch.time;
+        }
+    }
+
+    /// What went wrong, or nothing.
+    std::string save(const std::string& path) const {
+        const auto found = calibrator_.solve();
+        if (found.degree == 0) {
+            return "no antenna map from this recording: none foretells the parts of it that were left out. "
+                   "Turn and tilt the vehicle more, or for longer";
+        }
+        std::ofstream out(path);
+        libgnss::attitude::writeAntennaPhaseMap(out, found);
+        return out.flush() ? "" : "cannot write " + path;
+    }
+
+private:
+    // For --antenna-map-out: the errors of the attitude that the map must not take for its own.
+    static constexpr double kAloneSigmaRad = 0.1;
+    static constexpr double kInertialSigmaRad = 0.005;
+    static constexpr double kIntervalS = 0.09;
+    libgnss::attitude::AntennaPhaseCalibrator calibrator_;
+    libgnss::GNSSTime last_;
+};
+
 inline Eigen::Matrix3Xd antennaShape(const std::vector<libgnss::Vector3d>& antennas) {
     Eigen::Matrix3Xd body(3, static_cast<Eigen::Index>(antennas.size()));
     for (std::size_t a = 0; a < antennas.size(); ++a) {

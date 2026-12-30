@@ -282,6 +282,29 @@ reflections off the ground stay with the ground, not with the board. Whether a r
 `gnss multi-antenna-live --antenna-map map.csv` takes the same file and gives what `gnss multi-antenna` gives from a recording. The
 epoch is solved again near its first answer, which adds some 1 to 2 ms (Intel Xeon, 2.3 GHz; `scripts/ci/attitude_speed.py`).
 
+`--antenna-map-out map.csv` works live too: the map is written when the run is ended with Ctrl-C. It takes about 1 ms more per epoch and some
+30 MB with four antennas.
+
+### Has the vehicle turned and tilted enough?
+
+<img src="../antenna_coverage.jpg" width="720" alt="Under the connection check the page says how much of the sky is covered. For each of four antennas a disc of 92 cells shows from where signals have come; some cells are still empty">
+
+`gnss attitude-view --ubx ...` shows from which directions in the vehicle every antenna has received signals since the start, and whether to
+turn or to tilt next. The upper half of the sphere has 92 cells of about the same size; on the page the antenna with the fewest counts, in the table the mean of the four. How that share goes with
+the error of another flight, for 216 recordings of 8 to 70 s of 12 simulated vehicles (95 %, antennas only; without a map 1.54° in the median vehicle):
+
+| Cells with signals | Recordings | Error with the map: median | Worst |
+|---|---:|---:|---:|
+| below 30 % | 35 | 1.16° | 1.64° |
+| 30 to 50 % | 43 | 0.98° | 1.81° |
+| 50 to 70 % | 32 | 0.89° | 1.49° |
+| 70 to 85 % | 34 | 0.83° | 1.20° |
+| 85 % and more | 72 | 0.68° | 0.97° |
+
+So the page says "enough" from 85 % on. That took 20 s of brisk flight or 45 s of calm flight; turning with next to no tilt did not get there in 70 s. It is a rule from
+simulated reflections: on a real vehicle compare with and without the map. `scripts/analysis/study_antenna_map_coverage.py` makes the table
+(`--vehicles 12 --seconds 8 12 20 30 45 70 --out coverage.csv`).
+
 ## While the data arrive
 
 `gnss multi-antenna-live` takes the receivers' RTCM 3 streams (`--obs`: MSM and ephemerides, over TCP, NTRIP or serial) or
