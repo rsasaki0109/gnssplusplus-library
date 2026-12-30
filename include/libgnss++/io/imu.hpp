@@ -100,6 +100,30 @@ struct ImuCsvLoadResult {
 };
 
 /**
+ * @brief The format of loadImuCsv(), line by line (for streams).
+ *
+ * parseHeader() matches the column names; without one parseRow() is not to be
+ * called. Lines come without their line end.
+ */
+class ImuCsvParser {
+public:
+    bool parseHeader(const std::string& line, std::string* error);
+    bool hasHeader() const { return column_count_ > 0; }
+    bool parseRow(const std::string& line, ImuSample* sample, std::string* error) const;
+
+    /** @brief The names of the columns found (ok and row_count are not set). */
+    const ImuCsvLoadResult& columns() const { return columns_; }
+
+private:
+    ImuCsvLoadResult columns_;
+    std::size_t column_count_ = 0;
+    std::size_t time_index_ = 0;
+    std::size_t week_index_ = 0;
+    std::array<std::size_t, 3> accel_index_{};
+    std::array<std::size_t, 3> gyro_index_{};
+};
+
+/**
  * @brief One raw Android GNSS clock anchor used by the IMU synchronizer.
  *
  * The pair is deliberately kept in the original integer domains.  The

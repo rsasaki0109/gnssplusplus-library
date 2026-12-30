@@ -4,6 +4,9 @@
     gnss rtcm-encode --obs ant1.obs --nav brdc.nav --out ant1.rtcm --index ant1.idx ...   # per antenna
     python3 scripts/analysis/replay_rtcm_streams.py ant1.rtcm ant2.rtcm ant3.rtcm --port 5001
 
+With --imu the lines of an IMU CSV (`gnss multi-antenna --imu`) come from the port after those of the antennas; for
+--silent and --disconnect it is the antenna after the last.
+
 Each file needs its index (the same name with .idx) from `gnss rtcm-encode --index`.  The clock starts once every
 port has a client.  --delay-ms, --jitter-ms, --silent and --disconnect imitate bad links.
 docs/multi_antenna_attitude.md uses this with `gnss multi-antenna-live`.
@@ -29,6 +32,17 @@ def read_epochs(path: Path) -> list[tuple[float, bytes]]:
     return epochs
 
 
+def read_imu(path: Path) -> tuple[bytes, list[tuple[float, bytes]]]:
+    lines = path.read_bytes().splitlines(keepends=True)
+    names = [name.strip() for name in lines[0].decode().split(",")]
+    tow, week = names.index("GPS TOW (s)"), names.index("GPS Week")
+    rows = []
+    for line in lines[1:]:
+        fields = line.split(b",")
+        rows.append((int(fields[week]) * 604800.0 + float(fields[tow]), line))
+    return lines[0], rows
+
+
 def antenna_times(text: str, count: int) -> tuple[int, list[float]]:
     parts = text.split(":")
     antenna = int(parts[0])
@@ -38,13 +52,19 @@ def antenna_times(text: str, count: int) -> tuple[int, list[float]]:
 
 
 class Stream(threading.Thread):
-    def __init__(self, listener: socket.socket, epochs, delay_s: float, jitter_s: float, silent, disconnect, seed: int):
+    def __init__(self, listener: socket.socket, epochs, delay_s: float, jitter_s: float, silent, disconnect, seed: int,
+                 greeting: bytes = b""):
         super().__init__(daemon=True)
         self.listener, self.epochs = listener, epochs
         self.delay_s, self.jitter_s = delay_s, jitter_s
         self.silent, self.disconnect = silent, disconnect
         self.random = random.Random(seed)
         self.client: socket.socket | None = None
+        self.greeting = greeting
+
+    def welcome(self) -> None:
+        self.client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.client.sendall(self.greeting)
 
     def begin(self, start: float, first: float, speed: float) -> None:
         self.start_time, self.first, self.speed = start, first, speed
@@ -66,7 +86,7 @@ class Stream(threading.Thread):
                 try:
                     self.client = self.listener.accept()[0]
                     self.client.setblocking(True)
-                    self.client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    self.welcome()
                 except OSError:
                     continue  # nobody listens: what a receiver sends meanwhile is gone
             try:
@@ -90,6 +110,8 @@ def main() -> int:
                         help="antenna N sends nothing from FROM to TO seconds after the start")
     parser.add_argument("--disconnect", action="append", default=[], metavar="N:AT",
                         help="antenna N closes its connection AT seconds after the start and takes a new one")
+    parser.add_argument("--imu", type=Path)
+    parser.add_argument("--imu-delay-ms", type=float, default=0.0)
     args = parser.parse_args()
     count = len(args.rtcm)
     delays = [float(d) for d in args.delay_ms.split(",")]
@@ -97,14 +119,15 @@ def main() -> int:
         delays *= count
     if len(delays) != count or args.speed <= 0.0:
         parser.error("--delay-ms needs one value or one per file, --speed more than 0")
-    silent: list[list[tuple[float, float]]] = [[] for _ in range(count)]
-    disconnect: list[list[float]] = [[] for _ in range(count)]
+    ports = count + (1 if args.imu else 0)
+    silent: list[list[tuple[float, float]]] = [[] for _ in range(ports)]
+    disconnect: list[list[float]] = [[] for _ in range(ports)]
     try:
         for text in args.silent:
-            antenna, (begin, end) = antenna_times(text, count)
+            antenna, (begin, end) = antenna_times(text, ports)
             silent[antenna].append((begin, end))
         for text in args.disconnect:
-            antenna, (at,) = antenna_times(text, count)
+            antenna, (at,) = antenna_times(text, ports)
             disconnect[antenna].append(at)
     except (ValueError, argparse.ArgumentTypeError) as error:
         parser.error(str(error))
@@ -115,9 +138,17 @@ def main() -> int:
         print(listener.getsockname()[1], flush=True)
         streams.append(Stream(listener, read_epochs(path), delays[k] / 1e3, args.jitter_ms / 1e3, silent[k],
                               sorted(disconnect[k]), seed=k))
+    if args.imu:
+        listener = socket.create_server((args.host, args.port + count if args.port else 0))
+        print(listener.getsockname()[1], flush=True)
+        names, rows = read_imu(args.imu)
+        first = min(stream.epochs[0][0] for stream in streams)
+        rows = [row for row in rows if row[0] >= first - 5.0]
+        streams.append(Stream(listener, rows, args.imu_delay_ms / 1e3, 0.0, silent[count],
+                              sorted(disconnect[count]), seed=count, greeting=names))
     for stream in streams:
         stream.client = stream.listener.accept()[0]
-        stream.client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        stream.welcome()
     first = min(stream.epochs[0][0] for stream in streams)
     start = time.monotonic() + 0.1
     for stream in streams:

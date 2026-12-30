@@ -192,7 +192,7 @@ A5 was switched on 5 min after the start, which costs the groups of three about 
 ## While the data arrive
 
 `gnss multi-antenna-live` takes the receivers' RTCM 3 streams (MSM and ephemerides, over TCP, NTRIP or serial) and
-writes a row as soon as an epoch is solved. Without IMU, so three antennas or more:
+writes a row as soon as an epoch is solved. Three antennas or more, or fewer [with an IMU](#with-an-imu):
 
 ```bash
 gnss multi-antenna-live --out attitude.csv --reconnect \
@@ -205,8 +205,8 @@ gnss multi-antenna-live --out attitude.csv --reconnect \
   first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
   row by that much; one whose connection drops is left out until it is back (`--reconnect`).
 - **It does not fall behind.** An epoch more than 1 s late (`--max-lag-ms`) is skipped when a newer one is ready.
-- The columns are those of `gnss multi-antenna`, then `antennas` (that had data) and `latency_ms`, from the arrival of
-  the first antenna's data to the row.
+- The columns are those of `gnss multi-antenna`, then `antennas` (that had data), `latency_ms`, from the arrival of
+  the first antenna's data to the row, and `epoch_age_s` (0 unless `--rate` is used).
 
 No receivers were connected to it yet. It was tried on the two recordings in `tests/fixtures`, converted to RTCM and sent
 over TCP on one machine at the pace they were recorded; so the latency has no radio or serial line in it:
@@ -228,6 +228,37 @@ gnss multi-antenna-live --nav base.nav --obs tcp://127.0.0.1:5001 --antenna 0.2,
 ```
 
 RTCM has the time of the week only. For a recording give `--nav` or `--gps-week`.
+
+### With an IMU
+
+`--imu` takes the inertial data as lines of text over TCP, a serial port or stdin (`-`): the columns of the IMU file by
+their names, or without names GPS time of week (s), GPS week, acceleration x y z (m/s²) and angular rate x y z (deg/s).
+**The samples need GPS time**, for example from the pulse per second of a receiver. As with files, the vehicle stands still for the first 2 s.
+
+```bash
+gnss multi-antenna-live --imu serial:///dev/ttyUSB0?baud=460800 --rate 100 --out attitude.csv \
+    --obs tcp://192.168.1.11:5000 --antenna 0.2,0.2,0 \
+    --obs tcp://192.168.1.12:5000 --antenna -0.2,-0.2,0
+```
+
+- **One row per epoch, or with `--rate` rows at the time of the IMU samples.** Those do not wait for the antennas: the
+  filter goes back to the time of an epoch when it arrives and forward again over the samples since. They go on while the
+  antennas are silent, with growing standard deviations.
+- **A gap in the IMU of 0.1 s or more** makes the attitude uncertain, for nobody saw how the vehicle turned. Until it is known
+  again there are no rows from the filter; three antennas do without the IMU meanwhile.
+
+The simulated flight sent as above, with its IMU at 200 Hz; error against the true attitude from 5 s after the start:
+
+| Sent | Rows | Error median | 95 % | Largest | Latency median |
+|---|---|---|---|---|---|
+| 4 antennas + IMU, a row per epoch | 379 | 0.47° | 1.11° | 1.6° | 0.4 ms |
+| 2 antennas + IMU | 379 | 0.51° | 1.24° | 1.5° | 0.2 ms |
+| 4 antennas 150 ms late, `--rate 100` | 3776 | 0.47° | 1.14° | 1.7° | under 0.1 ms |
+| 4 antennas, all silent for 5 s, `--rate 100` | 3791 | 0.55° | 1.12° | 1.7° | 0.1 ms |
+| 4 antennas, IMU silent for 10 s | 379 | 0.62° | 1.75° | 2.7° | 0.6 ms |
+| 2 antennas, IMU silent for 1 s | 368 | 0.58° | 1.27° | 2.9° | 0.3 ms |
+
+The first two are what the files give. The IMU is made up, with noise and constant biases (see the limits below).
 
 ## Limits
 

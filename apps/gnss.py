@@ -334,7 +334,7 @@ COMMANDS = {
     "multi-antenna-live": {
         "kind": "binary",
         "target": "gnss_multi_antenna_live",
-        "summary": "The same while the RTCM streams of the receivers arrive (TCP, NTRIP, serial), without IMU.",
+        "summary": "The same while the RTCM streams of the receivers arrive (TCP, NTRIP, serial).",
     },
     "city-visibility": {
         "kind": "binary",
