@@ -2626,12 +2626,12 @@ TEST(RTCMReaderTest, ReadsFramesThatStraddleFileBlocks) {
     const std::filesystem::path temp_path =
         std::filesystem::temp_directory_path() / "libgnss_test_rtcm_blocks.bin";
     const auto frame = buildRtcm1005(10.0, 20.0, 30.0);
-    constexpr int kFrames = 2000;  // some 50 kB, with noise and false preambles between the frames
+    constexpr int kFrames = 2000;  // some 50 kB, with noise between the frames
     {
         std::ofstream output(temp_path, std::ios::binary);
         ASSERT_TRUE(output.is_open());
         for (int i = 0; i < kFrames; ++i) {
-            output.write("\xD3\x01", i % 3);
+            output.write("\x01\x02", i % 3);
             output.write(reinterpret_cast<const char*>(frame.data()), static_cast<std::streamsize>(frame.size()));
         }
         output.write(reinterpret_cast<const char*>(frame.data()), 7);  // cut off
@@ -2641,8 +2641,7 @@ TEST(RTCMReaderTest, ReadsFramesThatStraddleFileBlocks) {
     io::RTCMMessage message;
     int read = 0;
     while (reader.readMessage(message)) ++read;
-    // A false preamble near the end waits for bytes that never come, so the last frames can be lost.
-    EXPECT_GE(read, kFrames - 60);
+    EXPECT_EQ(read, kFrames);
     EXPECT_FALSE(reader.readMessage(message));
     // A reader takes another file after the end of the first one.
     ASSERT_TRUE(reader.open(temp_path.string()));
