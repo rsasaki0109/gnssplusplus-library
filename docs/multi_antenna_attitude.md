@@ -198,6 +198,11 @@ receiver, A5 has another, A3 and A4 a Javad each, whose clocks were 0.3 ms off a
 the start. Ephemerides: IGS broadcast file of that day. Used here: GPS and Galileo L1/E1,
 one epoch per second, all options at their defaults, no IMU.
 
+<video src="../real_antennas.mp4" poster="../real_antennas.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A wooden board with five antennas turns on a stand above a compass rose while its computed heading counts from 63 to 153 degrees. Then waves from one satellite sweep over the antennas, and six quarter turns in two hours appear as steps in a chart."></video>
+
+[Film](real_antennas.mp4) (21 s, no sound): the turns as they were computed. Stand, board and antennas are drawn, only the places of the
+antennas are given. The recording is that of Kapralov and Kozlov, thinned out. Made with `scripts/promo/real_antennas/`.
+
 There is **no true attitude** with it, so this shows whether the integers are
 right and how much the result scatters, not its error. Over 7732 s of standstill:
 
