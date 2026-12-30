@@ -16,6 +16,7 @@ set(GNSS_APP_TARGETS
     gnss_signal_sim
     gnss_signal_rx
     gnss_multi_antenna
+    gnss_multi_antenna_live
     gnss_city_visibility
     gnss_city_rtk_sim
     gnss_city_nlos
@@ -144,6 +145,9 @@ target_link_libraries(gnss_signal_rx PRIVATE gnss_lib gnss_lib_solvers Threads::
 
 add_executable(gnss_multi_antenna ${GNSS_NATIVE_DIR}/gnss_multi_antenna.cpp)
 target_link_libraries(gnss_multi_antenna PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
+
+add_executable(gnss_multi_antenna_live ${GNSS_NATIVE_DIR}/gnss_multi_antenna_live.cpp)
+target_link_libraries(gnss_multi_antenna_live PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
 
 add_executable(gnss_city_visibility ${GNSS_NATIVE_DIR}/gnss_city_visibility.cpp)
 target_link_libraries(gnss_city_visibility PRIVATE gnss_lib gnss_lib_solvers Threads::Threads)
