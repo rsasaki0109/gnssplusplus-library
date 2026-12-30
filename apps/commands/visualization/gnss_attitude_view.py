@@ -4,6 +4,11 @@
     gnss attitude-view --demo
     gnss multi-antenna-live ... --out - | gnss attitude-view - --antenna 0.2,0.2,0 --antenna 0.2,-0.2,0 ...
     gnss attitude-view attitude.csv --antenna 0.2,0.2,0 ...      # a file that is being written
+    gnss attitude-view --ubx serial:///dev/ttyACM0?baud=460800 --antenna 0.2,0.2,0 --ubx ...   # runs it itself
+
+With --ubx or --obs in place of a CSV this runs gnss multi-antenna-live itself, passes on every option it does not know,
+and the page also checks the connections: satellites and signal strength of every antenna, and what to do when something
+is wrong, such as two swapped cables.
 
 --demo sends the simulated flight of tests/fixtures/multi_antenna_flight over TCP as four receivers and an IMU would,
 computes the attitude with gnss multi-antenna-live, and lets the page switch each of them off.
@@ -113,16 +118,63 @@ def _inode(handle: Any) -> int:
     return os.fstat(handle.fileno()).st_ino
 
 
+def feed_status(lines: Iterable[str], hub: Hub) -> None:
+    for line in lines:
+        try:
+            hub.put("status", json.loads(line))
+        except ValueError:
+            continue  # the end of a run in the middle of a line
+
+
+class Live:
+    """gnss multi-antenna-live with its rows and its lines about the antennas going to the hub."""
+
+    def __init__(self, hub: Hub, options: list[str], save: Path | None = None) -> None:
+        self.hub, self.save = hub, save
+        reader, writer = os.pipe()
+        try:
+            self.process = subprocess.Popen(
+                [*resolve_gnss_command(ROOT_DIR), "multi-antenna-live", *options, "--out", "-", "--status", f"/dev/fd/{writer}"],
+                stdout=subprocess.PIPE, text=True, pass_fds=(writer,))
+        finally:
+            os.close(writer)
+        self.status = os.fdopen(reader, encoding="utf-8")
+
+    def rows(self) -> Iterator[str]:
+        assert self.process.stdout is not None
+        if self.save is None:
+            yield from self.process.stdout
+            return
+        with self.save.open("w", encoding="utf-8") as file:
+            for line in self.process.stdout:
+                file.write(line)
+                yield line
+
+    def run(self) -> int:
+        about = threading.Thread(target=feed_status, args=(self.status, self.hub), daemon=True)
+        about.start()
+        feed(self.rows(), self.hub)
+        code = self.process.wait()
+        about.join(5.0)
+        return code
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait()
+
+
 class Demo:
     """The simulated flight, sent and computed again and again."""
 
-    def __init__(self, hub: Hub, rate: float, speed: float, folder: Path) -> None:
+    def __init__(self, hub: Hub, rate: float, speed: float, folder: Path, swapped: bool = False) -> None:
         self.hub, self.rate, self.speed, self.folder = hub, rate, speed, folder
+        self.places = [FLIGHT_ANTENNAS[k] for k in ((1, 0, 2, 3) if swapped else range(4))]
         self.replay = load_python_module("gnssplusplus_replay_rtcm_streams",
                                          ROOT_DIR / "scripts" / "analysis" / "replay_rtcm_streams.py")
         self.off = [False] * (len(FLIGHT_ANTENNAS) + 1)  # the last is the IMU
         self.streams: list[Any] = []
-        self.live: subprocess.Popen[str] | None = None
+        self.live: Live | None = None
         self.stopped = threading.Event()
         self.lock = threading.Lock()
 
@@ -161,16 +213,13 @@ class Demo:
             for stream, state in zip(streams, self.off):
                 stream.muted = state
         urls = [f"tcp://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
-        command = [*resolve_gnss_command(ROOT_DIR), "multi-antenna-live", "--nav", str(FLIGHT_NAV), "--quiet",
-                   "--imu", urls[-1], "--rate", str(self.rate)]
-        for url, place in zip(urls, FLIGHT_ANTENNAS):
-            command += ["--obs", url, "--antenna", ",".join(map(str, place))]
+        options = ["--nav", str(FLIGHT_NAV), "--quiet", "--imu", urls[-1], "--rate", str(self.rate)]
+        for url, place in zip(urls, self.places):
+            options += ["--obs", url, "--antenna", ",".join(map(str, place))]
         threading.Thread(target=self.replay.serve, args=(streams, self.speed), daemon=True).start()
         try:
-            self.live = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
-            assert self.live.stdout is not None
-            feed(self.live.stdout, self.hub)
-            code = self.live.wait()
+            self.live = Live(self.hub, options)
+            code = self.live.run()
             if code and not self.stopped.is_set():
                 raise RuntimeError(f"gnss multi-antenna-live ended with exit code {code}")
         finally:
@@ -185,9 +234,8 @@ class Demo:
 
     def stop(self) -> None:
         self.stopped.set()
-        if self.live is not None and self.live.poll() is None:
-            self.live.terminate()
-            self.live.wait()
+        if self.live is not None:
+            self.live.stop()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -297,8 +345,26 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 lets others in your network watch")
     parser.add_argument("--port", type=int, default=8088, help="0: any that is free (default: 8088)")
     parser.add_argument("--open", action="store_true", help="open the page in the browser")
-    args = parser.parse_args(argv)
-    if args.demo == bool(args.attitude):
+    parser.add_argument("--swapped", action="store_true", help="with --demo: two antennas exchanged, to see what the check says")
+    parser.add_argument("--save", type=Path, help="with --ubx or --obs: keep the rows in this CSV")
+    parser.add_argument("--ubx", metavar="SOURCE", help="u-blox data of an antenna, as in multi-antenna-live; once per antenna")
+    parser.add_argument("--obs", metavar="SOURCE", help="or its RTCM 3 stream")
+    mine, live = split_options(sys.argv[1:] if argv is None else argv)
+    # A place may begin with a minus, which argparse takes for an option unless it is joined on.
+    joined, k = [], 0
+    while k < len(mine):
+        pair = mine[k] == "--antenna" and k + 1 < len(mine)
+        joined.append(f"--antenna={mine[k + 1]}" if pair else mine[k])
+        k += 1 + pair
+    args = parser.parse_args(joined)
+    args.live = live
+    if args.live and args.demo:
+        parser.error("--ubx and --obs are instead of a CSV or --demo")
+    if args.save and not args.live:
+        parser.error("--save is for --ubx or --obs")
+    if args.swapped and not args.demo:
+        parser.error("--swapped is for --demo")
+    if not args.live and args.demo == bool(args.attitude):
         parser.error("give the CSV of gnss multi-antenna-live, - for stdin, or --demo")
     if args.demo and (args.antenna or args.truth):
         parser.error("--demo has its own antennas and truth")
@@ -313,6 +379,25 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
+def split_options(argv: list[str]) -> tuple[list[str], list[str]]:
+    """What is for this command, and with --ubx or --obs what is for multi-antenna-live; the places are for both."""
+    names = [argument.partition("=")[0] for argument in argv]
+    if not {"--ubx", "--obs"} & set(names) or {"-h", "--help"} & set(names):
+        return argv, []
+    mine: list[str] = []
+    live: list[str] = []
+    k = 0
+    while k < len(argv):
+        name, valued = names[k], names[k] in ("--antenna", "--truth", "--host", "--port", "--save") and "=" not in argv[k]
+        taken = argv[k].split("=", 1) if "=" in argv[k] and argv[k].startswith("--") else argv[k:k + 1 + valued]
+        if name in ("--antenna", "--truth", "--host", "--port", "--save", "--open", "--demo", "--swapped"):
+            mine += taken
+        if name not in ("--truth", "--host", "--port", "--save", "--open", "--demo", "--swapped"):
+            live += taken
+        k += 1 + valued
+    return mine, live
+
+
 def interrupt(*_: Any) -> None:
     raise KeyboardInterrupt
 
@@ -322,12 +407,19 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, interrupt)  # ends the programs of the demo too
     hub, problems, done = Hub(), [], threading.Event()
     with tempfile.TemporaryDirectory(prefix="gnss_attitude_view_") as folder:
-        demo = Demo(hub, args.rate, args.speed, Path(folder)) if args.demo else None
+        demo = Demo(hub, args.rate, args.speed, Path(folder), args.swapped) if args.demo else None
         truth = FLIGHT_DIR / "truth.csv" if demo else args.truth
         server = ViewServer((args.host, args.port), hub, FLIGHT_ANTENNAS if demo else args.antenna, truth, demo)
         source: Callable[[], None]
+        live: list[Live] = []
         if demo:
             source = demo.run
+        elif args.live:
+            def source() -> None:
+                live.append(Live(hub, args.live, args.save))
+                code = live[0].run()
+                if code and not server.closing.is_set():
+                    raise RuntimeError(f"gnss multi-antenna-live ended with exit code {code}")
         elif args.attitude == "-":
             source = lambda: feed(sys.stdin, hub)  # noqa: E731
         else:
@@ -360,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
             server.closing.set()
             if demo:
                 demo.stop()
+            for run in live:
+                run.stop()
             server.shutdown()
             server.server_close()
     for problem in problems:

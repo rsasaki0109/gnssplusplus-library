@@ -91,11 +91,36 @@ class AttitudeViewTest(unittest.TestCase):
         events = view.events()
         self.assertEqual([next(events)[0] for _ in range(3)], ["columns", "row", "end"])
         events.close()
-        for options, message in [((), "--demo"), (("a.csv",), "--antenna"), (("--demo", "a.csv"), "--demo")]:
+        for options, message in [((), "--demo"), (("a.csv",), "--antenna"), (("--demo", "a.csv"), "--demo"),
+                                 (("--ubx", "a", "--antenna", "0,0,0", "--demo"), "instead of"), (("--swapped", "a.csv"), "--swapped"),
+                                 (("a.csv", "--save", "b.csv", "--antenna", "0,0,0"), "--save")]:
             done = subprocess.run([sys.executable, str(ROOT / "apps" / "gnss.py"), "attitude-view", *options],
                                   capture_output=True, text=True, timeout=30)
             self.assertEqual(done.returncode, 2)
             self.assertIn(message, done.stderr)
+
+    @unittest.skipUnless((APPS / "gnss_multi_antenna_live").exists(), "gnss_multi_antenna_live is not built")
+    def test_runs_the_receivers_itself_and_checks_them(self):
+        flight = ROOT / "tests" / "fixtures" / "multi_antenna_flight"
+        nav = ROOT / "tests" / "fixtures" / "signal_sim" / "base.nav"
+        options = ["--nav", str(nav)]
+        for k, place in enumerate(["0.2,0.2,0", "0.2,-0.2,0", "-0.2,-0.2,0"], 1):
+            ubx = self.csv.with_name(f"ant{k}.ubx")
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "analysis" / "rinex_to_ubx.py"), "--obs",
+                            str(flight / f"ant{k}.obs"), "--out", str(ubx)], check=True, timeout=60)
+            options += ["--ubx", str(ubx), "--antenna", place]
+        view = View(self, "--save", str(self.csv), *options)
+        seen = {}
+        events = view.events()
+        for kind, value in events:
+            seen.setdefault(kind, []).append(value)
+            if kind == "end" and "status" in seen:
+                break
+        events.close()
+        self.assertGreater(len(seen["row"]), 10)
+        self.assertEqual(len(seen["status"][-1]["antennas"]), 3)
+        self.assertEqual(json.loads(view.get("setup"))["antennas"], [[0.2, 0.2, 0], [0.2, -0.2, 0], [-0.2, -0.2, 0]])
+        self.assertGreater(len(self.csv.read_text().splitlines()), 300)
 
     @unittest.skipUnless((APPS / "gnss_multi_antenna_live").exists(), "gnss_multi_antenna_live is not built")
     def test_the_demo_goes_on_without_antennas_and_stops_without_the_imu(self):

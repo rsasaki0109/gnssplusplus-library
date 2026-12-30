@@ -94,21 +94,24 @@ antennas gave an attitude at 94 to 96 % of the epochs and with four or five at 9
 The settings of step 1 stay. `--ubx` reads each receiver as it is, orbits included:
 
 ```bash
-gnss multi-antenna-live --out - \
+gnss attitude-view --open --save live.csv \
     --ubx "serial://<port of 1>?baud=460800" --antenna 0.2,0.2,0 \
     --ubx "serial://<port of 2>?baud=460800" --antenna 0.2,-0.2,0 \
-    --ubx "serial://<port of 3>?baud=460800" --antenna -0.2,-0.2,0 \
-  | tee live.csv | gnss attitude-view - --antenna 0.2,0.2,0 --antenna 0.2,-0.2,0 --antenna -0.2,-0.2,0 --open
+    --ubx "serial://<port of 3>?baud=460800" --antenna -0.2,-0.2,0
 ```
+
+The top of the page is the [connection check](multi_antenna_attitude.md#connection-check): satellites and signal strength of every
+receiver, and what to do when a cable is loose or two are swapped. Go on when it says that all is good. Then check the heading once
+against a map, for cables that are all moved on by one it cannot see.
 
 **The first attitude takes about half a minute**: a GPS satellite sends its orbit once in 30 s. Wait a minute or two at rest before moving, until
 the column `satellites` stops growing; a satellite whose orbit has not come is not used. With `--nav nav.rnx` from step 2, less than two hours
-old, it starts at once. After 10 s the command says which receiver sends no measurements or that none sends orbits.
+old, it starts at once. The page says how many orbits are there.
 
 A receiver that sends RTCM 3 instead goes in with `--obs`. The ZED-F9P has no orbits in it, so it needs `--nav`, and
 MSM7 messages (1077, 1097), not MSM4, which has no Doppler; motion and an IMU need it.
 
-Tilt the board by hand and watch the page. `antennas` should be 3 in every row and `latency_ms` small; if one is often missing, raise `--max-wait-ms`.
+Tilt the board by hand and watch the page. In `live.csv`, `antennas` should be 3 in every row and `latency_ms` small; if one is often missing, raise `--max-wait-ms`.
 
 ## Step 5: on the drone
 

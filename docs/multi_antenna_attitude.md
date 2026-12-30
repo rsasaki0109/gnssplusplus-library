@@ -310,9 +310,44 @@ For your own receivers, let it read the output:
 gnss multi-antenna-live ... --out - | gnss attitude-view - --antenna 0.2,0.2,0 --antenna -0.2,-0.2,0 --open
 ```
 
+Or let it run `gnss multi-antenna-live` itself: with `--ubx` or `--obs` it takes the options of that command, and the page then
+also has the [connection check](#connection-check). `--save attitude.csv` keeps the rows.
+
+```bash
+gnss attitude-view --ubx tcp://192.168.1.11:5000 --antenna 0.2,0.2,0 --ubx ... --antenna ... --open
+```
+
 A CSV that is being written works in place of `-`. The picture stays behind the data by one row and the unevenness of their
 arrival, 0.1 s at most as a rule. Only this machine can open the page, unless `--host` says otherwise. It needs the source tree (`web/`); an
 installed libgnss++ does not have it.
+
+### Connection check
+
+<img src="../connection_check.jpg" width="720" alt="The page says that antennas 1 and 2 seem to be swapped. Below it is a box for each of four antennas with a bar per satellite; the boxes of antennas 1 and 2 are marked in red">
+
+Shown: the simulated flight with the places of two antennas exchanged on purpose, `gnss attitude-view --demo --swapped --open`.
+
+Once a second the page shows for every antenna its satellites, their strength and whether their orbits are there, and what to
+do when something is wrong:
+
+| It says | When |
+|---|---|
+| nothing arrives, or data stopped | no bytes at all, or none for 2.5 s |
+| no measurements | bytes, but no RXM-RAWX or MSM |
+| few satellites | fewer than 5 |
+| other times | the time tag does not match those of the other antennas |
+| weaker than the others | by 6 dB or more in the middle of the satellites they share |
+| collecting orbits | known for fewer than 5 satellites |
+| swapped, or in another order | another order fits at 80 % of the epochs or more, and clearly better than the places given |
+| only one antenna does not fit | the places given fit at 40 % of the epochs at most, and without that antenna at 80 % or more (four or more antennas) |
+
+The last two take 8 to 10 s. They also look when there is an attitude, for it can be a wrong one: a square at rest with
+opposite corners swapped gave a steady attitude, tilted by 10 to 65°, at about half of the headings tried. In two minutes of a [real recording](#one-real-recording) four
+ways of swapping cables were named correctly, and in 24 minutes of it with the right places, for four choices of antennas, nobody was blamed. **What it cannot see:** an order that is the same shape turned, such as all four cables of a square moved on by one. That
+gives a good attitude with a wrong heading. With opposite corners of a square swapped it names both pairs, for either fits. Of five antennas or more only pairs are tried.
+Compare the heading with a map once.
+
+`gnss multi-antenna-live --status <file>` writes the same as a line of JSON a second (of recordings, one per epoch).
 
 ### With an IMU
 

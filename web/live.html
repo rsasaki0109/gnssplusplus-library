@@ -16,6 +16,12 @@
       <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
     </nav>
   </header>
+  <section class="card check" id="check" hidden>
+    <div class="check-top"><h2 data-i18n="check"></h2><div class="big" id="check-verdict" role="status"></div></div>
+    <ul id="findings"></ul>
+    <div class="ports" id="ports"></div>
+    <p class="note bar-key"><i class="used"></i><span data-i18n="keyUsed"></span> <i class="no_orbit"></i><span data-i18n="keyOrbit"></span> <i class="other"></i><span data-i18n="keyOther"></span> <span data-i18n="barsHint"></span></p>
+  </section>
   <main class="stage">
     <section class="card">
       <div class="chips" id="switches" role="group" hidden></div>
