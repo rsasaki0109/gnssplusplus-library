@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/analysis/simulate_drone_flight.py , compare_drone_attitude.py and study_antenna_loss.py."""
+"""Tests for scripts/analysis/simulate_drone_flight.py , compare_drone_attitude.py, study_antenna_loss.py and compare_magnetometer.py."""
 
 from pathlib import Path
 import json
@@ -13,6 +13,7 @@ import numpy as np
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "analysis"
 sys.path.insert(0, str(SCRIPTS))
 import compare_drone_attitude as compare  # noqa: E402
+import compare_magnetometer as magnet  # noqa: E402
 import simulate_drone_flight as flight  # noqa: E402
 import study_antenna_loss as study  # noqa: E402
 
@@ -99,6 +100,30 @@ class StudyTest(unittest.TestCase):
         self.assertIn("| calm (2) | constant bias | 2 antennas | 100.0 % | 0.50° | 0.50° (0.50–0.50)", text)
         self.assertIn("| calm (2) | constant bias | 4, silent as well | 2.0 / 4.0 s | 80% |", text)
         self.assertNotIn("aggressive", text)
+
+
+class MagnetometerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, str(SCRIPTS / "simulate_drone_flight.py"), "--out", d, "--seconds", "30", "--seed", "4"],
+                           check=True, stdout=subprocess.DEVNULL)
+            cls.flight = {"flight": "calm", "seed": 4, "truth": np.genfromtxt(Path(d) / "truth.csv", delimiter=",", names=True),
+                          "imu": np.loadtxt(Path(d) / "imu.csv", delimiter=",", skiprows=1)}
+
+    def test_axes_and_angles_belong_together(self) -> None:
+        truth = self.flight["truth"]
+        axes = magnet.body_axes(truth)
+        self.assertLess(np.abs(np.linalg.det(axes) - 1).max(), 1e-9)
+        for name, values in magnet.angles(axes).items():
+            self.assertLess(np.abs((values - truth[name] + 180) % 360 - 180).max(), 1e-6)
+
+    def test_a_clean_field_gives_the_attitude_and_strong_motors_spoil_it(self) -> None:
+        name = "mag+imu+gnss, trusting"
+        rows = magnet.opponents([self.flight], ["clean", "motors 30 %"], {name: magnet.TUNED[name]}, dark_too=False)
+        clean, motors = (np.percentile(r["angle"], 95) for r in rows)
+        self.assertLess(clean, 1.5)
+        self.assertGreater(motors, 2 * clean)
 
 
 if __name__ == "__main__":
