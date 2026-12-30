@@ -31,6 +31,27 @@ receivers need no RTK corrections and no common clock.
 - **Away from noise**: USB 3 cables, the computer, motor controllers, transmitters.
 - **Rigid.** An arm that bends by 5 mm looks like a tilt of 0.7° at 0.4 m.
 
+To compare places for your own vehicle on simulated flights, before anything is built:
+
+```bash
+gnss antenna-layout --size 0.5x0.4 --open     # room for antennas: 0.5 m front to rear, 0.4 m side to side
+gnss antenna-layout --size 1.8x1.2 --motion level --layout "mine:0.9,0,0;-0.9,0.4,0;-0.9,-0.4,0"
+```
+
+It solves the same flights with every layout, with and without an IMU: under open sky, with five satellites, and with the
+antenna missing that hurts most. The page names the fewest antennas that keep `--target-deg` (1° unless given) throughout.
+For 0.5 m by 0.4 m, 12 flights, tilts to about 30°, angle error that 95 % of the epochs stay below:
+
+| Layout | With IMU: open sky / five satellites / one broken | Without IMU: the same |
+|---|---|---|
+| 2, diagonal | 0.58° / 0.73° / 1.20° | no attitude |
+| 3 of the corners | 0.54° / 0.64° / 0.76° | 2.6° / 3.4° (43 % of the epochs) / none |
+| 4, half as far apart | 0.61° / 0.80° / 0.76° | 3.9° / 4.8° / 6.9° |
+| 4 corners | 0.54° / 0.59° / 0.60° | 1.9° / 2.2° (73 %) / 3.2° |
+
+So with an IMU three are enough here and the distance matters little; without one, take four and put them as far apart as you can.
+Motor noise, reflections off buildings and a frame that bends are not simulated: expect more on a real vehicle.
+
 Measure the places from any one point of the vehicle to 2 or 3 mm: **x forward, y left, z up**, in metres. On a 0.4 m square
 around the centre the front left one is `0.2,0.2,0`. Label receivers and cables, for swapping two is the easiest mistake to make.
 

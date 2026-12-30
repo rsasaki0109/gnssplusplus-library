@@ -341,6 +341,11 @@ COMMANDS = {
         "target": python_target("gnss_attitude_view.py"),
         "summary": "Watch the attitude of multi-antenna-live in 3D in the browser while it is computed; --demo flies a simulated drone.",
     },
+    "antenna-layout": {
+        "kind": "python",
+        "target": python_target("gnss_antenna_layout.py"),
+        "summary": "Compare places for the antennas on a vehicle on simulated flights: attitude error, few satellites, a broken antenna, computing time.",
+    },
     "city-visibility": {
         "kind": "binary",
         "target": "gnss_city_visibility",
