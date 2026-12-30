@@ -258,6 +258,24 @@ TEST(RtkV8OptionsTest, CurrentSppExposesTheEpochSolutionAndNeverGoesStale) {
     EXPECT_FALSE(processor.currentSpp().isValid());
 }
 
+// The kinematic re-seed takes the SPP solved for the epoch: solving it a second
+// time would leave the count of SPP epochs at two per RTK epoch.
+TEST(RtkV8OptionsTest, SppIsSolvedOncePerEpoch) {
+    const auto nav = constellation();
+    const auto prns = visible(nav, epochTime(0.0), kRover, 15.0);
+    auto processor_owner = makeProcessor(rtkConfig(), 5.0);
+    auto& processor = *processor_owner;
+    for (int i = 0; i < 3; ++i) {
+        const auto time = epochTime(0.2 * i);
+        const auto solution =
+            processor.processRTKEpoch(observations(nav, time, kRover, 30.0, prns, 0.0),
+                                      observations(nav, time, kBase, 10.0, prns, 500.0), nav);
+        ASSERT_TRUE(solution.isValid());
+        EXPECT_NE(solution.status, SolutionStatus::SPP);
+        EXPECT_EQ(processor.sppStats().total_epochs, static_cast<size_t>(i + 1));
+    }
+}
+
 // ---- (m) spp_fallback_blank_max_anchor_age_s ---------------------------------
 
 namespace {

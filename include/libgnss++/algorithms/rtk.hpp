@@ -1474,6 +1474,8 @@ public:
      * the RTK solution.
      */
     const PositionSolution& currentSpp() const { return current_spp_solution_; }
+    /// Statistics of the internal SPP, which runs once per epoch.
+    ProcessorStats sppStats() const { return spp_processor_.getStats(); }
 
     void setBasePosition(const Vector3d& base_position) {
         base_position_ = base_position;
@@ -1875,6 +1877,9 @@ private:
     bool epoch_spp_valid_ = false;
     // Raw SPP solution of the latest epoch call (see currentSpp()).
     PositionSolution current_spp_solution_;
+    // True only while an RTK epoch that has solved its SPP is being processed;
+    // epochSpp() then returns that solution instead of solving it again.
+    bool epoch_spp_solved_ = false;
     // True when the latest kinematic re-seed took rover_pos from the final
     // base_position_ fallback (RTKConfig::reject_float_seeded_at_base).
     bool rover_seed_from_base_fallback_ = false;
@@ -2288,6 +2293,9 @@ private:
      */
     bool applyDopplerTimeUpdate(const ObservationData& rover_obs, const NavigationData& nav);
     void resetPositionToSPP(const ObservationData& rover_obs, const NavigationData& nav);
+    /// SPP of the rover epoch: the one already solved for the epoch being
+    /// processed, or a new solve when called outside processRTKEpoch().
+    PositionSolution epochSpp(const ObservationData& rover_obs, const NavigationData& nav);
 
     /**
      * RTKConfig::road_height_sigma_m: scalar update of the rover height toward
