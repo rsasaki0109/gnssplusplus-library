@@ -52,6 +52,28 @@ class PartsTest(unittest.TestCase):
         self.assertEqual(layout.worst([case(0.5), case(None, 0.0), case(3.0)])["p95_deg"], None)
 
 
+    def test_the_sky(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            for systems, wanted in (("gps", {"G"}), ("gps+galileo", {"G", "E"})):
+                path = Path(d, "sky.nav")
+                layout.write_navigation(path, systems)
+                text = path.read_text()
+                self.assertTrue(text.startswith(layout.NAV.read_text()))
+                records = [line[:3] for line in text.partition("END OF HEADER")[2].splitlines()[1:] if line[:1] != " "]
+                self.assertEqual({r[0] for r in records}, wanted)
+                self.assertFalse({"E14", "E18"} & set(records))
+                # The satellites that the page and the table speak of.
+                flight = Path(d, "still.csv")
+                flight.write_text("0,-3959310.0,3350320.0,3699550.0\n1,-3959310.0,3350320.0,3699550.0\n")
+                for condition, mask in layout.MASKS.items():
+                    done = subprocess.run([sys.executable, str(ROOT / "apps" / "gnss.py"), "signal-sim", "--nav", str(path), "--motion", str(flight),
+                                           "--gps-week", "2324", "--tow", "187199.5", "--duration", "1", "--elevation-mask-deg", str(mask),
+                                           "--obs-out", f"{d}/still.obs", *(["--galileo"] if systems != "gps" else [])], capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    seen = sum(line.rstrip().endswith("LOS") for line in done.stdout.splitlines())
+                    self.assertEqual(seen, layout.SATELLITES[systems][condition], f"{systems} {condition}")
+
+
 class RunTest(unittest.TestCase):
     def test_a_short_study(self) -> None:
         with tempfile.TemporaryDirectory() as d:

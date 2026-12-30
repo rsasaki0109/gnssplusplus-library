@@ -70,6 +70,7 @@ if(GTest_FOUND)
         test_smartphone_upstream_preprocessing.cpp
         test_smartphone_upstream_state_contract.cpp
         test_attitude.cpp
+        test_antenna_phase_map.cpp
         test_multi_antenna_attitude.cpp
         test_multi_antenna_diagnosis.cpp
         test_multi_antenna_sync.cpp

@@ -239,6 +239,42 @@ The table was computed again after satellites whose half cycle is still open are
 
 `scripts/promo/render_real_antennas.py` draws the turns, and the two antennas before and after the correction, as a video.
 
+## A map of what the vehicle adds
+
+Signals reflected off the vehicle itself, the phase centres of the antennas and errors of their places shift the carrier phase by some
+millimetres that depend only on where in the vehicle's frame the signal comes from. More satellites do not average that out, but one recording can
+find it:
+
+```bash
+gnss multi-antenna ... --imu imu.csv --antenna-map-out map.csv --out first.csv   # a flight that turns and tilts, 40 s or more
+gnss multi-antenna ... --antenna-map map.csv --out later.csv                     # the same vehicle, with or without the IMU
+```
+
+The map has spherical harmonics up to degree 8 for every antenna. How fine it is decides what best foretells parts of the recording that were
+left out; if nothing does, there is no map. It holds for the same antennas at the same places, until something on the vehicle is moved.
+
+**Simulated**, 12 vehicles with four antennas on 0.5 m by 0.4 m, GPS only, the reflecting plane leaning by 25° another way below every antenna,
+the map from a flight of 2 min an hour earlier (`scripts/analysis/study_antenna_phase_map.py --lean-deg 25`):
+
+| Angle error, 95 % (median) | Without a map | With the map | Nothing to correct in the simulation |
+|---|---|---|---|
+| Antennas only | 1.80° (0.97°) | 0.64° (0.33°) | 0.56° (0.27°) |
+| With IMU | 0.58° (0.25°) | 0.50° (0.21°) | 0.45° (0.20°) |
+
+**Real**, the recording above: for each of the seven standstills the map came from the other six
+(`scripts/analysis/study_antenna_map_turntable.py`). There is no true attitude, so this is how far two groups of three antennas that share only one, A1 A2 A5 and
+A3 A4 A5, are apart:
+
+| Apart, median (95 %) | Roll | Pitch | Heading |
+|---|---|---|---|
+| Without a map | 2.15° (5.1°) | 0.63° (1.8°) | 0.24° (0.7°) |
+| With the map | 1.39° (4.5°) | 0.52° (1.6°) | 0.28° (0.7°) |
+
+So on real signals it helped far less: a third less in roll, nothing in heading, and one standstill stayed 3.6° apart. A map of degree 1,
+which only moves the antennas by some millimetres, did as well there. The board never tilted and stood in four headings only, and
+reflections off the ground stay with the ground, not with the board. Whether a real drone gains what the simulated one does is open.
+`gnss multi-antenna-live` does not take a map yet.
+
 ## While the data arrive
 
 `gnss multi-antenna-live` takes the receivers' RTCM 3 streams (`--obs`: MSM and ephemerides, over TCP, NTRIP or serial) or
