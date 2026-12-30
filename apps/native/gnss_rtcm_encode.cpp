@@ -15,6 +15,7 @@
 #include "cli_numbers.hpp"
 #include <libgnss++/core/navigation.hpp>
 #include <libgnss++/core/observation.hpp>
+#include <libgnss++/core/signals.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/io/rtcm.hpp>
 
@@ -193,6 +194,34 @@ std::vector<std::pair<libgnss::ObservationData, RTCMMessage>> encodeEpoch(
     }
     return messages;
 }
+
+// An MSM holds a carrier phase within 1171 m of the pseudorange; one farther away would be sent as missing.
+// Receivers start every phase near the pseudorange for that reason. In RINEX it may start at any whole number of
+// cycles, so take off as many as needed, the same number until the phase leaves the range again.
+class PhaseAlignment {
+public:
+    void apply(libgnss::ObservationData& epoch) {
+        constexpr double kFarthestM = 800.0;  // the range in the message is up to 300 m off the pseudorange
+        for (auto& obs : epoch.observations) {
+            if (!obs.has_carrier_phase || !obs.has_pseudorange || obs.satellite.system == GNSSSystem::GLONASS) continue;
+            const double wavelength = libgnss::signalWavelengthMeters(obs);
+            if (wavelength <= 0.0 || !std::isfinite(obs.carrier_phase) || !std::isfinite(obs.pseudorange)) continue;
+            const auto key = std::make_pair(obs.satellite, obs.signal);
+            const auto known = cycles_.find(key);
+            double cycles = known != cycles_.end() ? known->second : 0.0;
+            const double apart = obs.pseudorange / wavelength - obs.carrier_phase;
+            if (std::abs(apart - cycles) * wavelength > kFarthestM) {
+                cycles = std::round(apart);
+                if (known != cycles_.end()) obs.loss_of_lock = true;  // the phase jumps here
+            }
+            cycles_[key] = cycles;
+            obs.carrier_phase += cycles;
+        }
+    }
+
+private:
+    std::map<std::pair<libgnss::SatelliteId, libgnss::SignalType>, double> cycles_;
+};
 
 }  // namespace
 
@@ -375,6 +404,7 @@ static int runTool(int argc, char** argv) {
         return true;
     };
 
+    PhaseAlignment alignment;
     libgnss::ObservationData epoch;
     while (reader.readObservationEpoch(epoch)) {
         ++epochs_read;
@@ -386,6 +416,8 @@ static int runTool(int argc, char** argv) {
         if (rel + 1e-6 < cfg.start_offset_s) continue;
         if (cfg.duration_s > 0.0 && rel - cfg.start_offset_s > cfg.duration_s + 1e-6) break;
         if (((epochs_read - 1) % static_cast<size_t>(cfg.decimate)) != 0) continue;
+
+        if (cfg.format != Format::LEGACY) alignment.apply(epoch);
 
         std::vector<uint8_t> chunk;
         size_t chunk_aux = 0;

@@ -273,7 +273,8 @@ gnss multi-antenna-live --imu serial:///dev/ttyUSB0?baud=460800 --rate 100 --out
   filter goes back to the time of an epoch when it arrives and forward again over the samples since. They go on while the
   antennas are silent, with growing standard deviations.
 - **A gap in the IMU of 0.1 s or more** makes the attitude uncertain, for nobody saw how the vehicle turned. Until it is known
-  again there are no rows from the filter; three antennas do without the IMU meanwhile.
+  again there are no rows from the filter; three antennas do without the IMU meanwhile. After 0.5 s or more, three antennas
+  give the attitude at once. Two only join in when Doppler and IMU have it to about 3°: one baseline fits several attitudes.
 
 The simulated flight sent as above, with its IMU at 200 Hz; error against the true attitude from 5 s after the start:
 
@@ -284,15 +285,55 @@ The simulated flight sent as above, with its IMU at 200 Hz; error against the tr
 | 4 antennas 150 ms late, `--rate 100` | 3776 | 0.47° | 1.14° | 1.7° | under 0.1 ms |
 | 4 antennas, all silent for 5 s, `--rate 100` | 3791 | 0.55° | 1.12° | 1.7° | 0.1 ms |
 | 4 antennas, IMU silent for 10 s | 379 | 0.62° | 1.75° | 2.7° | 0.6 ms |
-| 2 antennas, IMU silent for 1 s | 368 | 0.58° | 1.27° | 2.9° | 0.3 ms |
+| 2 antennas, IMU silent for 1 s | 357 | 0.58° | 1.33° | 3.9° | 0.2 ms |
 
 The first two are what the files give. The IMU is made up, with noise and constant biases (see the limits below).
+
+### When antennas or the IMU fail
+
+160 simulated runs of 120 s with four antennas on the 0.4 m frame: 40 flights with tilts to about 30° (calm) and 40 to about 55°
+(aggressive), each once with constant IMU biases and once with biases that drift (0.01 deg/s and 0.002 m/s² after 1 s, growing with the
+square root of time). After 30 s some of the antennas go silent for good. Error from 5 s later to the end, 95 % of the rows,
+in brackets its 95 % interval over the flights:
+
+| Goes on with | Calm, constant bias | Calm, drifting bias | Aggressive, constant bias | Aggressive, drifting bias |
+|---|---|---|---|---|
+| 4 antennas + IMU | 0.35° (0.34–0.36) | 0.47° (0.44–0.50) | 0.32° (0.31–0.33) | 0.41° (0.39–0.42) |
+| 3 antennas + IMU | 0.37° (0.36–0.38) | 0.50° (0.47–0.54) | 0.33° (0.32–0.34) | 0.42° (0.40–0.44) |
+| 2 antennas + IMU | 0.37° (0.36–0.39) | 0.53° (0.50–0.56) | 0.33° (0.32–0.34) | 0.43° (0.41–0.46) |
+| 1 antenna + IMU | 0.47° (0.45–0.50) | 0.70° (0.65–0.75) | 0.36° (0.35–0.37) | 0.49° (0.46–0.53) |
+| 4 antennas, no IMU | 1.74° (1.55–1.91) | | 1.80° (1.63–1.94) | |
+
+Losing antennas costs little as long as the IMU is there; losing the IMU costs more. No row was off by more than 10°.
+
+All antennas silent for 60 s, the IMU alone. Error at that moment, median / 95 % of the flights:
+
+| Flights | 1 s | 10 s | 30 s | 60 s | 5 s after the antennas are back |
+|---|---|---|---|---|---|
+| calm, constant bias | 0.24° / 0.38° | 0.25° / 0.42° | 0.36° / 0.75° | 0.53° / 1.22° | 0.23° / 0.39° |
+| calm, drifting bias | 0.30° / 0.52° | 0.48° / 1.08° | 1.01° / 3.61° | 2.39° / 8.03° | 0.28° / 0.58° |
+| aggressive, constant bias | 0.20° / 0.39° | 0.29° / 0.48° | 0.39° / 0.83° | 0.63° / 1.51° | 0.20° / 0.36° |
+| aggressive, drifting bias | 0.22° / 0.43° | 0.45° / 0.94° | 0.86° / 2.70° | 1.74° / 6.24° | 0.24° / 0.47° |
+
+The IMU silent for 3 s, all 160 runs:
+
+| Antennas meanwhile | Rows again after, at most | Largest error in the 10 s after | Runs off by > 10° then |
+|---|---|---|---|
+| all four silent as well | at once | 2.5° | 0 |
+| 2 | 2.5 s | 7.6° | 0 |
+| 1 | 2.9 s | 26° | 8 |
+
+With **one antenna** the attitude after such a gap comes from Doppler and IMU only, and can be wrong for a moment
+(up to 0.6 s here; the 8 runs are two seeds, each with both kinds of flight and bias).
+The handling of these gaps was changed on other flights (seeds 1–20) before this run; seeds 201–240 were flown once:
+`scripts/analysis/study_antenna_loss.py --bin build/apps --nav tests/fixtures/signal_sim/base.nav --work <dir>` (4 min on 4 cores).
 
 ## Limits
 
 - The real recording stands still or turns slowly on the ground, without IMU.
-- The flights, reflections and IMU are made up. The IMU biases are constant and
-  the frame is rigid, which favours every method with an IMU.
+- The flights, reflections and IMU are made up. The IMU biases are constant except
+  [where antennas fail](#when-antennas-or-the-imu-fail), and the frame is rigid: both
+  favour every method with an IMU.
 - The filter and the simulator use the same model of the signals. Real antennas
   have phase centres that move by millimetres; on a 0.4 m frame 3 mm is 0.4°.
 - GPS L1 C/A only in the simulation. Galileo E1 was used in the real recording; QZSS L1 is

@@ -10,6 +10,10 @@ namespace attitude {
 
 namespace {
 const Eigen::Vector3d kGravity(0.0, 0.0, -9.80665);
+constexpr double kApartRad = 10.0 * 3.14159265358979323846 / 180.0;  // not the same attitude
+constexpr double kRoughRad = 0.05;  // too poor a prediction to look for integers about
+constexpr double kStuckS = 0.3;
+constexpr double kLongGapS = 0.5;  // the vehicle may have turned anywhere
 }
 
 MultiAntennaInertial::MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body,
@@ -87,6 +91,7 @@ void MultiAntennaInertial::bridgeGap(double seconds) {
     // As if turning at 1 rad/s and accelerating at 5 m/s^2, either way.
     p_.block<3, 3>(0, 0) += std::pow(std::min(seconds, 0.5), 2) * Eigen::Matrix3d::Identity();
     p_.block<3, 3>(3, 3) += std::pow(5.0 * std::min(seconds, 4.0), 2) * Eigen::Matrix3d::Identity();
+    bridged_s_ = std::max(bridged_s_, seconds);
 }
 
 void MultiAntennaInertial::update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual,
@@ -146,6 +151,13 @@ void MultiAntennaInertial::restart(const MultiAntennaFix& alone, const GNSSTime&
     ++restarts_;
 }
 
+void MultiAntennaInertial::restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time) {
+    const Eigen::Matrix<double, 6, 6> biases = p_.block<6, 6>(6, 6);  // these did not change meanwhile
+    restart(alone, time);
+    p_.block<6, 6>(6, 6) = biases;
+    bridged_s_ = 0.0;
+}
+
 MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoch) {
     MultiAntennaFix fix;
     if (!leveled_) {
@@ -180,24 +192,49 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         good_time_ = epoch.time;
         check_time_ = epoch.time;
     } else if (antennas_body_.cols() >= 2) {
+        MultiAntennaFix alone;
+        if (bridged_s_ > 0.0 && antennas_body_.cols() >= 3) {
+            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_);
+        }
+        if (alone.fixed && bridged_s_ >= kLongGapS) {
+            // It may have turned farther than any search about the prediction goes.
+            restartAfterGap(alone, epoch.time);
+        }
         AttitudePrior prior;
         prior.q = q_;
         prior.covariance = p_.topLeftCorner<3, 3>();
         MultiAntennaConfig config = antennas_;
         config.min_dof = 1;
-        fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config);
+        // With one direction between antennas a false set of integers near a poor prediction can look good, and
+        // nothing contradicts it later. Doppler and IMU first have to say roughly where it is.
+        const bool rough = bridged_s_ >= kLongGapS && std::sqrt(prior.covariance.diagonal().maxCoeff()) > kRoughRad;
+        if (bridged_s_ >= kLongGapS && !rough && !alone.fixed) {
+            bridged_s_ = 0.0;
+        }
+        if (rough) {
+            good_time_ = epoch.time;
+        } else {
+            fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config);
+        }
         const double inflation =
             interval > 0.0 ? std::max(1.0, 2.0 * config_.multipath_time_s / interval) : 1.0;
         fix.fixed = fix.fixed && updateAttitude(fix, inflation);
         if (fix.fixed) {
             good_time_ = epoch.time;
         }
+        if (alone.fixed && bridged_s_ > 0.0) {
+            if (q_.angularDistance(alone.q) > kApartRad) {
+                restartAfterGap(alone, epoch.time);
+                fix = alone;
+            }
+            bridged_s_ = 0.0;
+        }
         const bool lost = epoch.time - good_time_ > config_.restart_after_s;
         if (antennas_body_.cols() >= 3 && (lost || epoch.time - check_time_ >= config_.check_interval_s)) {
             check_time_ = epoch.time;
-            const MultiAntennaFix alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_);
+            alone = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_);
             if (alone.fixed) {
-                const bool apart = q_.angularDistance(alone.q) > 10.0 * 3.14159265358979323846 / 180.0;
+                const bool apart = q_.angularDistance(alone.q) > kApartRad;
                 disagreements_ = apart ? disagreements_ + 1 : 0;
                 if (lost || disagreements_ >= 3) {
                     restart(alone, epoch.time);
@@ -217,6 +254,11 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& epoc
         const Eigen::Matrix3d s = p_.block<3, 3>(3, 3) + covariance;
         if (residual.dot(s.ldlt().solve(residual)) < 30.0) {
             update(h, residual, covariance);
+            velocity_time_ = epoch.time;
+        } else if (bridged_s_ >= kLongGapS && (!velocity_time_ || epoch.time - *velocity_time_ >= kStuckS)) {
+            // Settled on a wrong attitude after a gap: open up again.
+            bridgeGap(kLongGapS);
+            velocity_time_ = epoch.time;
         }
     }
     return fix;

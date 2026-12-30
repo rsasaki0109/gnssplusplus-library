@@ -99,6 +99,9 @@ def main() -> int:
     ap.add_argument("--accel-bias", type=float, default=0.05, help="m/s^2, sigma")
     ap.add_argument("--gyro-noise", type=float, default=0.2, help="deg/s per sample with the rotors running")
     ap.add_argument("--accel-noise", type=float, default=0.4, help="m/s^2 per sample with the rotors running")
+    ap.add_argument("--gyro-bias-walk", type=float, default=0.0,
+                    help="deg/s after one second, growing with the square root of time (default: constant bias)")
+    ap.add_argument("--accel-bias-walk", type=float, default=0.0, help="m/s^2, the same")
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
     rate, fine = 200, 5  # IMU rate; steps of the path in between
@@ -117,6 +120,9 @@ def main() -> int:
     quiet = np.where(t < args.rest, 0.2, 1.0)[:, None]
     gyro = np.degrees(w) + rng.normal(0, args.gyro_bias, 3) + quiet * rng.normal(0, args.gyro_noise, w.shape)
     accel = force + rng.normal(0, args.accel_bias, 3) + quiet * rng.normal(0, args.accel_noise, w.shape)
+    for signal, walk in ((gyro, args.gyro_bias_walk), (accel, args.accel_bias_walk)):
+        if walk > 0.0:
+            signal += np.cumsum(rng.normal(0, walk / math.sqrt(rate), signal.shape), axis=0)
     np.savetxt(args.out / "imu.csv", np.hstack([args.tow + t[:, None], np.full((len(t), 1), args.week), accel, gyro]),
                fmt="%.4f,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f", comments="",
                header="GPS TOW (s),GPS Week,Acc X (m/s^2),Acc Y (m/s^2),Acc Z (m/s^2),Ang Rate X (deg/s),Ang Rate Y (deg/s),Ang Rate Z (deg/s)")

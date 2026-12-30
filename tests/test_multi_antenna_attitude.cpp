@@ -344,6 +344,9 @@ TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {
         if (!gap) {
             predictor.addImu(turningImu(t));
         }
+        if (k == 600) {  // the first sample again, its epoch not yet
+            lost = !predictor.valid();
+        }
         const GNSSTime time(2300, 1000.0 + t);
         if (k % 20 == 0) {
             EXPECT_EQ(predictor.alive(time), !gap || t < 5.1) << t;
@@ -352,15 +355,62 @@ TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {
             }
         }
         if (!gap && t > 6.0) {
-            lost = lost || !predictor.valid();
-            if (predictor.valid()) {
-                EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(t)) / kDeg, 4.0) << t;
-            }
+            ASSERT_TRUE(predictor.valid()) << t;  // three antennas or more give it at once
+            EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(t)) / kDeg, 4.0) << t;
         }
     }
     EXPECT_TRUE(lost);
     EXPECT_TRUE(predictor.valid());
     EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(9.0)) / kDeg, 1.5);
+}
+
+TEST(MultiAntennaPredictorTest, AfterALongGapThreeAntennasGiveTheAttitudeAtOnce) {
+    std::mt19937 rng(14);
+    MultiAntennaPredictor predictor(square(), {}, {});
+    int rows = 0;
+    for (int k = 0; k <= 1200; ++k) {
+        const double t = 0.01 * k;
+        const bool gap = t > 5.005 && t < 9.995;  // 2.5 rad unseen, farther than the filter searches
+        if (!gap) {
+            predictor.addImu(turningImu(t));
+        }
+        if (k % 20 == 0 && predictor.alive(GNSSTime(2300, 1000.0 + t))) {
+            predictor.processEpoch(turningEpoch(t, rng));
+        }
+        if (t > 10.005) {
+            ASSERT_TRUE(predictor.valid()) << t;
+            EXPECT_LT(predictor.atImu().attitude().angularDistance(turning(t)) / kDeg, 4.0) << t;
+            ++rows;
+        }
+    }
+    EXPECT_GT(rows, 190);
+}
+
+TEST(MultiAntennaPredictorTest, AfterALongGapTwoAntennasDoNotGuess) {
+    // Nothing but the phases of one baseline: they cannot tell how far it has turned.
+    const Eigen::Matrix3Xd pair = square().leftCols(2);
+    MultiAntennaInertialConfig config;
+    config.initial_yaw_rad = 0.0;
+    std::mt19937 rng(15);
+    MultiAntennaPredictor predictor(pair, {}, config);
+    for (int k = 0; k <= 1200; ++k) {
+        const double t = 0.01 * k;
+        const bool gap = t > 5.005 && t < 9.995;
+        if (!gap) {
+            predictor.addImu(turningImu(t));
+        }
+        if (k % 20 == 0 && predictor.alive(GNSSTime(2300, 1000.0 + t))) {
+            auto epoch = makeEpoch(turning(t), pair, 8, rng);
+            epoch.time = GNSSTime(2300, 1000.0 + t);
+            predictor.processEpoch(epoch);
+        }
+        if (t > 4.5 && t < 5.0) {
+            ASSERT_TRUE(predictor.valid()) << t;
+        }
+        if (t > 10.0) {
+            ASSERT_FALSE(predictor.valid()) << t;
+        }
+    }
 }
 
 TEST(MultiAntennaPredictorTest, WithoutEpochsOnlyRecentSamplesAreKept) {

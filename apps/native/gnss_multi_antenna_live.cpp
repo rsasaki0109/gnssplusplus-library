@@ -474,6 +474,8 @@ int main(int argc, char* argv[]) {
         double last_imu_s = 0.0;  // arrival
         // Epochs together with their antennas, waiting for the IMU.
         std::deque<Epoch> pending;
+        // Files only: IMU samples that wait for the epochs before them, for a file is read in no time.
+        std::deque<libgnss::ImuSample> held;
         std::size_t open = sources;
         std::size_t epochs = 0;
         std::size_t incomplete = 0;
@@ -570,7 +572,11 @@ int main(int argc, char* argv[]) {
                     for (std::string& line : item.lines) {
                         if (const auto sample = imu_lines.parse(std::move(line))) {
                             last_imu_s = item.arrival_s;
-                            processImu(*sample, item.arrival_s);
+                            if (live) {
+                                processImu(*sample, item.arrival_s);
+                            } else {
+                                held.push_back(*sample);
+                            }
                         }
                     }
                     if (item.closed) {
@@ -618,10 +624,17 @@ int main(int argc, char* argv[]) {
                 pending.push_back(std::move(*epoch));
             }
             const auto ready = [&](const Epoch& epoch) {
-                return !imu_open || predictor.covers(epoch.time) ||
+                return !imu_open || predictor.covers(epoch.time) || (!held.empty() && held.back().time >= epoch.time) ||
                        (live && now() >= epoch.first_arrival_s + o.max_wait_ms * 1e-3);
             };
+            const auto release = [&](const std::optional<libgnss::GNSSTime>& until) {
+                while (!held.empty() && (!until || held.front().time <= *until)) {
+                    processImu(held.front(), now());
+                    held.pop_front();
+                }
+            };
             while (!pending.empty() && ready(pending.front()) && !g_interrupted) {
+                release(pending.front().time);
                 const bool late = live && (now() - pending.front().first_arrival_s) * 1e3 > o.max_lag_ms;
                 if (late && pending.size() > 1 && ready(pending[1])) {
                     ++skipped;
@@ -634,6 +647,7 @@ int main(int argc, char* argv[]) {
                 predictor.trim(2.0 + o.max_wait_ms * 1e-3);
             }
             if (open == 0) {
+                release(std::nullopt);
                 break;  // the last take() had the ends, and pop() has given everything
             }
         }

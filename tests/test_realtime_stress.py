@@ -302,6 +302,52 @@ class EncoderEphSystemsOptionTests(unittest.TestCase):
         self.assertIn("--eph-systems", done.stdout + done.stderr)
 
 
+class EncoderPhaseAlignmentTests(unittest.TestCase):
+    """An MSM holds phases near the pseudorange only; RINEX may count from any whole cycle."""
+
+    WAVELENGTH = 299792458.0 / 1575.42e6
+
+    def through_msm(self, offsets: list[float]) -> list[float]:
+        """Phase minus code in cycles of one satellite at each epoch, after encoding and decoding."""
+        try:
+            encode = rt.find_binary("gnss_rtcm_encode", build_dir())
+            convert = rt.find_binary("gnss_convert", build_dir())
+        except SystemExit:
+            self.skipTest("gnss_rtcm_encode or gnss_convert is not built")
+        lines = [f"{'     3.04           OBSERVATION DATA    M':<60}RINEX VERSION / TYPE",
+                 f"{'G    2 C1C L1C':<60}SYS / # / OBS TYPES", f"{'':<60}END OF HEADER"]
+        for second, offset in enumerate(offsets):
+            code = 2.2e7 + 500.0 * second
+            lines.append(f"> 2024 01 07 00 00 {second:2d}.0000000  0  1")
+            lines.append(f"G05{code:14.3f}  {code / self.WAVELENGTH + offset:14.3f}  ")
+        with tempfile.TemporaryDirectory() as tmp:
+            obs, rtcm, back = (Path(tmp) / name for name in ("in.obs", "out.rtcm", "back.obs"))
+            obs.write_text("\n".join(lines) + "\n")
+            subprocess.run([encode, "--obs", str(obs), "--out", str(rtcm), "--systems", "G"],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run([convert, "--input", str(rtcm), "--format", "rtcm", "--gps-week", "2296",
+                            "--obs-out", str(back), "--quiet"], check=True, capture_output=True, timeout=30)
+            header, body = back.read_text().split("END OF HEADER", 1)
+        types = next(line for line in header.splitlines() if line.startswith("G ")).split()[2:]
+        found = []
+        for line in body.splitlines():
+            if line.startswith("G05"):
+                code, phase = (line[3 + 16 * types.index(name):][:14] for name in ("C1C", "L1C"))
+                found.append(float(phase) - float(code) / self.WAVELENGTH if phase.strip() else None)
+        return found
+
+    def test_a_phase_near_the_code_is_left_alone(self) -> None:
+        for sent, got in zip([100.25] * 4, self.through_msm([100.25] * 4), strict=True):
+            self.assertAlmostEqual(got, sent, delta=0.05)
+
+    def test_a_phase_far_from_the_code_is_moved_by_the_same_whole_cycles(self) -> None:
+        got = self.through_msm([-80000.75, -80000.75, -79990.5, -79990.5])
+        self.assertNotIn(None, got)
+        self.assertAlmostEqual(got[0] % 1.0, 0.25, delta=0.05)
+        self.assertAlmostEqual(got[1], got[0], delta=0.05)
+        self.assertAlmostEqual(got[2] - got[0], 10.25, delta=0.05)
+
+
 class EncoderLargeEpochTests(unittest.TestCase):
     """An MSM holds 64 cells: an epoch with more satellites x signals takes several messages."""
 
