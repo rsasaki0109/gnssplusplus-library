@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APPS = Path(os.environ.get("GNSSPP_BUILD_DIR", ROOT / "build")) / "apps"
 LIVE = APPS / "gnss_multi_antenna_live"
+UBX = ROOT / "scripts" / "analysis" / "rinex_to_ubx.py"
 REPLAY = ROOT / "scripts" / "analysis" / "replay_rtcm_streams.py"
 FLIGHT = ROOT / "tests" / "fixtures" / "multi_antenna_flight"
 NAV = ROOT / "tests" / "fixtures" / "signal_sim" / "base.nav"
@@ -52,11 +53,11 @@ class MultiAntennaLiveTest(unittest.TestCase):
         cls.files = rows(cls.dir / "files.csv")
         cls.files_imu = rows(cls.dir / "files_imu.csv")  # two antennas
 
-    def live(self, sources, *options, stdin=None):
+    def live(self, sources, *options, stdin=None, option="--obs"):
         (self.dir / "live.csv").unlink(missing_ok=True)
         args = [str(LIVE), "--out", str(self.dir / "live.csv"), *options]
         for source, place in zip(sources, PLACES):
-            args += ["--obs", str(source), "--antenna", place]
+            args += [option, str(source), "--antenna", place]
         return subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def finish(self, process):
@@ -126,6 +127,50 @@ class MultiAntennaLiveTest(unittest.TestCase):
             found = {t: r for t, r in found.items() if float(t) <= max(map(float, files))}
             self.assertEqual(found.keys(), files.keys())
             self.assert_same_attitude(found, files)
+
+    def test_ubx_brings_its_own_ephemerides(self):
+        # Clocks off by whole milliseconds as those of u-blox receivers, NMEA in between, no --nav and no week.
+        sources = []
+        reference = [APPS / "gnss_multi_antenna", "--nav", NAV, "--out", self.dir / "all.csv", "--quiet"]
+        for k, ms in enumerate((0, 3, -2, 6), 1):
+            sources.append(self.dir / f"ant{k}.ubx")
+            subprocess.run([sys.executable, UBX, "--obs", FLIGHT / f"ant{k}.obs", "--nav", NAV, "--out", sources[-1],
+                            "--clock-ms", str(ms)], check=True, timeout=60)
+            reference += ["--obs", FLIGHT / f"ant{k}.obs", "--antenna", PLACES[k - 1]]
+        subprocess.run([str(c) for c in reference], check=True, timeout=60)
+        expected = {f"{float(t):.2f}": r for t, r in rows(self.dir / "all.csv").items()}
+
+        # With --nav it is what the RINEX files give.
+        live, _ = self.finish(self.live(sources, "--nav", str(NAV), option="--ubx"))
+        live = {f"{float(t):.2f}": r for t, r in live.items()}
+        self.assertEqual(live.keys(), expected.keys())
+        self.assert_same_attitude(live, expected)
+
+        # Without, it begins when the subframes 1 to 3 of enough satellites have come: 18 s after the start.
+        server = subprocess.Popen([sys.executable, str(REPLAY), *map(str, sources), "--port", "0", "--speed", "4"],
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        ports = [f"tcp://127.0.0.1:{int(server.stdout.readline())}" for _ in sources]
+        live, err = self.finish(self.live(ports, "--max-wait-ms", "5000", "--max-lag-ms", "60000", option="--ubx"))
+        times = sorted(map(float, live))
+        self.assertAlmostEqual(times[0], 187218.0, delta=0.31, msg=err)
+        self.assertGreater(len(times), 190)
+        self.assertNotIn("Warning", err)
+        # Fewer satellites than with --nav, for some were out of sight for a subframe.
+        self.assert_same_attitude({f"{float(t):.2f}": r for t, r in live.items()}, expected, limit=6.0)
+
+    def test_says_what_a_ubx_receiver_does_not_send(self):
+        bare = self.dir / "bare.ubx"  # no subframes
+        subprocess.run([sys.executable, UBX, "--obs", FLIGHT / "ant1.obs", "--out", bare], check=True, timeout=60)
+        silent = self.dir / "nmea.ubx"
+        silent.write_bytes(b"$GNRMC,,V,,,,,,,,,,N*4D\r\n" * 50)
+        live, err = self.finish(self.live([bare, bare, silent], option="--ubx"))
+        self.assertEqual(live, {})
+        self.assertIn("antenna 3 sends no measurements (UBX-RXM-RAWX)", err)
+        self.assertNotIn("antenna 1 sends no", err)
+        self.assertIn("no receiver sends ephemerides (UBX-RXM-SFRBX)", err)
 
     def test_with_an_imu_two_antennas_give_the_same(self):
         live, _ = self.finish(self.live(self.rtcm[:2], "--nav", str(NAV), "--imu", str(self.imu)))

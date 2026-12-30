@@ -241,8 +241,8 @@ The table was computed again after satellites whose half cycle is still open are
 
 ## While the data arrive
 
-`gnss multi-antenna-live` takes the receivers' RTCM 3 streams (MSM and ephemerides, over TCP, NTRIP or serial) and
-writes a row as soon as an epoch is solved. Three antennas or more, or fewer [with an IMU](#with-an-imu):
+`gnss multi-antenna-live` takes the receivers' RTCM 3 streams (`--obs`: MSM and ephemerides, over TCP, NTRIP or serial) or
+u-blox data (`--ubx`: RXM-RAWX and RXM-SFRBX, over serial or TCP) and writes a row as soon as an epoch is solved. Three antennas or more, or fewer [with an IMU](#with-an-imu):
 
 ```bash
 gnss multi-antenna-live --out attitude.csv --reconnect \
@@ -251,7 +251,8 @@ gnss multi-antenna-live --out attitude.csv --reconnect \
     --obs serial:///dev/ttyACM0?baud=460800 --antenna -0.2,-0.2,0
 ```
 
-- **Ephemerides**: streams without them need `--nav`. The u-blox ZED-F9P sends measurements only; [here](multi_antenna_hardware.md#step-4-live) is what to do.
+- **Ephemerides** come from the streams or `--nav`. With `--ubx` all receivers together collect them from what the satellites send, which takes
+  18 to 48 s from the start for GPS; until then there is no attitude. In RTCM the u-blox ZED-F9P sends none; use `--ubx` ([steps](multi_antenna_hardware.md#step-4-live)).
 - **Epochs are put together by their time tag**, which may be off by some milliseconds from one receiver to the next. One is solved when every antenna has sent it, or 0.1 s after the
   first did (`--max-wait-ms`), then with the antennas that came. A receiver that falls silent delays each
   row by that much; one whose connection drops is left out until it is back (`--reconnect`).
@@ -277,6 +278,11 @@ gnss rtcm-encode --obs ant$k.obs --nav base.nav --out ant$k.rtcm --index ant$k.i
 python3 scripts/analysis/replay_rtcm_streams.py ant1.rtcm ant2.rtcm ant3.rtcm ant4.rtcm --port 5001
 gnss multi-antenna-live --nav base.nav --obs tcp://127.0.0.1:5001 --antenna 0.2,0.2,0 ...
 ```
+
+`scripts/analysis/rinex_to_ubx.py` makes u-blox data from RINEX files in the same way, with receiver clocks off by milliseconds if wanted. The simulated
+flight through four simulated serial ports at 460800 baud, without `--nav`: first attitude after 18 s, median latency 3.6 ms with the time
+on the line. Only the orbits of five satellites came in one piece, for some are hidden while the drone tilts; so 95 % of the epochs were within 2.9° instead of 2.0° with
+all orbits. Collect them before the start.
 
 RTCM has the time of the week only. For a recording give `--nav` or `--gps-week`.
 

@@ -334,7 +334,7 @@ COMMANDS = {
     "multi-antenna-live": {
         "kind": "binary",
         "target": "gnss_multi_antenna_live",
-        "summary": "The same while the RTCM streams of the receivers arrive (TCP, NTRIP, serial).",
+        "summary": "The same while the RTCM or u-blox data of the receivers arrive (TCP, NTRIP, serial).",
     },
     "attitude-view": {
         "kind": "python",
