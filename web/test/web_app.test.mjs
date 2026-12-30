@@ -42,6 +42,7 @@ import { mp4File } from '../js/mp4.js';
 import { writtenOver } from '../js/movie.js';
 import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
+import { judge } from '../js/live_check.js';
 import { LiveFlight, quantile } from '../js/live_data.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
@@ -1635,6 +1636,30 @@ test('live page: rows as they arrive', () => {
   assert.equal(attitudeAt(flight, flight.time(19)), null, 'no rows any more: no attitude');
   flight.begin(columns); assert.equal(flight.n, 0);
   assert.equal(quantile([5, 1, 3, 2, 4], 0.5), 3);
+});
+
+test('live page: what is wrong with the connections', () => {
+  const satellites = (n, cn0 = 42, state = 'used') => Array.from({ length: n }, (_, i) => [`G${10 + i}`, cn0 + (i % 3), 40, state]);
+  const antenna = (more = {}) => ({ silent_s: 0.1, measured: true, apart: false, satellites: satellites(8), ...more });
+  const line = (changed = {}, more = {}) => ({ tow: 1, epochs: 10, solved: 10, fixed: 10, orders: [], without: -1, antennas: [0, 1, 2, 3].map((i) => antenna(changed[i])), ...more });
+  const keys = (l) => judge(l).findings.map((f) => `${f.key}${f.n ?? ''}`);
+  const none = { solved: 0, fixed: 0 };
+  assert.deepEqual([judge(line()).ready, keys(line())], [true, []]);
+  assert.deepEqual(keys(line({ 1: { silent_s: null, measured: false, satellites: [] } })), ['nothing2']);
+  assert.deepEqual(keys(line({ 1: { silent_s: 7, satellites: [] } })), ['silent2']);
+  assert.deepEqual(keys(line({ 2: { measured: false, satellites: [] } })), ['noMeasurements3']);
+  assert.deepEqual(keys(line({ 0: { satellites: satellites(3) } })), ['fewSatellites1']);
+  assert.deepEqual(keys(line({ 0: { apart: true } })), ['apart1']);
+  assert.deepEqual(keys(line({ 3: { satellites: satellites(8, 34) } })), ['weak4']);
+  assert.deepEqual(keys(line({ 3: { satellites: satellites(8, 39) } })), []);
+  const waiting = line(Object.fromEntries([0, 1, 2, 3].map((i) => [i, { satellites: satellites(8, 42, 'no_orbit') }])), none);
+  assert.deepEqual([keys(waiting), judge(waiting).antennas[0].state, judge(waiting).findings[0].level], [['orbits'], 'wait', 'wait']);
+  const swapped = judge(line({}, { ...none, orders: [[1, 0, 2, 3]] }));
+  assert.deepEqual([swapped.findings[0].pairs, swapped.antennas.map((a) => a.state)], [[[1, 2]], ['bad', 'bad', 'good', 'good']]);
+  assert.deepEqual(judge(line({}, { ...none, orders: [[1, 0, 2, 3], [0, 1, 3, 2]] })).findings[0].pairs, [[1, 2], [3, 4]]);
+  assert.deepEqual(judge(line({}, { ...none, orders: [[2, 0, 1, 3]] })).findings[0].moved, [[1, 3], [2, 1], [3, 2]]);
+  assert.deepEqual(keys(line({}, { ...none, without: 2 })), ['oddOne3']);
+  assert.deepEqual([keys(line({}, none)), keys(line({}, { fixed: 2 }))], [['noFit'], ['rarely']]);
 });
 
 test('drone page: reading the result and scoring it', () => {

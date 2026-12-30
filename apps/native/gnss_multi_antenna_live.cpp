@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <deque>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
+#include <libgnss++/fusion/multi_antenna_diagnosis.hpp>
 #include <libgnss++/fusion/multi_antenna_predictor.hpp>
 #include <libgnss++/fusion/multi_antenna_sync.hpp>
 #include <libgnss++/io/imu.hpp>
@@ -44,6 +46,7 @@ struct Options {
     std::string imu_source;
     double rate_hz = 0.0;
     std::string out_path = "-";
+    std::string status_path;
     libgnss::attitude::MultiAntennaConfig config;
     libgnss::attitude::MultiAntennaInertialConfig inertial;
     double max_wait_ms = 100.0;
@@ -76,6 +79,8 @@ void printUsage(const char* name) {
         << "  --rate <Hz>             With --imu: rows at the time of the IMU samples, at most this many a\n"
         << "                          second, also while the antennas are silent (default: one row per epoch)\n"
         << "  --out <csv>             One row per attitude, written at once (default: -, stdout)\n"
+        << "  --status <file>         Once a second a line of JSON about every antenna, for gnss attitude-view: satellites\n"
+        << "                          and their strength, what is missing, and swapped cables when nothing fits\n"
         << "  --max-wait-ms <ms>      Wait this long for the other antennas and the IMU after the first\n"
         << "                          antenna's data of an epoch, then go on with what came (default: 100)\n"
         << "  --max-lag-ms <ms>       Skip an epoch that is this late when a newer one is ready (default: 1000)\n"
@@ -149,6 +154,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.rate_hz = number();
         } else if (arg == "--out") {
             o.out_path = value;
+        } else if (arg == "--status") {
+            o.status_path = value;
         } else if (arg == "--max-wait-ms") {
             o.max_wait_ms = number();
         } else if (arg == "--max-lag-ms") {
@@ -249,11 +256,12 @@ private:
 };
 
 struct Antenna {
+    std::size_t raw_epochs = 0;
+    std::optional<double> heard_s;  // arrival of the last bytes
+    bool raw_warning = false;
     bool ubx = false;
     libgnss_apps::LineSource bytes;  // ubx
     libgnss::io::UBXStreamDecoder ubx_decoder;
-    std::size_t raw_epochs = 0;
-    bool raw_warning = false;
     libgnss::io::RTCMReader reader;  // else
     libgnss::io::RTCMStreamDecoder decoder;
     libgnss::io::ObservationEpochAssembler assembler;
@@ -361,6 +369,153 @@ private:
     libgnss::ImuCsvParser parser_;
     std::size_t bad_ = 0;
     std::string first_error_;
+};
+
+/// The lines of --status.
+class Status {
+public:
+    Status(const Eigen::Matrix3Xd& body, const libgnss::attitude::MultiAntennaConfig& config)
+        : config_(config), diagnosis_(body, config) {}
+
+    bool open(const std::string& path) {
+        out_.open(path);
+        return static_cast<bool>(out_);
+    }
+    bool wanted() const { return out_.is_open(); }
+
+    /// `solved`: there is an attitude; `fixed`: from the carrier phase of this epoch.
+    void add(const std::vector<libgnss::ObservationData>& raw, const std::vector<libgnss::ObservationData>& aligned,
+             const libgnss::attitude::MultiAntennaEpoch* prepared, bool solved, bool fixed) {
+        if (!wanted()) {
+            return;
+        }
+        ++epochs_;
+        solved_ += solved ? 1 : 0;
+        fixed_ += fixed ? 1 : 0;
+        raw_ = raw;
+        prepared_.reset();
+        apart_.assign(raw.size(), false);
+        if (prepared == nullptr) {
+            return;
+        }
+        prepared_ = *prepared;
+        for (std::size_t a = 0; a < raw.size(); ++a) {
+            apart_[a] = !raw[a].observations.empty() && aligned[a].observations.empty();
+        }
+    }
+
+    void write(const std::vector<std::unique_ptr<Antenna>>& antennas, const libgnss::NavigationData& nav, double now_s,
+               bool wait) {
+        diagnose(wait);
+        out_ << std::fixed << std::setprecision(3) << "{\"tow\":";
+        if (raw_.empty()) {
+            out_ << "null";
+        } else {
+            out_ << raw_.front().time.tow;
+        }
+        out_ << std::setprecision(1) << ",\"epochs\":" << epochs_ << ",\"solved\":" << solved_ << ",\"fixed\":" << fixed_
+             << ",\"antennas\":[";
+        for (std::size_t a = 0; a < antennas.size(); ++a) {
+            out_ << (a > 0 ? "," : "") << "{\"silent_s\":";
+            if (antennas[a]->heard_s) {
+                out_ << std::max(now_s - *antennas[a]->heard_s, 0.0);
+            } else {
+                out_ << "null";
+            }
+            out_ << ",\"measured\":" << (antennas[a]->raw_epochs > 0 ? "true" : "false")
+                 << ",\"apart\":" << (a < apart_.size() && apart_[a] ? "true" : "false") << ",\"satellites\":[";
+            if (a < raw_.size()) {
+                writeSatellites(a, nav);
+            }
+            out_ << "]}";
+        }
+        const auto& result = result_;
+        out_ << "],\"orders\":[";
+        for (std::size_t k = 0; k < result.orders.size(); ++k) {
+            out_ << (k > 0 ? ",[" : "[");
+            for (std::size_t i = 0; i < result.orders[k].size(); ++i) {
+                out_ << (i > 0 ? "," : "") << result.orders[k][i];
+            }
+            out_ << "]";
+        }
+        out_ << "],\"without\":" << result.without << "}" << std::endl;
+        if (epochs_ == 0) {
+            raw_.clear();  // nothing came: do not show the old again
+            prepared_.reset();
+        }
+        epochs_ = solved_ = fixed_ = 0;
+    }
+
+private:
+    /// Beside the attitudes, for one takes up to half a second. `wait`: for its result.
+    void diagnose(bool wait) {
+        ++lines_since_;
+        if (job_.valid()) {
+            if (job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return;
+            }
+            job_.get();
+            result_ = diagnosis_.result();
+        }
+        // All is well: every tenth line is enough.
+        if (prepared_ && epochs_ > 0 && (!diagnosis_.settled() || 2 * fixed_ < epochs_ || lines_since_ >= 10)) {
+            lines_since_ = 0;
+            job_ = std::async(std::launch::async, [this, epoch = *prepared_]() { diagnosis_.add(epoch); });
+            if (wait) {
+                job_.get();
+                result_ = diagnosis_.result();
+            }
+        }
+    }
+
+    /// Each as [name, C/N0, elevation or null, state].
+    void writeSatellites(std::size_t antenna, const libgnss::NavigationData& nav) {
+        bool first = true;
+        for (const auto& obs : raw_[antenna].observations) {
+            const auto signal = obs.signal;
+            if (signal != libgnss::SignalType::GPS_L1CA && signal != libgnss::SignalType::GAL_E1 &&
+                signal != libgnss::SignalType::QZS_L1CA) {
+                continue;
+            }
+            std::optional<double> elevation;
+            bool used = false;
+            if (prepared_) {
+                const auto& known = prepared_->satellites;
+                const auto at = std::find(known.begin(), known.end(), obs.satellite);
+                if (at != known.end()) {
+                    const auto column = static_cast<Eigen::Index>(at - known.begin());
+                    elevation = std::asin(std::clamp(prepared_->direction(2, column), -1.0, 1.0)) * 180.0 / M_PI;
+                    used = !apart_[antenna] && std::isfinite(prepared_->carrier_m(static_cast<Eigen::Index>(antenna), column));
+                }
+            }
+            const char* state = used ? "used"
+                                : nav.getEphemeris(obs.satellite, raw_[antenna].time) == nullptr ? "no_orbit"
+                                : obs.snr > 0.0 && obs.snr < config_.min_cn0_dbhz                ? "weak"
+                                : !obs.has_carrier_phase || (obs.lli & 0x02U) != 0U               ? "no_phase"
+                                                                                                  : "low";
+            out_ << (first ? "" : ",") << "[\"" << obs.satellite.toString() << "\"," << obs.snr << ",";
+            if (elevation) {
+                out_ << *elevation;
+            } else {
+                out_ << "null";
+            }
+            out_ << ",\"" << state << "\"]";
+            first = false;
+        }
+    }
+
+    libgnss::attitude::MultiAntennaConfig config_;
+    libgnss::attitude::MultiAntennaDiagnosis diagnosis_;
+    std::ofstream out_;
+    std::size_t lines_since_ = 0;  // the last look for swapped antennas
+    std::size_t epochs_ = 0;
+    std::size_t solved_ = 0;
+    std::size_t fixed_ = 0;
+    std::vector<libgnss::ObservationData> raw_;
+    std::vector<bool> apart_;
+    std::optional<libgnss::attitude::MultiAntennaEpoch> prepared_;
+    libgnss::attitude::MultiAntennaDiagnosis::Result result_;
+    std::future<void> job_;  // has diagnosis_ while it runs; last, so that its end is waited for first
 };
 
 /// Ends the readers however the solving thread leaves.
@@ -492,6 +647,12 @@ int main(int argc, char* argv[]) {
         }
 
         const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
+        Status status(body, o.config);
+        if (!o.status_path.empty() && !status.open(o.status_path)) {
+            std::cerr << "Error: cannot write " << o.status_path << "\n";
+            return 1;
+        }
+        double status_s = now();
         // Files have no arrival times worth waiting for: every epoch waits for all of them.
         libgnss::attitude::MultiAntennaSynchronizer sync(
             o.sources.size(), live ? o.max_wait_ms * 1e-3 : std::numeric_limits<double>::infinity());
@@ -532,8 +693,8 @@ int main(int argc, char* argv[]) {
             antenna.ubx_decoder.pushBytes(reinterpret_cast<const uint8_t*>(item.bytes.data()), item.bytes.size(), events);
             for (auto& event : events) {
                 if (event.has_observation && event.observation.time.week > 0) {
-                    ++antenna.raw_epochs;
                     ubx_ephemerides.setReferenceTime(event.observation.time);
+                    ++antenna.raw_epochs;
                     sync.push(item.antenna, std::move(event.observation), item.arrival_s);
                 }
                 if (event.has_sfrbx) {
@@ -581,8 +742,10 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (position.norm() < 1.0) {
+                status.add(epoch.antennas, {}, nullptr, false, false);
                 return;
             }
+            const auto raw = status.wanted() ? epoch.antennas : std::vector<libgnss::ObservationData>{};
             libgnss::attitude::alignReceiverClocks(epoch.antennas, nav, position);
             epoch.time = epoch.antennas.front().time;
             const auto prepared = libgnss::attitude::prepareMultiAntennaEpoch(epoch.antennas, nav, position, o.config);
@@ -593,6 +756,7 @@ int main(int argc, char* argv[]) {
                 const auto processed = predictor.processEpoch(prepared);
                 if (!processed) {
                     ++behind;
+                    status.add(raw, epoch.antennas, &prepared, false, false);
                     return;
                 }
                 fix = *processed;
@@ -609,6 +773,7 @@ int main(int argc, char* argv[]) {
             if (alone) {
                 fix = libgnss::attitude::solveMultiAntennaAttitude(prepared, body, {}, o.config);
             }
+            status.add(raw, epoch.antennas, &prepared, filtered || (alone && fix.fixed), fix.fixed);
             last_fix = fix;
             last_epoch = epoch.time;
             last_satellites = prepared.satellites.size();
@@ -665,7 +830,11 @@ int main(int argc, char* argv[]) {
                     continue;
                 }
                 Antenna& antenna = *readers.antennas[item.antenna];
+                if (!item.closed) {
+                    antenna.heard_s = item.arrival_s;
+                }
                 const auto push = [&](std::vector<libgnss::ObservationData> parts) {
+                    antenna.raw_epochs += parts.size();
                     for (auto& part : parts) {
                         sync.push(item.antenna, std::move(part), item.arrival_s);
                     }
@@ -734,6 +903,14 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 pending.pop_front();
+                if (status.wanted() && !live) {
+                    status.write(readers.antennas, nav, now(), true);
+                }
+            }
+            // Of recordings one line per epoch: they have no seconds to wait for.
+            if (status.wanted() && live && now() - status_s >= 1.0) {
+                status_s = now();
+                status.write(readers.antennas, nav, status_s, false);
             }
             if (live) {
                 predictor.trim(2.0 + o.max_wait_ms * 1e-3);

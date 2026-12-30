@@ -2,6 +2,7 @@
 """gnss_multi_antenna_live: RTCM streams over TCP give what gnss_multi_antenna gives from files."""
 
 import csv
+import json
 import os
 import signal
 import subprocess
@@ -234,6 +235,23 @@ with socket.create_connection(("{host}", {port})) as s, s.makefile("rb") as f:
         live, err = self.finish(process)
         self.assertGreaterEqual(len(live), 4)
         self.assertIn("latency median", err)
+
+    def test_status_names_swapped_antennas(self):
+        def last_line(order):
+            path = self.dir / "status.jsonl"
+            self.finish(self.live([self.rtcm[k] for k in order], "--nav", str(NAV), "--status", str(path)))
+            lines = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(len(lines), 151)  # of files one per epoch: 15 s, 10 a second
+            return lines[-1]
+
+        good = last_line((0, 1, 2, 3))
+        self.assertEqual((good["epochs"], good["solved"], good["fixed"], good["orders"], good["without"]), (1, 1, 1, [], -1))
+        self.assertEqual(len(good["antennas"]), 4)
+        for antenna in good["antennas"]:
+            self.assertTrue(antenna["measured"])
+            self.assertFalse(antenna["apart"])
+            self.assertGreaterEqual(sum(s[3] == "used" for s in antenna["satellites"]), 5)
+        self.assertEqual(last_line((1, 0, 2, 3))["orders"], [[1, 0, 2, 3]])
 
     def test_errors(self):
         for sources, options, message in [

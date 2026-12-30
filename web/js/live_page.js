@@ -3,6 +3,7 @@ import { angleBetween, received, SATELLITES } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
 import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, GAP_S, parseFlight, START_S } from './flight_data.js';
+import { judge } from './live_check.js';
 import { LiveFlight, quantile } from './live_data.js';
 import { $, $$, readHash, setLanguage, setupLanguage, t } from './showcase.js';
 
@@ -16,6 +17,16 @@ const I18N = {
     errorTitle: '本当の姿勢との差（直近30秒）', solved: '計算', truth: '本当の姿勢', now: 'いま', ago: '30秒前',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。', caveatDemo: '実際の飛行ではありません。飛行、GPSの電波、受信機、IMUはシミュレーションで、姿勢の計算だけを gnss multi-antenna-live がその場で行っています。電波の帯は衛星の方向を表し、動きは大幅に遅くしています。',
     credits: '村は模型。3D表示: three.js（MIT ライセンス）。',
+    check: '接続チェック', ready: 'すべて正常です。姿勢が出ています。', notReady: '確認してください', getting: '準備中です', partly: '姿勢は出ていますが、確認してください',
+    seen: '衛星{used}/{seen}機を使用', strength: '強さ {c} dB-Hz', noSignal: 'データなし', stateGood: '正常', stateBad: '要確認', stateWait: '準備中',
+    keyUsed: '計算に使用', keyOrbit: '軌道待ち', keyOther: '未使用（弱い・低いなど）', barsHint: '棒は衛星1機ずつの電波の強さ。長いほど強い。',
+    nothing: 'アンテナ{n}：何も届いていません。ケーブル、ポート名、通信速度を確かめてください。', silent: 'アンテナ{n}：{s}秒前からデータが止まっています。USBケーブルと電源を確かめてください。',
+    noMeasurements: 'アンテナ{n}：届いていますが、測定データがありません。受信機で RXM-RAWX（RTCMなら1077と1097）を有効にしてください。', fewSatellites: 'アンテナ{n}：衛星が{seen}機しか見えません。アンテナの線の接続と、空が開けているかを確かめてください。',
+    apart: 'アンテナ{n}：ほかと測る時刻がずれています。全部の受信機で測定間隔をそろえ、時刻の基準をGPSにしてください。', weak: 'アンテナ{n}：電波がほかより{db} dB弱いです。アンテナの線、置き場所、近くの電子機器を確かめてください。',
+    orbits: '衛星の軌道を集めています（{have}/{all}機）。普通は30秒ほどかかります。1分たっても増えなければ、RXM-SFRBX を有効にするか --nav を指定してください。',
+    swapped: '{pairs}が入れ替わっているようです。ケーブルか、入力した位置を確かめてください。', pair: 'アンテナ{a}と{b}', or: '、または',
+    order: 'アンテナの順番が違うようです。合う並び：{moved}。', move: 'アンテナ{a}は位置{b}', comma: '、', oddOne: 'アンテナ{n}だけが合いません。入力した位置、固定のゆるみ、近くの反射を確かめてください。',
+    noFit: '衛星は足りていますが、姿勢が決まりません。10秒ほど原因を調べます。続くなら、測った位置と周囲の壁を確かめてください。', rarely: '姿勢がときどきしか出ません。いま出ている値は間違っているかもしれません。10秒ほど原因を調べます。',
   },
   en: {
     pageTitle: 'Attitude, live | libgnss++', roll: 'Roll', pitch: 'Pitch', heading: 'Heading', sigma: 'estimated error ±{s}°', hint: 'Drag to turn, wheel or two fingers to zoom.',
@@ -26,11 +37,22 @@ const I18N = {
     errorTitle: 'Difference from the truth (last 30 s)', solved: 'computed', truth: 'truth', now: 'now', ago: '30 s ago',
     noWebgl: 'This browser cannot draw in 3D (WebGL).', caveatDemo: 'No real flight: the flight, the GPS signals, the receivers and the IMU are simulated; only the attitude is computed on the spot, by gnss multi-antenna-live. The bands show the directions of the satellites, moving far slower than real ones.',
     credits: 'The village is a model. 3D drawing: three.js (MIT licence).',
+    check: 'Connections', ready: 'All good, there is an attitude.', notReady: 'Please check', getting: 'Getting ready', partly: 'There is an attitude, but please check',
+    seen: '{used} of {seen} satellites used', strength: '{c} dB-Hz', noSignal: 'no data', stateGood: 'good', stateBad: 'check', stateWait: 'getting ready',
+    keyUsed: 'used', keyOrbit: 'waiting for its orbit', keyOther: 'not used (weak, low, …)', barsHint: 'One bar per satellite: the longer, the stronger.',
+    nothing: 'Antenna {n}: nothing arrives. Check cable, port name and baud rate.', silent: 'Antenna {n}: no data for {s} s. Check USB cable and power.',
+    noMeasurements: 'Antenna {n}: data arrive, but no measurements. Switch RXM-RAWX on (for RTCM 1077 and 1097).', fewSatellites: 'Antenna {n}: only {seen} satellites. Check the antenna cable and the view of the sky.',
+    apart: 'Antenna {n} measures at other times than the rest. Give all receivers the same rate and GPS as time reference.', weak: 'Antenna {n}: signals {db} dB weaker than those of the others. Check its cable, its place and electronics nearby.',
+    orbits: 'Collecting the orbits of the satellites ({have} of {all}), 30 s as a rule. If this does not grow for a minute, switch RXM-SFRBX on or give --nav.',
+    swapped: '{pairs} seem to be swapped. Check the cables or the places given.', pair: 'Antennas {a} and {b}', or: ', or ',
+    order: 'The antennas seem to be in another order. This fits: {moved}.', move: 'antenna {a} at place {b}', comma: ', ', oddOne: 'Only antenna {n} does not fit. Check the place given, whether it is loose, and reflections nearby.',
+    noFit: 'Enough satellites, but no attitude fits. Looking for the reason, 10 s or so. If it stays, check the places and walls nearby.', rarely: 'An attitude only now and then, and it may be wrong. Looking for the reason, 10 s or so.',
   },
 };
 const ANGLES = ['roll', 'pitch', 'heading'];
 const SPAN_S = 30;
 const [TEAL, GREY, RED] = ['#00897b', '#8b8a86', '#c2491d'];
+let status = null;
 let [setup, view, truth, flight, off, link, stamp, shift, spin, held, charted] = [null, null, null, null, [], 'waiting', 0, 0, 0, null, 0];
 let errors = { t: [], value: [] };
 
@@ -38,11 +60,29 @@ function take(events) {
   const now = performance.now() / 1000;
   for (const [kind, value] of events) {
     if (kind === 'columns') { flight.begin(value); errors = { t: [], value: [] }; held = null; link = 'connected'; }
+    else if (kind === 'status') { status = value; showCheck(); }
     else if (kind === 'off') { off = value; labels(); }
     else if (kind === 'end') link = 'ended';
     else if (flight.add(value, now)) { link = 'connected'; if (truth) score(); }
   }
   $('#link').textContent = t(link);
+}
+function element(name, className, text = '') { const e = document.createElement(name); e.className = className; e.textContent = text; return e; }
+function finding(f) {
+  if (f.key === 'swapped') return t('swapped', { pairs: f.pairs.map(([a, b]) => t('pair', { a, b })).join(t('or')) });
+  if (f.key === 'order') return t('order', { moved: f.moved.map(([a, b]) => t('move', { a, b })).join(t('comma')) });
+  return t(f.key, { ...f, s: f.s === undefined || f.s === null ? '' : f.s.toFixed(0), db: f.db === undefined ? '' : f.db.toFixed(0) });
+}
+function showCheck() {
+  if (!status || !setup) return; const { antennas, findings, ready, solving } = judge(status); $('#check').hidden = false;
+  const bad = findings.some((f) => f.level === 'bad'), big = $('#check-verdict'); big.textContent = t(ready ? 'ready' : bad ? (solving ? 'partly' : 'notReady') : 'getting'); big.className = `big ${ready ? 'good' : bad ? 'bad' : 'wait'}`;
+  const texts = findings.map(finding), list = $('#findings'); if (texts.join('\n') !== [...list.children].map((li) => li.textContent).join('\n')) list.replaceChildren(...texts.map((text) => element('li', '', text)));
+  $('#ports').replaceChildren(...antennas.map((a, i) => {
+    const box = element('div', `port ${a.state}`), head = element('div', 'port-head'), name = element('b', '', t('antenna', { n: i + 1 })), dot = element('i', ''); dot.style.background = ANTENNA_COLORS[i % ANTENNA_COLORS.length]; name.prepend(dot);
+    head.append(name, element('span', 'state', t(`state${a.state[0].toUpperCase()}${a.state.slice(1)}`)));
+    const bars = element('div', 'bars'); for (const [satellite, cn0, , state] of [...status.antennas[i].satellites].sort((x, y) => x[0].localeCompare(y[0]))) { const bar = element('i', state === 'used' || state === 'no_orbit' ? state : 'other'); bar.style.height = `${Math.max(6, Math.min(100, (cn0 - 15) / 0.35))}%`; bar.title = `${satellite} ${cn0.toFixed(0)} dB-Hz`; bars.append(bar); }
+    box.append(head, bars, element('small', '', a.seen ? `${t('seen', a)} · ${t('strength', { c: a.cn0.toFixed(0) })}` : t('noSignal'))); return box;
+  }));
 }
 /** The truth has ten attitudes a second: only rows at those moments are compared. */
 function score() {
@@ -51,6 +91,7 @@ function score() {
 }
 
 function labels() {
+  showCheck();
   $('#link').textContent = t(link); if (!setup) return;
   $('#legend').textContent = t(truth ? 'legendTruth' : 'legendOwn'); $('#caveat').textContent = setup.demo ? t('caveatDemo') : '';
   $('#names').replaceChildren(...[['solved', TEAL], ...(truth ? [['truth', GREY]] : [])].map(([key, color]) => { const s = document.createElement('span'), i = document.createElement('i'); i.style.background = color; s.append(i, t(key)); return s; }));
