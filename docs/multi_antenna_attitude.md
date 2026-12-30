@@ -274,7 +274,8 @@ gnss multi-antenna-live --imu serial:///dev/ttyUSB0?baud=460800 --rate 100 --out
   antennas are silent, with growing standard deviations.
 - **A gap in the IMU of 0.1 s or more** makes the attitude uncertain, for nobody saw how the vehicle turned. Until it is known
   again there are no rows from the filter; three antennas do without the IMU meanwhile. After 0.5 s or more, three antennas
-  give the attitude at once. Two only join in when Doppler and IMU have it to about 3°: one baseline fits several attitudes.
+  give the attitude at once. With one or two it is found from Doppler velocity and accelerometer of the seconds since, whatever
+  it was before the gap, and used once its standard deviation is 3° or 1.5 times that from before; then a second antenna joins in.
 
 The simulated flight sent as above, with its IMU at 200 Hz; error against the true attitude from 5 s after the start:
 
@@ -285,7 +286,7 @@ The simulated flight sent as above, with its IMU at 200 Hz; error against the tr
 | 4 antennas 150 ms late, `--rate 100` | 3776 | 0.47° | 1.14° | 1.7° | under 0.1 ms |
 | 4 antennas, all silent for 5 s, `--rate 100` | 3791 | 0.55° | 1.12° | 1.7° | 0.1 ms |
 | 4 antennas, IMU silent for 10 s | 379 | 0.62° | 1.75° | 2.7° | 0.6 ms |
-| 2 antennas, IMU silent for 1 s | 357 | 0.58° | 1.33° | 3.9° | 0.2 ms |
+| 2 antennas, IMU silent for 1 s | 357 | 0.58° | 1.31° | 4.1° | 0.3 ms |
 
 The first two are what the files give. The IMU is made up, with noise and constant biases (see the limits below).
 
@@ -320,12 +321,27 @@ The IMU silent for 3 s, all 160 runs:
 | Antennas meanwhile | Rows again after, at most | Largest error in the 10 s after | Runs off by > 10° then |
 |---|---|---|---|
 | all four silent as well | at once | 2.5° | 0 |
-| 2 | 2.5 s | 7.6° | 0 |
-| 1 | 2.9 s | 26° | 8 |
+| 2 | 2.5 s | 5.2° | 0 |
+| 1 | 2.8 s | 5.2° | 0 |
 
-With **one antenna** the attitude after such a gap comes from Doppler and IMU only, and can be wrong for a moment
-(up to 0.6 s here; the 8 runs are two seeds, each with both kinds of flight and bias).
-The handling of these gaps was changed on other flights (seeds 1–20) before this run; seeds 201–240 were flown once:
+These are seeds 201–240, not used for tuning; the last table is from a second run of them, after the way back with one or two
+antennas had been changed on seeds 1–16. Seeds 241–280 were then flown once with that filter before and after the change: 80
+flights of 120 s with drifting biases, the IMU silent five times in each. Rows from the return to the next gap:
+
+| Antennas, IMU silent for | Rows again after, 95 % | Error 95 % / largest | Gaps with > 5° | Error above 3 sigma |
+|---|---|---|---|---|
+| 1, 3 s: before | 4.5 s | 1.60° / 14.1° | 33 of 400 | 3.0 % of rows |
+| now | 2.5 s | 0.95° / 5.1° | 2 | under 0.01 % |
+| 1, 8 s: before | 6.8 s | 3.09° / 12.5° | 50 | 8.0 % |
+| now | 2.6 s | 1.09° / 5.6° | 2 | 0.01 % |
+| 2, 3 s: before | 3.1 s | 1.23° / 11.6° | 30 | 1.2 % |
+| now | 2.3 s | 0.68° / 5.1° | 2 | under 0.01 % |
+| 2, 8 s: before | 5.6 s | 2.01° / 17.4° | 41 | 2.4 % |
+| now | 2.3 s | 0.76° / 4.7° | 0 | under 0.01 % |
+
+Before, the filter was linearized about whatever attitude it had after the gap, and grew too sure of a wrong one.
+A drone that hardly moves takes longer, up to 10 s with tilts of a few degrees: without sideways acceleration nothing shows the heading.
+
 `scripts/analysis/study_antenna_loss.py --bin build/apps --nav tests/fixtures/signal_sim/base.nav --work <dir>` (4 min on 4 cores).
 
 ## Limits

@@ -161,6 +161,7 @@ set(GNSS_SOURCES
     src/signal/spoofing_monitor.cpp
     src/fusion/multi_antenna_attitude.cpp
     src/fusion/multi_antenna_inertial.cpp
+    src/fusion/velocity_alignment.cpp
     src/signal/interference_filter.cpp
     src/fusion/attitude.cpp
     src/fusion/mechanization.cpp

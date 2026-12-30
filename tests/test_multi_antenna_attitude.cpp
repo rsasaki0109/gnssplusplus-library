@@ -5,6 +5,7 @@
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_inertial.hpp>
 #include <libgnss++/fusion/multi_antenna_predictor.hpp>
+#include <libgnss++/fusion/velocity_alignment.hpp>
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/signal/signal_simulator.hpp>
 #include <libgnss++/signal/software_receiver.hpp>
@@ -411,6 +412,93 @@ TEST(MultiAntennaPredictorTest, AfterALongGapTwoAntennasDoNotGuess) {
             ASSERT_FALSE(predictor.valid()) << t;
         }
     }
+}
+
+/// A flight that turns and weaves; `sideways` scales its horizontal acceleration. Epochs at 10 Hz, IMU at 200 Hz.
+/// Returns whether an attitude was found, with its error in units of its standard deviation.
+bool alignInFlight(int seed, double sideways, VelocityAlignment::Result* found, double* error_rad, double* sigmas) {
+    std::mt19937 rng(static_cast<unsigned>(seed));
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    const Eigen::Vector3d gyro_bias(0.01, -0.02, 0.005);
+    const Eigen::Vector3d accel_bias(0.1, 0.05, -0.1);
+    const auto noise = [&]() { return Eigen::Vector3d(gauss(rng), gauss(rng), gauss(rng)); };
+    const Eigen::Matrix3Xd body = Eigen::Vector3d(0.2, 0.2, 0.0);
+    const auto attitude = [&](double t) {
+        return pose(47.0 * seed + 40.0 * std::sin(t), 25.0 * std::sin(1.3 * t + seed), 60.0 * seed);
+    };
+    const auto acceleration = [&](double t) {
+        return Eigen::Vector3d(3.0 * sideways * std::sin(1.5 * t), 3.0 * sideways * std::cos(1.1 * t), std::sin(2.0 * t));
+    };
+    // The accelerometer bias is known to 0.05 m/s^2, the gyro's to 0.001 rad/s.
+    VelocityAlignment alignment(body, gyro_bias, 1e-6 * Eigen::Matrix3d::Identity(), accel_bias + 0.03 * noise(),
+                                0.0025 * Eigen::Matrix3d::Identity(), 0.003, 0.03);
+    Eigen::Vector3d velocity(4.0, -2.0, 0.5);
+    const double dt = 0.005;
+    for (int k = 0; k < 600; ++k) {
+        const double t = dt * k;
+        const Eigen::Vector3d rate =
+            quaternionToRotationVector(attitude(t).conjugate() * attitude(t + dt)) / dt;
+        const Eigen::Vector3d gyro = rate + gyro_bias + 0.003 / std::sqrt(dt) * noise();
+        const Eigen::Vector3d force = attitude(t + 0.5 * dt).conjugate() *
+                                          (acceleration(t + 0.5 * dt) + Eigen::Vector3d(0.0, 0.0, 9.80665)) +
+                                      accel_bias + 0.03 / std::sqrt(dt) * noise();
+        alignment.propagate(gyro, force, dt);
+        velocity += dt * acceleration(t + 0.5 * dt);
+        if ((k + 1) % 20 == 0) {
+            const Eigen::Quaterniond q = attitude(t + dt);
+            auto epoch = makeEpoch(q, body, 8, rng);
+            const Eigen::Vector3d antenna = velocity + q * rate.cross(body.col(0));
+            for (Eigen::Index j = 0; j < 8; ++j) {
+                epoch.range_rate_mps(0, j) = 3.0 - epoch.direction.col(j).dot(antenna) +
+                                             0.1 / std::sqrt(epoch.direction(2, j)) * gauss(rng);
+            }
+            alignment.add(epoch, gyro);
+        }
+    }
+    if (!alignment.solve(0.1, 10.0, found)) {
+        return false;
+    }
+    const Eigen::Vector3d error = quaternionToRotationVector(found->q.conjugate() * attitude(3.0));
+    *error_rad = error.norm();
+    *sigmas = std::sqrt(error.dot(found->covariance.topLeftCorner<3, 3>().inverse() * error));
+    if (found->sigmaRad() < 0.05) {  // else the turning of the antenna about the vehicle is not known either
+        const Eigen::Vector3d off = found->velocity - velocity;
+        EXPECT_LT(std::sqrt(off.dot(found->covariance.block<3, 3>(3, 3).inverse() * off)), 4.0) << seed;
+    }
+    return true;
+}
+
+TEST(VelocityAlignmentTest, FindsAnyAttitudeAndKnowsHowWell) {
+    double squares = 0.0;
+    const int flights = 24;
+    for (int seed = 1; seed <= flights; ++seed) {
+        VelocityAlignment::Result found;
+        double error = 0.0;
+        double sigmas = 0.0;
+        ASSERT_TRUE(alignInFlight(seed, 1.0, &found, &error, &sigmas)) << seed;
+        EXPECT_LT(error / kDeg, 5.0) << seed;
+        EXPECT_LT(found.sigmaRad(), 0.05) << seed;
+        EXPECT_LT(found.chi2_per_dof, 2.0) << seed;
+        squares += sigmas * sigmas / 3.0;
+    }
+    EXPECT_GT(squares / flights, 0.4);  // 1 if the covariance is right
+    EXPECT_LT(squares / flights, 1.8);
+}
+
+TEST(VelocityAlignmentTest, WithoutSidewaysAccelerationItSaysThatItDoesNotKnow) {
+    VelocityAlignment::Result found;
+    double error = 0.0;
+    double sigmas = 0.0;
+    if (alignInFlight(3, 0.0, &found, &error, &sigmas)) {
+        EXPECT_GT(found.sigmaRad(), 0.2);
+    }
+}
+
+TEST(VelocityAlignmentTest, TooFewEpochsGiveNothing) {
+    VelocityAlignment alignment(square(), Eigen::Vector3d::Zero(), Eigen::Matrix3d::Identity(), Eigen::Vector3d::Zero(),
+                                Eigen::Matrix3d::Identity(), 0.003, 0.03);
+    VelocityAlignment::Result found;
+    EXPECT_FALSE(alignment.solve(0.1, 10.0, &found));
 }
 
 TEST(MultiAntennaPredictorTest, WithoutEpochsOnlyRecentSamplesAreKept) {
