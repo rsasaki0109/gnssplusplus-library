@@ -129,6 +129,22 @@ class MultiAntennaLiveTest(unittest.TestCase):
             self.assertEqual(found.keys(), files.keys())
             self.assert_same_attitude(found, files)
 
+    def test_antenna_map(self):
+        # Found from this flight with its IMU and used on the same one: this is about the files and options.
+        command = [APPS / "gnss_multi_antenna", "--nav", NAV, "--quiet"]
+        for k, place in enumerate(PLACES, 1):
+            command += ["--obs", FLIGHT / f"ant{k}.obs", "--antenna", place]
+        found, out = self.dir / "map.csv", self.dir / "mapped.csv"
+        subprocess.run([*command, "--imu", FLIGHT / "imu.csv", "--out", self.dir / "map_flight.csv", "--antenna-map-out", found], check=True, timeout=60)
+        self.assertTrue(found.read_text().startswith("# antenna phase map"))
+        subprocess.run([*command, "--out", out, "--antenna-map", found], check=True, timeout=60)
+        self.assertEqual(rows(out).keys() & self.files.keys(), self.files.keys())
+        self.assertNotEqual(rows(out)[min(self.files)], self.files[min(self.files)])
+        for wrong in (FLIGHT / "truth.csv", self.dir / "none.csv"):
+            done = subprocess.run([*command, "--out", out, "--antenna-map", wrong], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("no antenna map of 4 antennas", done.stderr)
+
     def test_ubx_brings_its_own_ephemerides(self):
         # Clocks off by whole milliseconds as those of u-blox receivers, NMEA in between, no --nav and no week.
         sources = []

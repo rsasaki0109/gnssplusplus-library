@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <libgnss++/fusion/antenna_phase_map.hpp>
 #include <libgnss++/fusion/attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_attitude.hpp>
 #include <libgnss++/fusion/multi_antenna_inertial.hpp>
@@ -20,6 +21,11 @@
 
 namespace {
 
+// For --antenna-map-out: the errors of the attitude that the map must not take for its own.
+constexpr double kAloneSigmaRad = 0.1;
+constexpr double kInertialSigmaRad = 0.005;
+constexpr double kCalibrationIntervalS = 0.09;
+
 struct Options {
     std::vector<std::string> obs_paths;
     std::vector<libgnss::Vector3d> antennas;
@@ -27,6 +33,8 @@ struct Options {
     std::string imu_path;
     std::string out_path;
     std::string method = "joint";
+    std::string map_path;
+    std::string map_out_path;
     libgnss::attitude::MultiAntennaConfig config;
     libgnss::attitude::BaselineWiseConfig baseline;
     libgnss::attitude::MultiAntennaInertialConfig inertial;
@@ -50,6 +58,11 @@ void printUsage(const char* name) {
         << "                                   baselines: every pair of antennas on its own, then the\n"
         << "                                   attitude of the pairs that agree; for comparison, no IMU\n"
         << "                                   (default: joint)\n"
+        << "  --antenna-map <csv>              Take out what each antenna adds to the carrier phase by the\n"
+        << "                                   direction in the vehicle, as --antenna-map-out found it.\n"
+        << "                                   Same vehicle, same antennas in the same order\n"
+        << "  --antenna-map-out <csv>          Find that map from this recording, in which the vehicle turned\n"
+        << "                                   and tilted, best with --imu\n"
         << "  --initial-heading <deg>          Heading at the start (one antenna needs it)\n"
         << "  --initial-heading-sigma <deg>    (default: 5)\n"
         << "  --rest <s>                       Standstill at the start (default: 2)\n"
@@ -109,6 +122,10 @@ Options parseArguments(int argc, char* argv[]) {
             o.out_path = value;
         } else if (arg == "--method") {
             o.method = value;
+        } else if (arg == "--antenna-map") {
+            o.map_path = value;
+        } else if (arg == "--antenna-map-out") {
+            o.map_out_path = value;
         } else if (arg == "--baseline-ratio") {
             o.baseline.min_ratio = number();
         } else if (!libgnss_apps::parseMultiAntennaOption(arg, value, &o.config) &&
@@ -130,6 +147,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (o.method == "baselines" && !o.imu_path.empty()) {
         argumentError("--method baselines does not use an IMU", argv[0]);
+    }
+    if ((!o.map_path.empty() || !o.map_out_path.empty()) && (o.method != "joint" || o.antennas.size() < 2)) {
+        argumentError("an antenna map needs --method joint and two antennas or more", argv[0]);
     }
     if (!o.imu_path.empty() && o.antennas.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
@@ -205,6 +225,16 @@ int main(int argc, char* argv[]) {
             imu.sortByTime();
         }
         const Eigen::Matrix3Xd body = libgnss_apps::antennaShape(o.antennas);
+        libgnss::attitude::AntennaPhaseMap map;
+        if (!o.map_path.empty()) {
+            std::ifstream in(o.map_path);
+            if (!libgnss::attitude::readAntennaPhaseMap(in, &map) || map.metres.cols() != body.cols()) {
+                std::cerr << "Error: no antenna map of " << body.cols() << " antennas: " << o.map_path << "\n";
+                return 1;
+            }
+        }
+        libgnss::attitude::AntennaPhaseCalibrator calibrator(body);
+        libgnss::GNSSTime calibrated;
         std::ofstream out(o.out_path);
         if (!out) {
             std::cerr << "Error: cannot write " << o.out_path << "\n";
@@ -239,7 +269,9 @@ int main(int argc, char* argv[]) {
             Eigen::Quaterniond q;
             Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
             if (!o.imu_path.empty()) {
-                fix = filter.processEpoch(epoch);
+                fix = filter.processEpoch(map.degree > 0 && filter.initialized()
+                                              ? libgnss::attitude::withoutAntennaPhase(epoch, map, filter.attitude())
+                                              : epoch);
                 if (!filter.initialized()) {
                     continue;
                 }
@@ -247,7 +279,7 @@ int main(int argc, char* argv[]) {
                 covariance = filter.attitudeCovariance();
             } else {
                 fix = o.method == "joint"
-                          ? libgnss::attitude::solveMultiAntennaAttitude(epoch, body, {}, o.config)
+                          ? libgnss::attitude::solveMultiAntennaAttitude(epoch, body, {}, o.config, map)
                           : libgnss::attitude::solveBaselineWiseAttitude(epoch, body, o.config, o.baseline);
                 if (!fix.fixed) {
                     continue;
@@ -257,10 +289,29 @@ int main(int argc, char* argv[]) {
                     covariance = libgnss_apps::multiAntennaCovariance(fix);
                 }
             }
+            if (!o.map_out_path.empty() && fix.fixed &&
+                (calibrator.epochs() == 0 || time - calibrated > kCalibrationIntervalS)) {
+                calibrator.add(epoch, q, o.imu_path.empty() ? kAloneSigmaRad : kInertialSigmaRad);
+                calibrated = time;
+            }
             libgnss_apps::writeAttitude(out, time, q, covariance, fix, epoch.satellites.size());
             out << "\n";
             ++written;
             fixed += fix.fixed ? 1 : 0;
+        }
+        if (!o.map_out_path.empty()) {
+            const auto found = calibrator.solve();
+            if (found.degree == 0) {
+                std::cerr << "Error: no antenna map from this recording: none foretells the parts of it that were left out. "
+                          << "Turn and tilt the vehicle more, or for longer\n";
+                return 1;
+            }
+            std::ofstream map_out(o.map_out_path);
+            libgnss::attitude::writeAntennaPhaseMap(map_out, found);
+            if (!map_out.flush()) {
+                std::cerr << "Error: cannot write " << o.map_out_path << "\n";
+                return 1;
+            }
         }
         if (!o.quiet) {
             std::cout << epochs.size() << " epochs of " << o.antennas.size() << " antennas: attitude at " << written
