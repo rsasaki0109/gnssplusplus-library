@@ -15,8 +15,6 @@ check before opening a pull request.
   [bug report form](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=bug_report.yml).
 - Propose one focused capability with the
   [feature form](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=feature_request.yml).
-- Have three or four GNSS receivers? Try the [field test](antenna_field_test.md) and
-  [tell how it went](https://github.com/rsasaki0109/gnssplusplus-library/issues/new?template=field_test.yml).
 - Report suspected vulnerabilities privately using
   [SECURITY.md](https://github.com/rsasaki0109/gnssplusplus-library/blob/develop/SECURITY.md);
   do not put them in a public issue.
