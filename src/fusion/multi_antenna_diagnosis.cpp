@@ -16,6 +16,7 @@ constexpr double kFits = 0.8;      // share of the epochs
 constexpr double kDoesNot = 0.4;
 constexpr double kBetter = 20.0;   // of chi square, for another order to beat the given one
 constexpr double kDropped = 25.0;  // what a satellite left out counts
+constexpr std::ptrdiff_t kPutRight = 3;  // epochs in a row that fit: what was wrong before is history
 constexpr int kNeededSatellites = 5;
 
 double misfit(const MultiAntennaFix& fix, Eigen::Index satellites) {
@@ -93,6 +94,10 @@ bool MultiAntennaDiagnosis::add(const MultiAntennaEpoch& epoch) {
     votes_.push_back(std::move(votes));
     if (votes_.size() > kWindow) {
         votes_.pop_front();
+    }
+    if (static_cast<std::ptrdiff_t>(votes_.size()) > kPutRight && share(0) < kFits &&
+        std::all_of(votes_.end() - kPutRight, votes_.end(), [](const auto& v) { return v.front(); })) {
+        votes_.erase(votes_.begin(), votes_.end() - kPutRight);
     }
     return true;
 }
