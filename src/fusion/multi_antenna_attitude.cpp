@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -200,13 +201,145 @@ private:
     std::vector<Entry> entries_;
 };
 
+/// For one row, a lower bound of its cost by the direction of its baseline: every tilt meets the same directions
+/// again, turned. A cell has the cost at its middle, less what it can fall by up to its edge.
+class DirectionBounds {
+public:
+    struct Term {
+        float cycles, x, y, z, weight;  // less those of the first satellite
+    };
+
+    /// Directions a whole part of a heading apart, about kCellM at most, and as far apart in elevation.
+    DirectionBounds(const Eigen::Vector3d& baseline, const std::vector<Term>& terms, int headings, double wavelength_m,
+                    float error)
+        : terms_(&terms), length_(baseline.norm()), headings_(headings) {
+        const int fine = static_cast<int>(std::ceil(2.0 * kPi / headings * length_ * wavelength_m / kCellM));
+        finer_ = std::max(std::min(fine, kMostHeadings / headings), 1);
+        const double step = 2.0 * kPi / (headings * finer_);
+        levels_ = static_cast<int>(std::ceil(kPi / step)) + 1;
+        level_step_ = kPi / (levels_ - 1);
+        const double reach = length_ * std::hypot(0.5 * step, 0.5 * level_step_) * 1.001;  // of a cell, cycles
+        // Covariance of the directions to the satellites: how fast the root of the cost can change.
+        Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+        Eigen::Matrix3d squares = Eigen::Matrix3d::Zero();
+        double weight = 0.0;
+        for (const Term& t : terms) {
+            const Eigen::Vector3d u(t.x, t.y, t.z);
+            sum += t.weight * u;
+            squares += t.weight * u * u.transpose();
+            weight += t.weight;
+            // Nearer than this to 0.5, the integer may be another one within the cell.
+            certain_.push_back(static_cast<float>(0.5 - u.norm() * reach) - 2.0F * error);
+        }
+        const Eigen::Matrix3d spread = squares - sum * sum.transpose() / weight;
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(spread, Eigen::EigenvaluesOnly);
+        const double fall = reach * std::sqrt(std::max(solver.eigenvalues()(2), 0.0)) * 1.001;
+        // (sqrt(cost) - fall)^2 is what is left. This line touches it from below at the cost of wrong integers.
+        const double usual = std::sqrt(weight / 12.0);
+        if (fall < usual) {
+            slope_ = static_cast<float>(1.0 - fall / usual);
+            offset_ = static_cast<float>(fall * (fall - usual));
+        }
+        bounds_.resize(static_cast<std::size_t>(levels_));
+        for (int finer = 0; finer < finer_; ++finer) {
+            for (int h = 0; h < headings; ++h) {
+                const double azimuth = 2.0 * kPi * (h * finer_ + finer) / (headings * finer_);
+                cosine_.push_back(static_cast<float>(std::cos(azimuth)));
+                sine_.push_back(static_cast<float>(std::sin(azimuth)));
+            }
+        }
+    }
+
+    /// Adds the bounds for the baseline `tilted` (cycles) turned by each heading.
+    void add(const Eigen::Vector3d& tilted, std::vector<float>* sum) {
+        const double elevation = std::asin(std::clamp(tilted.z() / length_, -1.0, 1.0));
+        const int level = static_cast<int>(std::lround((elevation + 0.5 * kPi) / level_step_));
+        auto& bounds = bounds_[static_cast<std::size_t>(level)];
+        if (bounds.empty()) {
+            fill(level, &bounds);
+        }
+        const int cells = headings_ * finer_;
+        int cell = static_cast<int>(std::lround(std::atan2(tilted.y(), tilted.x()) / (2.0 * kPi) * cells));
+        cell = (cell + cells) % cells;
+        const float* from = bounds.data() + static_cast<std::ptrdiff_t>(cell % finer_) * headings_;
+        const int start = cell / finer_;
+        const int whole = headings_ - start;  // up to the full turn
+        float* out = sum->data();
+        for (int h = 0; h < whole; ++h) {
+            out[h] += from[start + h];
+        }
+        for (int h = whole; h < headings_; ++h) {
+            out[h] += from[h - whole];
+        }
+    }
+
+    int levels() const { return levels_; }
+
+    static constexpr int kMostHeadings = 3000;  // for at most 18 MB per row
+
+private:
+    static constexpr double kCellM = 0.012;
+    static constexpr int kBlock = 16;
+
+    void fill(int level, std::vector<float>* bounds) const {
+        const double elevation = level * level_step_ - 0.5 * kPi;
+        const float z = static_cast<float>(length_ * std::sin(elevation));
+        const float level_length = static_cast<float>(length_ * std::cos(elevation));
+        bounds->resize(static_cast<std::size_t>(headings_ * finer_));
+        for (int from = 0; from < headings_ * finer_; from += kBlock) {
+            std::array<float, kBlock> x{};
+            std::array<float, kBlock> y{};
+            std::array<float, kBlock> sw{};
+            std::array<float, kBlock> sx{};
+            std::array<float, kBlock> sxx{};
+            const int count = std::min(kBlock, headings_ * finer_ - from);
+            for (int i = 0; i < count; ++i) {
+                x[static_cast<std::size_t>(i)] = level_length * cosine_[static_cast<std::size_t>(from + i)];
+                y[static_cast<std::size_t>(i)] = level_length * sine_[static_cast<std::size_t>(from + i)];
+            }
+            for (std::size_t k = 0; k < terms_->size(); ++k) {
+                const Term& t = (*terms_)[k];
+                const float certain = certain_[k];
+                for (std::size_t i = 0; i < kBlock; ++i) {
+                    const float v = t.cycles + t.x * x[i] + t.y * y[i] + t.z * z;
+                    const float r = v - static_cast<float>(static_cast<std::int32_t>(v + std::copysign(0.5F, v)));
+                    // Without a satellite the cost is only lower. Bits in place of a choice, which the compiler would
+                    // make a branch and then do one by one.
+                    const std::int32_t keep = -static_cast<std::int32_t>(std::abs(r) < certain);
+                    const float w = std::bit_cast<float>(std::bit_cast<std::int32_t>(t.weight) & keep);
+                    sw[i] += w;
+                    sx[i] += w * r;
+                    sxx[i] += w * r * r;
+                }
+            }
+            for (std::size_t i = 0; i < kBlock; ++i) {  // the first satellite is always kept
+                sxx[i] = slope_ * (sxx[i] - sx[i] * sx[i] / sw[i]) + offset_;
+            }
+            std::copy_n(sxx.begin(), count, bounds->begin() + from);
+        }
+    }
+
+    const std::vector<Term>* terms_;
+    double length_;
+    int headings_;
+    int finer_ = 1;
+    int levels_ = 0;
+    double level_step_ = 0.0;
+    float slope_ = 0.0F;
+    float offset_ = 0.0F;
+    std::vector<float> cosine_;               // of the azimuths of the cells
+    std::vector<float> sine_;
+    std::vector<float> certain_;              // per satellite
+    std::vector<std::vector<float>> bounds_;  // per elevation, made when first met
+};
+
 /// Finds the best grid attitudes. Blocks of attitudes are first costed in single
 /// precision, which the compiler does several at a time; only those that might
 /// still enter the shortlist are costed in double precision.
 class GridSearch {
 public:
     GridSearch(const MultiAntennaEpoch& e, const Differences& d, const Eigen::Matrix3Xd& body, std::size_t kept)
-        : body_(body), world_(3, body.cols()), quick_cost_(e, d), best_(kept) {
+        : body_(body), world_(3, body.cols()), quick_cost_(e, d), best_(kept), wavelength_m_(e.wavelength_m) {
         double longest = 0.0;
         for (const auto& row : d.rows) {
             Row out;
@@ -232,6 +365,24 @@ public:
         usable_ = longest < 1000.0;
     }
 
+    /// Before add() of `tilts` tilts, each with all the headings of a full turn.
+    void expect(std::size_t tilts, std::size_t headings) {
+        bounds_.clear();
+        if (!usable_ || headings == 0 || headings > DirectionBounds::kMostHeadings) {
+            return;
+        }
+        for (const auto& row : rows_) {
+            if (row.baseline.norm() > 0.0) {
+                bounds_.emplace_back(row.baseline, row.terms, static_cast<int>(headings), wavelength_m_, error_);
+            }
+        }
+        // Not worth their making for a few tilts.
+        if (bounds_.size() != rows_.size() || tilts < 8 * static_cast<std::size_t>(bounds_.front().levels())) {
+            bounds_.clear();
+        }
+        sums_.resize(headings);
+    }
+
     /// Attitudes turns[h] * tilted, turns being about the vertical.
     void add(const std::vector<Eigen::Quaterniond>& turns, const std::vector<float>& cosine,
              const std::vector<float>& sine, const Eigen::Quaterniond& tilted) {
@@ -239,16 +390,49 @@ public:
         for (auto& row : rows_) {
             row.tilted = (rotation * row.baseline).cast<float>();
         }
-        for (std::size_t from = 0; from < turns.size(); from += kBlock) {
-            const std::size_t count = std::min(kBlock, turns.size() - from);
-            const auto directions = [&](const Row& row, Block& x, Block& y, Block& z) {
-                for (std::size_t i = 0; i < count; ++i) {
-                    x[i] = cosine[from + i] * row.tilted.x() - sine[from + i] * row.tilted.y();
-                    y[i] = sine[from + i] * row.tilted.x() + cosine[from + i] * row.tilted.y();
-                    z[i] = row.tilted.z();
+        std::array<std::size_t, kBlock> chosen{};
+        std::size_t count = 0;
+        const auto directions = [&](const Row& row, Block& x, Block& y, Block& z) {
+            for (std::size_t i = 0; i < count; ++i) {
+                const float c = cosine[chosen[i]];
+                const float s = sine[chosen[i]];
+                x[i] = c * row.tilted.x() - s * row.tilted.y();
+                y[i] = s * row.tilted.x() + c * row.tilted.y();
+                z[i] = row.tilted.z();
+            }
+        };
+        const auto next = [&](std::size_t h) {
+            chosen[count++] = h;
+            if (count == kBlock) {
+                block(count, directions, [&](std::size_t i) { return Eigen::Quaterniond(turns[chosen[i]] * tilted); });
+                count = 0;
+            }
+        };
+        if (bounds_.empty() || !std::isfinite(best_.limit())) {
+            for (std::size_t h = 0; h < turns.size(); ++h) {
+                next(h);
+            }
+        } else {
+            std::fill(sums_.begin(), sums_.end(), 0.0F);
+            for (std::size_t r = 0; r < rows_.size(); ++r) {
+                bounds_[r].add(rotation * rows_[r].baseline, &sums_);
+            }
+            for (std::size_t from = 0; from < turns.size(); from += kBlock) {
+                const std::size_t to = std::min(from + kBlock, turns.size());
+                const float above = highest();
+                int open = 0;
+                for (std::size_t h = from; h < to; ++h) {
+                    open |= static_cast<int>(sums_[h] <= above);
                 }
-            };
-            block(count, directions, [&](std::size_t i) { return Eigen::Quaterniond(turns[from + i] * tilted); });
+                for (std::size_t h = from; open != 0 && h < to; ++h) {
+                    if (sums_[h] <= above) {
+                        next(h);
+                    }
+                }
+            }
+        }
+        if (count > 0) {
+            block(count, directions, [&](std::size_t i) { return Eigen::Quaterniond(turns[chosen[i]] * tilted); });
         }
     }
 
@@ -267,9 +451,7 @@ public:
 private:
     static constexpr std::size_t kBlock = 16;
     using Block = std::array<float, kBlock>;
-    struct Term {
-        float cycles, x, y, z, weight;  // less those of the first satellite
-    };
+    using Term = DirectionBounds::Term;
     struct Row {
         Eigen::Vector3d baseline = Eigen::Vector3d::Zero();  // from the reference antenna, cycles
         Eigen::Vector3f tilted = Eigen::Vector3f::Zero();
@@ -294,13 +476,25 @@ private:
         waiting_.clear();
     }
 
+    /// A cost in single precision above this is above the limit: an error of error_ in every residual (at most
+    /// 0.5) and in their mean changes it by less than what is added.
+    float highest() const { return static_cast<float>(1.001 * best_.limit()) + 4.0F * error_ * sum_weight_; }
+
+    void exact(const Eigen::Quaterniond& q) {
+        world_.noalias() = q.toRotationMatrix() * body_;
+        double cost = 0.0;
+        std::uint64_t integers = 0;
+        if (quick_cost_(world_, best_.limit(), &cost, &integers)) {
+            best_.add(cost, integers, q);
+        }
+    }
+
     template <class Directions, class Attitude>
     void block(std::size_t count, const Directions& directions, const Attitude& attitude) {
         const double limit = best_.limit();
         Block cost{};
         if (usable_ && std::isfinite(limit)) {
-            // An error of error_ in every residual (at most 0.5) and in their mean changes the cost by less than this.
-            const float above = static_cast<float>(1.001 * limit) + 4.0F * error_ * sum_weight_;
+            const float above = highest();
             Block unsure{};  // largest residual: next to 0.5 the integer is not certain
             for (const auto& row : rows_) {
                 Block x{};
@@ -339,13 +533,7 @@ private:
             if (cost[i] > 0.0F) {
                 continue;
             }
-            const Eigen::Quaterniond q = attitude(i);
-            world_.noalias() = q.toRotationMatrix() * body_;
-            double exact = 0.0;
-            std::uint64_t integers = 0;
-            if (quick_cost_(world_, best_.limit(), &exact, &integers)) {
-                best_.add(exact, integers, q);
-            }
+            exact(attitude(i));
         }
     }
 
@@ -353,7 +541,10 @@ private:
     Eigen::Matrix3Xd world_;
     QuickCost quick_cost_;
     Shortlist best_;
+    double wavelength_m_;
     std::vector<Row> rows_;
+    std::vector<DirectionBounds> bounds_;  // per row, or none
+    std::vector<float> sums_;              // of the bounds, per heading
     std::vector<Eigen::Quaterniond> waiting_;
     float sum_weight_ = 0.0F;
     float error_ = 0.0F;
@@ -586,9 +777,18 @@ void searchGrid(const AttitudePrior& prior, double step, double max_tilt, GridSe
         cosine.push_back(static_cast<float>(std::cos(angle)));
         sine.push_back(static_cast<float>(std::sin(angle)));
     }
+    const auto tiltOf = [&](int r) { return rings > 0 ? cap * r / rings : 0.0; };
+    const auto aroundOf = [&](int r) {
+        return r == 0 ? 1 : static_cast<int>(std::ceil(2.0 * kPi * std::sin(tiltOf(r)) / step));
+    };
+    std::size_t tilts = 0;
     for (int r = 0; r <= rings; ++r) {
-        const double tilt = rings > 0 ? cap * r / rings : 0.0;
-        const int around = r == 0 ? 1 : static_cast<int>(std::ceil(2.0 * kPi * std::sin(tilt) / step));
+        tilts += static_cast<std::size_t>(std::max(aroundOf(r), 0));
+    }
+    search->expect(tilts, turns.size());
+    for (int r = 0; r <= rings; ++r) {
+        const double tilt = tiltOf(r);
+        const int around = aroundOf(r);
         for (int a = 0; a < around; ++a) {
             const double azimuth = 2.0 * kPi * a / around;
             const Eigen::Quaterniond tilted =

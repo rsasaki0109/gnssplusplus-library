@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "17 18 * * 6"
   workflow_dispatch:
+    inputs:
+      core:
+        description: Run the core tests too, not only the timing of the attitude.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ concurrency:
 
 jobs:
   core:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.core }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
 
@@ -56,3 +62,34 @@ jobs:
           build/Testing/Temporary/LastTest.log
           build/Testing/Temporary/LastTestsFailed.log
         if-no-files-found: ignore
+
+  attitude-speed:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install dependencies
+      run: |
+        set -euo pipefail
+        sudo apt-get -o Acquire::Retries=3 update
+        sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libeigen3-dev cmake build-essential python3-numpy
+
+    - name: Build the tools
+      run: |
+        set -euo pipefail
+        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DGNSSPP_BUILD_PYTHON_BINDINGS=OFF
+        cmake --build build --parallel 4 --target gnss_multi_antenna_live gnss_signal_sim
+
+    - name: Time gnss multi-antenna-live
+      run: |
+        set -euo pipefail
+        /usr/bin/python3 scripts/ci/attitude_speed.py --out attitude_speed.json | tee attitude_speed.md
+        { echo '### gnss multi-antenna-live on ARM64'; cat attitude_speed.md; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the times
+      uses: actions/upload-artifact@v7
+      with:
+        name: attitude-speed-arm64
+        path: attitude_speed.json
