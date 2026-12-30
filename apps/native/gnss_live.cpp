@@ -1883,6 +1883,7 @@ int main(int argc, char** argv) {
         size_t station_position_updates = 0;
         Eigen::Vector3d rover_seed = Eigen::Vector3d::Zero();
         int solved_epochs = 0;
+        libgnss_apps::StaleEphemerisSchedule stale_ephemerides;
         libgnss::ObservationData previous_base_obs;
         bool has_previous_base = false;
         bool have_first_aligned_time = false;
@@ -2148,6 +2149,13 @@ int main(int argc, char** argv) {
                     normalizeObservationWeek(rover_obs);
                 }
                 continue;
+            }
+
+            // Rover and base agree on the time here, so a wrong clock in one of them drops nothing.
+            if (const auto limit = stale_ephemerides.due(rover_obs.time)) {
+                nav_data.discardEphemeridesBefore(*limit);
+                rover_rtcm_source.decoder.discardEphemeridesBefore(*limit);
+                base_source.decoder.discardEphemeridesBefore(*limit);
             }
 
             auto solution = rtk.processRTKEpoch(rover_obs, aligned_base_obs, nav_data);

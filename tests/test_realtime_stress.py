@@ -95,6 +95,19 @@ class FramingTests(unittest.TestCase):
                     else:
                         self.assertEqual(shifted, frame)
 
+    def test_time_shift_over_a_week_keeps_the_satellite_track(self) -> None:
+        frames = [f for i in range(len(self.base.epochs)) for f in rt.split_frames(self.base.chunk(i))]
+        frame = next(f for f in frames if rt.frame_type(f) == 1019)
+
+        def node_at_toe(f: bytes) -> float:
+            """Longitude of the ascending node at toe, which fixes the ECEF track."""
+            omega0 = rt._get_bits(f, 24 + 320, 32) * math.pi / (1 << 31)
+            return (omega0 - rt.OMEGA_E * 16 * rt._get_bits(f, 24 + 288, 16)) % (2 * math.pi)
+
+        for delta in (7200, 604800, 30 * 86400):
+            shifted = rt.shift_gps_frame_time(frame, delta)
+            self.assertAlmostEqual(node_at_toe(shifted), node_at_toe(frame), places=7)
+
     def test_loop_period_is_a_multiple_of_16(self) -> None:
         period = rt.loop_period([self.rover, self.base], gap=60.0)
         self.assertEqual(period % 16, 0)

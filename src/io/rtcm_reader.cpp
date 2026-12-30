@@ -71,6 +71,8 @@ void RTCMReader::close() {
         tcp_fd_ = -1;
     }
 #endif
+    file_.close();
+    file_.clear();
     buffer_.clear();
     buffer_pos_ = 0;
     is_open_ = false;
@@ -165,7 +167,12 @@ bool RTCMReader::readMessage(RTCMMessage& message) {
         -1;
 #endif
     if (stream_fd < 0) {
-        return tryDecodeBufferedMessage();
+        while (!tryDecodeBufferedMessage()) {
+            if (!readFileChunk()) {
+                return false;
+            }
+        }
+        return true;
     }
 
 #ifndef _WIN32
@@ -296,15 +303,29 @@ bool RTCMReader::reconnectTcp() {
 }
 
 bool RTCMReader::readFromFile(const std::string& filename) {
-    std::ifstream input(filename, std::ios::binary);
-    if (!input) {
+    file_.open(filename, std::ios::binary);
+    if (!file_) {
+        file_.clear();
         return false;
     }
 
-    buffer_.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
     buffer_pos_ = 0;
     is_open_ = true;
     return true;
+}
+
+bool RTCMReader::readFileChunk() {
+    buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(buffer_pos_));
+    buffer_pos_ = 0;
+    // peek() waits for the next block; readsome() then takes what has arrived, so a named pipe is
+    // read as it is written.
+    if (!file_.is_open() || file_.peek() == std::ifstream::traits_type::eof()) {
+        return false;
+    }
+    char chunk[4096];
+    const auto count = file_.readsome(chunk, sizeof(chunk));
+    buffer_.insert(buffer_.end(), chunk, chunk + count);
+    return count > 0;
 }
 
 bool RTCMReader::readFromNetwork(const std::string& url) {

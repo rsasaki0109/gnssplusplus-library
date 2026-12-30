@@ -17,6 +17,25 @@ RTK took 0.5 % of one core of that machine in real time. `gnss_live` on
 `tests/fixtures/realtime_stress` (201 rover epochs of RTCM3) peaked at 7.2 MB,
 27.6 MB before the first two changes.
 
+## Running for weeks
+
+`gnss_live` fed over TCP with a new ephemeris of every satellite in each pass
+(`scripts/ci/live_memory_soak.py`), before -> after it began to drop
+ephemerides 6 h past their reference time, none of which it could still use:
+
+| Run | Memory at the end |
+|---|---:|
+| 50 days of data time, 600 passes of 3 s | 22.8 -> 6.6 MB, flat |
+| 6 days of data time, 180,900 epochs | 8.3 MB, flat |
+
+Before, every ephemeris received stayed in memory twice. The solutions
+of a 200 h run are the same to the byte. `tests/test_live_memory.py` guards both the peak and
+the growth. Limits of the check: GPS-only RTCM3, not a `--rover-ubx` or
+serial source, and data time passes faster than on a receiver.
+
+The solution file keeps growing: at 5 Hz some 75 MB per day, which
+counts on a small disk.
+
 ## What changed
 
 - **RTK state.** The filter holds the tracked satellites only: 5 + 4 per
@@ -36,6 +55,9 @@ RTK took 0.5 % of one core of that machine in real time. `gnss_live` on
   improvement thresholds could accept.
 - **Kalman update.** Products use the non-zeros of the design matrix, about
   seven per row, and the covariance update a Cholesky factor.
+- **RTCM files.** They are read block by block, not whole: `gnss_live` on a
+  30-minute five-constellation recording needs 8 MB, not 22 MB. A named pipe
+  is now solved while it is written, not after it closes.
 - **Text input.** RINEX and IMU CSV numbers that are plain decimals skip
   `strtod()`.
 

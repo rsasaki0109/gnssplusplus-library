@@ -650,6 +650,27 @@ bool NavigationData::removeEphemeris(const Ephemeris& eph) {
     return true;
 }
 
+size_t NavigationData::discardEphemeridesBefore(const GNSSTime& time) {
+    size_t dropped = 0;
+    for (auto* records : {&ephemeris_data, &cnav_ephemeris_data}) {
+        for (auto it = records->begin(); it != records->end();) {
+            auto& list = it->second;
+            const auto kept_end =
+                std::remove_if(list.begin(), list.end(), [&time](const Ephemeris& eph) {
+                    return eph.toe.week > 0 && eph.toe < time;
+                });
+            dropped += static_cast<size_t>(list.end() - kept_end);
+            list.erase(kept_end, list.end());
+            it = list.empty() ? records->erase(it) : std::next(it);
+        }
+    }
+    if (dropped > 0) {
+        satellite_state_cache_.clear();
+        ++revision_;
+    }
+    return dropped;
+}
+
 void NavigationData::addCnavEphemeris(const Ephemeris& eph) {
     auto& list = cnav_ephemeris_data[eph.satellite];
     const auto position = std::lower_bound(

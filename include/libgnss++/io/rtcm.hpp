@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <map>
@@ -388,6 +389,7 @@ private:
     std::string source_;
     std::vector<uint8_t> buffer_;
     size_t buffer_pos_ = 0;
+    std::ifstream file_;
     NTRIPClient* ntrip_client_ = nullptr;
     int serial_fd_ = -1;
     int tcp_fd_ = -1;
@@ -404,6 +406,8 @@ private:
     
     // Stream-specific implementations would go here
     bool readFromFile(const std::string& filename);
+    /// Append the next block of the open file to buffer_; false at its end.
+    bool readFileChunk();
     bool readFromNetwork(const std::string& url);
     bool readFromSerial(const std::string& source);
     bool readFromTcp(const std::string& source);

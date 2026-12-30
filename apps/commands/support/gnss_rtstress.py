@@ -140,7 +140,9 @@ def shift_gps_frame_time(frame: bytes, delta_s: int) -> bytes:
         carry = (toe + unit) // wrap
         toe_new = (toe + unit) % wrap
         toc_new = (toc + unit) % wrap
-        d_omega = int(round(OMEGA_E * delta_s / math.pi * (1 << 31)))
+        # The node is referenced to the start of the week of toe, so a week
+        # crossed by toe takes its share of the rotation out again.
+        d_omega = int(round(OMEGA_E * (delta_s - carry * GPS_WEEK_SECONDS) / math.pi * (1 << 31)))
         omega_new = omega0 + d_omega
         omega_new = ((omega_new + (1 << 31)) % (1 << 32)) - (1 << 31)
         _set_bits(buf, payload_bit + 18, 10, (week + carry) % 1024)

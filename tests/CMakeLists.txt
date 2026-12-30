@@ -440,6 +440,16 @@ if(GTest_FOUND)
         python_realtime_stress_tests
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}" TIMEOUT 240
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME python_live_memory_tests
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_live_memory.py
+        )
+        set_tests_properties(
+            python_live_memory_tests
+            PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}" TIMEOUT 240 LABELS core
+        )
+    endif()
     add_test(
         NAME python_gnss_reproduce_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gnss_reproduce.py
