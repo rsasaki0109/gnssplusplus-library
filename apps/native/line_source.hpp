@@ -1,5 +1,5 @@
 #pragma once
-// Text lines from a file, stdin, a TCP connection or a serial port.
+// Text lines or bytes from a file, stdin, a TCP connection or a serial port.
 
 #include "serial_port_common.hpp"
 
@@ -57,7 +57,7 @@ public:
             live_ = true;
             return true;
         }
-        file_.open(source);
+        file_.open(source, std::ios::binary);
         return static_cast<bool>(file_);
 #endif
     }
@@ -81,33 +81,15 @@ public:
     bool read(std::vector<std::string>* lines) {
         lines->clear();
 #ifndef _WIN32
-        char chunk[4096];
+        std::string bytes;
         while (lines->empty()) {
-            if (abort_.load()) {
+            if (readBytes(&bytes)) {
+                split(bytes.data(), bytes.size(), lines);
+            } else if (partial_.empty() || abort_.load()) {
                 return false;
+            } else {
+                lines->push_back(std::exchange(partial_, {}));  // the last line may lack its end
             }
-            if (fd_ < 0 || !waitForData()) {
-                if (abort_.load() || !connectAgain()) {
-                    return false;
-                }
-                continue;
-            }
-            const ssize_t count = ::read(fd_, chunk, sizeof chunk);
-            if (count < 0 && errno == EINTR) {
-                continue;
-            }
-            if (count > 0) {
-                split(chunk, static_cast<std::size_t>(count), lines);
-                continue;
-            }
-            if (reconnect_) {
-                closeFd();
-                continue;
-            }
-            if (partial_.empty()) {
-                return false;
-            }
-            lines->push_back(std::exchange(partial_, {}));  // the last line may lack its end
         }
         return true;
 #else
@@ -117,6 +99,39 @@ public:
         }
         lines->push_back(line);
         return true;
+#endif
+    }
+
+    /// What has arrived, as it is; waits for something. False at the end. Not together with read().
+    bool readBytes(std::string* bytes) {
+        bytes->resize(4096);
+#ifndef _WIN32
+        while (!abort_.load()) {
+            if (fd_ < 0 || !waitForData()) {
+                if (abort_.load() || !connectAgain()) {
+                    return false;
+                }
+                continue;
+            }
+            const ssize_t count = ::read(fd_, bytes->data(), bytes->size());
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count > 0) {
+                bytes->resize(static_cast<std::size_t>(count));
+                return true;
+            }
+            if (!reconnect_) {
+                return false;
+            }
+            closeFd();
+        }
+        return false;
+#else
+        std::istream& in = source_ == "-" ? std::cin : file_;
+        in.read(bytes->data(), static_cast<std::streamsize>(bytes->size()));
+        bytes->resize(static_cast<std::size_t>(in.gcount()));
+        return !abort_.load() && !bytes->empty();
 #endif
     }
 

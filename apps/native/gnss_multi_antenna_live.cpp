@@ -31,11 +31,14 @@
 #include <libgnss++/io/rinex.hpp>
 #include <libgnss++/io/rtcm.hpp>
 #include <libgnss++/io/rtcm_stream.hpp>
+#include <libgnss++/io/ubx.hpp>
+#include <libgnss++/io/ubx_nav_decode.hpp>
 
 namespace {
 
 struct Options {
     std::vector<std::string> sources;
+    std::vector<bool> ubx;  // per source: u-blox UBX, else RTCM
     std::vector<libgnss::Vector3d> antennas;
     std::string nav_path;
     std::string imu_source;
@@ -60,6 +63,9 @@ void printUsage(const char* name) {
         << "                          ephemerides 1019, 1044, 1045, 1046): tcp://host:port, ntrip://...,\n"
         << "                          serial://<device>?baud=<n>, or a file, which is read as fast as possible.\n"
         << "                          At least three, or with --imu one.\n"
+        << "  --ubx <source>          In place of --obs: the receiver's u-blox UBX data, RXM-RAWX (measurements) and\n"
+        << "                          RXM-SFRBX (ephemerides, so --nav is not needed; one receiver is enough):\n"
+        << "                          serial://<device>?baud=<n>, tcp://host:port, - (stdin), or a file\n"
         << "  --antenna <x,y,z>       Its place on the vehicle (m; x forward, y left, z up)\n"
         << "  --nav <rnx>             Broadcast ephemerides to start with (default: wait for those of the streams)\n"
         << "  --imu <source>          Inertial data as text lines: tcp://host:port, serial://<device>?baud=<n>,\n"
@@ -126,8 +132,9 @@ Options parseArguments(int argc, char* argv[]) {
             }
             return static_cast<int>(v);
         };
-        if (arg == "--obs") {
+        if (arg == "--obs" || arg == "--ubx") {
             o.sources.push_back(value);
+            o.ubx.push_back(arg == "--ubx");
         } else if (arg == "--antenna") {
             const auto place = libgnss_apps::parseAntennaPlace(arg, value);
             if (!place) {
@@ -158,14 +165,17 @@ Options parseArguments(int argc, char* argv[]) {
         }
     }
     if (o.sources.size() != o.antennas.size()) {
-        argumentError("one --antenna per --obs", argv[0]);
+        argumentError("one --antenna per --obs or --ubx", argv[0]);
     }
     if (o.sources.empty() || (o.imu_source.empty() && o.sources.size() < 3)) {
-        argumentError(o.sources.empty() ? "--obs is required" : "without --imu at least three antennas are needed",
+        argumentError(o.sources.empty() ? "--obs or --ubx is required" : "without --imu at least three antennas are needed",
                       argv[0]);
     }
     if (!o.imu_source.empty() && o.sources.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
+    }
+    if (std::count(o.sources.begin(), o.sources.end(), "-") + (o.imu_source == "-" ? 1 : 0) > 1) {
+        argumentError("only one source can be stdin", argv[0]);
     }
     if (!(o.rate_hz >= 0.0) || (o.rate_hz > 0.0 && o.imu_source.empty())) {
         argumentError("--rate must be positive and needs --imu", argv[0]);
@@ -192,6 +202,7 @@ struct Item {
     bool closed = false;
     double arrival_s = 0.0;
     libgnss::io::RTCMMessage message;
+    std::string bytes;               ///< of a UBX source
     std::vector<std::string> lines;  ///< of the IMU
 };
 
@@ -238,7 +249,12 @@ private:
 };
 
 struct Antenna {
-    libgnss::io::RTCMReader reader;
+    bool ubx = false;
+    libgnss_apps::LineSource bytes;  // ubx
+    libgnss::io::UBXStreamDecoder ubx_decoder;
+    std::size_t raw_epochs = 0;
+    bool raw_warning = false;
+    libgnss::io::RTCMReader reader;  // else
     libgnss::io::RTCMStreamDecoder decoder;
     libgnss::io::ObservationEpochAssembler assembler;
     std::thread thread;
@@ -251,12 +267,12 @@ void readAntenna(std::size_t index, Antenna* antenna, Queue* queue) {
         while (true) {
             Item item;
             item.antenna = index;
-            const bool ok = antenna->reader.readMessage(item.message);
+            const bool ok = antenna->ubx ? antenna->bytes.readBytes(&item.bytes) : antenna->reader.readMessage(item.message);
             if (g_interrupted) {
                 break;
             }
             if (!ok) {
-                if (antenna->keep_trying) {
+                if (antenna->keep_trying && !antenna->ubx) {
                     // readMessage() makes the next attempt after its delay; this is for one that returns at once.
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     continue;
@@ -269,7 +285,7 @@ void readAntenna(std::size_t index, Antenna* antenna, Queue* queue) {
             }
         }
     } catch (const std::exception& e) {
-        std::cerr << "Error: " << antenna->reader.source() << ": " << e.what() << "\n";
+        std::cerr << "Error: " << (antenna->ubx ? antenna->bytes.source() : antenna->reader.source()) << ": " << e.what() << "\n";
     }
     Item end;
     end.antenna = index;
@@ -361,6 +377,7 @@ struct Readers {
         }
         for (auto& antenna : antennas) {
             antenna->reader.requestAbort();
+            antenna->bytes.requestAbort();
         }
         for (auto& antenna : antennas) {
             if (antenna->thread.joinable()) {
@@ -401,9 +418,21 @@ int main(int argc, char* argv[]) {
         Readers readers;
         const bool with_imu = !o.imu_source.empty();
         std::size_t live_sources = 0;
-        for (const auto& source : o.sources) {
+        for (std::size_t a = 0; a < o.sources.size(); ++a) {
+            const std::string& source = o.sources[a];
             readers.antennas.push_back(std::make_unique<Antenna>());
             Antenna& antenna = *readers.antennas.back();
+            antenna.ubx = o.ubx[a];
+            if (antenna.ubx) {
+                if (!antenna.bytes.open(source)) {
+                    std::cerr << "Error: cannot open " << source << "\n";
+                    return 1;
+                }
+                live_sources += antenna.bytes.live() ? 1 : 0;
+                antenna.bytes.setReconnect(o.reconnect, o.reconnect_delay_ms);
+                antenna.bytes.setStallTimeoutMs(o.stall_timeout_ms);
+                continue;
+            }
             if (!antenna.reader.open(source)) {
                 std::cerr << "Error: cannot open " << source << "\n";
                 return 1;
@@ -490,6 +519,49 @@ int main(int argc, char* argv[]) {
         std::size_t last_satellites = 0;
         std::size_t last_present = 0;
         double last_slot = -1.0;
+
+        // One for all receivers: what one misses of a satellite's message another may have.
+        libgnss::io::UBXNavDecoder ubx_ephemerides;
+        libgnss::io::UBXNavAcceptConfirm ubx_confirm;
+        std::size_t ubx_subframes = 0;
+        const bool all_ubx = std::find(o.ubx.begin(), o.ubx.end(), false) == o.ubx.end();
+        bool ephemeris_warning = !o.nav_path.empty() || !all_ubx;  // said already, or nothing to say
+
+        const auto decodeUbx = [&](Item& item, Antenna& antenna) {
+            std::vector<libgnss::io::UBXStreamDecoder::Event> events;
+            antenna.ubx_decoder.pushBytes(reinterpret_cast<const uint8_t*>(item.bytes.data()), item.bytes.size(), events);
+            for (auto& event : events) {
+                if (event.has_observation && event.observation.time.week > 0) {
+                    ++antenna.raw_epochs;
+                    ubx_ephemerides.setReferenceTime(event.observation.time);
+                    sync.push(item.antenna, std::move(event.observation), item.arrival_s);
+                }
+                if (event.has_sfrbx) {
+                    ++ubx_subframes;
+                    std::vector<libgnss::Ephemeris> fresh;
+                    std::vector<libgnss::io::UBXNavDecoded> copies;
+                    ubx_ephemerides.pushSfrbx(event.sfrbx, fresh, &copies);
+                    for (const auto& copy : copies) {
+                        ubx_confirm.push(copy, nav);
+                    }
+                }
+            }
+        };
+        // Receivers that were not told to send what is needed.
+        const auto warnMissing = [&] {
+            for (std::size_t a = 0; a < readers.antennas.size(); ++a) {
+                Antenna& antenna = *readers.antennas[a];
+                if (antenna.ubx && antenna.raw_epochs == 0 && !antenna.raw_warning) {
+                    antenna.raw_warning = true;
+                    std::cerr << "Warning: antenna " << a + 1 << " sends no measurements (UBX-RXM-RAWX): " << o.sources[a] << "\n";
+                }
+            }
+            if (ubx_subframes == 0 && !ephemeris_warning) {
+                ephemeris_warning = true;
+                std::cerr << "Warning: no receiver sends ephemerides (UBX-RXM-SFRBX) and there is no --nav: no attitude without\n";
+            }
+        };
+        const double begin_s = now();
 
         const auto write = [&](const libgnss::GNSSTime& time, const Eigen::Quaterniond& q,
                                const Eigen::Matrix3d& covariance, double arrival_s) {
@@ -598,12 +670,16 @@ int main(int argc, char* argv[]) {
                         sync.push(item.antenna, std::move(part), item.arrival_s);
                     }
                 };
+                if (antenna.ubx && !item.closed) {
+                    decodeUbx(item, antenna);
+                    continue;
+                }
                 if (item.closed) {
                     push(antenna.assembler.flush());
                     sync.close(item.antenna);
                     --open;
                     if (!o.quiet && live && !g_interrupted) {
-                        std::cerr << "antenna " << item.antenna + 1 << " ended: " << antenna.reader.source() << "\n";
+                        std::cerr << "antenna " << item.antenna + 1 << " ended: " << o.sources[item.antenna] << "\n";
                     }
                     continue;
                 }
@@ -623,6 +699,9 @@ int main(int argc, char* argv[]) {
                         push(antenna.assembler.push(event.observation, event.observation_more_follows));
                     }
                 }
+            }
+            if (live && now() - begin_s > 10.0) {  // a subframe takes 6 s
+                warnMissing();
             }
             while (auto epoch = sync.pop(now())) {
                 pending.push_back(std::move(*epoch));
@@ -667,6 +746,9 @@ int main(int argc, char* argv[]) {
         if (!out) {
             std::cerr << "Error: cannot write " << o.out_path << "\n";
             return 1;
+        }
+        if (!live) {
+            warnMissing();
         }
         if (!o.quiet) {
             std::cerr << epochs << " epochs of " << o.sources.size() << " antennas: "

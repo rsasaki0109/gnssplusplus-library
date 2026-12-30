@@ -4,7 +4,7 @@ What to buy, where to put it, and how to get from cables to roll, pitch and head
 [`gnss multi-antenna`](multi_antenna_attitude.md). Start on the ground with recordings, then live, then fly.
 
 **Nobody has done this with this software yet.** The commands were tried on simulated flights, on a real recording of five
-antennas from survey receivers, and on made-up u-blox files. What a drone's own motors and radios do to the signals is unknown here.
+antennas from survey receivers, and on u-blox data made up from both, also through simulated serial ports. What a drone's own motors and radios do to the signals is unknown here.
 
 ## What you need
 
@@ -91,19 +91,22 @@ antennas gave an attitude at 94 to 96 % of the epochs and with four or five at 9
 
 ## Step 4: live
 
-The ZED-F9P sends RTCM 3 measurements but no orbits, so `--nav` is needed: `nav.rnx` from step 2 if it is
-less than two hours old, otherwise a new recording of a few minutes. For longer runs start again with a new file.
-
-Switch on `CFG-MSGOUT-RTCM_3X_TYPE1077_USB` (GPS), `CFG-MSGOUT-RTCM_3X_TYPE1097_USB` (Galileo) and `CFG-USBOUTPROT-RTCM3X`. Take
-these MSM7 messages, not MSM4 (1074, 1094), which has no Doppler; motion and an IMU need it.
+The settings of step 1 stay. `--ubx` reads each receiver as it is, orbits included:
 
 ```bash
-gnss multi-antenna-live --nav nav.rnx --out - \
-    --obs "serial://<port of 1>?baud=460800" --antenna 0.2,0.2,0 \
-    --obs "serial://<port of 2>?baud=460800" --antenna 0.2,-0.2,0 \
-    --obs "serial://<port of 3>?baud=460800" --antenna -0.2,-0.2,0 \
+gnss multi-antenna-live --out - \
+    --ubx "serial://<port of 1>?baud=460800" --antenna 0.2,0.2,0 \
+    --ubx "serial://<port of 2>?baud=460800" --antenna 0.2,-0.2,0 \
+    --ubx "serial://<port of 3>?baud=460800" --antenna -0.2,-0.2,0 \
   | tee live.csv | gnss attitude-view - --antenna 0.2,0.2,0 --antenna 0.2,-0.2,0 --antenna -0.2,-0.2,0 --open
 ```
+
+**The first attitude takes about half a minute**: a GPS satellite sends its orbit once in 30 s. Wait a minute or two at rest before moving, until
+the column `satellites` stops growing; a satellite whose orbit has not come is not used. With `--nav nav.rnx` from step 2, less than two hours
+old, it starts at once. After 10 s the command says which receiver sends no measurements or that none sends orbits.
+
+A receiver that sends RTCM 3 instead goes in with `--obs`. The ZED-F9P has no orbits in it, so it needs `--nav`, and
+MSM7 messages (1077, 1097), not MSM4, which has no Doppler; motion and an IMU need it.
 
 Tilt the board by hand and watch the page. `antennas` should be 3 in every row and `latency_ms` small; if one is often missing, raise `--max-wait-ms`.
 
