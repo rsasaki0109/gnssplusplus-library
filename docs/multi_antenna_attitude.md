@@ -386,10 +386,10 @@ the error of another flight, for 216 recordings of 8 to 70 s of 12 simulated veh
 | Cells with signals | Recordings | Error with the map: median | Worst |
 |---|---:|---:|---:|
 | below 30 % | 35 | 1.16° | 1.64° |
-| 30 to 50 % | 43 | 0.98° | 1.81° |
-| 50 to 70 % | 32 | 0.89° | 1.49° |
-| 70 to 85 % | 34 | 0.83° | 1.20° |
-| 85 % and more | 72 | 0.68° | 0.97° |
+| 30 to 50 % | 43 | 0.99° | 1.81° |
+| 50 to 70 % | 32 | 0.91° | 1.50° |
+| 70 to 85 % | 34 | 0.83° | 1.19° |
+| 85 % and more | 72 | 0.69° | 0.96° |
 
 So the page says "enough" from 85 % on. That took 20 s of brisk flight or 45 s of calm flight; turning with next to no tilt did not get there in 70 s. It is a rule from
 simulated reflections: on a real vehicle compare with and without the map. `scripts/analysis/study_antenna_map_coverage.py` makes the table
