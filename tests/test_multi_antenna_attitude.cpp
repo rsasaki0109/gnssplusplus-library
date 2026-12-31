@@ -370,6 +370,7 @@ TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
     Eigen::MatrixXd phase(4, 3);
     double worst = 0.0;
     int used = 0;
+    int left_out = 0;
     for (int k = 0; k <= 1200; ++k) {
         const double t = 0.01 * k;
         filter.processImu(turningImu(t));
@@ -391,10 +392,12 @@ TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
             ASSERT_TRUE(filter.initialized());
             worst = std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg);
             used += fix.fixed ? 1 : 0;
+            left_out += filter.leftOut().size() == 3 ? 1 : 0;
         }
     }
     EXPECT_LT(worst, 1.0);
     EXPECT_GT(used, 60);
+    EXPECT_GT(left_out, 60);
     EXPECT_LT(filter.velocity().norm(), 0.2);
 }
 

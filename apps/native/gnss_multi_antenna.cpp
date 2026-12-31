@@ -31,6 +31,7 @@ struct Options {
     std::string method = "joint";
     std::string map_path;
     std::string map_out_path;
+    std::string left_out_path;
     libgnss::attitude::MultiAntennaConfig config;
     libgnss::attitude::BaselineWiseConfig baseline;
     libgnss::attitude::MultiAntennaInertialConfig inertial;
@@ -70,6 +71,7 @@ void printUsage(const char* name) {
         << "                                   epochs closer than this count for less (default: 5)\n"
         << "  --reflections <keep|drop>        With IMU, among buildings: drop leaves out satellites whose\n"
         << "                                   signal does not fit the prediction (default: keep)\n"
+        << "  --reflections-out <csv>          The satellites left out at each epoch (tow, satellite)\n"
         << "  --min-margin <x>                 How much worse the next integers must fit (default: 25)\n"
         << "  --max-tilt <deg>                 Largest tilt searched without IMU (default: 60)\n"
         << "  --elevation-mask-deg <deg>       (default: 10)\n"
@@ -124,6 +126,8 @@ Options parseArguments(int argc, char* argv[]) {
             o.map_path = value;
         } else if (arg == "--antenna-map-out") {
             o.map_out_path = value;
+        } else if (arg == "--reflections-out") {
+            o.left_out_path = value;
         } else if (arg == "--baseline-ratio") {
             o.baseline.min_ratio = number();
         } else if (!libgnss_apps::parseMultiAntennaOption(arg, value, &o.config) &&
@@ -151,6 +155,9 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.imu_path.empty() && o.antennas.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
+    }
+    if (!o.left_out_path.empty() && !o.inertial.drop_reflections) {
+        argumentError("--reflections-out needs --reflections drop", argv[0]);
     }
     if (!(o.config.carrier_sigma_m > 0.0) || !(o.inertial.range_rate_sigma_mps > 0.0)) {
         argumentError("the measurement errors must be positive", argv[0]);
@@ -234,6 +241,15 @@ int main(int argc, char* argv[]) {
 
         libgnss::Vector3d position = libgnss::Vector3d::Zero();
         libgnss::attitude::MultiAntennaInertial filter(body, o.config, o.inertial, map);
+        std::ofstream left_out;
+        if (!o.left_out_path.empty()) {
+            left_out.open(o.left_out_path);
+            if (!left_out) {
+                std::cerr << "Error: cannot write " << o.left_out_path << "\n";
+                return 1;
+            }
+            left_out << "tow,satellite\n" << std::fixed << std::setprecision(3);
+        }
         std::size_t next_imu = 0;
         std::size_t written = 0;
         std::size_t fixed = 0;
@@ -260,6 +276,9 @@ int main(int argc, char* argv[]) {
             Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
             if (!o.imu_path.empty()) {
                 fix = filter.processEpoch(epoch);
+                for (const auto& satellite : filter.leftOut()) {
+                    left_out << time.tow << "," << satellite.toString() << "\n";
+                }
                 if (!filter.initialized()) {
                     continue;
                 }

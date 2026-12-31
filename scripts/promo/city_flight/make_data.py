@@ -3,7 +3,7 @@
 
 The buildings are those of Project PLATEAU (tests/fixtures/plateau).  A made-up flight goes between them, `gnss signal-sim --city-model`
 computes what each of the four antennas receives past and off the walls, and `gnss multi-antenna --imu` finds the attitude, once as it is and
-once without the weak signals (--min-cn0 38).  The paths drawn in the film are traced here with the same rules: straight, stopped by a wall, or off one wall.
+once without the signals it finds to be reflected (--reflections drop, --reflections-out).  The paths drawn in the film are traced here with the same rules: straight, stopped by a wall, or off one wall.
 """
 
 import json
@@ -73,13 +73,17 @@ def main() -> None:
     city = City(found)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        t, p, axes, seconds = study.record(place, study.towers(seed), work, 4 + seed, 40 + 10 * seed)
+        t, p, axes, seconds = study.record(place, study.towers(seed, REST + 3.5), work, 4 + seed, 40 + 10 * seed)
         solved = {}
-        for name, more in (("plain", []), ("strict", ["--min-cn0", "38"])):
+        for name, more in (("plain", []), ("drop", ["--reflections", "drop", "--reflections-out", str(work / "left.csv")])):
             rows, off = study.solve(work, work / f"out_{name}.csv", more)
-            after = rows["tow"] > TOW + REST
+            after = rows["tow"] > TOW + REST + 3.5
             print(name, seed, len(rows), "of", int(seconds * 10), "95 %:", round(float(np.percentile(off[after], 95)), 2), "worst:", round(float(off[after].max()), 2))
             solved[name] = {"t": np.round(rows["tow"] - TOW, 2).tolist(), "R": np.round(turn(rows), 5).reshape(-1, 9).tolist(), "off": np.round(off, 2).tolist(), "used": rows["satellites"].astype(int).tolist()}
+        left = {}  # by tenths of a second
+        for line in (work / "left.csv").read_text().splitlines()[1:]:
+            tow, name = line.split(",")
+            left.setdefault(name, []).append(int(round(10 * (float(tow) - TOW))))
         subprocess.run([*GNSS, "signal-sim", "--nav", str(work / "sky.nav"), "--motion", str(work / "0.csv"), "--gps-week", str(WEEK), "--tow", str(TOW), "--duration", "1", "--obs-interval", "0.5",
                         "--elevation-mask-deg", "10", "--galileo", "--obs-out", str(work / "open.obs"), "--quiet"], check=True)
         subprocess.run([*GNSS, "visibility", "--obs", str(work / "open.obs"), "--nav", str(work / "sky.nav"), "--csv", str(work / "sky.csv"), "--quiet"], check=True)
@@ -108,7 +112,7 @@ def main() -> None:
                     agree += (math.isinf(free) or spot is not None) == (name in heard[round(step, 1)])
         print("traced as simulated:", agree, "of", total)
     data = {"t": np.round(t[::10], 3).tolist(), "p": np.round(p[::10], 3).tolist(), "R": np.round(axes[::10], 5).reshape(-1, 9).tolist(), "places": PLACES, "sats": {k: np.round(v, 5).tolist() for k, v in sats.items()},
-            "ways": ways, "buildings": [[np.round(r, 2).tolist(), round(b, 1), round(h, 1)] for r, b, h in found], "seconds": seconds, **solved}
+            "ways": ways, "buildings": [[np.round(r, 2).tolist(), round(b, 1), round(h, 1)] for r, b, h in found], "seconds": seconds, "left": left, **solved}
     (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))
     tilt = np.degrees(np.arccos(np.clip(axes[:, 2, 2], -1, 1)))
     print("seconds", seconds, "tilt up to", round(float(tilt.max())), "satellites", len(sats))

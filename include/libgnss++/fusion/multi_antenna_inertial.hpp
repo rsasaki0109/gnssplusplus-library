@@ -7,6 +7,7 @@
 
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace libgnss {
 namespace attitude {
@@ -80,6 +81,8 @@ public:
     const Eigen::Vector3d& gyroBias() const { return bg_; }
     Eigen::Matrix3d attitudeCovariance() const { return p_.topLeftCorner<3, 3>(); }
     int restarts() const { return restarts_; }
+    /// With drop_reflections: the satellites the last epoch did without.
+    const std::vector<SatelliteId>& leftOut() const { return left_out_; }
 
 private:
     using Vector12 = Eigen::Matrix<double, 12, 1>;
@@ -123,6 +126,7 @@ private:
     Eigen::Quaterniond apart_ = Eigen::Quaterniond::Identity();  // of the last disagreement, world
     Eigen::Quaterniond first_apart_ = Eigen::Quaterniond::Identity();  // the same of first attitudes without the level
     int first_count_ = 0;
+    std::vector<SatelliteId> left_out_;
     std::map<SatelliteId, GNSSTime> misfit_;                     // when a satellite last did not fit
     double bridged_s_ = 0.0;  // gap not yet confirmed
     std::optional<VelocityAlignment> alignment_;  // after a long gap

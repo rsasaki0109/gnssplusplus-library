@@ -1,5 +1,5 @@
 // Vertical film of a drone between the towers of Nishi-Shinjuku: every signal of the simulation on its way past, into and off the walls, and the
-// attitude that gnss multi-antenna finds from them, with and without the weak ones. One flight, at its own speed.
+// attitude that gnss multi-antenna finds from them, with all of them and without those it finds to be reflected (--reflections drop). One flight, at its own speed.
 // window.frame(n) draws frame n (30 per second) and gives it back as JPEG. Flight, paths and attitudes come from make_data.py.
 import * as THREE from '../../../web/vendor/three/three.min.js';
 import { geometry, makeDrone, placeDrone } from '../../../web/js/dronemodel.js';
@@ -7,16 +7,16 @@ import { roofTriangles } from '../../../web/js/prop_city.js';
 
 const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ja';
 const TEXT = {
-  ja: { heads: [['ビルの谷間で', '衛星の電波を追う'], ['反射にだまされて', '向きが65°ずれる'], ['弱い電波を捨てる', 'ずれは最大2.1°']], tag: 'すべてシミュレーション', real: '等倍速', direct: '直接届く', blocked: 'ビルで遮られる', bounced: 'ビルで反射',
-    plain: 'そのまま計算', strict: '弱い電波を捨てる', off: '姿勢のずれ', count: '機', end: ['10回飛ばして', '60°以上狂った回数'], times: '回', same: '同じ街・同じ衛星で、揺れ方と雑音を変えた模擬飛行', note: 'アンテナ4本＋IMU。実際の街では未確認', city: '建物：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0', arrow: '矢印 ＝ 計算した機首の向き' },
-  en: { heads: [['Between the towers,', 'signal by signal'], ['Fooled by echoes:', '65° off'], ['Drop the weak ones:', '2.1° at most']], tag: 'All simulated', real: 'real time', direct: 'straight', blocked: 'blocked', bounced: 'off a wall',
-    plain: 'As received', strict: 'Weak signals dropped', off: 'Attitude error', count: '', end: ['Ten flights: how many', 'went 60° wrong'], times: '', same: 'Same city and satellites, other weaving and noise, simulated', note: 'Four antennas and an IMU. Not tried in a real city', city: 'Buildings: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0', arrow: 'Arrows: where the nose is computed to point' },
+  ja: { heads: [['ビルの谷間で', '衛星の電波を追う'], ['反射にだまされて', '向きが64°ずれる'], ['反射を見破って外す', 'ずれは最大1.3°']], tag: 'すべてシミュレーション・等倍速', direct: '直接届く', bounced: 'ビルで反射', cut: '計算から外した',
+    plain: 'そのまま計算', drop: '反射を外して計算', count: '機', axis: '姿勢のずれ（矢印 ＝ 計算した機首の向き）', end: ['別の街で200回飛ばして', '10°以上狂った回数'], times: '回', same: '香港とシンガポールの街での模擬飛行。アンテナ4本＋IMU', note: '実験的な機能。実際の街では未確認', city: '建物：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0' },
+  en: { heads: [['Between the towers,', 'signal by signal'], ['Fooled by echoes:', '64° off'], ['Echoes found, cut:', '1.3° at most']], tag: 'All simulated, real time', direct: 'straight', bounced: 'off a wall', cut: 'left out',
+    plain: 'All signals', drop: 'Echoes cut', count: '', axis: 'Attitude error (arrows: where the nose is computed to point)', end: ['200 flights, new cities:', 'over 10° wrong'], times: '', same: 'Simulated in Hong Kong and Singapore. Four antennas and an IMU', note: 'Experimental. Not tried in a real city', city: 'Buildings: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0' },
 }[lang];
-const [W, H, FPS] = [1080, 1920, 30], FONT = 'Inter, "Noto Sans CJK JP", "Noto Sans JP", "IPAPGothic", sans-serif', [BLUE, RED, AMBER, TEAL, PINK] = ['#4fc3ff', '#ff4a3d', '#ffab2e', '#3df0c0', '#ff5a6e'];
+const [W, H, FPS] = [1080, 1920, 30], FONT = 'Inter, "Noto Sans CJK JP", "Noto Sans JP", "IPAPGothic", sans-serif', [BLUE, RED, AMBER, TEAL, PINK, DIM] = ['#4fc3ff', '#ff3b30', '#ffab2e', '#3df0c0', '#ff6fb5', '#6f7aa5'];
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = (x) => { const u = clamp(x); return u * u * (3 - 2 * u); }, mix = (a, b, u) => a + (b - a) * u, V = (...p) => new THREE.Vector3(...p), E = (v) => V(v[0], v[2], -v[1]); // east, north, up to the scene
 const Quaternion = new THREE.Group().quaternion.constructor, Matrix4 = new THREE.Group().matrix.constructor, REPEAT = 1000, ADD = 2; // the vendored three.js does not name them
 const D = await (await fetch('/data/city.json')).json();
-const START = 7.0, END = 22.6, LENGTH = 26.6, TURNS = [10.3, 16.6], when = (s) => START + (s < END ? s : END + (s - END) * 0.5);
+const START = 10.5, END = 22.6, LENGTH = 26.6, TURNS = [10.3, 16.0], when = (s) => START + (s < END ? s : END + (s - END) * 0.5);
 
 const out = document.querySelector('#out'); Object.assign(out, { width: W, height: H }); const ctx = out.getContext('2d');
 function write(words, x, y, size, { color = '#fff', weight = 700, align = 'left', alpha = 1, max = W - 120 } = {}) { ctx.save(); ctx.globalAlpha *= alpha; ctx.textAlign = align; ctx.fillStyle = color; ctx.font = `${weight} ${size}px ${FONT}`; const w = ctx.measureText(words).width; if (w > max) ctx.font = `${weight} ${(size * max) / w}px ${FONT}`; ctx.fillText(words, x, y); ctx.restore(); }
@@ -61,7 +61,7 @@ function glow(at, wide, color, alpha = 1) { if (lit >= GLOWS) return; const m = 
 const spin = (R) => new Quaternion().setFromRotationMatrix(new Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1)), rowsOf = (q) => { const m = new Matrix4().makeRotationFromQuaternion(q).elements; return [m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]]; };
 function flight(t) { const x = clamp(t / (D.t[1] - D.t[0]), 0, D.t.length - 1.001), i = Math.floor(x), u = x - i; return [E(D.p[i].map((v, k) => mix(v, D.p[i + 1][k], u))), spin(D.R[i]).slerp(spin(D.R[i + 1]), u)]; }
 function computed(series, t) { const i = series.t.findLastIndex((x) => x <= t + 1e-6), j = Math.min(i + 1, series.t.length - 1), apart = Math.abs(series.off[j] - series.off[i]) > 15 ? 0 : clamp((t - series.t[i]) / 0.1); return [spin(series.R[i]).slerp(spin(series.R[j]), apart), mix(series.off[i], series.off[j], apart)]; }
-const NAMES = Object.keys(D.sats), state = (name, t) => { const w = D.ways[name], x = clamp(t * 10, 0, w.length - 1.001), i = Math.floor(x), [a, b] = [w[i], w[i + 1]]; let spot = a[1]; if (a[1] && b[1] && Math.hypot(...a[1].map((v, k) => v - b[1][k])) < 6) spot = a[1].map((v, k) => mix(v, b[1][k], x - i)); return { free: a[0] ? (b[0] && Math.abs(b[0] - a[0]) < 8 ? mix(a[0], b[0], x - i) : a[0]) : 0, spot }; };
+const LEFT = Object.fromEntries(Object.entries(D.left).map(([name, list]) => [name, new Set(list)])), NAMES = Object.keys(D.sats), state = (name, t) => { const w = D.ways[name], x = clamp(t * 10, 0, w.length - 1.001), i = Math.floor(x), [a, b] = [w[i], w[i + 1]]; let spot = a[1]; if (a[1] && b[1] && Math.hypot(...a[1].map((v, k) => v - b[1][k])) < 6) spot = a[1].map((v, k) => mix(v, b[1][k], x - i)); return { free: a[0] ? (b[0] && Math.abs(b[0] - a[0]) < 8 ? mix(a[0], b[0], x - i) : a[0]) : 0, spot }; };
 const turnBody = (v, q, place) => E(V(...v).applyQuaternion(q).toArray()).add(place);
 
 function watch(s, t, place) {
@@ -79,17 +79,25 @@ function drawScene(s) {
   const far = 1 - ease(s / 3.2), counts = [0, 0, 0];
   for (const name of NAMES) {
     const d = E(D.sats[name]), { free, spot } = state(name, t), whole = mix(1, 1.5, far);
-    if (free) { counts[1] += 1; const wall = place.clone().addScaledVector(d, free); streak(wall, wall.clone().addScaledVector(d, 170), 3 * whole, RED, 0.6, 0.05); streak(place, wall, 2 * whole, RED, 0.02, 0.2); glow(wall, 70, RED, 0.85); } else counts[0] += 1;
-    if (spot) counts[2] += 1;
+    if (free) { const wall = place.clone().addScaledVector(d, free); streak(wall, wall.clone().addScaledVector(d, 170), 2.4 * whole, DIM, 0.4, 0.04); glow(wall, 34, DIM, 0.5); } else counts[0] += 1;
+    if (spot) counts[1] += 1;
+    // How long the filter has done without it: the way to the antennas breaks at the vehicle.
+    const now = Math.round(t * 10), left = LEFT[name]; let since = -1; if (left?.has(now)) { since = 0; while (since < 12 && left.has(now - since - 1)) since += 1; since = since / 10 + (t * 10 - now) / 10 + 0.05; }
+    const broken = since >= 0 && (spot || !free), gone = broken ? ease(since / 0.35) : 0, flash = broken ? Math.max(0, 1 - since / 0.5) : 0; if (broken) counts[2] += 1;
     D.places.forEach((p, k) => {
       const foot = turnBody([p[0], p[1], p[2] + 0.015], q, place), pulse = (t * 0.85 + 0.41 * NAMES.indexOf(name) + 0.07 * k) % 1, show = k === 0 ? 1 : 1 - far;
-      if (!free) { streak(foot, foot.clone().addScaledVector(d, 260), 2.6 * whole, BLUE, 0.42 * show, 0.03 * show); const a = 7 * (1 - pulse) ** 2; streak(foot.clone().addScaledVector(d, a), foot.clone().addScaledVector(d, a * 1.18 + 0.12), 6, '#c9efff', 0.95 * show); }
-      if (spot) { const wall = E(spot), way = wall.clone().sub(foot), long = way.length(); way.normalize(); streak(foot, wall, 2.8 * whole, AMBER, 0.42 * show); const a = Math.min(long, 7) * (1 - pulse) ** 2; streak(foot.clone().addScaledVector(way, a), foot.clone().addScaledVector(way, Math.min(long, a * 1.18 + 0.12)), 6, '#ffe2a8', 0.95 * show); if (!k) { streak(wall, wall.clone().addScaledVector(d, 200), 3.4 * whole, AMBER, 0.75, 0.03); glow(wall, 110, AMBER, 0.95); } }
+      const ray = (way, long, color, bright, tail) => {
+        const at = (m) => foot.clone().addScaledVector(way, Math.min(m, long));
+        if (gone > 0) { const stop = 0.95 * gone; streak(at(stop), at(long), 3 * whole, RED, 0.6 * show, tail * show); streak(at(0), at(stop), 2.4 * whole, RED, 0.25 * flash * show); if (k === 0 || flash > 0) glow(at(stop), 16 + 46 * flash, RED, (0.55 + 0.45 * flash) * show); return; }
+        streak(at(0), at(long), 2.7 * whole, color, 0.42 * show, tail * show); const a = Math.min(long, 7) * (1 - pulse) ** 2; streak(at(a), at(a * 1.18 + 0.12), 6, bright, 0.95 * show);
+      };
+      if (!free) ray(d, 260, BLUE, '#c9efff', 0.03);
+      if (spot) { const wall = E(spot), way = wall.clone().sub(foot), long = way.length(); if (free || !broken) ray(way.normalize(), long, AMBER, '#ffe2a8', 0.42); if (!k) { const c = broken ? RED : AMBER; streak(wall, wall.clone().addScaledVector(d, 200), 3.2 * whole, c, 0.7, 0.03); glow(wall, 100, c, 0.9); } }
     });
   }
   D.places.forEach((p) => glow(turnBody([p[0], p[1], p[2] + 0.02], q, place), 46 * (1 - far) + 14, '#d8f3ff', 0.5)); beacons.forEach((b, i) => glow(b, 16, RED, 0.25 + 0.6 * ease(Math.sin(2.2 * t + i % 3) * 2)));
   if (far > 0) glow(place, 90 * far, '#ffffff', far);
-  const errors = [D.plain, D.strict].map((series) => computed(series, t)), seen = ease((s - 3) / 0.6); arrow(errors[1][0], place, TEAL, seen); arrow(errors[0][0], place, PINK, seen);
+  const errors = [D.plain, D.drop].map((series) => computed(series, t)), seen = ease((s - 3) / 0.6); arrow(errors[1][0], place, TEAL, seen); arrow(errors[0][0], place, PINK, seen);
   light.setDrawRange(0, used * 6); light.attributes.position.needsUpdate = true; light.attributes.color.needsUpdate = true; for (let i = lit; i < GLOWS; i += 1) glows[i].visible = false;
   camera.aspect = W / H; camera.updateProjectionMatrix(); camera.updateMatrixWorld(); renderer.render(scene, camera); ctx.drawImage(canvas, 0, 0, W, H); return [t, counts, errors.map((e) => e[1])];
 }
@@ -97,17 +105,19 @@ function drawScene(s) {
 // ---------------------------------------------------------------- the words
 function chart(x, y, w, h, t) {
   const from = START, to = START + END, X = (v) => x + (w * (v - from)) / (to - from), Y = (deg) => y + h - (h * Math.min(deg, 72)) / 72; [0, 30, 60].forEach((deg) => { box(x, Y(deg), w, 2, 1, 'rgba(255,255,255,0.16)'); write(`${deg}°`, x - 14, Y(deg) + 9, 26, { align: 'right', weight: 600, color: 'rgba(255,255,255,0.6)' }); });
-  [[D.plain, PINK], [D.strict, TEAL]].forEach(([series, color]) => { ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.beginPath(); let last = null; series.t.forEach((v, i) => { if (v < from || v > Math.min(t, to)) return; if (last === null) ctx.moveTo(X(v), Y(series.off[i])); else ctx.lineTo(X(v), Y(series.off[i])); last = [X(v), Y(series.off[i])]; }); ctx.stroke(); if (last) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(...last, 10, 0, 7); ctx.fill(); } });
+  [[D.plain, PINK], [D.drop, TEAL]].forEach(([series, color]) => { ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.beginPath(); let last = null; series.t.forEach((v, i) => { if (v < from || v > Math.min(t, to)) return; if (last === null) ctx.moveTo(X(v), Y(series.off[i])); else ctx.lineTo(X(v), Y(series.off[i])); last = [X(v), Y(series.off[i])]; }); ctx.stroke(); if (last) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(...last, 10, 0, 7); ctx.fill(); } });
 }
 function drawWords(s, t, counts, off) {
   let g = ctx.createLinearGradient(0, 0, 0, 640); g.addColorStop(0, 'rgba(5,9,22,0.86)'); g.addColorStop(0.55, 'rgba(5,9,22,0.5)'); g.addColorStop(1, 'rgba(5,9,22,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 640); g = ctx.createLinearGradient(0, 1240, 0, H); g.addColorStop(0, 'rgba(5,9,22,0)'); g.addColorStop(0.35, 'rgba(5,9,22,0.72)'); g.addColorStop(1, 'rgba(5,9,22,0.94)'); ctx.fillStyle = g; ctx.fillRect(0, 1240, W, H - 1240);
-  const last = ease((s - END) / 0.5), i = s < TURNS[0] ? 0 : s < TURNS[1] ? 1 : 2, u = i ? ease((s - TURNS[i - 1]) / 0.3) : 1; ctx.save(); ctx.globalAlpha = 1 - last; TEXT.heads[i].forEach((words, n) => write(words, 60, 200 + 118 * n + 22 * (1 - u), 100, { weight: 800, alpha: u, color: n ? [BLUE, PINK, TEAL][i] : '#fff' })); write(`${TEXT.tag}・${TEXT.real}`.replace('・', lang === 'ja' ? '・' : ', '), 62, 384, 34, { weight: 600, color: 'rgba(255,255,255,0.8)' });
-  [[TEXT.direct, BLUE], [TEXT.blocked, RED], [TEXT.bounced, AMBER]].forEach(([words, color], k) => { const x = 60 + 326 * k; box(x, 1432, 48, 10, 5, color); write(words, x + 62, 1448, 32, { weight: 600, max: 246 }); write(`${counts[k]}`, x, 1534, 84, { weight: 800, color }); if (TEXT.count) write(TEXT.count, x + (counts[k] > 9 ? 112 : 62), 1534, 34, { weight: 600, color }); });
-  const there = ease((s - 3) / 0.5); ctx.globalAlpha = there * (1 - last); [[TEXT.plain, PINK, off[0]], [TEXT.strict, TEAL, off[1]]].forEach(([words, color, deg], k) => { const y = 1628 + 122 * k; write(words, 60, y, 32, { weight: 600, max: 330 }); write(`${deg.toFixed(deg < 10 ? 1 : 0)}°`, 60, y + 72, 76, { weight: 800, color }); }); chart(500, 1604, 500, 196, t); write(`${TEXT.off}（${TEXT.arrow}）`.replace('（', lang === 'ja' ? '（' : ' (').replace(/）$/, lang === 'ja' ? '）' : ')'), 420, 1838, 26, { weight: 500, color: 'rgba(255,255,255,0.7)', max: 600 }); ctx.restore();
+  const last = ease((s - END) / 0.5), i = s < TURNS[0] ? 0 : s < TURNS[1] ? 1 : 2, u = i ? ease((s - TURNS[i - 1]) / 0.3) : 1; ctx.save(); ctx.globalAlpha = 1 - last; TEXT.heads[i].forEach((words, n) => write(words, 60, 200 + 118 * n + 22 * (1 - u), 100, { weight: 800, alpha: u, color: n ? [BLUE, PINK, TEAL][i] : '#fff' })); write(TEXT.tag, 62, 384, 34, { weight: 600, color: 'rgba(255,255,255,0.8)' });
+  [[TEXT.direct, BLUE], [TEXT.bounced, AMBER], [TEXT.cut, RED]].forEach(([words, color], k) => { const x = 60 + 326 * k; box(x, 1432, 48, 10, 5, color); write(words, x + 62, 1448, 32, { weight: 600, max: 246 }); write(`${counts[k]}`, x, 1534, 84, { weight: 800, color }); if (TEXT.count) write(TEXT.count, x + (counts[k] > 9 ? 112 : 62), 1534, 34, { weight: 600, color }); });
+  const there = ease((s - 3) / 0.5); ctx.globalAlpha = there * (1 - last); [[TEXT.plain, PINK, off[0]], [TEXT.drop, TEAL, off[1]]].forEach(([words, color, deg], k) => { const y = 1628 + 122 * k; write(words, 60, y, 32, { weight: 600, max: 330 }); write(`${deg.toFixed(deg < 10 ? 1 : 0)}°`, 60, y + 72, 76, { weight: 800, color }); }); chart(500, 1604, 500, 196, t); write(TEXT.axis, 420, 1838, 26, { weight: 500, color: 'rgba(255,255,255,0.7)', max: 600 }); ctx.restore();
   if (last > 0) {
     ctx.save(); ctx.globalAlpha = last; ctx.fillStyle = 'rgba(5,9,22,0.62)'; ctx.fillRect(0, 0, W, H); TEXT.end.forEach((words, n) => write(words, 60, 330 + 122 * n, 98, { weight: 800 }));
-    [[TEXT.plain, PINK, 5], [TEXT.strict, TEAL, 1]].forEach(([words, color, n], k) => { const y = 640 + 330 * k; write(words, 60, y, 48, { weight: 700 }); write(`${n}`, 60, y + 180, 190, { weight: 800, color }); if (TEXT.times) write(TEXT.times, 188, y + 176, 60, { weight: 700, color }); for (let j = 0; j < 10; j += 1) { ctx.globalAlpha = last * ease((s - END - 0.3 - 0.05 * j) / 0.25); box(330 + 68 * j, y + 86, 52, 84, 14, j < n ? color : 'rgba(255,255,255,0.16)'); } ctx.globalAlpha = last; });
-    write(TEXT.same, 60, 1300, 36, { weight: 600, color: 'rgba(255,255,255,0.86)', max: 960 }); write(TEXT.note, 60, 1356, 36, { weight: 600, color: 'rgba(255,255,255,0.86)', max: 960 }); box(60, 1440, 960, 108, 24, 'rgba(255,255,255,0.12)'); ctx.font = '600 34px "DejaVu Sans Mono", monospace'; ctx.fillStyle = '#fff'; ctx.fillText('$ gnss multi-antenna --imu … --min-cn0 38', 92, 1506, 896); write('github.com/rsasaki0109/gnssplusplus-library', 60, 1640, 38, { weight: 700, color: TEAL }); ctx.restore();
+    [[TEXT.plain, PINK, 74], [TEXT.drop, TEAL, 3]].forEach(([words, color, n], k) => { // of 200 flights: docs/multi_antenna_reflections_holdout.md
+      const y = 610 + 350 * k; write(words, 60, y, 48, { weight: 700 }); write(`${n}`, 60, y + 190, 190, { weight: 800, color }); if (TEXT.times) write(TEXT.times, n > 9 ? 312 : 192, y + 186, 60, { weight: 700, color });
+      for (let j = 0; j < 200; j += 1) { ctx.globalAlpha = last * ease((s - END - 0.3 - 0.004 * j) / 0.2); box(420 + 30 * (j % 20), y + 26 + 20 * Math.floor(j / 20), 23, 13, 3, j < n ? color : 'rgba(255,255,255,0.15)'); } ctx.globalAlpha = last; });
+    write(TEXT.same, 60, 1310, 36, { weight: 600, color: 'rgba(255,255,255,0.86)', max: 960 }); write(TEXT.note, 60, 1366, 36, { weight: 600, color: 'rgba(255,255,255,0.86)', max: 960 }); box(60, 1440, 960, 108, 24, 'rgba(255,255,255,0.12)'); ctx.font = '600 34px "DejaVu Sans Mono", monospace'; ctx.fillStyle = '#fff'; ctx.fillText('$ gnss multi-antenna --imu … --reflections drop', 92, 1506, 896); write('github.com/rsasaki0109/gnssplusplus-library', 60, 1640, 38, { weight: 700, color: TEAL }); ctx.restore();
   }
   write(TEXT.city, 60, 1886, 24, { weight: 500, color: 'rgba(255,255,255,0.6)' });
 }

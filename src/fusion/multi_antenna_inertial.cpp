@@ -316,6 +316,7 @@ MultiAntennaEpoch MultiAntennaInertial::withoutReflections(const MultiAntennaEpo
         }
         const auto last = misfit_.find(satellite);
         if (last != misfit_.end() && epoch.time - last->second <= config_.reflection_hold_s) {
+            left_out_.push_back(satellite);
             out.carrier_m.col(j).setConstant(std::numeric_limits<double>::quiet_NaN());
             out.range_rate_mps.col(j).setConstant(std::numeric_limits<double>::quiet_NaN());
         }
@@ -367,6 +368,7 @@ bool MultiAntennaInertial::persists(const Eigen::Quaterniond& alone, Eigen::Quat
 }
 
 MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& given) {
+    left_out_.clear();
     const bool screened = config_.drop_reflections && initialized_ && !alignment_ && confirmed() && last_;
     if (screened && given.time - state_time_ > 0.0 && given.time - state_time_ < 0.5) {
         propagate(last_->gyro_raw_radps, last_->accel_raw, given.time - state_time_);

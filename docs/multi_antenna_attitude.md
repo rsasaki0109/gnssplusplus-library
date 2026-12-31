@@ -210,7 +210,7 @@ and depend on the antenna and receiver. Same streets and satellites every time, 
 **Experimental: `--reflections drop`** (with `--imu`, also in `multi-antenna-live`) leaves out each satellite whose Doppler or carrier phase does not fit the prediction,
 and takes a first or a different attitude only after it was found five times in a row, so that the first one comes a little later. On 200 simulated flights in Hong Kong
 and Singapore that were not used to build it, 3 went more than 10° wrong instead of 74, and the usual (median) 95 % error fell from 4.4 and 7.3° to 1.0 and 1.2°. An attitude is
-there for 88 to 92 % of the time instead of 93 to 95 %. It is off by default: it [missed its own rule](multi_antenna_reflections_holdout.md) twice, by one flight and then narrowly by how often the
+there for 88 to 92 % of the time instead of 93 to 95 %. `--reflections-out left.csv` (not in the live tool) lists which satellites were left out at each epoch. It is off by default: it [missed its own rule](multi_antenna_reflections_holdout.md) twice, by one flight and then narrowly by how often the
 error is far beyond the reported standard deviation (1.07 % of the time, 1 % was allowed), and no real flight among buildings was tried.
 
 Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
