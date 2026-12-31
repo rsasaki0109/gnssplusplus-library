@@ -10,13 +10,13 @@ const TEXT = {
     start: ['飛行中に、アンテナを', '1本ずつ止めてみる'], left: (n) => ['まだ姿勢は出ている', `残り${n}本`], imu: ['アンテナなし。', 'IMUだけで続ける'], lost: ['IMUも止めると、', 'さすがに見失う'], back: ['電波が戻れば', 'すぐ見つけ直す'],
     tag: 'シミュレーションの飛行・実際の速さ', legend: ['機体は本当の姿勢。緑の枠が、その場で計算した姿勢'], antennas: 'アンテナ', imuName: 'IMU', roll: '左右の傾き', pitch: '前後の傾き', heading: '向き',
     error: 'いまの誤差', none: '姿勢が出ていない', since: (a) => `アンテナが止まって ${a} 秒`, worst: (e) => `IMUだけの5秒間も、誤差は最大 ${e}°`, waves: '緑の帯は衛星の方向。動きは大幅に遅くしています',
-    end: ['自分のPCで、', '止めて試せる'], endSub: ['アンテナもIMUも、画面のボタンで止められる', '飛行・電波・IMUは模擬、計算はその場で'], repo: 'github.com/rsasaki0109/gnssplusplus-library', phases: ['4本', '3', '2', '1', 'IMUだけ', 'なし', '復帰'], resultTitle: 'この飛行での、本当の姿勢との差', seconds: '秒',
+    end: ['自分のPCで、', '止めて試せる'], endSub: ['アンテナもIMUも、画面のボタンで止められる', '飛行・電波・IMUは模擬、計算はその場で'], repo: 'github.com/rsasaki0109/gnssplusplus-library', phases: ['4本', '3', '2', '1', 'IMUだけ', 'なし', '復帰'], town: '背景の街は計算と無関係。建物の形と高さ：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0。窓・道路・車・木と周囲の街は想像', resultTitle: 'この飛行での、本当の姿勢との差', seconds: '秒',
   },
   en: {
     start: ['Switching off antennas', 'in flight, one by one'], left: (n) => ['Still an attitude.', `${n} antenna${n > 1 ? 's' : ''} left`], imu: ['No antennas.', 'On with the IMU alone'], lost: ['Without the IMU, too,', 'it is lost'], back: ['Signals back:', 'found again at once'],
     tag: 'Simulated flight · real speed', legend: ['Drone: true attitude. Green frame: computed on the spot'], antennas: 'Antennas', imuName: 'IMU', roll: 'Roll', pitch: 'Pitch', heading: 'Heading',
     error: 'Error now', none: 'No attitude', since: (a) => `${a} s without antennas`, worst: (e) => `At most ${e}° off in 5 s on the IMU alone`, waves: 'Green bands: directions of the satellites, moving far slower than real ones',
-    end: ['Try it', 'on your own PC'], endSub: ['Switch off antennas and IMU on the page', 'Flight, signals and IMU are simulated, the computing is live'], repo: 'github.com/rsasaki0109/gnssplusplus-library', phases: ['4 antennas', '3', '2', '1', 'IMU alone', 'none', 'back'], resultTitle: 'Difference from the truth in this flight', seconds: 's',
+    end: ['Try it', 'on your own PC'], endSub: ['Switch off antennas and IMU on the page', 'Flight, signals and IMU are simulated, the computing is live'], repo: 'github.com/rsasaki0109/gnssplusplus-library', phases: ['4 antennas', '3', '2', '1', 'IMU alone', 'none', 'back'], town: 'The town is only a background. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0. Windows, streets, cars, trees and the town around are made up', resultTitle: 'Difference from the truth in this flight', seconds: 's',
   },
 }[lang];
 const [W, H, FPS] = [1080, 1920, 30]; const [INK, MUTED, TEAL, RED, PAPER] = ['#25282c', '#6a6862', '#00796c', '#c2491d', '#f1ede5'];
@@ -43,7 +43,7 @@ function write(text, x, y, size, { color = INK, weight = 700, align = 'left', al
 function panel(x, y, w, h, r, color, shadow = 0.12) { ctx.save(); ctx.shadowColor = `rgba(40,36,28,${shadow})`; ctx.shadowBlur = 40; ctx.shadowOffsetY = 12; ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); ctx.restore(); }
 const signed = (v) => `${v < -0.5 ? '−' : v >= 0.5 ? '+' : ''}${Math.abs(v).toFixed(0)}°`;
 
-const scene = document.querySelector('#scene'); const drone = makeDroneView(scene, { label: 2, village: { houses: 330, trees: 950, ball: [14, 10] } }); drone.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place));
+const scene = document.querySelector('#scene'); const { buildings } = await (await fetch('/tests/fixtures/multi_antenna_city/scene.json')).json(), drone = makeDroneView(scene, { label: 2, town: { buildings } }); drone.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place));
 const isOff = (i, s) => s >= OFF[i][0] && s < OFF[i][1];
 /** 1 at the moment of a switch, 0 half a second later. */
 const flash = (i, s) => Math.max(...OFF[i].map((at) => (s >= at ? 1 - ease((s - at) / 0.5) : 0)));
@@ -58,9 +58,9 @@ function drawChip(i, s, x, y, w, h) {
 
 function drawFlight(s) {
   const t = zero + FROM + s, real = attitudeAt(truth, t), solved = attitudeAt(live, t); const dark = [0, 1, 2, 3].every((i) => isOff(i, s)), step = STEPS.findLastIndex((at) => s >= at);
-  drone.view.az = 222 - 4.4 * s; drone.view.el = 17 + 4 * Math.sin(s / 2.6); drone.view.dist = mix(1.75, 2.2, ease(s / 2.2));
+  drone.view.az = 214 - 4.2 * s; drone.view.el = 18 + 4 * Math.sin(s / 2.6); drone.view.dist = mix(1.75, 2.2, ease(s / 2.2));
   drone.setFits(solved ? [{ R: solved.R }] : [], Boolean(solved));
-  drone.draw({ R: real.R, used: dark ? [] : SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)), wave: null, shift: 0.07 * s, spin: 34 * s, off: [0, 1, 2, 3].filter((i) => isOff(i, s)) }); ctx.drawImage(scene, -0.06 * W, -0.12 * H, 1.12 * W, 1.12 * H);
+  drone.draw({ R: real.R, used: dark ? [] : SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)), wave: null, shift: 0.07 * s, spin: 34 * s, off: [0, 1, 2, 3].filter((i) => isOff(i, s)), seconds: s }); ctx.drawImage(scene, -0.06 * W, -0.12 * H, 1.12 * W, 1.12 * H);
   const g = ctx.createLinearGradient(0, 0, 0, 640); g.addColorStop(0, 'rgba(241,237,229,0.97)'); g.addColorStop(0.7, 'rgba(241,237,229,0.95)'); g.addColorStop(1, 'rgba(241,237,229,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 640);
   const lines = [TEXT.start, TEXT.left(3), TEXT.left(2), TEXT.left(1), TEXT.imu, TEXT.lost, TEXT.back][step], u = step ? ease((s - STEPS[step]) / 0.22) : 1;
   lines.forEach((line, i) => write(line, 70, 250 + 104 * i + 26 * (1 - u), step && step < 4 && !i ? 62 : 84, { weight: 800, alpha: u, color: step === 5 && i ? RED : INK }));
@@ -72,6 +72,7 @@ function drawFlight(s) {
   const now = errors.findLast(([at]) => at <= s + 1e-6);
   if (solved && now && s - now[0] < 0.25) { write(TEXT.error, 100, 1610, 36, { weight: 600, color: MUTED }); write(`${now[1].toFixed(1)}°`, 330, 1616, 62, { weight: 800 }); } else if (!solved) write(TEXT.none, 100, 1614, 52, { weight: 800, color: RED });
   if (dark) write(TEXT.since((s - STEPS[4]).toFixed(1)), W - 100, 1610, 36, { align: 'right', color: RED, max: 520 }); else if (step === 6) write(TEXT.worst(worst[4].toFixed(1)), W - 100, 1610, 34, { align: 'right', color: TEAL, max: 470 });
+  ctx.fillStyle = 'rgba(241,237,229,0.9)'; ctx.fillRect(0, 1842, W, 78); write(TEXT.town, 60, 1890, 24, { weight: 500, color: MUTED, max: W - 120 });
   write(TEXT.legend[0], 100, 1692, 31, { weight: 500, color: MUTED, max: W - 200 }); write(TEXT.waves, 100, 1742, 25, { weight: 500, color: MUTED, max: W - 200 });
 }
 
@@ -79,7 +80,7 @@ function drawEnd(s) {
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H); TEXT.end.forEach((line, i) => write(line, 70, 330 + 124 * i, 104, { weight: 800 }));
   panel(70, 560, W - 140, 680, 44, '#fffefa'); write(TEXT.resultTitle, 120, 646, 38, { weight: 600, color: MUTED });
   const [left, right, top, bottom] = [190, W - 110, 740, 1130], [a, b] = [5 - FROM, 40 - FROM - 0.5], x = (at) => left + ((at - a) / (b - a)) * (right - left), y = (e) => bottom - (e / 3) * (bottom - top);
-  STEPS.forEach((step, i) => { const from = x(i ? step : a), to = x(STEPS[i + 1] ?? b); ctx.fillStyle = ['#eef3ef', '#e6e2d6', '#dcd6c6', '#cfc7b3', '#c3b99f', '#f3d9cf', '#eef3ef'][i]; ctx.fillRect(from, top, to - from, bottom - top); write(TEXT.phases[i], (from + to) / 2, top - 16, 27, { align: 'center', weight: 700, color: i === 5 ? RED : INK, max: to - from + 8 }); });
+  STEPS.forEach((step, i) => { const from = x(i ? step : a), to = x(STEPS[i + 1] ?? b); ctx.fillStyle = ['#eef3ef', '#e6e2d6', '#dcd6c6', '#cfc7b3', '#c3b99f', '#f3d9cf', '#eef3ef'][i]; ctx.fillRect(from, top, to - from, bottom - top); write(TEXT.phases[i], (from + to) / 2, top - 16, 27, { align: 'center', weight: 700, color: i === 5 ? RED : INK, max: to - from - 6 }); });
   for (let e = 0; e <= 3; e += 1) { ctx.fillStyle = 'rgba(40,36,28,0.14)'; ctx.fillRect(left, y(e) - 1, right - left, 2); write(`${e}°`, left - 16, y(e) + 11, 32, { align: 'right', weight: 600, color: MUTED }); }
   for (let since = 10; since < 40; since += 10) write(`${since}${lang === 'ja' ? '' : ' '}${TEXT.seconds}`, x(since - FROM), bottom + 44, 28, { align: 'center', weight: 500, color: MUTED });
   const drawn = a + (b - a) * ease((s - 0.2) / 1.3); ctx.strokeStyle = TEAL; ctx.lineWidth = 7; ctx.lineJoin = 'round'; ctx.beginPath(); let last = -99;
