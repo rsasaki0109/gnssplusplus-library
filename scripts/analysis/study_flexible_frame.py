@@ -56,6 +56,7 @@ def loads(folder: Path) -> tuple[np.ndarray, np.ndarray]:
     out = np.empty((len(truth), len(PLACES)))
     for k, (x, y, _) in enumerate(PLACES):  # left up is a roll to the right, nose up a pitch up
         out[:, k] = thrust + TURNING * (turning[:, 0] * np.sign(y) + turning[:, 1] * np.sign(x))
+    out[-40:] = out[-41]  # the differences are poor at the end
     out[truth["tow"] < truth["tow"][0] + 3.0] = 0.0
     return out, turns
 
