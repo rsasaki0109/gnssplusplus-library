@@ -151,3 +151,29 @@ fit after it, did not help and were not kept.
 
 **Holdout**, once, nothing changed afterwards: *hurried*, `marunouchi` and `shibuya` 300-379; *ordinary*, `central` and `rafflesplace` 300-379. Sets and conditions as for the third
 holdout, but condition 3 asks for 80 % of the time instead of 85 %, as this change gives time away on purpose.
+
+## Result: passed
+
+| Flights | Options | over 10° | Median of the 95 % errors | Largest error | Time with an attitude | Epochs of condition 4 | Median reported deviation |
+|---|---|---|---|---|---|---|---|
+| hurried, marunouchi | default | 19 of 80 | 3.59° | 143° | 98.6 % | 16.48 % | 1.0° |
+| hurried, marunouchi | `drop`, before | 0 of 80 | 0.89° | 4° | 96.2 % | 0.00 % | 1.1° |
+| hurried, marunouchi | `drop` | 0 of 80 | 0.92° | 7° | 95.8 % | 0.05 % | 1.1° |
+| hurried, shibuya | default | 2 of 80 | 1.58° | 24° | 99.3 % | 3.63 % | 0.6° |
+| hurried, shibuya | `drop`, before | 0 of 80 | 0.66° | 2° | 98.9 % | 0.00 % | 0.6° |
+| hurried, shibuya | `drop` | 0 of 80 | 0.66° | 2° | 98.9 % | 0.00 % | 0.6° |
+| ordinary, central | default | 35 of 80 | 7.04° | 174° | 93.5 % | 25.18 % | 1.4° |
+| ordinary, central | `drop`, before | 3 of 80 | 1.01° | 54° | 91.7 % | 1.01 % | 2.5° |
+| ordinary, central | `drop` | 2 of 80 | 1.04° | 17° | 88.6 % | 0.30 % | 2.4° |
+| ordinary, rafflesplace | default | 36 of 80 | 7.89° | 161° | 95.0 % | 29.87 % | 1.7° |
+| ordinary, rafflesplace | `drop`, before | 1 of 80 | 1.10° | 12° | 91.1 % | 0.12 % | 2.9° |
+| ordinary, rafflesplace | `drop` | 1 of 80 | 1.10° | 16° | 88.0 % | 0.30 % | 2.8° |
+| hurried, both | default | 21 of 160 | 2.38° | 143° | 99.0 % | 9.96 % | 0.8° |
+| hurried, both | `drop`, before | 0 of 160 | 0.77° | 4° | 97.5 % | 0.00 % | 0.7° |
+| hurried, both | `drop` | 0 of 160 | 0.77° | 7° | 97.3 % | 0.02 % | 0.7° |
+| ordinary, both | default | 71 of 160 | 7.50° | 174° | 94.2 % | 27.56 % | 1.6° |
+| ordinary, both | `drop`, before | 4 of 160 | 1.06° | 54° | 91.4 % | 0.57 % | 2.7° |
+| ordinary, both | `drop` | 3 of 160 | 1.06° | 17° | 88.3 % | 0.30 % | 2.6° |
+
+All five conditions are met in both groups. The version before the change would have met them on these flights too, with 4 instead of 3 ordinary flights over 10°: what the change
+clearly does is to keep the largest error down, 17° instead of 54°.
