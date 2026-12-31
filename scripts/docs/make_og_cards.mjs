@@ -112,13 +112,13 @@ const CARDS = [
   },
   {
     name: 'drone',
-    url: 'drone.html#lang=ja&t=14.6',
+    url: 'drone.html#lang=ja&t=16',
     ready: () => /誤差/.test(document.querySelector('#verdict').textContent),
     shot: '#scene',
     title: 'アンテナから<br>ドローンの姿勢を<br>計算する',
     sub: 'RINEXファイルとアンテナの位置から、傾きと向きを3Dで再生。',
     en: 'Drone attitude from several GNSS antennas',
-    foot: 'ブラウザで動く（見本はシミュレーション）',
+    foot: 'ブラウザで動く（見本はシミュレーション）<br><small>建物：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0</small>',
   },
 ];
 
