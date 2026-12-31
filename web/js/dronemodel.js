@@ -1,4 +1,4 @@
-// The drone and the made-up village shared by antennas.html and the film of scripts/promo/drone_waves. x forward, y up, z right; metres.
+// The simple drone and the made-up village: live.html, older films, and antennas.html without its town. x forward, y up, z right; metres.
 import * as THREE from '../vendor/three/three.min.js';
 
 const mat = (c, more = {}) => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide, ...more });

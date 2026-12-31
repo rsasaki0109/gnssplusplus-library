@@ -102,13 +102,14 @@ const CARDS = [
   },
   {
     name: 'antennas',
-    url: 'antennas.html#lang=ja',
+    url: 'antennas.html?full#lang=ja',
+    closer: 3, // steps of the wheel
     ready: () => /通り/.test(document.querySelector('#verdict').textContent),
     shot: '#scene',
     title: '衛星の電波で<br>ドローンの傾きを<br>当てる',
     sub: 'アンテナ4つに届く波のずれ。それに合う姿勢は、何通りある？',
     en: 'How a drone finds its tilt from satellite waves',
-    foot: 'ブラウザで動く（シミュレーション）',
+    foot: 'ブラウザで動く（シミュレーション）<br><small>建物：国交省 PLATEAU（新宿区）を加工、CC&nbsp;BY&nbsp;4.0</small>',
   },
   {
     name: 'drone',
@@ -126,7 +127,7 @@ const browser = await chromium.launch();
 const options = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, locale: 'ja-JP' };
 const page = await browser.newPage(options);
 for (const card of CARDS.filter((c) => !names.length || names.includes(c.name))) {
-  const demo = await browser.newPage(options);
+  const demo = await browser.newPage(card.closer ? { ...options, deviceScaleFactor: 2 } : options);
   const errors = [];
   demo.on('pageerror', (e) => errors.push(e));
   await demo.goto(base + card.url, { waitUntil: 'networkidle' });
@@ -137,6 +138,12 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
   } else {
     if (card.run) await demo.click(card.run);
     await demo.waitForFunction(card.ready, null, { timeout: 300000 });
+    if (card.closer) { // hold the waves first: without a graphics card the whole town takes a second a picture
+      await demo.evaluate(() => { document.querySelector('#waves').click(); });
+      await demo.waitForTimeout(4000);
+      await demo.evaluate(([sel, n]) => { for (let k = 0; k < n; k += 1) document.querySelector(sel).dispatchEvent(new WheelEvent('wheel', { deltaY: -100, cancelable: true })); }, [card.shot, card.closer]);
+      await demo.waitForTimeout(5000);
+    }
   }
   await demo.waitForTimeout(500);
   await demo.evaluate(() => { for (const b of document.querySelectorAll('.map-show')) b.hidden = true; });

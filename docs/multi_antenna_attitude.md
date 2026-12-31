@@ -14,11 +14,13 @@ gnss multi-antenna --nav nav.rnx --imu imu.csv --out attitude.csv \
 output has roll, pitch, heading (forward-right-down in north-east-down), their
 standard deviations, and whether the carrier phase was used at that epoch.
 
-<video src="../drone_waves.mp4" poster="../drone_waves.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="A model drone with four antennas above a village: wave fronts 19 cm apart pass its antennas one after the other, the attitudes that fit fall from endlessly many to five, three and one as satellites are added, then the computed attitude follows the drone in flight"></video>
+<video src="../drone_waves.mp4" poster="../drone_waves.jpg" controls muted playsinline preload="metadata" width="100%" aria-label="A drone with four antennas above a town of towers: wave fronts 19 cm apart pass its antennas one after the other, the attitudes that fit fall from endlessly many to five, three and one as satellites are added, then the computed attitude follows the drone in flight"></video>
 
 [Film](drone_waves.mp4) (33 s, no sound): the simulated flight with tilts to 54° [below](#simulating-the-radio-signals),
-solved by the four antennas without IMU. Wave spacing and drone are to the same scale, the waves are far slower than real and the village is a model.
-The number of attitudes that fit was counted for the film, it is not an output of the command. Made with `scripts/promo/drone_waves/`.
+solved by the four antennas without IMU. Wave spacing and drone are to the same scale, the waves are far slower than real. The town has no part in the computation:
+building outlines and heights are from Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0, the rest is made up.
+The number of attitudes that fit was counted for the film, it is not an output of the command. Made with
+`scripts/promo/drone_waves/`.
 [Try it yourself](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html): tilt the drone and choose the satellites, or
 [compute an attitude in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html) from this flight, a
 piece of the real recording or your own files.

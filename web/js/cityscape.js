@@ -162,12 +162,14 @@ function makeFinish(renderer, samples, corners) {
   };
 }
 
+const wantsAll = () => new URLSearchParams(window.location.search).has('full'); // ?full in the address
+
 /** For a slow machine: call the result with the time of every frame (ms) while the picture moves; after some long ones in a row it calls `easier(crawling)`. */
-export function makePace(easier) { let slow = 0; return (took) => { slow = took > 300 ? slow + 5 : took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; easier(took > 300); } }; }
+export function makePace(easier) { let slow = 0; if (wantsAll()) return () => {}; return (took) => { slow = took > 300 ? slow + 5 : took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; easier(took > 300); } }; }
 
 /** How plain the town of a page should be: false (all of it), true (a phone) or 'least' (no graphics card: the first picture alone would take seconds). `?full` in the address asks for all of it. */
 export function townDetail() {
-  if (new URLSearchParams(window.location.search).has('full')) return false;
+  if (wantsAll()) return false;
   const gl = document.createElement('canvas').getContext('webgl2'), info = gl && gl.getExtension('WEBGL_debug_renderer_info'), name = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : ''; gl?.getExtension('WEBGL_lose_context')?.loseContext();
   return /swiftshader|llvmpipe|softpipe|basic render/i.test(name) ? 'least' : window.matchMedia('(pointer: coarse)').matches;
 }
