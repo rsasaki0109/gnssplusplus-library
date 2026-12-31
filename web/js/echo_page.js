@@ -47,7 +47,7 @@ const KINDS = ['keep', 'drop'], COLOR = { keep: COLORS.fooled, drop: COLORS.clea
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; // since START
 const degrees = (v) => `${v.toFixed(v < 10 ? 1 : 0)}°`;
 
-let [scene, view, kind, time, playing, stamp, queued, problem, seconds, slow] = [null, null, 'keep', START, false, 0, false, null, 0, 0];
+let [scene, view, kind, time, playing, stamp, queued, problem, seconds] = [null, null, 'keep', START, false, 0, false, null, 0];
 const results = {}; // keep, drop: { flight, errors: { t, value }, max, left, commandLine }
 
 const truthAt = (s) => scene.R[Math.max(0, Math.min(scene.R.length - 1, Math.round(s / scene.step)))];
@@ -69,7 +69,7 @@ const save = () => writeHash({ drop: kind === 'drop' ? 1 : '', t: playing ? '' :
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
-  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) { slow = took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; view.easier(); } } if (playing) { time += dt; if (time >= END) time = START; } if (!scene) return;
+  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) view.pace(took); if (playing) { time += dt; if (time >= END) time = START; } if (!scene) return;
   const got = results[kind], solved = got ? attitudeAt(got.flight, time) : null, off = solved ? angleBetween(solved.R, truthAt(time)) : null, fooled = off !== null && off > BAD;
   if (view) { const n = view.draw({ t: time, solved: solved && solved.R, color: COLOR[kind], left: got && got.left }); for (const key of ['direct', 'bounced', 'cut']) $(`#n-${key}`).textContent = String(n[key]); }
   $('#off').textContent = off === null ? '–' : degrees(off); $('#verdict').textContent = !got ? t('computing') : off === null ? t('noneNote') : fooled ? t('wrong') : t(kind === 'drop' ? 'saved' : 'fine'); $('#meter').classList.toggle('fooled', fooled); $('#try').hidden = !(fooled && kind === 'keep');

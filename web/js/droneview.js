@@ -1,7 +1,7 @@
 // 3D view of antennas.html and drone.html: a drone above a town or a made-up village, the wave fronts of the satellites at true spacing and the attitudes that fit.
 import * as THREE from '../vendor/three/three.min.js';
 import { apply, LAMBDA, SATELLITES } from './attitude_search.js';
-import { makeCityscape, STREET, SUN } from './cityscape.js';
+import { makeCityscape, makePace, STREET, SUN } from './cityscape.js';
 import { makeDetailedDrone, makeDetailedRig, makeTripod } from './dronedetail.js';
 import { buildVillage, geometry, isQuad, makeDrone, makeRig, placeDrone } from './dronemodel.js';
 
@@ -32,7 +32,7 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
   const waves = layer(glass(), 2), ghosts = layer(glass({ depthWrite: true }), 1), answer = layer(glass({ depthTest: false }), 4);
   const redo = (mesh, pos, col) => { mesh.geometry.dispose(); mesh.geometry = geometry(pos, col, true); mesh.visible = pos.length > 0; };
   const quad = (pos, col, a, b, c, d, k) => { for (const p of [a, b, c, c, b, d]) { pos.push(p.x, p.y, p.z); col.push(...k); } };
-  const front = rgb(town ? '#04bfa5' : TEAL), dense = town ? 1.7 : 1, answered = rgb(frame || (town ? '#12e6b8' : TEAL)), arm = rgb('#6f7779');
+  const front = rgb(town ? '#04bfa5' : TEAL), dense = town ? 1.7 : 1, answered = rgb(frame || (town ? '#12e6b8' : TEAL)), arm = [...rgb(town ? '#ffffff' : '#6f7779'), town ? 0.9 : 0.5], bold = town ? 1.9 : 1; // ghosts must stand out from the town
 
   /** Wave fronts of one satellite between `near` and `far` metres, `half` = half the width of a front. */
   function fronts(pos, col, u, shift, near, far, half, alpha, rim) {
@@ -49,13 +49,13 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
   function shape() {
     part = []; const add = (g, m, color) => { const q = (g.index ? g.toNonIndexed() : g).attributes; for (let i = 0; i < q.position.count; i += 1) part.push([m(q.position.getX(i), q.position.getY(i), q.position.getZ(i)), color]); };
     places.forEach((p, n) => {
-      const r = Math.hypot(p[0], p[1]), [c, s] = [p[0] / r, p[1] / r]; add(new THREE.BoxGeometry(r, 0.004, 0.006), (x, y, z) => [c * (x + r / 2) - s * z, s * (x + r / 2) + c * z, y], [...arm, 0.5]);
-      add(new THREE.CylinderGeometry(0.02, 0.02, 0.008, 12), (x, y, z) => [p[0] + x, p[1] + z, y], [...rgb(ANTENNA_COLORS[n]), 0.95]);
+      const r = Math.hypot(p[0], p[1]), [c, s] = [p[0] / r, p[1] / r]; add(new THREE.BoxGeometry(r, 0.004 * bold, 0.006 * bold), (x, y, z) => [c * (x + r / 2) - s * z, s * (x + r / 2) + c * z, y], arm);
+      add(new THREE.CylinderGeometry(0.02, 0.02, 0.008 * bold, 12), (x, y, z) => [p[0] + x, p[1] + z, y], [...rgb(ANTENNA_COLORS[n]), 0.95]);
     });
   }
   function setPlaces(next, scale = 1) {
     places = next; reach = scale; const box = reach; Object.assign(sun.shadow.camera, { left: -box, right: box, top: box, bottom: -box }); sun.shadow.camera.updateProjectionMatrix();
-    if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
+    if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); if (!o.material?.userData.kept) o.material?.dispose(); }); }
     drone = isQuad(places) ? (town ? makeDetailedDrone : makeDrone)(places, ANTENNA_COLORS) : (town ? makeDetailedRig : makeRig)(places, ANTENNA_COLORS); if (town) drone.group.traverse((o) => { o.receiveShadow = false; }); /* the shadows of the town are too coarse for it */ scene.add(drone.group); shape();
   }
   /** fits: [{ R }]; `known`: one answer is left, drawn as a green frame. */
@@ -119,8 +119,8 @@ const legs = makeTripod(0.64); legs.position.y = -0.10; stand.add(shade, legs); 
     stand(ground) { stand.visible = Boolean(town && ground); at.copy(stand.visible ? GROUND : HIGH); if (town) Object.assign(view, stand.visible ? { az: 215, el: 12 } : { az: 172, el: 17 }); },
     /** Lays something about the stand: its origin is the middle of the vehicle, the ground 0.75 m below. */
     lay(object) { stand.add(object); },
-    /** Fewer pixels, for a slow machine; false when there is no less. */
-    easier() { if (!city || share < 0.5) return false; share *= 0.75; return true; },
+    /** Call it with the time of every frame (ms): on a slow machine it draws fewer pixels, then fewer things. */
+    pace: makePace((crawling) => { if (!city || (crawling && city.simpler())) return; if (share > 0.5) share *= 0.75; else city.simpler(); }),
     turn(dx, dy) { view.az = (view.az + dx * 0.4 + 360) % 360; view.el = clamp(view.el + dy * 0.3, -12, 85); },
     zoom(k) { view.dist = clamp(view.dist * k, 1, 6); },
   };
