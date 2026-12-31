@@ -112,7 +112,7 @@ const CARDS = [
   },
   {
     name: 'drone',
-    url: 'drone.html#lang=ja&t=16',
+    url: 'drone.html?full#lang=ja&t=16',
     ready: () => /誤差/.test(document.querySelector('#verdict').textContent),
     shot: '#scene',
     title: 'アンテナから<br>ドローンの姿勢を<br>計算する',

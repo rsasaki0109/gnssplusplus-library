@@ -1,6 +1,7 @@
 // echo.html: signals off the walls mislead `gnss multi-antenna` on a simulated flight between towers; a switch leaves them out (--reflections drop).
 import { angleBetween, rotation } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
+import { townDetail } from './cityscape.js';
 import { COLORS, makeCityView } from './cityview.js';
 import { buildMultiAntennaCommand } from './commands.js';
 import { wireView } from './droneview.js';
@@ -90,7 +91,7 @@ async function main() {
   for (const b of $$('[data-lang]')) b.addEventListener('click', () => { setLanguage(b.dataset.lang); labels(); redraw(); if (!playing) save(); }); window.addEventListener('resize', redraw);
   try {
     scene = JSON.parse(await (await sample('city_scene.json')).text());
-    try { view = makeCityView($('#scene'), scene, { slim: window.matchMedia('(pointer: coarse)').matches }); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#stage').hidden = true; $('#no-webgl').hidden = false; }
+    try { view = makeCityView($('#scene'), scene, { slim: townDetail() }); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#stage').hidden = true; $('#no-webgl').hidden = false; }
     const from = Number(hash.t); if (hash.t && Number.isFinite(from)) seek(from); else { seek(OPEN); if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(true); }
     await Promise.all(KINDS.map(compute));
   } catch (error) { console.warn(error); problem = error.message; labels(); }

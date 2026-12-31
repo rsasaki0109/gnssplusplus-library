@@ -2,6 +2,7 @@
 // Files are read in this browser and never sent.
 import { received, SATELLITES } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
+import { townDetail } from './cityscape.js';
 import { buildMultiAntennaCommand } from './commands.js';
 import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary, GAP_S, headingChange, kindOf, median, parseFlight, START_S, STILL_S, TURN_SAMPLE } from './flight_data.js';
@@ -175,7 +176,7 @@ function seek(to) { time = Math.min(length(), Math.max(0, to)); redraw(); }
 const backdrop = sample('city_scene.json').then(async (x) => JSON.parse(await x.text())).catch(() => null); // without it: the made-up village
 async function main() {
   const hash = readHash(); setupLanguage(I18N, hash.lang);
-  try { const town = await backdrop; view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: window.matchMedia('(pointer: coarse)').matches } }); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+  try { const town = await backdrop; view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: townDetail() } }); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   $('#play').addEventListener('click', () => setPlaying(!playing)); $('#seek').addEventListener('input', (e) => { if (playing) setPlaying(false); seek(Number(e.target.value)); }); $('#seek').addEventListener('change', () => job && save());
   for (const b of $$('#methods button')) b.addEventListener('click', () => { const imu = b.dataset.imu === '1'; if (job.own) compute({ ...job, imu }); else openSample(imu); });
   for (const b of $$('#samples button')) b.addEventListener('click', () => { time = 0; if (b.dataset.sample === 'turn') openTurn(); else openSample(false); });
