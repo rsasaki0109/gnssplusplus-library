@@ -205,7 +205,7 @@ def solve(work: Path, out: Path, options: list[str]) -> tuple[np.ndarray, np.nda
     return rows, compare.difference(rows, np.genfromtxt(work / "truth.csv", delimiter=",", names=True))[0]
 
 
-def make(place: Place, seed: int, work: Path) -> None:
+def make(place: Place, seed: int, work: Path, hurried: bool = False) -> None:
     if (work / "done").exists():
         return
     work.mkdir(parents=True, exist_ok=True)
@@ -214,12 +214,15 @@ def make(place: Place, seed: int, work: Path) -> None:
         (work / "done").write_text("")
         return
     rng = np.random.default_rng(2000 + seed)
+    still = REST + 3.5  # at rest for the 2 s from which the tool takes the gyro bias
+    if hurried:
+        still -= 3.5 * np.random.default_rng(5000 + seed).random()
     for attempt in range(40):  # until the rounded and weaving flight keeps clear of the walls too
         try:
             way = route(place, seed + 100 * attempt)
         except RuntimeError:  # the streets are too narrow at this height
             continue
-        flown = fly(way, 2 * math.pi * rng.random(2), 2.5, REST + 3.5)  # at rest for the 2 s from which the tool takes the gyro bias
+        flown = fly(way, 2 * math.pi * rng.random(2), 2.5, still)
         p = flown[1][::50]
         if clearance(place, p[:, 2] - 1.5, p[:, 0], p[:, 1]).min() > 2.0:
             break
@@ -233,7 +236,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--city", action="append", choices=CITIES, required=True)
     parser.add_argument("--flights", default="0-9", help="first-last (default: 0-9)")
-    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True, help="recordings are kept here and used again")
+    parser.add_argument("--hurried", action="store_true", help="lift off up to 3.5 s earlier, during the 2 s of rest (needs its own --work)")
     parser.add_argument("--set", action="append", dest="sets", metavar="NAME: OPTIONS", help='options of `gnss multi-antenna`; repeat for each set (default: "default")')
     parser.add_argument("--json", type=Path, help="write the errors of every flight")
     parser.add_argument("--jobs", type=int, default=4)
@@ -244,7 +248,7 @@ def main() -> int:
     sets = [(s.partition(":")[0].strip(), s.partition(":")[2].split()) for s in args.sets or ["default"]]
     jobs = [(name, seed) for name in places for seed in seeds]
     with ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda job: make(places[job[0]], job[1], args.work / job[0] / str(job[1])), jobs))
+        list(pool.map(lambda job: make(places[job[0]], job[1], args.work / job[0] / str(job[1]), args.hurried), jobs))
 
         def run(job: tuple) -> dict:
             name, seed, k = job
