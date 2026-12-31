@@ -303,10 +303,12 @@ gnss multi-antenna ... --imu imu.csv --antenna-map-out map.csv --out first.csv  
 gnss multi-antenna ... --antenna-map map.csv --out later.csv                     # the same vehicle, with or without the IMU
 ```
 
-<video src="../antenna_map.mp4" poster="../antenna_map.jpg" controls muted playsinline preload="metadata" width="360" aria-label="Signals reach the antennas of a model drone directly and off reflecting faces below them. Then a coloured dome grows above each antenna while two minutes of flight are recorded. In another flight a beam aimed at a target 50 m away by the computed attitude scatters less with the map than without."></video>
+<video src="../antenna_map.mp4" poster="../antenna_map.jpg" controls muted playsinline preload="metadata" width="360" aria-label="Above a town, signals reach the antennas of a drone directly and off reflecting faces below them. Then a coloured dome grows above each antenna while two minutes of flight are recorded. In another flight a beam aimed at a target 50 m away by the computed attitude scatters less with the map than without."></video>
 
 [Film](antenna_map.mp4) (20 s, no sound), all simulated: the domes are the map from ever longer parts of one recording, each computed anew, with their
-relief exaggerated. The vehicle shown is the one of the twelve below that is nearest to their common figures. Made with `scripts/promo/antenna_map/`.
+relief exaggerated. The vehicle shown is the one of the twelve below that is nearest to their common figures. The town is only a
+background. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; the rest of it is made up. Made with
+`scripts/promo/antenna_map/`.
 
 The map has spherical harmonics up to degree 8 for every antenna. How fine it is decides what best foretells parts of the recording that were
 left out; if nothing does, there is no map. It holds for the same antennas at the same places, until something on the vehicle is moved.
