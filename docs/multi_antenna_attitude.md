@@ -190,6 +190,24 @@ After calibration 0.3 µT of offset and 0.5 % of scale are left, and a sample ha
 Earth's field to start with and a velocity with white noise only, which favours it. The errors above 30° come from a filter that goes on
 trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer and radio signals are simulated.
 
+### Between towers
+
+<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, red ones end at a wall, yellow ones come off a wall. A chart shows the attitude error jump to 65 degrees as received, and stay below 2.1 degrees with the weak signals dropped. At the end: 5 of 10 flights went 60 degrees wrong as received, 1 of 10 without the weak signals."></video>
+
+[Film](city_flight.mp4) (27 s, no sound), all simulated: a made-up flight between the buildings of Nishi-Shinjuku, GPS and Galileo L1, four antennas 0.4 m apart and an IMU.
+`signal-sim --city-model` lets walls block and reflect the signals of each antenna; `multi-antenna --imu` computes the attitude. Ten flights with other weaving and noise,
+largest error of each:
+
+| Flight | 0 (film) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| as received | 64.9° | 10.2° | 7.1° | 64.6° | 64.7° | 64.1° | 11.1° | 7.3° | 5.1° | 68.9° |
+| `--min-cn0 38` | 2.1° | 3.2° | 3.0° | 3.7° | 64.8° | 2.7° | 2.8° | 3.0° | 3.0° | 3.3° |
+| reflections 80 dB down | 1.7° | 1.9° | 2.2° | 1.8° | 1.6° | 1.4° | 1.8° | 1.5° | 1.8° | 2.0° |
+
+So the reflections are the cause, and dropping weak signals helps but does not make it safe: one flight in ten still went wrong. The 38 dB-Hz were picked on flight 0,
+and depend on the antenna and receiver. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
+Made with `scripts/promo/city_flight/`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
+
 ## One real recording
 
 Kapralov and Kozlov published the observations of
