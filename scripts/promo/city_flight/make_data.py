@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Data of the film of a drone between the towers of Nishi-Shinjuku: python3 make_data.py OUT_DIR (needs the built tools).
 
+`python3 make_data.py OUT_DIR 0 SAMPLE_DIR` also writes the first 34 s for web/echo.html (tests/fixtures/multi_antenna_city).
+
 The buildings are those of Project PLATEAU (tests/fixtures/plateau).  A made-up flight goes between them, `gnss signal-sim --city-model`
 computes what each of the four antennas receives past and off the walls, and `gnss multi-antenna --imu` finds the attitude, once as it is and
 once without the signals it finds to be reflected (--reflections drop, --reflections-out).  The paths drawn in the film are traced here with the same rules: straight, stopped by a wall, or off one wall.
@@ -65,6 +67,25 @@ class City:
         return free, None if spot is None else np.round(spot, 2).tolist()
 
 
+def write_sample(work: Path, out: Path, data: dict, seconds: float = 34.0) -> None:
+    """The recordings of the antennas and the IMU up to `seconds`, and what the page draws around them."""
+    out.mkdir(parents=True, exist_ok=True)
+    for k in range(4):
+        head, end, body = (work / f"{k}.obs").read_text().partition("END OF HEADER")
+        epochs = body.split("\n> ")
+        text = head + end + "\n> ".join(epochs[: int(seconds * 10) + 2]).rstrip("\n") + "\n"
+        (out / f"ant{k + 1}.obs").write_text("\n".join(line.rstrip() if line[:1] in "GE" and line[1:3].isdigit() else line for line in text.split("\n")))
+    lines = (work / "imu.csv").read_text().splitlines()
+    rows = [line.split(",") for line in lines[1:] if float(line.split(",")[0]) <= TOW + seconds]
+    (out / "imu.csv").write_text("\n".join([lines[0], *(",".join([r[0][:-1], r[1], *(f"{float(v):.3f}" for v in r[2:])]) for r in rows)]) + "\n")
+    (out / "sky.nav").write_text((work / "sky.nav").read_text())
+    many = int(seconds / 0.05) + 1
+    ways = {name: [[free, [round(v, 1) for v in spot] if spot else 0] for free, spot in way[: int(seconds * 10) + 1]] for name, way in data["ways"].items()}
+    scene = {"tow": TOW, "step": 0.05, "p": [[round(v, 2) for v in p] for p in data["p"][:many]], "R": [[round(v, 4) for v in r] for r in data["R"][:many]],
+             "places": data["places"], "sats": data["sats"], "ways": ways, "buildings": data["buildings"]}
+    (out / "scene.json").write_text(json.dumps(scene, separators=(",", ":")) + "\n")
+
+
 def main() -> None:
     out, seed = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 0  # the film is of seed 0; the others are to see whether it is a chance
     out.mkdir(parents=True, exist_ok=True)
@@ -111,8 +132,10 @@ def main() -> None:
                     total += 1
                     agree += (math.isinf(free) or spot is not None) == (name in heard[round(step, 1)])
         print("traced as simulated:", agree, "of", total)
-    data = {"t": np.round(t[::10], 3).tolist(), "p": np.round(p[::10], 3).tolist(), "R": np.round(axes[::10], 5).reshape(-1, 9).tolist(), "places": PLACES, "sats": {k: np.round(v, 5).tolist() for k, v in sats.items()},
-            "ways": ways, "buildings": [[np.round(r, 2).tolist(), round(b, 1), round(h, 1)] for r, b, h in found], "seconds": seconds, "left": left, **solved}
+        data = {"t": np.round(t[::10], 3).tolist(), "p": np.round(p[::10], 3).tolist(), "R": np.round(axes[::10], 5).reshape(-1, 9).tolist(), "places": PLACES, "sats": {k: np.round(v, 5).tolist() for k, v in sats.items()},
+                "ways": ways, "buildings": [[np.round(r, 2).tolist(), round(b, 1), round(h, 1)] for r, b, h in found], "seconds": seconds, "left": left, **solved}
+        if len(sys.argv) > 3:
+            write_sample(work, Path(sys.argv[3]), data)
     (out / "city.json").write_text(json.dumps(data, separators=(",", ":")))
     tilt = np.degrees(np.arccos(np.clip(axes[:, 2, 2], -1, 1)))
     print("seconds", seconds, "tilt up to", round(float(tilt.max())), "satellites", len(sats))

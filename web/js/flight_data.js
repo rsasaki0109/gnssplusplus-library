@@ -10,6 +10,8 @@ export const DRONE_SAMPLE = Object.freeze({
   nav: 'signal_sim.nav',
   antennas: [[SIDE, SIDE, 0], [SIDE, -SIDE, 0], [-SIDE, -SIDE, 0], [-SIDE, SIDE, 0]].map((place, i) => ({ obs: `drone_ant${i + 1}.obs`, place })),
 });
+/** The simulated flight between towers: tests/fixtures/multi_antenna_city, as samples/city_*. */
+export const CITY_SAMPLE = Object.freeze({ nav: 'city_sky.nav', antennas: DRONE_SAMPLE.antennas.map(({ place }, i) => ({ obs: `city_ant${i + 1}.obs`, place })) });
 /** The real recording: tests/fixtures/multi_antenna_turntable, as samples/turntable_*. */
 export const TURN_SAMPLE = Object.freeze({
   nav: 'turntable_igs.nav',
@@ -37,6 +39,13 @@ export function parseFlight(name, text) {
     name, n: rows.length, t: column(0), roll: column(1), pitch: column(2), heading: column(3), rollSigma: column(4), pitchSigma: column(5), headingSigma: column(6),
     fixed: column(7), satellites: column(8), step: steps.length ? steps[steps.length >> 1] : 1,
   };
+}
+
+/** The CSV of --reflections-out: satellite -> the tenths of a second after `tow` at which it was left out. */
+export function parseLeft(text, tow) {
+  const left = new Map();
+  for (const line of text.split(/\r?\n/).slice(1).filter(Boolean)) { const [at, name] = line.split(','); if (!left.has(name)) left.set(name, new Set()); left.get(name).add(Math.round(10 * (Number(at) - tow))); }
+  return left;
 }
 
 /** 'nav', 'obs', 'imu' or null, from the first lines of a file. */

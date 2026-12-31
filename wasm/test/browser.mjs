@@ -707,6 +707,19 @@ try {
   assert.equal(await page.isVisible('#error-box'), false, 'no truth for own files');
   log(`drone page: ${await text('#verdict')} with three antennas`);
 
+  // Drone between towers: the same recording with every signal and without the reflections.
+  await page.goto(`${base}echo.html#lang=en&t=21.6`, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => /^Both computations took/.test(document.querySelector('#status').textContent), null, { timeout: 120000 });
+  assert.equal(await page.isVisible('#scene'), true, 'the city is drawn');
+  assert.deepEqual([await text('#max-keep'), await text('#max-drop')], ['64°', '1.2°']);
+  assert.deepEqual([await text('#off'), await text('#verdict'), await text('#n-cut')], ['64°', 'Fooled by the echoes', '0']);
+  await shot('web_app_echo.png');
+  await page.click('#try');
+  await page.waitForFunction(() => parseFloat(document.querySelector('#off').textContent) < 2 && Number(document.querySelector('#n-cut').textContent) > 0);
+  assert.match(await text('#cmdline'), /--reflections drop/);
+  assert.match(page.url(), /drop=1/);
+  log(`echo page: ${await text('#max-keep')} with every signal, ${await text('#max-drop')} without reflections`);
+
   // Attitude viewer: the bundled drive plays, then files of the visitor's own.
   await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));

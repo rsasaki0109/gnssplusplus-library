@@ -1,7 +1,7 @@
-# three.js for `attitude.html`, `antennas.html` and `drone.html`
+# three.js for `attitude.html`, `antennas.html`, `drone.html` and `echo.html`
 
 `three.min.js`: the parts of [three.js](https://github.com/mrdoob/three.js) 0.188.0 (npm package `three`, MIT, see `LICENSE`)
-that `web/js/attitudeview.js`, `droneview.js` and `dronemodel.js` use, bundled without other changes:
+that `web/js/attitudeview.js`, `droneview.js`, `dronemodel.js`, `cityview.js` and `cityscape.js` use, bundled without other changes:
 
 ```bash
 npm install --ignore-scripts three@0.188.0 esbuild@0.28.2
@@ -12,8 +12,9 @@ npx esbuild entry.js --bundle --minify --format=esm --legal-comments=inline --ou
 
 ```js
 export {
-  BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Fog, Group,
-  HemisphereLight, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhysicalMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry,
-  Scene, SphereGeometry, Vector3, WebGLRenderer,
+  AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, EquirectangularReflectionMapping,
+  Float32BufferAttribute, Fog, Group, HalfFloatType, HemisphereLight, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
+  MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PCFShadowMap, PMREMGenerator, PerspectiveCamera, PlaneGeometry, Points, Quaternion, RepeatWrapping, SRGBColorSpace, Scene,
+  ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
 ```

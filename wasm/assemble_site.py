@@ -56,6 +56,8 @@ SAMPLES = {
        for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "imu.csv", "truth.csv")},
     **{f"turntable_{name}": f"tests/fixtures/multi_antenna_turntable/{name}"
        for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "ant5.obs", "igs.nav")},
+    **{f"city_{name}": f"tests/fixtures/multi_antenna_city/{name}"
+       for name in ("ant1.obs", "ant2.obs", "ant3.obs", "ant4.obs", "imu.csv", "sky.nav", "scene.json")},
     "city_marunouchi.gml": "tests/fixtures/plateau/marunouchi_lod1.gml",
     "city_shibuya.gml": "tests/fixtures/plateau/shibuya_lod1.gml",
     "city_nishishinjuku.gml": "tests/fixtures/plateau/nishishinjuku_lod1.gml",
@@ -89,6 +91,11 @@ the Canyon and Spoofing demos simulate signals from
 
 drone_*: a simulated 40 s flight of a drone with four GPS antennas and an IMU
 (tests/fixtures/multi_antenna_flight/README.md); no real drone.
+
+city_ant*.obs, city_imu.csv, city_sky.nav, city_scene.json: a simulated flight
+of the same kind of drone between the towers of Nishi-Shinjuku, buildings from
+Project PLATEAU (MLIT), CC BY 4.0, modified
+(tests/fixtures/multi_antenna_city/README.md); no real drone.
 
 turntable_*: 40 s of a real recording of five antennas on a turning platform, from
 the supplement of F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761,

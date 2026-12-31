@@ -4,8 +4,8 @@ import { angleBetween, apply, dot, errorDraw, LAMBDA, measure, received, rotatio
 import { ANTENNA_COLORS, makeDroneView, phaseTurn } from './droneview.js';
 import { $, $$, copyLink, currentLang, downloadCanvas, readHash, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
-const NAV_JA = { navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navDrone: 'ドローンの姿勢計算', navGui: 'フル機能GUI', navDocs: '使い方' };
-const NAV_EN = { navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navDrone: 'Drone attitude solver', navGui: 'Full GUI', navDocs: 'How it works' };
+const NAV_JA = { navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navDrone: 'ドローンの姿勢計算', navEcho: '反射した電波を見破る', navGui: 'フル機能GUI', navDocs: '使い方' };
+const NAV_EN = { navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navDrone: 'Drone attitude solver', navEcho: 'Signals off buildings', navGui: 'Full GUI', navDocs: 'How it works' };
 const I18N = {
   ja: {
     ...NAV_JA, pageTitle: '衛星の電波でドローンの傾きを当てる | libgnss++', title: '衛星の電波でドローンの傾きを当てる',
