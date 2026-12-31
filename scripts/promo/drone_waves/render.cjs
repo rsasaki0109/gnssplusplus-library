@@ -1,6 +1,7 @@
-// Render the film of drone_waves/film.js: node render.cjs DATA_DIR OUT.mp4 [en|ja] [only these frames, e.g. 30,280,700]
+// Render the film of drone_waves/film.js: node render.cjs DATA_DIR OUT [en,ja] [only these frames, e.g. 30,280,700]
+// It writes OUT_en.mp4 and OUT_ja.mp4: the town takes most of the time, so both are drawn over one picture.
 // DATA_DIR holds drone.json, made with prepare.py from a flight of scripts/analysis/simulate_drone_flight.py.
-// Needs Playwright with Chromium and ffmpeg. With a list of frames it writes OUT.mp4.<frame>.jpg instead.
+// Needs Playwright with Chromium and ffmpeg. With a list of frames it writes OUT_en.<frame>.jpg instead.
 
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
@@ -9,9 +10,10 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
-const [data, out, lang = 'en', only] = process.argv.slice(2);
+const [data, out, spoken = 'en', only] = process.argv.slice(2);
+const langs = spoken.split(',');
 const ROOT = path.resolve(__dirname, '../../..');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
 const FRAMES = 33 * 30;
 const [W, H] = [1920, 1080];
 
@@ -28,24 +30,27 @@ async function main() {
   await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'drone_waves_'));
   const frames = only ? only.split(',').map(Number) : Array.from({ length: FRAMES }, (_, i) => i);
-  const workers = Math.min(4, os.cpus().length, frames.length);
+  for (const lang of langs) fs.mkdirSync(path.join(work, lang));
+  const workers = Math.min(3, os.cpus().length, frames.length);
   await Promise.all(Array.from({ length: workers }, async (_, k) => {
     const browser = await chromium.launch(); // one each: pages of one browser draw one after the other
     const page = await browser.newPage();
     page.on('pageerror', (error) => { console.error(error.message); process.exitCode = 1; });
-    await page.goto(`http://127.0.0.1:${server.address().port}/scripts/promo/drone_waves/index.html?lang=${lang}`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/scripts/promo/drone_waves/index.html`);
     await page.waitForFunction('window.ready');
     for (let n = k; n < frames.length; n += workers) {
-      const picture = await page.evaluate(([i, w, h]) => window.frame(i, w, h), [frames[n], W, H]);
-      const file = only ? `${out}.${frames[n]}.jpg` : path.join(work, `${String(frames[n]).padStart(4, '0')}.jpg`);
-      fs.writeFileSync(file, Buffer.from(picture.split(',')[1], 'base64'));
+      for (const lang of langs) {
+        const picture = await page.evaluate(([i, w, h, l]) => window.frame(i, w, h, l), [frames[n], W, H, lang]);
+        const file = only ? `${out}_${lang}.${frames[n]}.jpg` : path.join(work, lang, `${String(frames[n]).padStart(4, '0')}.jpg`);
+        fs.writeFileSync(file, Buffer.from(picture.split(',')[1], 'base64'));
+      }
     }
     await browser.close();
   }));
   server.close();
-  if (!only) {
-    execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', '30', '-i', path.join(work, '%04d.jpg'),
-      '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
+  if (!only) for (const lang of langs) {
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-framerate', '30', '-i', path.join(work, lang, '%04d.jpg'),
+      '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', `${out}_${lang}.mp4`]);
   }
   fs.rmSync(work, { recursive: true });
 }
