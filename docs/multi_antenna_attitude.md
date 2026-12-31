@@ -352,6 +352,13 @@ epoch is solved again near its first answer, which adds some 1 to 2 ms (Intel Xe
 
 ### Arms that bend, antennas whose phase centre wanders
 
+<video src="../flexible_frame.mp4" poster="../flexible_frame.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas above a town. One of its arms bends up and a line frame, the computed attitude, leaves the drone by two to three degrees. All four arms bend alike and the frame lies on the drone. Then the points where the antennas receive wander and the frame is off by some four degrees, until a map from another flight brings it back"></video>
+
+[Film](flexible_frame.mp4) (23 s, no sound), all simulated: one of the vehicles below, computed from the four antennas alone. Bends, wandering centres and the
+lean of the computed frame are drawn four times as large, the figures are as computed. The film leaves out the reflections off the vehicle, so its figures
+differ from the table's: 95 % within 0.57° as designed, 3.13° with one arm, 0.58° with all arms, 5.38° with wandering centres and 0.64° with the map too.
+Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the rest of the town is made up. Made with `scripts/promo/flexible_frame/`.
+
 **Simulated**, 12 vehicles with four antennas on 0.4 m by 0.4 m, GPS only, reflections off the vehicle as [above](#comparison), flights with tilts to
 some 50°, the map from a calmer flight of 2 min an hour earlier (`scripts/analysis/study_flexible_frame.py`). Angle error, 95 %:
 
