@@ -4,6 +4,14 @@
 vehicle) from the L1 carrier phase of several GNSS antennas on it, alone or
 with an IMU. No base station and no magnetometer are needed.
 
+<video src="../attitude_overview.mp4" poster="../attitude_overview.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas above a town, a green frame showing its computed attitude. Time stops, and the attitudes that fit the signals fall from endlessly many to five, two and one as satellites are added. Its antennas are switched off one after another and the frame stays on the drone. On a workbench two swapped antenna cables are named and put right. Five antennas on a stand turn by 90 degrees, computed from a real recording as 89.7 degrees"></video>
+
+[Film](attitude_overview.mp4) (32 s, no sound): an overview of this page. Flight and cables are simulated, the turn at the end is
+[a real recording](#one-real-recording) on the ground (F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761, CC BY 4.0, thinned out; the stand is made up); no real drone
+has been tried yet. The number of attitudes that fit was counted as in the
+[browser page](https://rsasaki0109.github.io/gnssplusplus-library/app/antennas.html), it is not an output of the command. Building shapes:
+MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the rest of the town is made up. Made with `scripts/promo/overview/`.
+
 ```bash
 gnss multi-antenna --nav nav.rnx --imu imu.csv --out attitude.csv \
     --obs 0.obs --antenna  0.2,0.2,0  --obs 1.obs --antenna  0.2,-0.2,0 \
