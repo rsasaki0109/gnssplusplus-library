@@ -9,7 +9,7 @@ import { $, $$, currentLang, download, downloadCanvas, readHash, run, sample, se
 
 const I18N = {
   ja: {
-    navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navEcho: 'はね返った電波を見破る', navGui: 'フル機能GUI', navDocs: '使い方',
+    navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navEcho: '反射した電波を見破る', navGui: 'フル機能GUI', navDocs: '使い方',
     pageTitle: 'アンテナのデータからドローンの姿勢を計算する | libgnss++', title: 'アンテナのデータからドローンの姿勢を計算する',
     lead: '機体に載せた複数のGNSSアンテナの観測データから、傾きと向きを計算して3Dで再生します。見本は、シミュレーションの飛行と、実際に記録したデータの2つです。',
     dataFlight: '飛行（シミュレーション）', dataTurn: '回転台（実際の記録）',
