@@ -128,7 +128,7 @@ Not for boats, aircraft or robots that slide or turn in place. A drive that star
 
 ### Have three or four receivers? Please try it
 
-<a href="https://rsasaki0109.github.io/gnssplusplus-library/docs/multi_antenna_attitude/#between-towers"><img src="docs/city_flight.jpg" width="240" alt="Simulated: a drone with four antennas flies between towers at dusk; blue lines are signals that arrive straight, red ones are reflections it leaves out. Opens the page with the film"></a>
+<a href="https://rsasaki0109.github.io/gnssplusplus-library/docs/multi_antenna_attitude/#between-towers"><img src="docs/city_flight.jpg" width="240" alt="Simulated: a drone with four antennas flies between towers at dusk; blue lines are signals that arrive straight, yellow ones are reflections, which put the computed attitude (pink frame) 64 degrees off. Opens the page with the film"></a>
 
 The attitude from several antennas has never been tried on somebody's own receivers. With three or four that give raw carrier phase
 (such as the u-blox ZED-F9P), a board and an open sky, half an hour and one command tell how large its error is, with no reference instrument:

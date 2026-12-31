@@ -192,11 +192,11 @@ trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer 
 
 ### Between towers
 
-<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, yellow ones come off a wall, red ones break off before the vehicle: the filter does without them. A chart shows the attitude error jump to 64 degrees with all signals, and stay below 1.3 degrees with the reflections cut. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 with the reflections cut."></video>
+<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, yellow ones come off a wall. A pink frame, the computed attitude, jumps 64 degrees away from the drone. Then the same flight again without the reflections, now red: a green frame stays on the drone, never more than 1.3 degrees off. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 without the reflections."></video>
 
 [Try it in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html): the same flight with and without the reflections.
 
-[Film](city_flight.mp4) (27 s, no sound), all simulated: a made-up flight between the buildings of Nishi-Shinjuku, GPS and Galileo L1, four antennas 0.4 m apart and an IMU.
+[Film](city_flight.mp4) (24 s, no sound), all simulated: a made-up flight, picked because it goes wrong, between the buildings of Nishi-Shinjuku, GPS and Galileo L1, four antennas 0.4 m apart and an IMU.
 `signal-sim --city-model` lets walls block and reflect the signals of each antenna; `multi-antenna --imu` computes the attitude. Ten flights with other weaving and noise,
 largest error of each:
 
@@ -222,7 +222,7 @@ but also 29 % of those received straight. It is off by default: it
 With real signals, but in the open and with a **simulated IMU**, it does no harm: see [below](#leaving-reflections-out-of-it). With two antennas the first attitude is asked for less, as one baseline
 rarely gives more; of 80 of the simulated flights 6 then went over 10° wrong, 11 if it is not asked for more at all.
 
-Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
+Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0; their windows, the streets, cars and trees and the town around them are made up.
 
 ## One real recording
 
