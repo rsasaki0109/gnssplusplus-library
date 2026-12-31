@@ -15,8 +15,8 @@ their page. `attitude_overview_ja.mp4` (with its poster) is the Japanese version
 `scripts/promo/overview/`; the English page plays the one under `docs/`.
 
 `img/og-*.jpg` are the link preview cards (1200×630, Open Graph and X
-`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html`, `attitude.html`, `antennas.html`, `drone.html` and this
-page name in `og:image`. Remake them after a visible change to a demo:
+`summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html`, `attitude.html`, `antennas.html`, `drone.html`, `echo.html` and this
+page (`og-home.jpg`) name in `og:image`. Remake them after a visible change to a demo:
 
 ```bash
 python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out build-wasm/site/app
