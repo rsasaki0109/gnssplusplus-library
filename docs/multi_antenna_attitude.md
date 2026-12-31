@@ -192,7 +192,7 @@ trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer 
 
 ### Between towers
 
-<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, red ones end at a wall, yellow ones come off a wall. A chart shows the attitude error jump to 65 degrees as received, and stay below 2.1 degrees with the weak signals dropped. At the end: 5 of 10 flights went 60 degrees wrong as received, 1 of 10 without the weak signals."></video>
+<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, yellow ones come off a wall, red ones break off before the vehicle: the filter does without them. A chart shows the attitude error jump to 64 degrees with all signals, and stay below 1.3 degrees with the reflections cut. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 with the reflections cut."></video>
 
 [Film](city_flight.mp4) (27 s, no sound), all simulated: a made-up flight between the buildings of Nishi-Shinjuku, GPS and Galileo L1, four antennas 0.4 m apart and an IMU.
 `signal-sim --city-model` lets walls block and reflect the signals of each antenna; `multi-antenna --imu` computes the attitude. Ten flights with other weaving and noise,
@@ -200,17 +200,20 @@ largest error of each:
 
 | Flight | 0 (film) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| as received | 64.9° | 10.2° | 7.1° | 64.6° | 64.7° | 64.1° | 11.1° | 7.3° | 5.1° | 68.9° |
-| `--min-cn0 38` | 2.1° | 3.2° | 3.0° | 3.7° | 64.8° | 2.7° | 2.8° | 3.0° | 3.0° | 3.3° |
-| reflections 80 dB down | 1.7° | 1.9° | 2.2° | 1.8° | 1.6° | 1.4° | 1.8° | 1.5° | 1.8° | 2.0° |
+| all signals | 63.8° | 42.2° | 3.1° | 63.6° | 63.0° | 70.4° | 1.7° | 2.4° | 2.8° | 72.4° |
+| `--min-cn0 38` | 1.9° | 2.4° | 1.6° | 2.9° | 1.6° | 2.2° | 1.9° | 2.0° | 3.8° | 3.8° |
+| `--reflections drop` | 1.2° | 1.2° | 1.1° | 1.0° | 1.6° | 1.0° | 1.3° | 0.8° | 1.1° | 1.5° |
+| reflections 80 dB down | 1.2° | 1.1° | 1.2° | 1.0° | 1.7° | 1.0° | 1.2° | 0.8° | 1.1° | 1.4° |
 
-So the reflections are the cause, and dropping weak signals helps but does not make it safe: one flight in ten still went wrong. The 38 dB-Hz were picked on flight 0,
-and depend on the antenna and receiver. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
+So the reflections are the cause. Both remedies were tuned on these flights; the 38 dB-Hz depend on the antenna and receiver. The vehicle stands still for the whole
+time the gyro bias is taken from. Where it lifted off 3.5 s earlier and already moved in that time, `--reflections drop` was up to 8.9° wrong at first, and `--min-cn0 38` went 64.8° wrong in
+one flight of the ten. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
 
 **Experimental: `--reflections drop`** (with `--imu`, also in `multi-antenna-live`) leaves out each satellite whose Doppler or carrier phase does not fit the prediction,
 and takes a first or a different attitude only after it was found five times in a row, so that the first one comes a little later. On 200 simulated flights in Hong Kong
 and Singapore that were not used to build it, 3 went more than 10° wrong instead of 74, and the usual (median) 95 % error fell from 4.4 and 7.3° to 1.0 and 1.2°. An attitude is
-there for 88 to 92 % of the time instead of 93 to 95 %. `--reflections-out left.csv` (not in the live tool) lists which satellites were left out at each epoch. It is off by default: it [missed its own rule](multi_antenna_reflections_holdout.md) twice, by one flight and then narrowly by how often the
+there for 88 to 92 % of the time instead of 93 to 95 %. `--reflections-out left.csv` (not in the live tool) lists which satellites were left out at each epoch; in the film 95 % of those received only off a wall,
+but also 29 % of those received straight. It is off by default: it [missed its own rule](multi_antenna_reflections_holdout.md) twice, by one flight and then narrowly by how often the
 error is far beyond the reported standard deviation (1.07 % of the time, 1 % was allowed), and no real flight among buildings was tried.
 
 Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
