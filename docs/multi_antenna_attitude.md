@@ -377,10 +377,41 @@ some 50°, the map from a calmer flight of 2 min an hour earlier (`scripts/analy
 - **Hovering, the IMU helps less**: 2.01° with it at 8 mm, 0.52° with the map too.
 - The maker of the u-blox ANN-MB gives less than 5 mm for the variation of its L1 phase centre
   ([Wielgocka et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8001986)). How much the arms of a drone bend was not found, so the amounts are a choice.
-- Left out: vibration, and arms that swing instead of following the load at once.
+- Left out: vibration, which has [its own section](#rotors-that-shake-the-imu), and arms that swing instead of following the load at once.
 
 Where the map moves the attitude by more than a degree it is read again at the new one. Before, it was read once, and the 8 mm gave 0.96° instead of 0.68°; on
 12 other vehicles, looked at only afterwards, 0.88° and 0.69°.
+
+### Rotors that shake the IMU
+
+**Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
+faster than that comes out as slow turns that are not there, and four antennas with such an IMU are worse than without.
+
+**Simulated**, 12 vehicles, flights and reflections as in the section above, IMU at 200 Hz, two-bladed 10 inch propellers at 85 turns a second in the hover,
+so that the blades pass some 200 times a second in the faster parts (`scripts/analysis/study_vibration.py --first 101`). Angle error, 95 %:
+
+| | Antennas | With IMU | With IMU, `--imu-check on` |
+|---|---|---|---|
+| No vibration | 1.80° | 0.49° | 0.48° |
+| 15 m/s², IMU gives moments | 1.79° | 5.11° | 2.39° |
+| 30 m/s² | 1.80° | 8.40° | 1.97° |
+| 60 m/s² | 1.80° | 12.93° | 1.79° |
+| 30 m/s², IMU gives means | 1.80° | 0.48° | 0.48° |
+| Gyro 1 deg/s off once the rotors run | 1.80° | 0.87° | 1.43° |
+| 3 deg/s | 1.80° | 2.29° | 1.71° |
+| 13 deg/s | 1.80° | 14.03° | 1.79° |
+
+- **The antennas hardly notice.** Arms that swing by 3 mm at some 47 Hz cost them 0.3° (with IMU nothing, with the option 0.2°).
+- `--imu-check on` (also in `multi-antenna-live`, off by default) compares the IMU with the antennas over the last 8 s and trusts it as much less as they differ.
+  `multi-antenna` warns when that was so at more than a tenth of the epochs. **It is a safety net, not a cure**: at 15 m/s² the result is still worse than
+  without the IMU, and with a gyro that is only 1 deg/s off it doubts too much and is worse than without the option.
+- It needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
+- It was tuned on 12 other vehicles, with much the same figures (15 m/s²: 1.90°, 1 deg/s: 0.98°).
+- The levels are standard deviations of the accelerometer: [ArduPilot](https://ardupilot.org/copter/docs/common-measuring-vibration.html) calls less than
+  30 m/s² normally acceptable and more than 60 m/s² nearly always a problem. The first bending of an [F450 arm](https://dergipark.org.tr/en/download/article-file/4811441)
+  was computed at about 47 Hz. How far arms swing, the balance of the rotors, 1.5 kg and the shifts of the gyro are a choice.
+- With 60 turns a second the blades stay clear of 200 Hz, and 15 m/s² gives 0.48° with the IMU as it comes (vehicles 1 to 12). Left out: receivers that
+  lose signals from vibration.
 
 ### Has the vehicle turned and tilted enough?
 
@@ -525,7 +556,7 @@ Compare the heading with a map once.
 
 `--imu` takes the inertial data as lines of text over TCP, a serial port or stdin (`-`): the columns of the IMU file by
 their names, or without names GPS time of week (s), GPS week, acceleration x y z (m/s²) and angular rate x y z (deg/s).
-**The samples need GPS time**, for example from the pulse per second of a receiver. As with files, the vehicle stands still for the first 2 s.
+**The samples need GPS time**, for example from the pulse per second of a receiver, and have to be [filtered against vibration](#rotors-that-shake-the-imu). As with files, the vehicle stands still for the first 2 s.
 
 ```bash
 gnss multi-antenna-live --imu serial:///dev/ttyUSB0?baud=460800 --rate 100 --out attitude.csv \

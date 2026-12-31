@@ -401,6 +401,43 @@ TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
     EXPECT_LT(filter.velocity().norm(), 0.2);
 }
 
+TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
+    // From 5 s on the gyroscope tells of slow turns that are not there, as from vibration that its samples are too few for.
+    const auto farthest = [](bool check, double wrong_dps, int* doubted) {
+        MultiAntennaInertialConfig config;
+        config.check_imu = check;
+        MultiAntennaInertial filter(square(), {}, config);
+        std::mt19937 rng(5);
+        double worst = 0.0;
+        for (int k = 0; k <= 2500; ++k) {
+            const double t = 0.01 * k;
+            auto sample = turningImu(t);
+            if (t > 5.0) {
+                sample.gyro_raw_radps.x() += wrong_dps * kDeg * std::sin(1.5 * (t - 5.0));
+            }
+            filter.processImu(sample);
+            if (k % 10 == 0) {
+                filter.processEpoch(turningEpoch(t, rng));
+                worst = t > 5.0 ? std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg) : 0.0;
+            }
+        }
+        *doubted = filter.doubted();
+        return worst;
+    };
+    int doubted = 0;
+    const double believed = farthest(false, 8.0, &doubted);
+    EXPECT_EQ(doubted, 0);
+    const double checked = farthest(true, 8.0, &doubted);
+    EXPECT_GT(doubted, 100);
+    EXPECT_GT(believed, 8.0);
+    EXPECT_LT(checked, 0.3 * believed);  // it takes a moment to show
+    // Nothing changes while they agree.
+    const double calm = farthest(true, 0.0, &doubted);
+    EXPECT_EQ(doubted, 0);
+    int none = 0;
+    EXPECT_EQ(calm, farthest(false, 0.0, &none));
+}
+
 TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitudeIsKept) {
     // From 6 to 11 s the phases are those of other attitudes, none of which lasts.
     MultiAntennaInertialConfig config;

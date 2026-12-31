@@ -127,6 +127,11 @@ inline bool parseMultiAntennaInertialOption(const std::string& option, const std
             throw std::invalid_argument("--reflections is keep or drop");
         }
         config->drop_reflections = value == "drop";
+    } else if (option == "--imu-check") {
+        if (value != "off" && value != "on") {
+            throw std::invalid_argument("--imu-check is off or on");
+        }
+        config->check_imu = value == "on";
     } else {
         return false;
     }
