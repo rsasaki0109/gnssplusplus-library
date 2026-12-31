@@ -194,6 +194,8 @@ trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer 
 
 <video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, yellow ones come off a wall, red ones break off before the vehicle: the filter does without them. A chart shows the attitude error jump to 64 degrees with all signals, and stay below 1.3 degrees with the reflections cut. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 with the reflections cut."></video>
 
+[Try it in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html): the same flight with and without the reflections.
+
 [Film](city_flight.mp4) (27 s, no sound), all simulated: a made-up flight between the buildings of Nishi-Shinjuku, GPS and Galileo L1, four antennas 0.4 m apart and an IMU.
 `signal-sim --city-model` lets walls block and reflect the signals of each antenna; `multi-antenna --imu` computes the attitude. Ten flights with other weaving and noise,
 largest error of each:

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catching signals that bounce off buildings | libgnss++</title>
+  <meta name="description" content="A simulated drone between towers: see satellite signals bounce off the walls and spoil its attitude, then leave them out. Computed in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ビルではね返った電波を見破る | libgnss++">
+  <meta property="og:description" content="ビルの谷間を飛ぶドローンが、はね返った電波にだまされる。外すとどうなる？ ブラウザの中で計算します（シミュレーション）。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/echo_page.js"></script>
+</head>
+<body class="echo">
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="prop.html" data-i18n="navProp">Radio propagation</a>
+      <a href="antennas.html" data-i18n="navAntennas">Drone attitude from waves</a>
+      <a href="drone.html" data-i18n="navDrone">Drone attitude solver</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/multi_antenna_attitude/" data-i18n="navDocs">How it works</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">Catching signals that bounce off buildings</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <div class="controls" id="switch" role="group" data-i18n-title="switchLabel">
+        <button type="button" class="btn" data-kind="keep" data-i18n="keepAll"></button>
+        <button type="button" class="btn" data-kind="drop" data-i18n="dropThem"></button>
+      </div>
+      <div id="stage">
+        <canvas class="scene" id="scene" aria-label="3D view of the drone, the towers and the signals"></canvas>
+        <div id="meter"><span data-i18n="offAll"></span><b id="off">–</b><span id="verdict" role="status"></span><button type="button" class="btn primary" id="try" data-i18n="saveTry" hidden></button></div>
+        <div id="key"><span class="white" data-i18n="truthArrow"></span><span class="solved" data-i18n="solvedArrow"></span></div>
+      </div>
+      <p class="note" id="no-webgl" data-i18n="noWebgl" hidden></p>
+      <div id="counts">
+        <div class="direct"><span data-i18n="direct"></span><b id="n-direct">–</b></div>
+        <div class="bounced"><span data-i18n="bounced"></span><b id="n-bounced">–</b></div>
+        <div class="cut"><span data-i18n="cut"></span><b id="n-cut">–</b></div>
+      </div>
+      <div class="timebar">
+        <button type="button" class="btn" id="play"></button>
+        <input type="range" id="seek" min="8" max="33.5" step="0.05" value="8" aria-label="time">
+        <span class="note" id="clock">0:00</span>
+      </div>
+      <div class="controls"><button type="button" class="btn" id="jump" data-i18n="jump" disabled></button><span class="note" data-i18n="hint"></span></div>
+    </section>
+
+    <section class="card">
+      <div id="lesson">
+        <figure>
+          <svg viewBox="0 0 220 150" aria-hidden="true"><rect class="tower" x="168" y="22" width="44" height="118" /><path class="ray direct" d="M34 24 L96 112" /><circle class="sat" cx="34" cy="24" r="7" /><path class="drone" d="M78 118 H114 M78 118 v-6 M90 118 v-6 M102 118 v-6 M114 118 v-6" /></svg>
+          <figcaption><b data-i18n="straight"></b><span data-i18n="straightNote"></span></figcaption>
+        </figure>
+        <figure>
+          <svg viewBox="0 0 220 150" aria-hidden="true"><rect class="tower" x="168" y="22" width="44" height="118" /><path class="ray bounced" d="M34 14 L168 66 L96 112" /><circle class="sat" cx="34" cy="14" r="7" /><circle class="spot" cx="168" cy="66" r="6" /><path class="drone" d="M78 118 H114 M78 118 v-6 M90 118 v-6 M102 118 v-6 M114 118 v-6" /></svg>
+          <figcaption><b data-i18n="echo"></b><span data-i18n="echoNote"></span></figcaption>
+        </figure>
+      </div>
+      <h2 data-i18n="result"></h2>
+      <div id="worst">
+        <div class="with"><span data-i18n="keepAll"></span><b id="max-keep">…</b></div>
+        <div class="without"><span data-i18n="dropThem"></span><b id="max-drop">…</b></div>
+      </div>
+      <h2 data-i18n="chartTitle"></h2>
+      <canvas class="angle-chart" id="chart" aria-label="attitude error over time"></canvas>
+      <p class="status" id="status" role="status"></p>
+      <h2 data-i18n="manyTitle"></h2>
+      <p class="note" data-i18n="many"></p>
+      <details>
+        <summary data-i18n="command"></summary>
+        <pre class="cmdline" id="cmdline"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="caveat"></p>
+    <p data-i18n="credits"></p>
+  </footer>
+</body>
+</html>

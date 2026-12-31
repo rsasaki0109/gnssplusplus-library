@@ -44,7 +44,7 @@ import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
 import { cellOutlines, coverage, judge, RINGS } from '../js/live_check.js';
 import { LiveFlight, quantile } from '../js/live_data.js';
-import { attitudeAt, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight } from '../js/flight_data.js';
+import { attitudeAt, CITY_SAMPLE, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight, parseLeft } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv, RTK_COLORS, rtkColor, rtkStats } from '../js/simulatorview.js';
@@ -1617,6 +1617,18 @@ test('drone page: the command of gnss multi-antenna', () => {
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: twice }), /same observation file/);
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0.2, 0.2, 0] }] }), /same place/);
   assert.throws(() => buildMultiAntennaCommand({ nav: 'n', antennas: [...two, { obs: 'c.obs', place: [0, '', 0] }] }), /three numbers/);
+});
+
+test('echo page: leaving out reflections', () => {
+  const cmd = buildMultiAntennaCommand({ ...CITY_SAMPLE, imu: 'city_imu.csv', reflections: 'drop', left: 'left_out.csv' });
+  assert.match(cmd.commandLine, /--imu city_imu\.csv --reflections drop --reflections-out left_out\.csv --out attitude\.csv$/);
+  assert.deepEqual([...cmd.outputs].sort(), ['attitude.csv', 'left_out.csv']);
+  assert.doesNotMatch(buildMultiAntennaCommand({ ...CITY_SAMPLE, imu: 'i.csv', reflections: 'keep' }).commandLine, /reflections/);
+  assert.throws(() => buildMultiAntennaCommand({ ...CITY_SAMPLE, reflections: 'drop' }), /needs an IMU/);
+  const left = parseLeft('tow,satellite\n187202.100,G29\n187202.200,G29\n187202.100,E34\n', 187199.5);
+  assert.deepEqual([...left].map(([k, v]) => [k, [...v]]), [['G29', [26, 27]], ['E34', [26]]]);
+  const scene = JSON.parse(readFileSync(new URL('../../tests/fixtures/multi_antenna_city/scene.json', import.meta.url), 'utf8'));
+  assert.equal(scene.p.length, scene.R.length); assert.deepEqual(Object.keys(scene.ways), Object.keys(scene.sats)); assert.ok(Object.values(scene.ways).every((w) => w.length === 341));
 });
 
 test('live page: rows as they arrive', () => {

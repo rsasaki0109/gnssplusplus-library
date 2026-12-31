@@ -276,3 +276,39 @@ body.daylight {
 .bar-key { margin: 8px 0 0; }
 .bar-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; }
 @media (max-width: 700px) { .check { margin: 0 12px 12px; } }
+
+/* echo.html */
+.echo { --accent: #0f8f74; --keep: #ff6fb5; --drop: #3df0c0; }
+.echo #switch { margin: 0 0 10px; }
+.echo #switch .btn[aria-pressed="true"] { color: #0b1020; font-weight: 700; }
+.echo #switch [data-kind="keep"][aria-pressed="true"] { background: var(--keep); border-color: var(--keep); }
+.echo #switch [data-kind="drop"][aria-pressed="true"] { background: var(--drop); border-color: var(--drop); }
+.echo #stage { position: relative; }
+.echo .scene { aspect-ratio: 16 / 11; }
+.echo #meter { position: absolute; left: 12px; top: 12px; padding: 8px 14px 10px; border-radius: 12px; background: rgba(5, 9, 22, 0.72); display: grid; gap: 2px; font-size: 13.5px; max-width: min(75%, 250px); }
+.echo #meter b { font-size: 46px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.echo #meter.fooled b { color: #ff8a80; }
+.echo #meter .btn { margin-top: 6px; }
+.echo #key { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 14px; font-size: 13px; padding: 4px 10px; border-radius: 8px; background: rgba(5, 9, 22, 0.6); pointer-events: none; }
+.echo #key span::before { content: ""; display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: #fff; }
+.echo[data-kind="keep"] #key .solved::before { background: var(--keep); }
+.echo[data-kind="drop"] #key .solved::before { background: var(--drop); }
+.echo #counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0; }
+.echo #counts div { border-top: 4px solid; padding-top: 4px; font-size: 13.5px; }
+.echo #counts b { display: block; font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.echo #counts .direct { border-color: #4fc3ff; } .echo #counts .bounced { border-color: #ffab2e; } .echo #counts .cut { border-color: #ff3b30; }
+.echo #lesson { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.echo #lesson figure { margin: 0; }
+.echo #lesson svg { width: 100%; display: block; border-radius: 10px; background: #0b1226; }
+.echo #lesson figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.echo #lesson figcaption b { display: block; color: var(--ink); font-size: 14px; }
+.echo svg .tower { fill: #39435c; } .echo svg .sat { fill: #fff; } .echo svg .drone { stroke: #fff; stroke-width: 4; fill: none; stroke-linecap: round; }
+.echo svg .ray { fill: none; stroke-width: 4; stroke-dasharray: 9 7; animation: echo-run 0.9s linear infinite; }
+.echo svg .ray.direct { stroke: #4fc3ff; } .echo svg .ray.bounced { stroke: #ffab2e; } .echo svg .spot { fill: #ffab2e; }
+@keyframes echo-run { to { stroke-dashoffset: -16; } }
+@media (prefers-reduced-motion: reduce) { .echo svg .ray { animation: none; } }
+.echo #worst { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; font-size: 13.5px; }
+.echo #worst div { border-left: 4px solid; padding-left: 10px; } .echo #worst .with { border-color: var(--keep); } .echo #worst .without { border-color: var(--drop); }
+.echo #worst b { display: block; font-size: 34px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.echo .card h2 { margin-top: 12px; }
+@media (max-width: 600px) { .echo .scene { aspect-ratio: 4 / 5; } .echo #meter { left: 8px; top: 8px; padding: 6px 10px 8px; font-size: 12.5px; max-width: 58%; } .echo #meter b { font-size: 34px; } .echo #switch { flex-wrap: nowrap; gap: 8px; } .echo #switch .btn { flex: 1; padding: 8px 4px; font-size: 13px; margin: 0; } }

@@ -7,7 +7,7 @@ import { roofTriangles } from '../../../web/js/prop_city.js';
 
 const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ja';
 const TEXT = {
-  ja: { heads: [['ビルの谷間で', '衛星の電波を追う'], ['反射にだまされて', '向きが64°ずれる'], ['反射を見破って外す', 'ずれは最大1.3°']], tag: 'すべてシミュレーション・等倍速', direct: '直接届く', bounced: 'ビルで反射', cut: '計算から外した',
+  ja: { heads: [['ビルの谷間で', '衛星の電波を追う'], ['反射にだまされて', '姿勢が64°ずれる'], ['反射を見破って外す', 'ずれは最大1.3°']], tag: 'すべてシミュレーション・等倍速', direct: '直接届く', bounced: 'ビルで反射', cut: '計算から外した',
     plain: 'そのまま計算', drop: '反射を外して計算', count: '機', axis: '姿勢のずれ（矢印 ＝ 計算した機首の向き）', end: ['別の街で200回飛ばして', '10°以上狂った回数'], times: '回', same: '香港とシンガポールの街での模擬飛行。アンテナ4本＋IMU', note: '実験的な機能。実際の街では未確認', city: '建物：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0' },
   en: { heads: [['Between the towers,', 'signal by signal'], ['Fooled by echoes:', '64° off'], ['Echoes found, cut:', '1.3° at most']], tag: 'All simulated, real time', direct: 'straight', bounced: 'off a wall', cut: 'left out',
     plain: 'All signals', drop: 'Echoes cut', count: '', axis: 'Attitude error (arrows: where the nose is computed to point)', end: ['200 flights, new cities:', 'over 10° wrong'], times: '', same: 'Simulated in Hong Kong and Singapore. Four antennas and an IMU', note: 'Experimental. Not tried in a real city', city: 'Buildings: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0' },

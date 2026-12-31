@@ -448,7 +448,7 @@ export function buildInfoCommand(opts) {
 
 /**
  * Attitude from several antennas on one vehicle (docs/multi_antenna_attitude.md).
- * opts: { nav, antennas: [{ obs, place: [forward, left, up] in metres }], imu, rest, out, extra, workspaceNames }
+ * opts: { nav, antennas: [{ obs, place: [forward, left, up] in metres }], imu, rest, reflections: 'drop' (needs the IMU; `left` names its list), out, extra, workspaceNames }
  */
 export function buildMultiAntennaCommand(opts) {
   const antennas = opts.antennas || [];
@@ -469,6 +469,11 @@ export function buildMultiAntennaCommand(opts) {
     cmd.input('--imu', opts.imu);
     const rest = finite(opts.rest);
     if (rest !== null) cmd.flag('--rest', rest);
+  }
+  if (opts.reflections === 'drop') {
+    if (!opts.imu) throw new Error('leaving out reflections needs an IMU');
+    cmd.flag('--reflections', 'drop');
+    if (opts.left) cmd.output('--reflections-out', opts.left);
   }
   cmd.output('--out', opts.out || 'attitude.csv');
   cmd.extra(opts.extra, opts.workspaceNames);

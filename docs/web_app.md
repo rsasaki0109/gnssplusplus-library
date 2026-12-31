@@ -60,6 +60,9 @@ Four standalone pages, made to be shared
 - [`drone.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html),
   `gnss multi-antenna` on a simulated flight, a real recording or your own RINEX files, replayed in 3D
   ([below](#attitude-from-several-antennas)).
+- [`echo.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html),
+  a simulated drone between towers: signals that come off the walls tilt its computed attitude, and a switch leaves them
+  out ([below](#signals-off-buildings)).
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.
@@ -77,6 +80,14 @@ It is a small simulation of its own in JavaScript (`web/js/attitude_search.js`),
 receiver, and a satellite less than 10° above the plane of the antennas counts as lost. The count is of least-squares
 answers with residuals within 3.3 times the phase error (at least 4 mm RMS), upside-down ones left out. The settings are
 kept in the link.
+
+## Signals off buildings
+
+`echo.html` runs [`gnss multi-antenna --imu`](multi_antenna_attitude.md#between-towers) twice on the same simulated recording of
+25 s between the towers of Nishi-Shinjuku (`tests/fixtures/multi_antenna_city`): as it is, and with the experimental `--reflections drop`. A signal
+off a wall is late, like an echo; with four of them the computed attitude is up to 64° wrong, mostly in roll, without them at most 1.2°. The drone shows the true attitude, the frame the computed one.
+Blue signals arrive straight, yellow ones off a wall, red ones were left out. The flight was chosen because it goes wrong. The ways of the signals are
+drawn from the simulation; which are left out comes from the tool.
 
 ## Attitude from several antennas
 
