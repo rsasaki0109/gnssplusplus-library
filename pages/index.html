@@ -40,6 +40,17 @@
     .demo h2 { margin: 0 0 6px; font-size: 19px; }
     .demo p { margin: 0; color: var(--muted); font-size: 14.5px; }
     .demo .go { display: inline-block; margin-top: 10px; color: #fda4af; font-weight: 700; font-size: 14px; }
+    .attitude { max-width: 1120px; margin: 0 auto; padding: 8px 24px 26px; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; align-items: center; }
+    .attitude video { width: 100%; aspect-ratio: 9 / 16; border-radius: 14px; border: 1px solid var(--line); display: block; background: #0b1020; }
+    .attitude h2 { margin: 0 0 8px; font-size: 24px; }
+    .attitude > div > p { color: var(--muted); margin: 0 0 14px; }
+    .tries { display: grid; gap: 12px; margin-bottom: 14px; }
+    .tries .demo { flex-direction: row; align-items: center; }
+    .tries .demo img { width: 168px; flex: none; align-self: stretch; }
+    .tries .demo div { padding: 10px 16px; }
+    .tries .demo h3, .tries .demo p { text-wrap: pretty; }
+    .tries .demo h3 { margin: 0 0 2px; font-size: 17px; }
+    @media (max-width: 900px) { .attitude { grid-template-columns: 1fr; } .attitude video { max-width: 340px; margin: 0 auto; } .tries .demo img { width: 116px; } .tries .demo div { padding: 10px 12px; } }
     .wide { max-width: 1120px; margin: 0 auto; padding: 8px 24px 26px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 22px; align-items: center; }
     @media (max-width: 900px) { .wide { grid-template-columns: 1fr; } }
     .wide img { width: 100%; border-radius: 14px; border: 1px solid var(--line); display: block; }
@@ -73,6 +84,7 @@
     <p data-i18n="lead">libgnss++ is a modern C++ GNSS toolkit: SPP, RTK, PPP, CLAS and MADOCA, factor-graph optimisation, and GPS signal simulation with a software receiver. Its command-line tools also run unchanged in the browser (WebAssembly): open a demo below, nothing to install, nothing uploaded.</p>
     <div class="cta">
       <a class="btn primary" href="app/prop.html" data-i18n="ctaTry">Try the 3D propagation demo</a>
+      <a class="btn" href="#attitude" data-i18n="ctaAttitude">Drone attitude from antennas</a>
       <a class="btn" href="app/" data-i18n="ctaGui">Open the browser GUI</a>
       <a class="btn" href="docs/" data-i18n="ctaDocs">Read the docs</a>
     </div>
@@ -121,6 +133,29 @@
     </a>
   </section>
 
+  <section class="attitude" id="attitude">
+    <video id="film" src="docs/attitude_overview.mp4" poster="docs/attitude_overview.jpg" controls muted playsinline preload="none" aria-label="Film: a drone with four antennas finds its attitude, keeps it while antennas are switched off, and notices swapped cables"></video>
+    <div>
+      <h2 data-i18n="attTitle">Which way is the drone tilted? Ask its antennas</h2>
+      <p data-i18n="attText">Four GNSS antennas on one drone give its roll, pitch and heading, without a base station or a magnetometer. Flights are simulated, a turntable was recorded with real antennas; no real drone has been flown with it yet.</p>
+      <div class="tries">
+        <a class="demo" href="app/antennas.html">
+          <img src="img/antennas.jpg" alt="" loading="lazy">
+          <div><h3 data-i18n="antTitle">Tilt a drone, choose the satellites</h3><p data-i18n="antText">Change the antenna spacing and see how many attitudes still fit the waves.</p></div>
+        </a>
+        <a class="demo" href="app/drone.html">
+          <img src="img/drone.jpg" alt="" loading="lazy">
+          <div><h3 data-i18n="droneTitle">Attitude from your own data</h3><p data-i18n="droneText">Drop the RINEX files of several antennas and replay the attitude in 3D.</p></div>
+        </a>
+        <a class="demo" href="app/echo.html">
+          <img src="img/echo.jpg" alt="" loading="lazy">
+          <div><h3 data-i18n="echoTitle">Reflections spoil the attitude</h3><p data-i18n="echoText">Fly between towers, watch reflected signals tip the result, then leave them out.</p></div>
+        </a>
+      </div>
+      <a href="docs/multi_antenna_attitude/" data-i18n="attMore">How it works, results and limits →</a>
+    </div>
+  </section>
+
   <section class="wide">
     <a href="app/"><img src="img/gui.jpg" alt="" loading="lazy"></a>
     <div>
@@ -156,7 +191,7 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         navGui: 'ブラウザGUI', navDocs: 'ドキュメント',
         title: 'GNSS を、電波から測位まで、ブラウザで。',
         lead: 'libgnss++ は C++ の GNSS ツールキットです。単独測位・RTK・PPP・CLAS・MADOCA、ファクターグラフ最適化、GPS 信号シミュレーターとソフトウェア受信機まで。コマンドラインツールはそのまま WebAssembly でブラウザでも動きます。下のデモはインストール不要、データの送信もありません。',
-        ctaTry: '3D 電波伝搬デモを試す', ctaGui: 'ブラウザGUIを開く', ctaDocs: 'ドキュメントを読む',
+        ctaTry: '3D 電波伝搬デモを試す', ctaGui: 'ブラウザGUIを開く', ctaAttitude: 'ドローンの姿勢を出す', ctaDocs: 'ドキュメントを読む',
         skyTitle: 'ビル街の衛星見え方マップ',
         skyText: '渋谷・新宿・丸の内・梅田の路上で、ビルに遮られずに見える衛星はいくつ？ 1時間ごとに地図で。',
         propTitle: 'ビル街の電波伝搬シミュレーター',
@@ -167,6 +202,12 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         simText: '東京やニューヨーク、ロンドンの道をなぞると、そこを走ったときの GPS 信号ができます。I/Q データ、RINEX、正解の軌跡つき。ビルの反射、妨害電波、スプーフィングも。受信機も SDR も要りません。',
         logTitle: 'その GPS ログ、妨害されていない？',
         logText: 'Android スマホや受信機のログを置くと、妨害や偽信号の疑いがある時間と場所を表示します。ファイルは外に送りません。',
+        attTitle: 'アンテナ4つで、ドローンの傾きと向きがわかる',
+        attText: '1機に載せた4つの GNSS アンテナから、左右の傾き・前後の傾き・向きを計算します。基準局も磁気センサーも要りません。飛行はシミュレーション、回転台は本物のアンテナの録音です。実機のドローンではまだ試していません。',
+        antTitle: '傾けて、衛星を選んで試す', antText: 'アンテナの間隔や衛星を変えると、電波の波に合う姿勢が何通り残るかを見られます。',
+        droneTitle: '自分のデータで姿勢を出す', droneText: '複数アンテナの RINEX ファイルを置くと、姿勢を計算して 3D で再生します。',
+        echoTitle: '反射で姿勢が狂う様子を見る', echoText: 'ビルの谷間を飛ばし、反射した電波で狂う姿勢と、反射を外した姿勢を比べます。',
+        attMore: '仕組み・結果・限界（英語）→',
         open: '開く →',
         guiTitle: 'ブラウザで動く RTKLIB 風 GUI',
         guiText: '後処理（単独測位・RTK・RTK+IMU・FGO・PPP、Galileo HAS・BeiDou PPP-B2b・MADOCA・CLAS 補正）、RINEX 変換、グラフ、観測データ表示を手元のファイルで。ファイルはブラウザの外に出ません。',
@@ -186,6 +227,8 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         const v = dict[el.dataset.i18n];
         if (v) el.textContent = v;
       }
+      const film = document.querySelector('#film'), name = lang === 'ja' ? 'img/attitude_overview_ja' : 'docs/attitude_overview';
+      if (film.getAttribute('src') !== `${name}.mp4`) { film.poster = `${name}.jpg`; film.src = `${name}.mp4`; }
       document.documentElement.lang = lang;
       for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
       try { localStorage.setItem('gnsspp-lang', lang); } catch { /* private mode */ }

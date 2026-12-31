@@ -10,7 +10,9 @@ old docs address (`/quickstart/` → `/docs/quickstart/`).
 The page is self-contained: no requests to other sites. `img/*.jpg` are
 screenshots of the demo pages (`web/sky.html`, `prop.html`, `spoof.html`,
 `logcheck.html`, `simulator.html`) and
-of the GUI, taken from the assembled site at 1280 px wide.
+of the GUI, taken from the assembled site at 1280 px wide; `antennas.jpg`, `drone.jpg` and `echo.jpg` show only the 3D scene of
+their page. `attitude_overview_ja.mp4` (with its poster) is the Japanese version of `docs/attitude_overview.mp4`, made with
+`scripts/promo/overview/`; the English page plays the one under `docs/`.
 
 `img/og-*.jpg` are the link preview cards (1200×630, Open Graph and X
 `summary_large_image`) that `web/sky.html`, `prop.html`, `spoof.html`, `logcheck.html`, `simulator.html`, `attitude.html`, `antennas.html`, `drone.html` and this
