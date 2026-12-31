@@ -59,6 +59,8 @@ export function makeCityView(canvas, data, { slim = false } = {}) {
     /** Fewer pixels, for a slow machine; false when there is no less. */
     easier() { if (share < 0.5) return false; share *= 0.75; return true; },
     turn(dx, dy) { yaw += dx * 0.008; lift = clamp(lift + dy * 0.006, -0.5, 1.4); },
+    /** Where the camera is from the drone: round it (0: behind), above it (rad), and how far (m). */
+    look(round, above, away) { [yaw, lift, far] = [round, above, away]; },
     zoom(by) { far = clamp(far * by, 1.1, 40); },
     /** `t` seconds into the flight; `solved` the computed rotation (row major) or null, in `color`; `left` satellite -> Set of tenths of a second at which it was left out. Returns how many signals come straight, off a wall, and are left out. */
     draw({ t, solved, color, left }) {
