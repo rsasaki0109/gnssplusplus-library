@@ -81,6 +81,10 @@ receiver, and a satellite less than 10° above the plane of the antennas counts 
 answers with residuals within 3.3 times the phase error (at least 4 mm RMS), upside-down ones left out. The settings are
 kept in the link.
 
+The town behind the drone here, in `drone.html` and in `echo.html` is scenery. Phones get a plainer one, and a browser
+without a graphics card one without cars, trees and roof equipment; when the picture still moves slowly, more is left out.
+`?full` before the `#` of the address asks for everything.
+
 ## Signals off buildings
 
 `echo.html` runs [`gnss multi-antenna --imu`](multi_antenna_attitude.md#between-towers) twice on the same simulated recording of

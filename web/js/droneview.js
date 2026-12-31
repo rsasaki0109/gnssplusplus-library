@@ -20,7 +20,7 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(34, 1.6, town ? 0.2 : 0.05, town ? 3000 : 500);
   // Where the drone hovers: over the town above every roof, as nothing blocks the signals of the simulated flight.
   const HIGH = town ? new THREE.Vector3(49, 225, 327) : new THREE.Vector3(-14, 34, 14), GROUND = new THREE.Vector3(240, STREET + 0.75, -245), at = HIGH.clone();
-  const sun = new THREE.DirectionalLight(0xffeccf, 2.4), city = town && makeCityscape(renderer, scene, town.buildings, [[at.x, -at.z, at.y]], { light: Boolean(town.slim) }); let share = 1;
+  const sun = new THREE.DirectionalLight(0xffeccf, 2.4), city = town && makeCityscape(renderer, scene, town.buildings, [[at.x, -at.z, at.y]], { light: town.slim }); let share = 1;
   if (!town) { scene.background = new THREE.Color(SKY); scene.fog = new THREE.Fog(SKY, 50, 330); scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 1.7)); }
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1, near: 5, far: 12 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.004; // the drone's own shadow; the ground is too far down to matter

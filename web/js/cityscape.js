@@ -165,7 +165,14 @@ function makeFinish(renderer, samples, corners) {
 /** For a slow machine: call the result with the time of every frame (ms) while the picture moves; after some long ones in a row it calls `easier(crawling)`. */
 export function makePace(easier) { let slow = 0; return (took) => { slow = took > 300 ? slow + 5 : took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; easier(took > 300); } }; }
 
-/** Builds the town into `scene`. `route`: places of the flight (east, north, up) to keep clear of. Returns { update(seconds), render(camera) }. */
+/** How plain the town of a page should be: false (all of it), true (a phone) or 'least' (no graphics card: the first picture alone would take seconds). `?full` in the address asks for all of it. */
+export function townDetail() {
+  if (new URLSearchParams(window.location.search).has('full')) return false;
+  const gl = document.createElement('canvas').getContext('webgl2'), info = gl && gl.getExtension('WEBGL_debug_renderer_info'), name = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : ''; gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return /swiftshader|llvmpipe|softpipe|basic render/i.test(name) ? 'least' : window.matchMedia('(pointer: coarse)').matches;
+}
+
+/** Builds the town into `scene`. `light`: see townDetail. `route`: places of the flight (east, north, up) to keep clear of. Returns { update(seconds), render(camera) }. */
 export function makeCityscape(renderer, scene, buildings, route, { light = false } = {}) {
   let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, pick = (list) => list[Math.floor(rnd() * list.length)]; const time = { value: 0 }, go = { value: new THREE.Vector2() }, uniforms = { uTime: time, uGo: go };
   // Sky, drawn once into a picture that also lights the town and shows in the glass.
@@ -281,10 +288,12 @@ const pos = [], nor = [], lumps = [[0, 0, 0, 0.74], [0.42, 0.16, 0.2, 0.48], [-0
   // What a slow machine can do without: first the small things, then all that is there in many copies.
   const many = scene.children.filter((m) => m.isInstancedMesh), small = many.filter((m) => m.material === things || m.userData.small); let plainer = 0;
   const finish = makeFinish(renderer, light ? 2 : 4, !light);
+  const simpler = () => { plainer += 1; if (plainer > 2) return false; for (const m of [small, many][plainer - 1]) m.visible = false; renderer.shadowMap.needsUpdate = true; return true; };
+  if (light === 'least') { simpler(); simpler(); }
   return {
     counts: { real: real.length, made: made.length, trees: trees.length, cars: cars.length, people: walkers.length },
     /** Leaves out the next lot of detail; false when there is none left. */
-    simpler() { plainer += 1; if (plainer > 2) return false; for (const m of [small, many][plainer - 1]) m.visible = false; renderer.shadowMap.needsUpdate = true; return true; },
+    simpler,
     render(camera, seconds) { time.value = seconds; go.value.set(driven(seconds, 0), driven(seconds, 1)); const v = renderer.getDrawingBufferSize(new THREE.Vector2()); finish.size(v.x, v.y); renderer.setRenderTarget(finish.main); renderer.render(scene, camera); finish.draw(seconds % 7, camera); },
   };
 }

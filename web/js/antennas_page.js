@@ -1,6 +1,7 @@
 // antennas.html: a drone with four antennas, the waves of its satellites and the attitudes that fit them.
 // Everything is computed here (attitude_search.js); no solver of the repository runs on this page.
 import { angleBetween, apply, dot, errorDraw, LAMBDA, measure, received, rotation, SATELLITES, square, tolerance } from './attitude_search.js';
+import { townDetail } from './cityscape.js';
 import { ANTENNA_COLORS, makeDroneView, phaseTurn, wireView } from './droneview.js';
 import { $, $$, copyLink, currentLang, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
@@ -144,7 +145,7 @@ function main() {
   const hash = readHash(); setupLanguage(I18N, hash.lang); load(hash);
   worker = new Worker(new URL('./attitude_search_worker.js', import.meta.url), { type: 'module' }); worker.addEventListener('message', answered);
   sample('city_scene.json').then(async (x) => JSON.parse(await x.text())).catch(() => null).then((town) => { // without it: a made-up village
-    try { view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: window.matchMedia('(pointer: coarse)').matches } }); view.setPlaces(square(state.side / 100)); wireView($('#scene'), view, redraw); if (result) show(); else redraw(); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+    try { view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: townDetail() } }); view.setPlaces(square(state.side / 100)); wireView($('#scene'), view, redraw); if (result) show(); else redraw(); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   });
   for (const key of Object.keys(SLIDERS)) $(`#${key}`).addEventListener('input', (e) => { state[key] = Number(e.target.value); if (key === 'side' && view) { view.setPlaces(square(state.side / 100)); view.setFits([], false); } changed(); });
   $('#sway').addEventListener('click', () => { swaying = !swaying; swayTime = 0; changed(); });
