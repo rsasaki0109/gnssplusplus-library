@@ -206,15 +206,16 @@ largest error of each:
 | reflections 80 dB down | 1.2° | 1.1° | 1.2° | 1.0° | 1.7° | 1.0° | 1.2° | 0.8° | 1.1° | 1.4° |
 
 So the reflections are the cause. Both remedies were tuned on these flights; the 38 dB-Hz depend on the antenna and receiver. The vehicle stands still for the whole
-time the gyro bias is taken from. Where it lifted off 3.5 s earlier and already moved in that time, `--reflections drop` was up to 8.9° wrong at first, and `--min-cn0 38` went 64.8° wrong in
-one flight of the ten. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
+time the gyro bias is taken from. Where it lifts off 3.5 s earlier and already moves in that time, `--min-cn0 38` went
+64.8° wrong in one flight of the ten; `--reflections drop` sees the vehicle move, and all were within 2.1°. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
 
 **Experimental: `--reflections drop`** (with `--imu`, also in `multi-antenna-live`) leaves out each satellite whose Doppler or carrier phase does not fit the prediction,
-and takes a first or a different attitude only after it was found five times in a row, so that the first one comes a little later. On 200 simulated flights in Hong Kong
-and Singapore that were not used to build it, 3 went more than 10° wrong instead of 74, and the usual (median) 95 % error fell from 4.4 and 7.3° to 1.0 and 1.2°. An attitude is
-there for 88 to 92 % of the time instead of 93 to 95 %. `--reflections-out left.csv` (not in the live tool) lists which satellites were left out at each epoch; in the film 95 % of those received only off a wall,
-but also 29 % of those received straight. It is off by default: it [missed its own rule](multi_antenna_reflections_holdout.md) twice, by one flight and then narrowly by how often the
-error is far beyond the reported standard deviation (1.07 % of the time, 1 % was allowed), and no real flight among buildings was tried.
+and takes a first or a different attitude only after it was found five times in a row, and the first one only if it is far better than the next best, so that it comes a little later. On 160 simulated flights in Hong Kong
+and Singapore that were not used to build it, 3 went more than 10° wrong (17° at most) instead of 71, and the usual (median) 95 % error fell from 7.5 to 1.1°. An attitude is
+there for 88 % of the time instead of 94 %. If the vehicle moves before the 2 s of rest are over, only the rest until
+then counts, and while most satellites do not fit, the reported deviation grows. `--reflections-out left.csv` (not in the live tool) lists which satellites were left out at each epoch; in the film 95 % of those received only off a wall,
+but also 29 % of those received straight. It is off by default: it
+[passed its fourth holdout](multi_antenna_reflections_holdout.md) after missing two and passing one in part, still about 2 ordinary flights in 100 go wrong, and no real flight among buildings was tried.
 
 Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
 
