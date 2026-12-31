@@ -453,7 +453,7 @@ installed libgnss++ does not have it.
 
 Shown: the simulated flight with the places of two antennas exchanged on purpose, `gnss attitude-view --demo --swapped --open`.
 
-<video src="../attitude_check.mp4" poster="../attitude_check.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone on a stand on a workbench, a cable from each of its four antennas to a receiver. The check tries 24 orders of the antennas, one fits, and it says that 1 and 2 are swapped. The two plugs change places, a green frame, the computed attitude, appears on the drone and follows as it is tilted"></video>
+<video src="../attitude_check.mp4" poster="../attitude_check.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone on a stand on a wooden workbench with tools, a cable from each of its four antennas to a receiver. The check tries 24 orders of the antennas, one fits, and it says that 1 and 2 are swapped. The two plugs change places, a green frame, the computed attitude, appears on the drone and follows as it is tilted"></video>
 
 [Film](attitude_check.mp4) (22 s, no sound): one run of 38 s with simulated signals and the real check. It named the two cables 9 s after connecting and
 said that all was good 4 s after they were put right; the attitude was then within 1.2° while the drone was tilted. The waiting is shortened, the

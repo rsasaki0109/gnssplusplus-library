@@ -2,10 +2,12 @@
 // window.frame(n) draws frame n (30 per second) and gives it back as JPEG. Every number comes from the run of make_data.py.
 import * as THREE from '../../../web/vendor/three/three.min.js';
 import { angleBetween, apply } from '../../../web/js/attitude_search.js';
-import { makeDrone, placeDrone } from '../../../web/js/dronemodel.js';
+import { makeArmAntenna, makeDetailedDrone } from '../../../web/js/dronedetail.js';
+import { placeDrone } from '../../../web/js/dronemodel.js';
 import { ANTENNA_COLORS } from '../../../web/js/droneview.js';
 import { attitudeAt, parseFlight } from '../../../web/js/flight_data.js';
 import { judge } from '../../../web/js/live_check.js';
+import { makeBench, makeClamp, makePlug, ROW, SLOTS, SOCKET_Y } from './bench.js';
 
 const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ja';
 const TEXT = {
@@ -43,33 +45,24 @@ function tag(words, x, y, color) { ctx.font = `700 32px ${FONT}`; const w = ctx.
 
 // The bench: x forward of the drone (left in the picture), y up, z to its right (away from the camera).
 const canvas = document.querySelector('#scene'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); renderer.setSize(W, H, false);
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#e9e4d8'); scene.fog = new THREE.Fog('#e9e4d8', 2.6, 6);
-const camera = new THREE.PerspectiveCamera(38, W / H, 0.02, 30); scene.add(new THREE.HemisphereLight(0xffffff, 0xd8c9b4, 1.7));
-const sun = new THREE.DirectionalLight(0xfff0d8, 2.5); sun.position.set(1.3, 2.6, -1.1); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: 0.5, far: 6 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.004; scene.add(sun);
-const gloss = (color, roughness = 0.45) => new THREE.MeshPhysicalMaterial({ color, roughness, clearcoat: 0.4, clearcoatRoughness: 0.4 });
-const add = (g, m, p = [0, 0, 0], to = scene) => { const x = new THREE.Mesh(g, m); x.position.set(...p); x.castShadow = true; x.receiveShadow = true; to.add(x); return x; };
-const paint = document.createElement('canvas'); paint.width = 1024; paint.height = 1024; { // planks
-  const c = paint.getContext('2d'); let seed = 5; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  for (let i = 0; i < 8; i += 1) { c.fillStyle = ['#d8b88f', '#d2b088', '#dcbf98', '#cfab81'][i % 4]; c.fillRect(0, i * 128, 1024, 128); for (let k = 0; k < 46; k += 1) { c.strokeStyle = `rgba(120,80,40,${0.04 + 0.08 * rnd()})`; c.lineWidth = 1 + 2 * rnd(); const y = i * 128 + 128 * rnd(), a = 5 * rnd(); c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(340, y + a, 680, y - a, 1024, y); c.stroke(); } c.fillStyle = 'rgba(80,50,25,0.35)'; c.fillRect(0, i * 128, 1024, 2); }
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = 7; renderer.toneMappingExposure = 0.92; // 7: Khronos neutral, which the vendored three.js does not name
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, W / H, 0.05, 40);
+{ // the sky, drawn once, for the light from all sides
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); for (const [at, color] of [[0, '#8fb0d6'], [0.38, '#c6d5e4'], [0.5, '#e6e5df'], [0.52, '#8f8a7e'], [1, '#77726a']]) g.addColorStop(at, color); x.fillStyle = g; x.fillRect(0, 0, 512, 256); x.filter = 'blur(9px)'; for (let k = 0; k < 9; k += 1) { x.fillStyle = 'rgba(255,255,255,0.5)'; x.beginPath(); x.ellipse(60 * k + 20, 60 + 22 * Math.sin(5 * k), 44, 12, 0, 0, 7); x.fill(); }
+  const sky = new THREE.CanvasTexture(c); sky.colorSpace = 'srgb'; sky.mapping = THREE.EquirectangularReflectionMapping; const lit = new THREE.PMREMGenerator(renderer); scene.environment = lit.fromEquirectangular(sky).texture; scene.environmentIntensity = 0.95; scene.background = new THREE.Color('#b9b8b0');
 }
-// 1000: RepeatWrapping, which the vendored three.js does not name.
-const wood = new THREE.CanvasTexture(paint); wood.colorSpace = 'srgb'; wood.wrapS = 1000; wood.wrapT = 1000; wood.repeat.set(3, 3); wood.anisotropy = 8;
-const table = add(new THREE.PlaneGeometry(8, 8), new THREE.MeshLambertMaterial({ map: wood })); table.rotation.x = -Math.PI / 2; table.castShadow = false;
-const middle = new THREE.Vector3(0, 0.36, 0.06), drone = makeDrone(PLACES, ANTENNA_COLORS); scene.add(drone.group);
-add(new THREE.CylinderGeometry(0.1, 0.11, 0.016, 64), gloss('#33373b'), [0, 0.008, middle.z]); add(new THREE.CylinderGeometry(0.011, 0.013, 0.27, 32), gloss('#9aa0a4', 0.3), [0, 0.14, middle.z]); add(new THREE.SphereGeometry(0.021, 32, 20), gloss('#33373b'), [0, 0.278, middle.z]);
-const SLOTS = [0.33, 0.11, -0.11, -0.33], ROW = -0.36; const lamps = SLOTS.map((x) => {
-  add(new THREE.BoxGeometry(0.15, 0.012, 0.115), gloss('#1f5f73'), [x, 0.012, ROW]); add(new THREE.BoxGeometry(0.052, 0.008, 0.046), gloss('#c9cdd0', 0.3), [x + 0.012, 0.022, ROW - 0.012]); add(new THREE.BoxGeometry(0.03, 0.012, 0.02), gloss('#a7acb0', 0.3), [x - 0.045, 0.024, ROW - 0.047]);
-  add(new THREE.BoxGeometry(0.024, 0.02, 0.018), gloss('#d9b45a', 0.3), [x, 0.026, ROW + 0.052]); return add(new THREE.SphereGeometry(0.0065, 16, 12), new THREE.MeshBasicMaterial({ color: '#888' }), [x + 0.055, 0.022, ROW - 0.04]);
-});
-const cables = PLACES.map((_, k) => ({ line: add(new THREE.BufferGeometry(), gloss(ANTENNA_COLORS[k], 0.5)), plug: add(new THREE.CylinderGeometry(0.0095, 0.0095, 0.034, 20), gloss('#e0bb5e', 0.25)), sleeve: add(new THREE.CylinderGeometry(0.0115, 0.0085, 0.03, 20), gloss(ANTENNA_COLORS[k], 0.5)) }));
+const sun = new THREE.DirectionalLight(0xfff0dc, 3.1); sun.position.set(1.5, 2.7, -0.9); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -1.25, right: 1.25, top: 1.25, bottom: -1.25, near: 0.5, far: 6 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.0012; sun.shadow.radius = 2.5; scene.add(sun);
+const { lamps, BALL } = makeBench(scene), DROP = 0.112, cloth = ANTENNA_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 }));
+const drone = makeDetailedDrone(PLACES, ANTENNA_COLORS, { bare: true }); PLACES.forEach((p, k) => drone.group.add(makeArmAntenna(p, ANTENNA_COLORS[k], false))); drone.group.add(makeClamp(DROP)); drone.rotors.forEach((r, i) => { r.userData.blades.rotation.y = [0.5, -0.4, 0.9, -0.7][i]; }); scene.add(drone.group);
+const cables = PLACES.map((_, k) => { const line = new THREE.Mesh(new THREE.BufferGeometry(), cloth[k]), plug = makePlug(ANTENNA_COLORS[k]); line.castShadow = line.receiveShadow = true; line.frustumCulled = false; scene.add(line, plug); return { line, plug }; });
+let middle = new THREE.Vector3(); // of the drone, which leans about the ball of the stand
 const world = (R, p) => { const [e, n, u] = apply(R, p); return new THREE.Vector3(e, u, -n).add(middle); };
 
 /** A round cable through the points (Catmull-Rom). */
 function tube(points, radius, each = 18, sides = 12) {
   const all = [points[0].clone().multiplyScalar(2).sub(points[1]), ...points, points.at(-1).clone().multiplyScalar(2).sub(points.at(-2))], line = [];
   for (let i = 1; i < all.length - 2; i += 1) for (let k = 0; k < each || (i === all.length - 3 && k === each); k += 1) {
-    const u = k / each, [a, b, c, d] = all.slice(i - 1, i + 3), at = (x) => 0.5 * (2 * b[x] + (c[x] - a[x]) * u + (2 * a[x] - 5 * b[x] + 4 * c[x] - d[x]) * u * u + (3 * b[x] - a[x] - 3 * c[x] + d[x]) * u ** 3); line.push(new THREE.Vector3(at('x'), at('y'), at('z')));
+    const u = k / each, [a, b, c, d] = all.slice(i - 1, i + 3), at = (x) => 0.5 * (2 * b[x] + (c[x] - a[x]) * u + (2 * a[x] - 5 * b[x] + 4 * c[x] - d[x]) * u * u + (3 * b[x] - a[x] - 3 * c[x] + d[x]) * u ** 3); const z = at('z'); line.push(new THREE.Vector3(at('x'), Math.max(at('y'), radius + 0.0004 + 0.003 * ease((-0.185 - z) / 0.012)), z)); // on the table or on the mat, never in it
   }
   const rings = []; let side = new THREE.Vector3(1, 0.3, 0.2);
   line.forEach((p, i) => { const along = line[Math.min(i + 1, line.length - 1)].clone().sub(line[Math.max(0, i - 1)]).normalize(); side = side.clone().addScaledVector(along, -side.dot(along)).normalize(); const other = along.clone().cross(side); rings.push(Array.from({ length: sides + 1 }, (_, k) => { const a = (2 * Math.PI * k) / sides, n = side.clone().multiplyScalar(Math.cos(a)).addScaledVector(other, Math.sin(a)); return [p.clone().addScaledVector(n, radius), n]; })); });
@@ -77,28 +70,29 @@ function tube(points, radius, each = 18, sides = 12) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g;
 }
 
+const PLUG_Z = ROW + 0.076;
 /** Where the plug of cable k is, `u` from swapped (0) to right (1): out of the socket, over, and in. */
 function plugAt(k, u) {
-  if (k > 1) return new THREE.Vector3(SLOTS[k], 0.028, ROW + 0.082);
+  if (k > 1) return new THREE.Vector3(SLOTS[k], SOCKET_Y, PLUG_Z);
   const [from, to] = [SLOTS[1 - k], SLOTS[k]], pull = ease(u / 0.22) * ease((1 - u) / 0.22), over = ease((u - 0.2) / 0.6);
-  return new THREE.Vector3(mix(from, to, over), 0.028 + pull * (k ? 0.15 : 0.06), ROW + 0.082 + pull * (k ? 0.03 : 0.09));
+  return new THREE.Vector3(mix(from, to, over), SOCKET_Y + pull * (k ? 0.15 : 0.06), PLUG_Z + pull * (k ? 0.03 : 0.09));
 }
 function drawBench(R, solved, s, plugged) {
-  placeDrone(drone.group, R, middle); const [shot, wide] = [ease((s - 0.3) / 2.4), ease((s - CUTS[4] + 0.6) / 1.6)], near = ease((s - CUTS[2] + 0.4) / 0.9) * (1 - wide), k = Math.max(1 - shot, near);
-  const turn = 0.14 * Math.sin(s / 3.3) - 0.1, dist = mix(mix(2.52, 2.42, wide), 1.3, k), look = new THREE.Vector3(mix(0, 0.2, k), mix(mix(0.17, 0.24, wide), 0.07, k), mix(-0.1, -0.24, k)), el = mix(mix(0.52, 0.44, wide), 0.6, k);
+  middle = BALL.clone(); middle = world(R, [0.022, 0, DROP]); placeDrone(drone.group, R, middle); const [shot, wide] = [ease((s - 0.3) / 2.4), ease((s - CUTS[4] + 0.6) / 1.6)], near = ease((s - CUTS[2] + 0.4) / 0.9) * (1 - wide), k = Math.max(1 - shot, near);
+  const turn = 0.14 * Math.sin(s / 3.3) - 0.1, dist = mix(mix(2.52, 2.42, wide), 1.3, k), look = new THREE.Vector3(mix(0, 0.2, k), mix(mix(0.182, 0.285, wide), 0.07, k), mix(-0.1, -0.24, k)), el = mix(mix(0.52, 0.44, wide), 0.6, k);
   camera.setViewOffset(W, H, 0, mix(100, 90, k), W, H);
   camera.position.copy(look).add(new THREE.Vector3(Math.sin(turn) * Math.cos(el), Math.sin(el), -Math.cos(turn) * Math.cos(el)).multiplyScalar(dist)); camera.lookAt(look); camera.updateMatrixWorld();
   cables.forEach((c, i) => {
-    const p = PLACES[i], plug = plugAt(i, plugged), far = p[1] < 0, top = world(R, [p[0], p[1], -0.022]), arm = world(R, [p[0] * 0.8, p[1] * (far ? 0.72 : 1.12), -0.075]);
-    const path = [top, arm, new THREE.Vector3(mix(arm.x, plug.x, 0.45), far ? 0.13 : 0.17, far ? -0.02 : -0.17), new THREE.Vector3(mix(arm.x, plug.x, 0.88), 0.022 + (plug.y - 0.028) * 0.5 + (i === 1 ? 0.016 : 0), plug.z + 0.108), plug.clone().add(new THREE.Vector3(0, 0, 0.045)), plug];
-    c.line.geometry.dispose(); c.line.geometry = tube(path, 0.0062);
-    c.plug.position.copy(plug).add(new THREE.Vector3(0, 0, -0.006)); c.plug.rotation.set(Math.PI / 2, 0, 0); c.sleeve.position.copy(plug).add(new THREE.Vector3(0, 0, 0.024)); c.sleeve.rotation.set(-Math.PI / 2, 0, 0);
+    const p = PLACES[i], plug = plugAt(i, plugged), far = p[1] < 0, long = Math.hypot(p[0], p[1]), [a, b] = [p[0] / long, p[1] / long], side = p[0] * p[1] > 0 ? 1 : -1, on = (r, z, w = 0) => world(R, [a * r - side * b * w, b * r + side * a * w, z]);
+    const leave = on(long - 0.085, -0.075, 0.022), lift = plug.y - SOCKET_Y, rest = 0.0042, tip = 0.5 * Math.min(1, lift / 0.06) * (i ? 0.4 : 1), tail = (at) => plug.clone().add(new THREE.Vector3(0, -at * Math.sin(tip), at * Math.cos(tip)));
+    const path = [on(long - 0.020, -0.017), on(long - 0.024, -0.0225, 0.002), on(long - 0.045, -0.026, 0.012), on(long - 0.066, -0.044, 0.021), leave, new THREE.Vector3(mix(leave.x, plug.x, 0.42), far ? 0.115 : 0.14, far ? 0.0 : -0.145), new THREE.Vector3(mix(leave.x, plug.x, 0.80), rest + 0.30 * lift + (i === 1 ? 0.009 : 0) + (far ? 0.004 : 0), PLUG_Z + 0.140 + (far ? 0.03 : 0)), new THREE.Vector3(mix(leave.x, plug.x, 0.985), rest + 0.72 * lift + (i === 1 ? 0.008 : 0.001), PLUG_Z + 0.088), tail(0.052).add(new THREE.Vector3(0, -0.002, 0)), tail(0.040), tail(0.030)];
+    c.line.geometry.dispose(); c.line.geometry = tube(path, 0.0035, 14, 14); c.plug.position.copy(plug); c.plug.rotation.x = tip;
   });
   renderer.render(scene, camera); ctx.drawImage(canvas, 0, 0);
   const spot = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; };
   if (solved) {
     const path = (...points) => { ctx.beginPath(); points.map((p) => spot(world(solved, p))).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); };
-    ctx.save(); ctx.strokeStyle = '#00a08c'; ctx.lineWidth = 9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.shadowColor = 'rgba(255,255,255,0.9)'; ctx.shadowBlur = 8; path(...PLACES, PLACES[0]); path([0, 0, 0], [0.36, 0, 0]); path([0.32, 0.025, 0], [0.36, 0, 0], [0.32, -0.025, 0]); path([0, 0, 0], [0, 0, 0.17]); ctx.restore();
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; for (const [color, width] of [['rgba(255,255,255,0.85)', 11], ['#00a08c', 7]]) { ctx.strokeStyle = color; ctx.lineWidth = width; path(...PLACES, PLACES[0]); path([0, 0, 0], [0.36, 0, 0]); path([0.32, 0.025, 0], [0.36, 0, 0], [0.32, -0.025, 0]); path([0, 0, 0], [0, 0, 0.17]); } ctx.restore();
   }
   return { spot, closeness: k };
 }
