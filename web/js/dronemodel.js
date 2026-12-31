@@ -93,6 +93,9 @@ export function makeRig(places, colors) {
   return { group: rig, rotors: [] };
 }
 
+/** Without the gloss, for the daylight of cityscape.js. */
+export const matte = (group) => group.traverse((m) => { if (m.material && 'clearcoat' in m.material) Object.assign(m.material, { clearcoat: 0, roughness: 0.85 }); });
+
 /** Put the drone at `at` (x east, y up, z south) with the row-major rotation R from forward-left-up to east-north-up. */
 export function placeDrone(drone, R, at) {
   drone.matrix.set(R[0], R[2], -R[1], at.x, R[6], R[8], -R[7], at.y, -R[3], -R[5], R[4], at.z, 0, 0, 0, 1); drone.matrixWorldNeedsUpdate = true;

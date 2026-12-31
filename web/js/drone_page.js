@@ -24,10 +24,10 @@ const I18N = {
     needNav: '航法データ（RINEX NAV）も選んでください。', needObs: '観測データが足りません。IMUなしなら3つ以上、IMUありなら2つ以上いります。', tooMany: 'アンテナは8つまでです。', unknown: '読めない種類のファイルがあります: {f}', twoNav: '航法データは1つだけ選んでください。', sameName: '同じ名前のファイルがあります: {f}', places: 'すべての位置を数字で入れてください。', failed: '計算できませんでした: {msg}',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。数字とグラフだけを表示します。',
     caveat: '見本は実際の飛行ではありません。飛行、GPS L1の電波、機体での反射、受信機、IMUまで、すべてシミュレーションです。電波の帯は衛星の方向を表し、間隔は実寸の比率、動きは大幅に遅く描いています。機体は実際には飛び回りますが、ここでは同じ場所で傾きと向きだけを再生します。',
-    caveatTurn: 'データは実際の記録です。木の台にアンテナ5つを載せ、約90°回しています（モスクワ、2023年8月2日の40秒）。本当の姿勢の記録はないので、誤差は分かりません。台がどれだけ正確に90°回ったかも分かりません。台の形と村は想像で描いたもので、実際は地上に置かれています。',
+    caveatTurn: 'データは実際の記録です。木の台にアンテナ5つを載せ、約90°回しています（モスクワ、2023年8月2日の40秒）。本当の姿勢の記録はないので、誤差は分かりません。台がどれだけ正確に90°回ったかも分かりません。台の形は想像で描いたもので、背景の街も記録した場所ではありません。',
     source: 'データ：', changed: '（40秒・0.5秒間隔・GPSとGalileoのL1/E1だけに短縮）。衛星の軌道情報は IGS。',
     need: '計算は gnss multi-antenna をそのままブラウザで動かしたものです。アンテナどうしの間隔は数十cmから1mほどを想定し、受信機の時刻は1ミリ秒以内にそろっている必要があります。似た答えがほかにもあるときは、姿勢を出しません。',
-    credits: '村は模型。3D表示: three.js（MIT ライセンス）。',
+    credits: '背景の街は計算と無関係です。ビルの形と高さ：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓・道路・車・木と、そのまわりの街並みは想像です。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
     navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navAntennas: 'Drone attitude from waves', navEcho: 'Signals off buildings', navGui: 'Full GUI', navDocs: 'How it works',
@@ -45,10 +45,10 @@ const I18N = {
     needNav: 'Choose a navigation file (RINEX NAV) as well.', needObs: 'Too few observation files: three without an IMU, two with one.', tooMany: 'At most eight antennas.', unknown: 'Files of an unknown kind: {f}', twoNav: 'Choose one navigation file only.', sameName: 'Two files have the same name: {f}', places: 'Enter every place as a number.', failed: 'Could not compute: {msg}',
     noWebgl: 'This browser cannot draw in 3D (WebGL). Only the numbers and charts are shown.',
     caveat: 'The sample is no real flight: the flight, the GPS L1 signals, the reflections off the drone, the receivers and the IMU are all simulated. The bands show the directions of the satellites; their spacing is to scale, their motion far slower than real. The simulated drone flies around; here it stays in place and shows only tilt and heading.',
-    caveatTurn: 'The data are a real recording: a wooden platform with five antennas, turned through about 90° (40 s, Moscow, 2 August 2023). There is no record of the true attitude, so the error is not known, nor is how exactly the platform turned by 90°. The shape of the frame and the village are made up; the platform stood on the ground.',
+    caveatTurn: 'The data are a real recording: a wooden platform with five antennas, turned through about 90° (40 s, Moscow, 2 August 2023). There is no record of the true attitude, so the error is not known, nor is how exactly the platform turned by 90°. The shape of the frame is made up, and the town is not where it was recorded.',
     source: 'Data: ', changed: ' (cut to 40 s, every 0.5 s, GPS and Galileo L1/E1 only). Ephemerides: IGS.',
     need: 'This is gnss multi-antenna itself, running in the browser. It is made for antennas some decimetres to about a metre apart, and the clocks of the receivers must agree within 1 ms. Where another attitude fits nearly as well, it gives none.',
-    credits: 'The village is a model. 3D drawing: three.js (MIT licence).',
+    credits: 'The town has no part in the computation. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; windows, streets, cars, trees and the town around them are made up. 3D drawing: three.js (MIT licence).',
   },
 };
 const ANGLES = ['roll', 'pitch', 'heading'];
@@ -62,7 +62,7 @@ let job = null; // what is computed: { files, nav, antennas, imuFile, imu (used)
 let result = null; // { flight, all, seconds, errors, csv, start, end } of the job
 let problem = null; // [key, vars]
 let choice = null; // own files waiting for the places: { files, obs, nav, imu }
-let [question, time, playing, stamp, queued, moved, spin] = [0, 0, false, 0, false, 0, 0];
+let [question, time, playing, stamp, queued, moved, spin, slow] = [0, 0, false, 0, false, 0, 0, 0];
 
 // ---------------------------------------------------------------- computation
 async function compute(next) {
@@ -84,13 +84,13 @@ const length = () => (result && result.flight.n ? Math.max(0, result.end - resul
 function showPlaces(places) { if (!view) return; const mid = [0, 1, 2].map((k) => places.reduce((sum, p) => sum + p[k] / places.length, 0)), around = places.map((p) => p.map((v, k) => v - mid[k])); view.setPlaces(around, Math.max(1, ...around.map((p) => Math.hypot(...p) / 0.35))); }
 const fetchSamples = async (list) => new Map(await Promise.all(list.map(async (n) => [n, await sample(n)])));
 async function openTurn() {
-  choice = null; $('#own').hidden = true; showPlaces(TURN_SAMPLE.antennas.map((a) => a.place));
+  choice = null; $('#own').hidden = true; showPlaces(TURN_SAMPLE.antennas.map((a) => a.place)); view?.stand(true);
   await compute({ ...TURN_SAMPLE, own: true, data: 'turn', imuFile: null, imu: false, files: fetchSamples });
 }
 async function openSample(imu) {
   choice = null; const names = ['drone_truth.csv'];
   try { if (!truth) truth = parseFlight(names[0], await (await sample(names[0])).text()); } catch (error) { problem = ['failed', { msg: error.message }]; labels(); return; }
-  if (view) { view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); } $('#own').hidden = true;
+  if (view) { view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); view.stand(false); } $('#own').hidden = true;
   await compute({ ...DRONE_SAMPLE, own: false, data: 'flight', imuFile: 'drone_imu.csv', imu, files: fetchSamples });
 }
 
@@ -117,7 +117,7 @@ async function take(list) {
 function computeOwn(imu) {
   const places = $$('#places tbody tr').map((row) => $$('input', row).map((input) => (input.value.trim() === '' ? NaN : Number(input.value))));
   if (places.flat().some((v) => !Number.isFinite(v))) { problem = ['places']; labels(); return; }
-  const { files, obs, nav, imu: imuFile } = choice; showPlaces(places);
+  const { files, obs, nav, imu: imuFile } = choice; showPlaces(places); view?.stand(false);
   time = 0; const rest = Number($('#rest').value); compute({ nav, antennas: obs.map((name, i) => ({ obs: name, place: places[i] })), own: true, data: null, imuFile, imu, rest: Number.isFinite(rest) ? rest : null, files: async () => files });
 }
 
@@ -141,10 +141,10 @@ function save() { writeHash({ data: job.data === 'turn' ? 'turn' : '', imu: !job
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
-  queued = false; const dt = Math.min(0.1, Math.max(0, (now - stamp) / 1000)); stamp = now; const own = Boolean(job && job.own);
+  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) { slow = took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; view.easier(); } } const own = Boolean(job && job.own);
   if (playing) { time += dt * Number($('#rate').value); moved += 0.07 * dt; spin += 40 * dt; if (time >= length()) { time = length(); setPlaying(false); } }
   const at = result && result.flight.n ? result.start + time : null; const solved = at === null ? null : attitudeAt(result.flight, at); const real = own || !truth ? null : attitudeAt(truth, at ?? truth.t[0]); const last = own && at !== null && !solved ? result.flight.t.findLast((x) => x <= at) : undefined; const held = last === undefined ? null : attitudeAt(result.flight, last); const body = own ? solved || held : real;
-  if (view) { view.setFits(!own && solved ? [{ R: solved.R }] : [], !own && Boolean(solved)); view.draw({ R: body && body.R, used: real ? SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)) : [], wave: null, shift: moved, spin }); }
+  if (view) { view.setFits(!own && solved ? [{ R: solved.R }] : [], !own && Boolean(solved)); view.draw({ R: body && body.R, used: real ? SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)) : [], wave: null, shift: moved, spin, seconds: spin / 40 }); }
   $('#seek').value = String(time); $('#clock').textContent = `${clock(time)} / ${clock(length())}`;
   for (const key of ANGLES) { $(`#${key}`).textContent = !solved ? '–' : key === 'heading' ? `${(solved.heading >= 359.95 ? 0 : solved.heading).toFixed(1)}°` : signed(solved[key]); const s = solved && solved[`${key}Sigma`]; $(`#${key}-sigma`).textContent = Number.isFinite(s) && solved ? t('sigma', { s: s.toFixed(1) }) : ''; }
   const e = solved && real && result.errors ? nearest(result.errors, at) : null; $('#now').textContent = at === null ? '' : !solved ? t('nowNone') + (held ? t('nowHeld') : '') : t('now', { n: solved.satellites }) + (e === null ? '' : t('nowError', { e: e.toFixed(1) }));
@@ -172,9 +172,10 @@ function turns(f) {
 function setPlaying(on) { playing = on && length() > 0; if (playing && time >= length()) time = 0; stamp = performance.now(); $('#play').textContent = t(playing ? 'pause' : 'play'); if (!playing && job) save(); redraw(); }
 function seek(to) { time = Math.min(length(), Math.max(0, to)); redraw(); }
 
+const backdrop = sample('city_scene.json').then(async (x) => JSON.parse(await x.text())).catch(() => null); // without it: the made-up village
 async function main() {
   const hash = readHash(); setupLanguage(I18N, hash.lang);
-  try { view = makeDroneView($('#scene')); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+  try { const town = await backdrop; view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: window.matchMedia('(pointer: coarse)').matches } }); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   $('#play').addEventListener('click', () => setPlaying(!playing)); $('#seek').addEventListener('input', (e) => { if (playing) setPlaying(false); seek(Number(e.target.value)); }); $('#seek').addEventListener('change', () => job && save());
   for (const b of $$('#methods button')) b.addEventListener('click', () => { const imu = b.dataset.imu === '1'; if (job.own) compute({ ...job, imu }); else openSample(imu); });
   for (const b of $$('#samples button')) b.addEventListener('click', () => { time = 0; if (b.dataset.sample === 'turn') openTurn(); else openSample(false); });
