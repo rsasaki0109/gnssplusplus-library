@@ -32,7 +32,7 @@ const shell = (height) => (x, w, h) => {
 const dusty = () => canvas(512, 512, (x) => { seed = 9; x.fillStyle = '#fff'; x.fillRect(0, 0, 512, 512); for (let i = 0; i < 1500; i += 1) { x.fillStyle = `rgba(${rnd() < 0.6 ? '150,146,136' : '255,255,255'},${0.05 + 0.10 * rnd()})`; x.beginPath(); x.arc(512 * rnd(), 512 * rnd(), 1 + 13 * rnd() * rnd(), 0, TAU); x.fill(); } }, { repeat: true });
 
 /** Collects parts and joins those of one material into one mesh. */
-function kit() {
+export function kit() {
   const bins = new Map(); return {
     add(g, material, at = [0, 0, 0], turn = null, scale = null) { const M = new THREE.Matrix4().compose(V(at), turn || new THREE.Quaternion(), scale ? V(scale) : new THREE.Vector3(1, 1, 1)); if (!bins.has(material)) bins.set(material, []); bins.get(material).push((g.index ? g.toNonIndexed() : g.clone()).applyMatrix4(M)); },
     /** From a to b, `r` thick; `r1` at its end; the picture runs once each `lap` metres. */
@@ -43,8 +43,9 @@ function kit() {
   };
 }
 
-const std = (color, roughness, more = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...more });
+export const std = (color, roughness, more = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...more });
 let kept = null; // drawn once: the page of antennas.html makes a new drone at every step of its size
+export { makeMaterials as partMaterials };
 function makeMaterials() {
   if (kept) return kept;
   const dust = dusty();
@@ -92,8 +93,8 @@ function lead(all, m, [x, py, z], root) {
   const long = Math.hypot(x, z), [c, s] = [x / long, z / long], Y = -0.036, on = (r, y, side = 0) => [r * c - side * s, y, r * s + side * c];
   all.rod(on(long - 0.020, py - 0.0125), on(long - 0.020, py - 0.0190), 0.0030, m.brass, 0.0030, 6); all.cable([on(long - 0.020, py - 0.0190), on(long - 0.024, py - 0.0250), on(long - 0.036, Y + 0.0135, 0.004), on(long - 0.050, Y + 0.0125, 0.004), on(root + 0.055, Y + 0.0130, 0.004)], 0.0014, m.wire);
 }
-/** One antenna with its cable for a `bare` drone, to be put in the group of the drone. */
-export function makeArmAntenna([f, l, u], color) { const g = new THREE.Group(), all = kit(), m = makeMaterials(); antenna(all, m, [f, u, -l], color); lead(all, m, [f, u, -l], 0.058); all.into(g); return g; }
+/** One antenna with its cable (`wired`) for a `bare` drone, to be put in the group of the drone. */
+export function makeArmAntenna([f, l, u], color, wired = true) { const g = new THREE.Group(), all = kit(), m = makeMaterials(); antenna(all, m, [f, u, -l], color); if (wired) lead(all, m, [f, u, -l], 0.058); all.into(g); return g; }
 
 /** A drone with an antenna (phase centre) at each of `places` (forward, left, up), marked in `colors`. Its matrix is set by hand: see placeDrone in dronemodel.js. Returns { group, rotors }, each rotor with its blades in userData.blades. `bare`: without the antennas. */
 export function makeDetailedDrone(places, colors, { bare = false } = {}) {
