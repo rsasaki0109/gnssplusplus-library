@@ -59,6 +59,15 @@ function antenna(all, m, [x, py, z], color) {
     all.add(turned([[0, -0.0088], [0.0306, -0.0088], [0.0308, -0.0030], [0.0290, -0.0022], [0, -0.0022]], 64), std(color, 0.6), [x, py, z]); all.add(turned([[0.0286, -0.0022], [0.0288, 0.0006], ...Array.from({ length: 14 }, (_, k) => [0.0286 * Math.cos((TAU / 4) * (k / 13)) ** 0.8, 0.0012 + 0.0135 * Math.sin((TAU / 4) * (k / 13))])], 64), m.dome, [x, py, z]);
 }
 
+const LARGE_M = 0.45; // farthest antenna from the middle up to which the parts have their real size
+/** `make` with parts that grow on a larger vehicle: seen from far enough to fit in, thin bars and small antennas would vanish. */
+export function grown(make) {
+  return (places, colors) => {
+    const k = Math.max(...places.map((p) => Math.hypot(p[0], p[1]))) / LARGE_M; if (!(k > 1)) return make(places, colors);
+    const { group: inner, rotors } = make(places.map((p) => p.map((v) => v / k)), colors), group = new THREE.Group(); inner.matrix.makeScale(k, k, k); group.matrixAutoUpdate = false; group.add(inner); return { group, rotors };
+  };
+}
+
 /** Antennas on aluminium bars about a hub, for places that are no quadcopter; same result as makeRig in dronemodel.js. */
 export function makeDetailedRig(places, colors) {
   const rig = new THREE.Group(); rig.matrixAutoUpdate = false; const all = kit(), m = makeMaterials(), low = Math.min(...places.map((p) => p[2])) - 0.040;

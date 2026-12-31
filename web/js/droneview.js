@@ -2,7 +2,7 @@
 import * as THREE from '../vendor/three/three.min.js';
 import { apply, LAMBDA, SATELLITES } from './attitude_search.js';
 import { makeCityscape, makePace, STREET, SUN } from './cityscape.js';
-import { makeDetailedDrone, makeDetailedRig, makeTripod } from './dronedetail.js';
+import { grown, makeDetailedDrone, makeDetailedRig, makeTripod } from './dronedetail.js';
 import { buildVillage, geometry, isQuad, makeDrone, makeRig, placeDrone } from './dronemodel.js';
 
 export const ANTENNA_COLORS = ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e', '#4f7d2f', '#b0457a', '#5b6470', '#8c5a2b'];
@@ -53,10 +53,11 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
       add(new THREE.CylinderGeometry(0.02, 0.02, 0.008 * bold, 12), (x, y, z) => [p[0] + x, p[1] + z, y], [...rgb(ANTENNA_COLORS[n]), 0.95]);
     });
   }
-  function setPlaces(next, scale = 1) {
+  /** `grow`: larger parts on a larger vehicle, see grown. */
+  function setPlaces(next, scale = 1, grow = false) {
     places = next; reach = scale; const box = reach; Object.assign(sun.shadow.camera, { left: -box, right: box, top: box, bottom: -box }); sun.shadow.camera.updateProjectionMatrix();
     if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); if (!o.material?.userData.kept) o.material?.dispose(); }); }
-    drone = isQuad(places) ? (town ? makeDetailedDrone : makeDrone)(places, ANTENNA_COLORS) : (town ? makeDetailedRig : makeRig)(places, ANTENNA_COLORS); if (town) drone.group.traverse((o) => { o.receiveShadow = false; }); /* the shadows of the town are too coarse for it */ scene.add(drone.group); shape();
+    const make = isQuad(places) ? (town ? makeDetailedDrone : makeDrone) : (town ? makeDetailedRig : makeRig); drone = (town && grow ? grown(make) : make)(places, ANTENNA_COLORS); if (town) drone.group.traverse((o) => { o.receiveShadow = false; }); /* the shadows of the town are too coarse for it */ scene.add(drone.group); shape();
   }
   /** fits: [{ R }]; `known`: one answer is left, drawn as a green frame. */
   function setFits(fits, known) {

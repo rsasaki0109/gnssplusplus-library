@@ -417,7 +417,8 @@ gnss attitude-view --demo --open
 flies the simulated flight again and again: the four receivers and the IMU send over TCP, `gnss multi-antenna-live`
 computes, and a page on your own machine (`http://127.0.0.1:8088/`) shows the drone with the computed attitude as a green frame. Switch
 antennas and the IMU off there while it flies: with two antennas it goes on, without any on the IMU alone, and with neither the green frame is
-gone.
+gone. The town behind it is scenery. Without a graphics card, or when the picture falls behind, it is drawn with less detail so that the
+attitude keeps up.
 
 <video src="../attitude_live.mp4" poster="../attitude_live.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone flies above a town of towers with a green frame, the computed attitude, on top of it. Its four antennas are struck out one after the other and the frame stays; it disappears when the IMU is struck out too and returns with the signals"></video>
 

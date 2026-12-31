@@ -37,6 +37,7 @@ from support.gnss_runtime import application_root, load_python_module, resolve_g
 ROOT_DIR = application_root(__file__)
 WEB_DIR = ROOT_DIR / "web"
 FLIGHT_DIR = ROOT_DIR / "tests" / "fixtures" / "multi_antenna_flight"
+TOWN = ROOT_DIR / "tests" / "fixtures" / "multi_antenna_city" / "scene.json"  # scenery behind the vehicle
 FLIGHT_NAV = ROOT_DIR / "tests" / "fixtures" / "signal_sim" / "base.nav"
 FLIGHT_ANTENNAS = [[0.2, 0.2, 0.0], [0.2, -0.2, 0.0], [-0.2, -0.2, 0.0], [-0.2, 0.2, 0.0]]
 NEEDED = ("tow", "roll_deg", "pitch_deg", "heading_deg")
@@ -266,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(json.dumps({**self.server.setup, "off": demo.off if demo else []}).encode())
         elif path == "/truth.csv" and self.server.truth:
             self.answer(self.server.truth.read_bytes(), "text/csv")
+        elif path == "/town.json" and TOWN.is_file():  # without it the page draws a made-up village
+            self.answer(TOWN.read_bytes())
         else:
             file = (WEB_DIR / ("live.html" if path == "/" else path.lstrip("/"))).resolve()
             if file.suffix in MIME and file.is_relative_to(WEB_DIR.resolve()) and file.is_file():
