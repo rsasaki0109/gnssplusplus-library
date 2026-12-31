@@ -62,7 +62,7 @@ let job = null; // what is computed: { files, nav, antennas, imuFile, imu (used)
 let result = null; // { flight, all, seconds, errors, csv, start, end } of the job
 let problem = null; // [key, vars]
 let choice = null; // own files waiting for the places: { files, obs, nav, imu }
-let [question, time, playing, stamp, queued, moved, spin, slow] = [0, 0, false, 0, false, 0, 0, 0];
+let [question, time, playing, stamp, queued, moved, spin] = [0, 0, false, 0, false, 0, 0];
 
 // ---------------------------------------------------------------- computation
 async function compute(next) {
@@ -141,7 +141,7 @@ function save() { writeHash({ data: job.data === 'turn' ? 'turn' : '', imu: !job
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
-  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) { slow = took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; view.easier(); } } const own = Boolean(job && job.own);
+  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) view.pace(took); const own = Boolean(job && job.own);
   if (playing) { time += dt * Number($('#rate').value); moved += 0.07 * dt; spin += 40 * dt; if (time >= length()) { time = length(); setPlaying(false); } }
   const at = result && result.flight.n ? result.start + time : null; const solved = at === null ? null : attitudeAt(result.flight, at); const real = own || !truth ? null : attitudeAt(truth, at ?? truth.t[0]); const last = own && at !== null && !solved ? result.flight.t.findLast((x) => x <= at) : undefined; const held = last === undefined ? null : attitudeAt(result.flight, last); const body = own ? solved || held : real;
   if (view) { view.setFits(!own && solved ? [{ R: solved.R }] : [], !own && Boolean(solved)); view.draw({ R: body && body.R, used: real ? SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)) : [], wave: null, shift: moved, spin, seconds: spin / 40 }); }

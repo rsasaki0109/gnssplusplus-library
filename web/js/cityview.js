@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three/three.min.js';
 import { makeDetailedDrone } from './dronedetail.js';
 import { geometry, placeDrone } from './dronemodel.js';
-import { makeCityscape } from './cityscape.js';
+import { makeCityscape, makePace } from './cityscape.js';
 
 export const COLORS = Object.freeze({ direct: '#4fc3ff', bounced: '#ffab2e', cut: '#ff3b30', fooled: '#ff6fb5', cleaned: '#3df0c0', hidden: '#6f7aa5' });
 const [MANY, GLOWS] = [900, 90], { Quaternion, Matrix4 } = THREE;
@@ -57,8 +57,8 @@ export function makeCityView(canvas, data, { slim = false } = {}) {
 
   return {
     names,
-    /** Fewer pixels, for a slow machine; false when there is no less. */
-    easier() { if (share < 0.5) return false; share *= 0.75; return true; },
+    /** Call it with the time of every frame (ms): on a slow machine it draws fewer pixels, then fewer things. */
+    pace: makePace((crawling) => { if (crawling && town.simpler()) return; if (share > 0.5) share *= 0.75; else town.simpler(); }),
     turn(dx, dy) { yaw += dx * 0.008; lift = clamp(lift + dy * 0.006, -0.5, 1.4); },
     /** Where the camera is from the drone: round it (0: behind), above it (rad), and how far (m). */
     look(round, above, away) { [yaw, lift, far] = [round, above, away]; },

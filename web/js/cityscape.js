@@ -162,6 +162,9 @@ function makeFinish(renderer, samples, corners) {
   };
 }
 
+/** For a slow machine: call the result with the time of every frame (ms) while the picture moves; after some long ones in a row it calls `easier(crawling)`. */
+export function makePace(easier) { let slow = 0; return (took) => { slow = took > 300 ? slow + 5 : took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; easier(took > 300); } }; }
+
 /** Builds the town into `scene`. `route`: places of the flight (east, north, up) to keep clear of. Returns { update(seconds), render(camera) }. */
 export function makeCityscape(renderer, scene, buildings, route, { light = false } = {}) {
   let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, pick = (list) => list[Math.floor(rnd() * list.length)]; const time = { value: 0 }, go = { value: new THREE.Vector2() }, uniforms = { uTime: time, uGo: go };
@@ -252,7 +255,7 @@ export function makeCityscape(renderer, scene, buildings, route, { light = false
   walk(RUN_V, RUN_U, (p, q) => [p, q], true); walk(RUN_U, RUN_V, (p, q) => [q, p], false); things3(streetThings(), street);
   if (walkers.length) { const g = person().clone(), put4 = (name, list, size) => g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(list.flat()), size)); put4('aLane', walkers.map((q) => q.lane), 4); put4('aRun', walkers.map((q) => q.run), 4); put4('aTint', walkers.map((q) => new THREE.Color(q.color).toArray()), 3);
     const HEAD = `attribute vec4 aLane,aRun,aPaint; attribute vec3 aTint; varying vec4 vPaint; varying vec3 vTint; void stroll(out vec3 at,out vec3 nose){ float way=mod(aLane.w+uTime*aRun.x,2.*aLane.z), s=way<aLane.z?1.:-1., q=aLane.y+(s>0.?way:2.*aLane.z-way); vec2 a=aRun.y>.5?vec2(aLane.x,q):vec2(q,aLane.x), d=aRun.y>.5?vec2(0.,s):vec2(s,0.); at=vec3(a.x*${C.toFixed(6)}-a.y*${S.toFixed(6)},${STREET.toFixed(1)},-(a.x*${S.toFixed(6)}+a.y*${C.toFixed(6)})); nose=vec3(d.x*${C.toFixed(6)}-d.y*${S.toFixed(6)},0.,-(d.x*${S.toFixed(6)}+d.y*${C.toFixed(6)})); }`;
-    const m = new THREE.InstancedMesh(g, lit({ roughness: 0.95 }, { uniforms, vertexHead: HEAD, normal: 'vec3 at0_,nose0_; stroll(at0_,nose0_); objectNormal=nose0_*normal.x+vec3(0.,normal.y,0.)+vec3(-nose0_.z,0.,nose0_.x)*normal.z;', vertex: 'vPaint=aPaint; vTint=aTint; vec3 b_=position*aRun.z; float step_=sin(uTime*aRun.x*4.4+aRun.w*6.3)*sign(position.z); if(position.y<.86) b_.x+=step_*.42*(.86-position.y); else if(abs(position.z)>.18&&position.y<1.36) b_.x-=step_*.35*(1.36-position.y); transformed=at0_+nose0_*b_.x+vec3(0.,b_.y,0.)+vec3(-nose0_.z,0.,nose0_.x)*b_.z;', head: 'varying vec4 vPaint; varying vec3 vTint;', surface: 'diffuseColor.rgb=mix(vPaint.rgb,vTint,vPaint.a);' }), walkers.length), M = new THREE.Matrix4(); for (let i = 0; i < walkers.length; i += 1) m.setMatrixAt(i, M); m.frustumCulled = false; m.receiveShadow = true; scene.add(m); }
+    const m = new THREE.InstancedMesh(g, lit({ roughness: 0.95 }, { uniforms, vertexHead: HEAD, normal: 'vec3 at0_,nose0_; stroll(at0_,nose0_); objectNormal=nose0_*normal.x+vec3(0.,normal.y,0.)+vec3(-nose0_.z,0.,nose0_.x)*normal.z;', vertex: 'vPaint=aPaint; vTint=aTint; vec3 b_=position*aRun.z; float step_=sin(uTime*aRun.x*4.4+aRun.w*6.3)*sign(position.z); if(position.y<.86) b_.x+=step_*.42*(.86-position.y); else if(abs(position.z)>.18&&position.y<1.36) b_.x-=step_*.35*(1.36-position.y); transformed=at0_+nose0_*b_.x+vec3(0.,b_.y,0.)+vec3(-nose0_.z,0.,nose0_.x)*b_.z;', head: 'varying vec4 vPaint; varying vec3 vTint;', surface: 'diffuseColor.rgb=mix(vPaint.rgb,vTint,vPaint.a);' }), walkers.length), M = new THREE.Matrix4(); m.userData.small = true; for (let i = 0; i < walkers.length; i += 1) m.setMatrixAt(i, M); m.frustumCulled = false; m.receiveShadow = true; scene.add(m); }
   for (let k = 0; k < (light ? 500 : 1500); k += 1) { const [x, y] = [-330 + 660 * rnd(), -400 + 740 * rnd()], [u, v] = toUV(x, y); if (Math.sin(x / 31 + 1) + Math.sin(y / 27) + Math.sin((x + y) / 43) > 0.75 && !onRoad(u, v, 7) && !taken(x, y, 4) && (inData(x, y) ? true : made.every(([r]) => !inside(r, x, y) && gap(r, x, y) > 3))) plant(x, y, 2.2 + 2.2 * rnd()); }
   { // a crown of a few lumps
 const pos = [], nor = [], lumps = [[0, 0, 0, 0.74], [0.42, 0.16, 0.2, 0.48], [-0.4, 0.08, 0.3, 0.5], [0.05, 0.46, -0.24, 0.5], [-0.1, -0.24, -0.42, 0.46], [0.3, -0.2, 0.42, 0.4]];
@@ -275,9 +278,13 @@ const pos = [], nor = [], lumps = [[0, 0, 0, 0.74], [0.42, 0.16, 0.2, 0.48], [-0
     const pool = new THREE.PlaneGeometry(1, 1); pool.rotateX(-Math.PI / 2); /* the shade under it */ const beam = new THREE.InstancedMesh(body(pool, cars), new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false, vertexShader: `uniform float uTime; varying vec2 vP; ${DRIVE} void main(){ vec3 n_; vP=vec2(position.x,position.z); vec3 w=drive(vec3(position.x*(aSize.x+1.4)-.25,.06,position.z*(aSize.z+1.3)+.2),n_); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
       fragmentShader: 'varying vec2 vP; void main(){ vec2 e=smoothstep(.5,.3,abs(vP)); gl_FragColor=vec4(0.,0.,0.,.6*e.x*e.y); }' }), n); for (let i = 0; i < n; i += 1) beam.setMatrixAt(i, M); beam.frustumCulled = false; scene.add(beam); }
 
+  // What a slow machine can do without: first the small things, then all that is there in many copies.
+  const many = scene.children.filter((m) => m.isInstancedMesh), small = many.filter((m) => m.material === things || m.userData.small); let plainer = 0;
   const finish = makeFinish(renderer, light ? 2 : 4, !light);
   return {
     counts: { real: real.length, made: made.length, trees: trees.length, cars: cars.length, people: walkers.length },
+    /** Leaves out the next lot of detail; false when there is none left. */
+    simpler() { plainer += 1; if (plainer > 2) return false; for (const m of [small, many][plainer - 1]) m.visible = false; renderer.shadowMap.needsUpdate = true; return true; },
     render(camera, seconds) { time.value = seconds; go.value.set(driven(seconds, 0), driven(seconds, 1)); const v = renderer.getDrawingBufferSize(new THREE.Vector2()); finish.size(v.x, v.y); renderer.setRenderTarget(finish.main); renderer.render(scene, camera); finish.draw(seconds % 7, camera); },
   };
 }

@@ -1,8 +1,8 @@
 // antennas.html: a drone with four antennas, the waves of its satellites and the attitudes that fit them.
 // Everything is computed here (attitude_search.js); no solver of the repository runs on this page.
 import { angleBetween, apply, dot, errorDraw, LAMBDA, measure, received, rotation, SATELLITES, square, tolerance } from './attitude_search.js';
-import { ANTENNA_COLORS, makeDroneView, phaseTurn } from './droneview.js';
-import { $, $$, copyLink, currentLang, downloadCanvas, readHash, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
+import { ANTENNA_COLORS, makeDroneView, phaseTurn, wireView } from './droneview.js';
+import { $, $$, copyLink, currentLang, downloadCanvas, readHash, sample, setLanguage, setupLanguage, t, writeHash } from './showcase.js';
 
 const NAV_JA = { navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navDrone: 'ドローンの姿勢計算', navEcho: '反射した電波を見破る', navGui: 'フル機能GUI', navDocs: '使い方' };
 const NAV_EN = { navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navDrone: 'Drone attitude solver', navEcho: 'Signals off buildings', navGui: 'Full GUI', navDocs: 'How it works' };
@@ -20,7 +20,7 @@ const I18N = {
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。計算と数字だけを表示します。',
     method: '計算: アンテナ1と一番高い衛星を基準にした位相の差を、3万通りの姿勢から始めて最小二乗で合わせます。残差が {mm} mm（RMS）以内に収まった姿勢を数え、裏返しは除きます。4°以内の答えは1つと数えます。',
     caveat: '説明のための簡単なシミュレーションです。反射や受信機の動きは入れていません。機体の面から10°未満の衛星は受信できないとしています。本物の計算 gnss multi-antenna は、1つに決まりきらないときは答えを出しません。',
-    credits: '波の間隔と機体の大きさは実寸の比率、波の速さは大幅に遅く描いています。村は模型。3D表示: three.js（MIT ライセンス）。',
+    credits: '波の間隔と機体の大きさは実寸の比率、波の速さは大幅に遅く描いています。背景の街は計算と無関係です。ビルの形と高さ：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓・道路・車・木と、そのまわりの街並みは想像です。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
     ...NAV_EN, pageTitle: 'How a drone finds its tilt from satellite waves | libgnss++', title: 'How a drone finds its tilt from satellite waves',
@@ -35,7 +35,7 @@ const I18N = {
     noWebgl: 'This browser cannot draw in 3D (WebGL). Only the computation and the numbers are shown.',
     method: 'Computation: phase differences against antenna 1 and the highest satellite, fitted by least squares from 30,000 attitudes. Counted are attitudes with residuals within {mm} mm RMS, not upside down; answers within 4° are one.',
     caveat: 'A simple simulation to explain the idea: no reflections, no receiver. A satellite less than 10° above the plane of the drone is taken as lost. The real solver, gnss multi-antenna, gives no answer when it cannot decide.',
-    credits: 'Wave spacing and drone are to the same scale, the waves are far slower than real. The village is a model. 3D drawing: three.js (MIT licence).',
+    credits: 'Wave spacing and drone are to the same scale, the waves are far slower than real. The town has no part in the computation. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; windows, streets, cars, trees and the town around them are made up. 3D drawing: three.js (MIT licence).',
   },
 };
 const START = { roll: -35, pitch: 15, heading: 300, side: 40, sigma: 2.5, draw: 1, sats: [0, 1, 2], wave: 1 };
@@ -123,11 +123,11 @@ function dials(R, wave) {
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
-  queued = false; const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+  queued = false; const took = now - last, dt = Math.min(0.1, Math.max(0, took / 1000)); last = now; if (view && (moving || swaying)) view.pace(took);
   if (moving) { clock += dt; shift += 0.07 * dt; }
   if (swaying) { swayTime += dt; ask(); chips(); }
   const R = attitude(), used = usable(R), wave = used.includes(state.wave) ? state.wave : null;
-  if (view) view.draw({ R, used, wave, shift, spin: 40 * clock }); dials(R, wave);
+  if (view) view.draw({ R, used, wave, shift, spin: 40 * clock, seconds: clock }); dials(R, wave);
   if (moving || swaying) redraw();
 }
 
@@ -140,21 +140,12 @@ function load(hash) {
   if (hash.sats !== undefined) state.sats = [...new Set(hash.sats.split(',').map(index).filter((n) => n >= 0))]; if (hash.wave !== undefined) state.wave = index(hash.wave);
 }
 
-function wireScene(canvas) {
-  const fingers = new Map(); const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); });
-  canvas.addEventListener('pointermove', (e) => {
-    const from = fingers.get(e.pointerId); if (!from) return; const before = fingers.size === 2 ? spread() : 0; fingers.set(e.pointerId, [e.clientX, e.clientY]);
-    if (fingers.size === 1) view.turn(e.clientX - from[0], e.clientY - from[1]); else if (fingers.size === 2) view.zoom(before / Math.max(1, spread())); redraw();
-  });
-  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (e) => fingers.delete(e.pointerId));
-  canvas.addEventListener('wheel', (e) => { e.preventDefault(); view.zoom(Math.exp(Math.sign(e.deltaY) * 0.12)); redraw(); }, { passive: false });
-}
-
 function main() {
   const hash = readHash(); setupLanguage(I18N, hash.lang); load(hash);
   worker = new Worker(new URL('./attitude_search_worker.js', import.meta.url), { type: 'module' }); worker.addEventListener('message', answered);
-  try { view = makeDroneView($('#scene')); view.setPlaces(square(state.side / 100)); wireScene($('#scene')); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+  sample('city_scene.json').then(async (x) => JSON.parse(await x.text())).catch(() => null).then((town) => { // without it: a made-up village
+    try { view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: window.matchMedia('(pointer: coarse)').matches } }); view.setPlaces(square(state.side / 100)); wireView($('#scene'), view, redraw); if (result) show(); else redraw(); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
+  });
   for (const key of Object.keys(SLIDERS)) $(`#${key}`).addEventListener('input', (e) => { state[key] = Number(e.target.value); if (key === 'side' && view) { view.setPlaces(square(state.side / 100)); view.setFits([], false); } changed(); });
   $('#sway').addEventListener('click', () => { swaying = !swaying; swayTime = 0; changed(); });
   $('#waves').addEventListener('click', () => { moving = !moving; controls(); redraw(); });

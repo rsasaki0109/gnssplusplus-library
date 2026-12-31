@@ -44,11 +44,13 @@ function kit() {
 }
 
 const std = (color, roughness, more = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...more });
+let kept = null; // drawn once: the page of antennas.html makes a new drone at every step of its size
 function makeMaterials() {
+  if (kept) return kept;
   const dust = dusty();
   const top = std('#ffffff', 0.62, { map: canvas(2048, 1024, shell(false)), bumpMap: canvas(2048, 1024, shell(true), { color: false }), bumpScale: 1.6, side: THREE.DoubleSide }), black = std('#34363a', 0.78, { map: dust, side: THREE.DoubleSide }), rubber = std('#1b1c1e', 0.95, { map: dust }), carbon = std('#ffffff', 0.5, { map: weave() });
   const alloy = std('#a9adb2', 0.42, { metalness: 0.55 }), dark = std('#53575d', 0.45, { metalness: 0.5 }), copper = std('#a35a2a', 0.5, { metalness: 0.35 }), brass = std('#b8923c', 0.4, { metalness: 0.6 }), glass = std('#0c1016', 0.18), orange = std('#c4521f', 0.65, { map: dust }), dome = std('#e6e4dc', 0.6), wire = std('#121315', 0.8), red = std('#8e2420', 0.7), blue = std('#27507f', 0.4);
-  return { top, black, rubber, carbon, alloy, dark, copper, brass, glass, orange, dome, wire, red, blue };
+  kept = { top, black, rubber, carbon, alloy, dark, copper, brass, glass, orange, dome, wire, red, blue }; for (const m of Object.values(kept)) m.userData.kept = true; return kept;
 }
 /** An antenna with its phase centre at the place: mast, plate, coloured ring and cover. */
 function antenna(all, m, [x, py, z], color) {
