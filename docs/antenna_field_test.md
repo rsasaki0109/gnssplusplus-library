@@ -6,11 +6,6 @@ What to buy, where to put the antennas and how to set the receivers: [the guide]
 
 **So far this ran on simulated recordings only.** If you do it with real ones, the result is news either way.
 
-<video src="../antenna_field_test.mp4" poster="../antenna_field_test.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A wooden figure holds a board with four antennas above its head. Then the board lies on a taped cross and is turned to the right by a quarter four times, is tilted and turned in the hands while a chart of the directions signals came from fills up, and lies on the cross in four directions again. At the end five checks are good and the error of roll and pitch is 1.5 degrees without a map and 0.5 with it."></video>
-
-[Film](antenna_field_test.mp4) (24 s, no sound), all simulated and sped up: one session, the ninth of those [below](#how-far-to-trust-it), judged by the command. The coloured frames at the end show the
-computed attitude with its error made eight times as large. Made with `scripts/promo/field_test/`.
-
 ## Take along
 
 - the board with three or four antennas, receivers and computer, all fixed so that nothing moves when you tilt it

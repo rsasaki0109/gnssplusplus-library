@@ -128,12 +128,13 @@ Not for boats, aircraft or robots that slide or turn in place. A drive that star
 
 ### Have three or four receivers? Please try it
 
-<a href="https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/"><img src="docs/antenna_field_test.jpg" width="240" alt="Simulated: a wooden figure holds a board with four antennas above its head, with roll, pitch and heading below. Opens the page with the film"></a>
+<a href="https://rsasaki0109.github.io/gnssplusplus-library/docs/multi_antenna_attitude/#between-towers"><img src="docs/city_flight.jpg" width="240" alt="Simulated: a drone with four antennas flies between towers at dusk; blue lines are signals that arrive straight, yellow ones come off walls. Opens the page with the film"></a>
 
 The attitude from several antennas has never been tried on somebody's own receivers. With three or four that give raw carrier phase
 (such as the u-blox ZED-F9P), a board and an open sky, half an hour and one command tell how large its error is, with no reference instrument:
 
-- [Film and one-page instructions](https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/) (the picture and the film are simulated)
+- [One-page instructions](https://rsasaki0109.github.io/gnssplusplus-library/docs/antenna_field_test/)
+- [Film of a simulated flight between towers](https://rsasaki0109.github.io/gnssplusplus-library/docs/multi_antenna_attitude/#between-towers) (the picture above)
 
 ## Use the C++20 library
 
