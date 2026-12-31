@@ -21,7 +21,6 @@ const when = (s) => (s < BACK ? T0 + s : s < AGAIN ? mix(T1, T2, ease((s - BACK)
 const out = document.querySelector('#out'), canvas = document.querySelector('#scene'); Object.assign(out, { width: W, height: H }); const ctx = out.getContext('2d'), view = makeCityView(canvas, scene);
 function write(words, x, y, size, { color = '#fff', weight = 700, align = 'left', alpha = 1, max = W - 120 } = {}) { ctx.save(); ctx.globalAlpha *= alpha; ctx.textAlign = align; ctx.fillStyle = color; ctx.font = `${weight} ${size}px ${FONT}`; const w = ctx.measureText(words).width; if (w > max) ctx.font = `${weight} ${(size * max) / w}px ${FONT}`; ctx.fillText(words, x, y); ctx.restore(); }
 function box(x, y, w, h, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); }
-function shade(y0, y1, stops) { const g = ctx.createLinearGradient(0, y0, 0, y1); stops.forEach(([k, a]) => g.addColorStop(k, `rgba(5,9,22,${a})`)); ctx.fillStyle = g; ctx.fillRect(0, y0, W, y1 - y0); }
 
 /** The attitude found last at `t`: [rows of its rotation, degrees from the truth]. */
 function computed(series, t) { const i = Math.max(0, series.t.findLastIndex((x) => x <= t + 1e-6)), j = Math.min(i + 1, series.t.length - 1), near = Math.abs(series.off[j] - series.off[i]) < 15 && t - series.t[i] > (series.t[j] - series.t[i]) / 2 ? j : i; return [series.R[near], series.off[near]]; }
@@ -36,21 +35,21 @@ function chart(x, y, w, h, t, drop) {
 }
 const TURN = D.plain.t.find((t, i) => t > T0 && D.plain.off[i] > 30) - T0; // s of the film at which it goes wrong
 function drawWords(s, t, drop, off, counts) {
-  const there = ease((s - 2.4) / 0.5); shade(0, 620, [[0, 0.88], [0.55, 0.5], [1, 0]]); shade(1230, H, [[0, 0], [0.35, 0.74 * there], [1, mix(0.8, 0.95, there)]]);
-  const last = ease((s - END) / 0.5), i = drop ? 2 : s < TURN + 0.15 ? 0 : 1, u = [1, ease((s - TURN - 0.15) / 0.3), ease((s - AGAIN) / 0.3)][i], color = drop ? TEAL : PINK; ctx.save(); ctx.globalAlpha = 1 - last;
+  const there = ease((s - 2.4) / 0.5); const last = ease((s - END) / 0.5), panel = (y, h, alpha) => box(30, y, W - 60, h, 28, `rgba(9,14,28,${0.8 * alpha * (1 - last)})`); panel(76, 340, 1); panel(1384, 432, there); box(0, 1842, W, 78, 0, 'rgba(9,14,28,0.8)');
+  const  i = drop ? 2 : s < TURN + 0.15 ? 0 : 1, u = [1, ease((s - TURN - 0.15) / 0.3), ease((s - AGAIN) / 0.3)][i], color = drop ? TEAL : PINK; ctx.save(); ctx.globalAlpha = 1 - last;
   if (s > BACK && s < AGAIN) { write(`◀◀ ${TEXT.again}`, 60, 270, 84, { weight: 800 }); } else TEXT.heads[i].forEach((words, n) => write(words, 60, 200 + 118 * n + 22 * (1 - u), 100, { weight: 800, alpha: u, color: n ? ['#ffab2e', PINK, TEAL][i] : '#fff' }));
   write(TEXT.tag, 62, 384, 34, { weight: 600, color: 'rgba(255,255,255,0.85)' });
   ctx.globalAlpha *= there; TEXT.counts.forEach((words, k) => { const x = 60 + 326 * k; box(x, 1412, 296, 8, 4, TONES[k]); write(words, x, 1464, 34, { weight: 600, max: 200 }); write(`${counts[k]}`, x + 296, 1474, 64, { weight: 800, align: 'right' }); });
   box(60, 1532, 20, 20, 5, color); write(TEXT.kinds[drop ? 1 : 0], 94, 1555, 36, { weight: 700, max: 330 }); write(`${off.toFixed(off < 10 ? 1 : 0)}°`, 54, 1704, 150, { weight: 800, color: off > 10 ? '#ff8a80' : '#fff' }); write(TEXT.off, 60, 1756, 32, { weight: 600, color: 'rgba(255,255,255,0.8)' });
   chart(520, 1540, 490, 190, t, drop); write(TEXT.key.join('　'), 1010, 1790, 28, { align: 'right', weight: 600, color: 'rgba(255,255,255,0.8)', max: 560 }); ctx.restore();
   if (last > 0) {
-    ctx.save(); ctx.globalAlpha = last; ctx.fillStyle = 'rgba(5,9,22,0.66)'; ctx.fillRect(0, 0, W, H); TEXT.end.forEach((words, n) => write(words, 60, 330 + 122 * n, 98, { weight: 800 }));
+    ctx.save(); ctx.globalAlpha = last; ctx.fillStyle = 'rgba(9,14,28,0.82)'; ctx.fillRect(0, 0, W, H); TEXT.end.forEach((words, n) => write(words, 60, 330 + 122 * n, 98, { weight: 800 }));
     [[0, PINK, 74], [1, TEAL, 3]].forEach(([k, tone, n]) => { // of 200 flights: docs/multi_antenna_reflections_holdout.md
       const y = 610 + 350 * k; write(TEXT.kinds[k], 60, y, 48, { weight: 700 }); write(`${n}`, 60, y + 190, 190, { weight: 800, color: tone }); if (TEXT.times) write(TEXT.times, n > 9 ? 312 : 192, y + 186, 60, { weight: 700, color: tone });
       for (let j = 0; j < 200; j += 1) { ctx.globalAlpha = last * ease((s - END - 0.3 - 0.004 * j) / 0.2); box(420 + 30 * (j % 20), y + 26 + 20 * Math.floor(j / 20), 23, 13, 3, j < n ? tone : 'rgba(255,255,255,0.17)'); } ctx.globalAlpha = last; });
     write(TEXT.same, 60, 1310, 36, { weight: 600, color: 'rgba(255,255,255,0.9)', max: 960 }); write(TEXT.note, 60, 1366, 36, { weight: 600, color: 'rgba(255,255,255,0.9)', max: 960 }); write('github.com/rsasaki0109/gnssplusplus-library', 60, 1500, 40, { weight: 700, color: TEAL }); ctx.restore();
   }
-  write(TEXT.city, 60, 1880, 24, { weight: 500, color: 'rgba(255,255,255,0.7)' });
+  write(TEXT.city, 60, 1890, 24, { weight: 500, color: 'rgba(255,255,255,0.7)' });
 }
 window.frames = Math.round(LENGTH * FPS);
 window.frame = (n) => { const s = n / FPS, t = when(s), drop = s >= AGAIN, [off, counts] = drawScene(s, t, drop); drawWords(s, t, drop, off, counts); return out.toDataURL('image/jpeg', 0.95); };

@@ -192,7 +192,7 @@ trusting a bad compass; autopilots have checks to reject one. IMU, magnetometer 
 
 ### Between towers
 
-<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers at dusk. Blue lines are signals that arrive straight, yellow ones come off a wall. A pink frame, the computed attitude, jumps 64 degrees away from the drone. Then the same flight again without the reflections, now red: a green frame stays on the drone, never more than 1.3 degrees off. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 without the reflections."></video>
+<video src="../city_flight.mp4" poster="../city_flight.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies between towers. Blue lines are signals that arrive straight, yellow ones come off a wall. A pink frame, the computed attitude, jumps 64 degrees away from the drone. Then the same flight again without the reflections, now red: a green frame stays on the drone, never more than 1.3 degrees off. At the end: of 200 flights in two other cities 74 went over 10 degrees wrong with all signals, 3 without the reflections."></video>
 
 [Try it in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html): the same flight with and without the reflections.
 
