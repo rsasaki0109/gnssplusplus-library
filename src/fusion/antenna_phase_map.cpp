@@ -21,6 +21,8 @@ constexpr int kMostDegree = 12;
 constexpr double kSigmaM = 0.003;     // of the map, per degree up to kSmooth, less above
 constexpr double kSmooth = 3.0;
 constexpr double kNearRad = 0.05;     // the map moves the attitude by less
+constexpr double kFarRad = 0.0175;  // a map changes by some 0.1 mm over a degree
+constexpr int kMostPasses = 4;
 constexpr std::size_t kMostParts = 32;
 constexpr int kFolds = 8;
 constexpr double kOutlierM = 0.04;    // a difference this far off says nothing sure about its integer
@@ -93,23 +95,30 @@ MultiAntennaFix solveMultiAntennaAttitude(const MultiAntennaEpoch& epoch, const 
     if (map.degree < 1 || !fix.fixed) {
         return fix;
     }
-    const MultiAntennaEpoch corrected = withoutAntennaPhase(epoch, map, fix.q);
     if (prior.q || prior.up_body) {
-        return solveMultiAntennaAttitude(corrected, antennas_body, prior, config);
+        return solveMultiAntennaAttitude(withoutAntennaPhase(epoch, map, fix.q), antennas_body, prior, config);
     }
     // Near the first answer only: a search over all attitudes again would take as long as the first.
-    AttitudePrior near;
-    near.q = fix.q;
-    near.covariance = Eigen::Matrix3d::Identity() * kNearRad * kNearRad;
-    MultiAntennaFix again = solveMultiAntennaAttitude(corrected, antennas_body, near, config);
-    if (!again.fixed) {
-        return again;
+    // Where the map moves the attitude far, it was read at the wrong directions: read it again there.
+    MultiAntennaFix again = fix;
+    for (int pass = 0; pass < kMostPasses; ++pass) {
+        const Eigen::Quaterniond before = again.q;
+        AttitudePrior near;
+        near.q = before;
+        near.covariance = Eigen::Matrix3d::Identity() * kNearRad * kNearRad;
+        again = solveMultiAntennaAttitude(withoutAntennaPhase(epoch, map, before), antennas_body, near, config);
+        if (!again.fixed) {
+            return again;
+        }
+        // That prior is no knowledge: the best attitude of the carrier phase alone.
+        const Eigen::Vector3d step = again.information.ldlt().solve(again.gradient);
+        again.q = (again.q * smallAngleQuaternion(step)).normalized();
+        again.gradient.setZero();
+        again.margin = std::min(fix.margin, again.margin);
+        if (before.angularDistance(again.q) < kFarRad) {
+            break;
+        }
     }
-    // That prior is no knowledge: the best attitude of the carrier phase alone.
-    const Eigen::Vector3d step = again.information.ldlt().solve(again.gradient);
-    again.q = (again.q * smallAngleQuaternion(step)).normalized();
-    again.gradient.setZero();
-    again.margin = std::min(fix.margin, again.margin);
     return again;
 }
 

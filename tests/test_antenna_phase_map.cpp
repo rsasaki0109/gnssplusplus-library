@@ -113,6 +113,28 @@ TEST(AntennaPhaseMapTest, FindsWhatTheVehicleAdds) {
     }
 }
 
+TEST(AntennaPhaseMapTest, IsReadAgainWhereItMovesTheAttitudeFar) {
+    // Two antennas on one side seem to be 25 mm higher, which leans the answer by some 3.5 degrees; signals from low down are 2 mm off.
+    AntennaPhaseMap map;
+    map.degree = 2;
+    map.metres = Eigen::MatrixXd::Zero(8, 4);
+    AntennaPhaseMap one = map;
+    for (Eigen::Index k = 0; k < 8; ++k) {
+        one.metres.setZero();
+        one.metres(k, 0) = 1.0;
+        const double up = one.at(0, Eigen::Vector3d::UnitZ()), ahead = one.at(0, Eigen::Vector3d::UnitX());
+        if (k < 3 && std::abs(up) > 1e-6) {
+            map.metres(k, 0) = map.metres(k, 1) = -0.025 / up;
+        } else if (k >= 3 && std::abs(ahead) > 1e-6) {
+            map.metres(k, 1) = map.metres(k, 2) = 0.002 / ahead;
+        }
+    }
+    const Pattern same = [&](int antenna, const Eigen::Vector3d& u) { return map.at(antenna, u); };
+    const double clean = error({}, [](int, const Eigen::Vector3d&) { return 0.0; });
+    EXPECT_GT(error({}, same), 3.0);
+    EXPECT_LT(error(map, same), 1.1 * clean) << clean;
+}
+
 TEST(AntennaPhaseMapTest, CoverageHasTheCellsOfTheSignals) {
     EXPECT_EQ(AntennaCoverage::cell({0.0, 0.0, -0.1}), -1);
     EXPECT_EQ(AntennaCoverage::cell({1.0, 0.01, 0.01}), 0);           // ahead, a little to the left
