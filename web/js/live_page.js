@@ -172,7 +172,7 @@ async function main() {
   try {
     const town = await fetch('town.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); // without it: a made-up village
     view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: townDetail() } }); const n = setup.antennas.length, mid = [0, 1, 2].map((k) => setup.antennas.reduce((sum, p) => sum + p[k] / n, 0)), around = setup.antennas.map((p) => p.map((v, k) => v - mid[k]));
-    view.setPlaces(around, Math.max(1, ...around.map((p) => Math.hypot(...p) / 0.42))); view.view.dist = 1.85; wireView($('#scene'), view, () => {});
+    view.setPlaces(around, Math.max(1, ...around.map((p) => Math.hypot(...p) / 0.42)), true); view.view.dist = 1.85; wireView($('#scene'), view, () => {});
     view.draw({ R: null, used: [], wave: null, shift, spin }); // the first picture takes long: before the data, not between them
   } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   makeSwitches(); labels(); requestAnimationFrame(frame);
