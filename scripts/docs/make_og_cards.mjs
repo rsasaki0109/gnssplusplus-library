@@ -6,8 +6,8 @@
 //   python3 wasm/assemble_site.py --dist build-wasm/wasm/dist --out site/app
 //   node scripts/docs/make_og_cards.mjs site pages/img [name ...]
 //
-// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg, og-attitude.jpg, og-antennas.jpg and og-drone.jpg; the pages' og:image tags
-// point at them on the Pages site (pages/ is copied to the site root).
+// Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg, og-attitude.jpg, og-antennas.jpg, og-drone.jpg,
+// og-echo.jpg and og-home.jpg (the landing page, pages/index.html); the pages' og:image tags at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -121,6 +121,30 @@ const CARDS = [
     en: 'Drone attitude from several GNSS antennas',
     foot: 'ブラウザで動く（見本はシミュレーション）<br><small>建物：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0</small>',
   },
+  {
+    name: 'echo',
+    url: 'echo.html#lang=ja&t=22', // 64 degrees off
+    closer: 4,
+    css: '#stage { width: 530px; } #scene { width: 530px !important; height: 461px !important; aspect-ratio: auto !important; }', // as wide as the card shows, so that nothing is cut off
+    ready: () => /\d/.test(document.querySelector('#max-drop').textContent) && /\d/.test(document.querySelector('#off').textContent),
+    shot: '#stage',
+    title: 'ビルの反射で<br>ドローンが<br>傾きを間違える',
+    sub: '反射した電波を見破って外すと、姿勢はどこまで戻る？',
+    en: 'Signals off buildings, and how to leave them out',
+    foot: 'ブラウザで動く（シミュレーション）<br><small>建物：国交省 PLATEAU（新宿区）を加工、CC&nbsp;BY&nbsp;4.0</small>',
+  },
+  {
+    name: 'home',
+    url: 'drone.html#lang=ja&t=16',
+    closer: 1,
+    ready: () => /誤差/.test(document.querySelector('#verdict').textContent),
+    fill: { width: 1690, height: 740, left: 0, top: -150 }, // the scene fills the card, the drone right of the text
+    shot: '#scene',
+    title: 'GNSSを<br>ブラウザで<br>試す',
+    sub: '測位、ビルの反射、ドローンの姿勢',
+    en: 'GNSS in your browser: positioning, reflections, attitude',
+    foot: '無料・オープンソース。絵はシミュレーション<br><small>建物：国交省 PLATEAU（新宿区）を加工、CC&nbsp;BY&nbsp;4.0</small>',
+  },
 ];
 
 const browser = await chromium.launch();
@@ -138,17 +162,22 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
   } else {
     if (card.run) await demo.click(card.run);
     await demo.waitForFunction(card.ready, null, { timeout: 300000 });
+    if (card.css) await demo.addStyleTag({ content: card.css });
+    if (card.fill) {
+      await demo.setViewportSize({ width: 1200, height: 630 });
+      await demo.addStyleTag({ content: `${card.shot} { position: fixed !important; z-index: 9999; max-width: none !important; max-height: none !important; border-radius: 0 !important; ${Object.entries(card.fill).map(([k, v]) => `${k}: ${v}px !important`).join('; ')} }` });
+    }
     if (card.closer) { // hold the waves first: without a graphics card the whole town takes a second a picture
-      await demo.evaluate(() => { document.querySelector('#waves').click(); });
+      await demo.evaluate(() => { document.querySelector('#waves')?.click(); });
       await demo.waitForTimeout(4000);
       await demo.evaluate(([sel, n]) => { for (let k = 0; k < n; k += 1) document.querySelector(sel).dispatchEvent(new WheelEvent('wheel', { deltaY: -100, cancelable: true })); }, [card.shot, card.closer]);
       await demo.waitForTimeout(5000);
     }
   }
   await demo.waitForTimeout(500);
-  await demo.evaluate(() => { for (const b of document.querySelectorAll('.map-show')) b.hidden = true; });
+  await demo.evaluate(() => { for (const b of document.querySelectorAll('.map-show, #meter button')) b.style.display = 'none'; });
   const shots = [];
-  for (const sel of [card.hero ? '#promo-hero' : card.shot].flat()) shots.push((await demo.locator(sel).screenshot()).toString('base64'));
+  for (const sel of [card.hero ? '#promo-hero' : card.shot].flat()) shots.push((await (card.fill ? demo.screenshot() : demo.locator(sel).screenshot())).toString('base64'));
   await demo.close();
   if (errors.length) throw errors[0];
   const pictures = shots.map((b64) => `<img src="data:image/png;base64,${b64}">`).join('');
@@ -173,7 +202,10 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
     .hero h1 { color: #fff; font-size: 78px; font-weight: 900; margin-top: 62px; -webkit-text-stroke: 1.5px #fff; white-space: nowrap; }
     .hero p { font-size: 38px; font-weight: 800; color: #facc15; }
     .hero .foot { font-size: 24px; color: #e2e8f0; } .hero .foot span { color: #7dd3fc; font-size: 28px; }
-  </style></head><body class="${card.hero ? 'hero' : ''}">
+    .day { color: #1f2937; } .day .text { background: linear-gradient(90deg, rgba(247,244,237,.96), rgba(247,244,237,.88) 36%, rgba(247,244,237,0) 62%); text-shadow: none; }
+    .day h1 { color: #1f2937; -webkit-text-stroke: 0; margin-top: 40px; } .day p { color: #0f766e; font-size: 34px; } .day .brand, .day .brand b { color: #1f2937; }
+    .day .foot, .day .foot span { color: #374151; font-size: 21px; }
+  </style></head><body class="${card.hero ? 'hero' : card.fill ? 'hero day' : ''}">
     <div class="text"><div class="brand"><b>libgnss++</b> Web</div><h1>${card.title}</h1><p>${card.sub}</p>
       <div class="foot">${card.en}<br><span>${card.foot || 'ブラウザで動く（WebAssembly）'}</span></div></div>
     <div class="pics">${pictures}</div></body></html>`);
