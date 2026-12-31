@@ -3,7 +3,7 @@
 
     python3 scripts/analysis/study_city_flights.py --city nishishinjuku --flights 0-19 --work DIR --set "default" --set "strict: --min-cn0 38"
 
-A flight takes a way through the streets of a city model (tests/fixtures/plateau), found at random but clear of the buildings.
+A flight takes a way through the streets of a city model (tests/fixtures/plateau and osm), found at random but clear of the buildings.
 `gnss signal-sim --city-model` computes what the four antennas receive past and off the walls, and `gnss multi-antenna --imu` the attitude
 with every set of options.  The recordings stay in DIR and are used again.  Also used by scripts/promo/city_flight.
 """
@@ -30,7 +30,8 @@ import simulate_drone_flight as flight  # noqa: E402
 
 # "towers" is the flight of scripts/promo/city_flight: always the same way (east, north, height above the ground), other weaving and noise.
 TOWERS = [(4, -330, 46), (4, -250, 44), (10, -190, 40), (2, -125, 48), (-45, -95, 58), (-105, -55, 74), (-125, 5, 92), (-100, 75, 104), (-30, 105, 100), (60, 110, 96)]
-CITIES = {"nishishinjuku": (35.6900, 139.6940), "marunouchi": (35.6812, 139.7650), "shibuya": (35.6595, 139.7005), "umeda": (34.7025, 135.4959), "towers": (35.6900, 139.6940)}
+CITIES = {"nishishinjuku": (35.6900, 139.6940), "marunouchi": (35.6812, 139.7650), "shibuya": (35.6595, 139.7005), "umeda": (34.7025, 135.4959), "towers": (35.6900, 139.6940),
+          "midtown": (40.7553, -73.9855), "cityoflondon": (51.5134, -0.0890), "central": (22.2819, 114.1580), "rafflesplace": (1.2840, 103.8514)}  # OpenStreetMap
 GEOID, WEEK, TOW, REST, SPEED, FINE = 36.7, 2324, 187199.5, 3.0, 12.0, 0.001
 PLACES = [(0.2, 0.2, 0.0), (0.2, -0.2, 0.0), (-0.2, -0.2, 0.0), (-0.2, 0.2, 0.0)]
 GNSS = [sys.executable, str(ROOT / "apps" / "gnss.py")]
@@ -41,7 +42,8 @@ class Place:
 
     def __init__(self, name: str) -> None:
         self.name = name
-        self.model = ROOT / "tests" / "fixtures" / "plateau" / f"{'nishishinjuku' if name == 'towers' else name}_lod1.gml"
+        file = f"{'nishishinjuku' if name == 'towers' else name}_lod1.gml"
+        self.model = next(p for p in (ROOT / "tests" / "fixtures" / source / file for source in ("plateau", "osm")) if p.exists())
         lat, lon = map(math.radians, CITIES[name])
         self.origin, self.world = flight.ecef(lat, lon, 0.0), flight.enu_axes(lat, lon)
         found, self.blocks = [], []
@@ -247,17 +249,18 @@ def main() -> int:
             truth = np.genfromtxt(work / "truth.csv", delimiter=",", names=True)["tow"]
             epochs = int((truth[-1] - truth[0] - 2.0) * 10) - 4  # after the rest
             if rows.size < 20:
-                return {"city": name, "flight": seed, "set": sets[k][0], "p50": math.nan, "p95": math.nan, "worst": math.nan, "over10": 0.0, "share": 0.0}
+                return {"city": name, "flight": seed, "set": sets[k][0], "p50": math.nan, "p95": math.nan, "worst": math.nan, "over10": 0.0, "unsaid": 0.0, "share": 0.0}
             after = rows["tow"] > rows["tow"][0] + 1.0
-            return {"share": min(1.0, len(rows) / epochs), "city": name, "flight": seed, "set": sets[k][0], "p50": float(np.median(off[after])), "p95": float(np.percentile(off[after], 95)), "worst": float(off[after].max()), "over10": float(np.mean(off[after] > 10))}
+            return {"share": min(1.0, len(rows) / epochs), "city": name, "flight": seed, "set": sets[k][0], "p50": float(np.median(off[after])), "p95": float(np.percentile(off[after], 95)), "worst": float(off[after].max()), "over10": float(np.mean(off[after] > 10)),
+                    "unsaid": float(np.mean(off[after] > np.maximum(3 * np.sqrt(rows["roll_sigma_deg"] ** 2 + rows["pitch_sigma_deg"] ** 2 + rows["heading_sigma_deg"] ** 2), 1.0)[after]))}
 
         found = list(pool.map(run, [(*job, k) for k in range(len(sets)) for job in jobs]))
-    print(f"{'city':14} {'options':18} flights  >10deg  >60deg   median of p50 / p95 / worst   largest p95 / worst  time over 10 deg  time with attitude, least")
+    print(f"{'city':14} {'options':18} flights  >10deg  >60deg   median of p50 / p95 / worst   largest p95 / worst  time over 10 deg  time with attitude, least  above 3 sigma and 1 deg")
     for name in places:
         for title, _ in sets:
             rows = [r for r in found if r["city"] == name and r["set"] == title]
             p50, p95, worst = (np.array([r[k] for r in rows]) for k in ("p50", "p95", "worst"))
-            print(f"{name:14} {title:18} {len(rows):7} {np.sum(worst > 10):7} {np.sum(worst > 60):7}   {np.nanmedian(p50):5.2f} / {np.nanmedian(p95):5.2f} / {np.nanmedian(worst):5.2f}        {np.nanmax(p95):6.2f} / {np.nanmax(worst):6.2f}      {100 * np.mean([r['over10'] for r in rows]):5.1f} %          {100 * np.mean([r['share'] for r in rows]):5.1f} %, {100 * min(r['share'] for r in rows):3.0f} %")
+            print(f"{name:14} {title:18} {len(rows):7} {np.sum(worst > 10):7} {np.sum(worst > 60):7}   {np.nanmedian(p50):5.2f} / {np.nanmedian(p95):5.2f} / {np.nanmedian(worst):5.2f}        {np.nanmax(p95):6.2f} / {np.nanmax(worst):6.2f}      {100 * np.mean([r['over10'] for r in rows]):5.1f} %          {100 * np.mean([r['share'] for r in rows]):5.1f} %, {100 * min(r['share'] for r in rows):3.0f} %   {100 * np.mean([r['unsaid'] for r in rows]):5.1f} %")
     if args.json:
         args.json.write_text(json.dumps(found, indent=1) + "\n")
     return 0

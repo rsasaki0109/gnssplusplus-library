@@ -93,6 +93,9 @@ private:
     void align(const MultiAntennaEpoch& epoch);
     /// The epoch without the satellites that do not fit the prediction.
     MultiAntennaEpoch withoutReflections(const MultiAntennaEpoch& epoch);
+    /// Velocity without a prediction, from enough satellites whose Doppler agrees.
+    bool firstVelocity(MultiAntennaEpoch epoch, const Eigen::Vector3d& rate_body, Eigen::Vector3d* velocity,
+                       Eigen::Matrix3d* covariance) const;
     /// Another attitude, often enough and always the same one but for the turning.
     bool persists(const Eigen::Quaterniond& alone, Eigen::Quaterniond* last, int* count) const;
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);

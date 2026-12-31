@@ -38,3 +38,22 @@ the tilt drifted while the heading held, with a standard deviation of only 2 to 
 
 Tuning set, for comparison (flights over 10°): `nishishinjuku` 8, 2 and 0 of 100; `towers` 14, 3 and 2 of 20 (its nose turned a little at rest when this was tuned: 13, 2 and 1). In `towers` the vehicle already moves
 during the 2 s it is taken to be at rest.
+
+# Second holdout, after a repair
+
+Written and committed before any flight in the four cities below was simulated.
+
+**What was wrong**: after 2 s without a satellite that fits, the filter took the next attitude of the antennas alone, although its own was good to 0.3°; that lost the
+velocity too, so that the Doppler of reflections went in. And the first velocity was taken from all satellites, reflected or not. Now only an attitude that the
+uncertainty of the filter cannot explain, found five times in a row, replaces it, and a velocity without a prediction needs six satellites that agree.
+
+**Tuned on** the cities above, which are no holdout any more: `nishishinjuku` 0-99, `umeda` and `marunouchi` 0-159, `shibuya` 0-59, `towers` 0-19 (1 of 500 flights over 10°).
+
+**Holdout**: `central` (Hong Kong) and `rafflesplace` (Singapore), flights 0-99 each, once, nothing changed afterwards; the same four sets of options.
+
+**Pass**, judged for `--reflections drop`: conditions 1 to 3 as above (over both cities together), and
+
+4. the error is above both 1° and three times the reported standard deviation (root of the sum of squares of the three angles) at no more than 1 % of the epochs.
+
+**Not judged, but reported**: `midtown` (New York) and `cityoflondon`, flights 0-59. The orbits at hand are those seen from Tokyo, so that even an open sky has only
+6 to 8 satellites there, and 9 to 12, where 18 or so would be real.

@@ -21,8 +21,12 @@ constexpr int kPersistent = 5;     // times in a row
 // With drop_reflections:
 constexpr double kFirstSigmaRad = 0.05;  // of the first attitude, on top: reflections stay the same at rest
 constexpr double kFirstTilt = 2.0;       // standard deviations of the tilt from the accelerometer
+constexpr double kSureRad = 0.1;          // no other attitude if nearer than this
 constexpr double kMovedGyroBias = 0.03;  // rad/s
+constexpr double kKnownVelocity = 1.0;    // m/s; if less sure, the Doppler has to agree in itself
 constexpr double kCleanChi2 = 2.0;       // per degree of freedom
+constexpr double kFirstVelocitySigma = 0.3;  // m/s, on top
+constexpr int kDopplerSatellites = 6;
 constexpr int kDropped = 4;              // satellites
 
 /// The value most of the others agree with, each within its `reach`; on a circle of length `turn` if that is above 0.
@@ -319,6 +323,42 @@ MultiAntennaEpoch MultiAntennaInertial::withoutReflections(const MultiAntennaEpo
     return out;
 }
 
+bool MultiAntennaInertial::firstVelocity(MultiAntennaEpoch epoch, const Eigen::Vector3d& rate_body, Eigen::Vector3d* velocity,
+                                         Eigen::Matrix3d* covariance) const {
+    const Eigen::Index m = epoch.range_rate_mps.cols();
+    while (solveMultiAntennaVelocity(epoch, antennas_body_, q_, rate_body, config_.range_rate_sigma_mps, velocity, covariance)) {
+        Eigen::VectorXd cost = Eigen::VectorXd::Zero(m);
+        int satellites = 0;
+        int dof = -3;
+        for (Eigen::Index i = 0; i < epoch.range_rate_mps.rows(); ++i) {
+            const Eigen::Vector3d v = *velocity + q_ * rate_body.cross(antennas_body_.col(i));
+            const Eigen::VectorXd d = epoch.range_rate_mps.row(i).transpose() + epoch.direction.transpose() * v;
+            const Eigen::VectorXd w = (d.array().isNaN()).select(0.0, epoch.direction.row(2).transpose().array() /
+                                                                          std::pow(config_.range_rate_sigma_mps, 2));
+            const Eigen::VectorXd known = d.array().isNaN().select(0.0, d.array());
+            const int count = static_cast<int>((w.array() > 0.0).count());
+            if (count == 0) {
+                continue;
+            }
+            const double middle = w.dot(known) / w.sum();
+            cost += (w.array() * (known.array() - middle).square()).matrix();
+            dof += count - 1;
+            satellites = std::max(satellites, count);
+        }
+        if (satellites < kDopplerSatellites) {
+            return false;
+        }
+        if (cost.sum() < kCleanChi2 * dof) {
+            *covariance += std::pow(kFirstVelocitySigma, 2) * Eigen::Matrix3d::Identity();
+            return true;
+        }
+        Eigen::Index worst = 0;
+        cost.maxCoeff(&worst);
+        epoch.range_rate_mps.col(worst).setConstant(std::numeric_limits<double>::quiet_NaN());
+    }
+    return false;
+}
+
 bool MultiAntennaInertial::persists(const Eigen::Quaterniond& alone, Eigen::Quaterniond* last, int* count) const {
     const Eigen::Quaterniond apart = alone * q_.conjugate();
     *count = *count > 0 && apart.angularDistance(*last) < 0.5 * kApartRad ? *count + 1 : 1;
@@ -427,13 +467,16 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
             check_time_ = epoch.time;
             alone = solveMultiAntennaAttitude(given, antennas_body_, {}, antennas_, map_);
             if (alone.fixed) {
-                const bool apart = q_.angularDistance(alone.q) > kApartRad;
                 bool other = false;
                 if (config_.drop_reflections) {
-                    other = apart ? persists(alone.q, &apart_, &disagreements_) : lost;
+                    // Without satellites that fit, the inertial attitude is still the better one for long: only one that
+                    // its uncertainty cannot explain, again and again, replaces it.
+                    const double sure = std::sqrt(p_.topLeftCorner<3, 3>().trace());
+                    const bool apart = q_.angularDistance(alone.q) > std::max(kSureRad, 4.0 * sure);
+                    other = apart && persists(alone.q, &apart_, &disagreements_);
                     disagreements_ = apart ? disagreements_ : 0;
                 } else {
-                    disagreements_ = apart ? disagreements_ + 1 : 0;
+                    disagreements_ = q_.angularDistance(alone.q) > kApartRad ? disagreements_ + 1 : 0;
                     other = lost || disagreements_ >= 3;
                 }
                 if (other) {
@@ -443,11 +486,13 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
             }
         }
     }
-    Eigen::Vector3d velocity;
+    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
     Eigen::Matrix3d covariance;
     const Eigen::Vector3d rate = last_ ? Eigen::Vector3d(last_->gyro_raw_radps - bg_) : Eigen::Vector3d::Zero();
-    if (solveMultiAntennaVelocity(epoch, antennas_body_, q_, rate, config_.range_rate_sigma_mps, &velocity,
-                                  &covariance)) {
+    const bool known = p_.block<3, 3>(3, 3).trace() < kKnownVelocity * kKnownVelocity;
+    if (config_.drop_reflections && !known ? firstVelocity(epoch, rate, &velocity, &covariance)
+                                           : solveMultiAntennaVelocity(epoch, antennas_body_, q_, rate, config_.range_rate_sigma_mps,
+                                                                       &velocity, &covariance)) {
         Eigen::MatrixXd h = Eigen::MatrixXd::Zero(3, 12);
         h.block<3, 3>(0, 3).setIdentity();
         const Eigen::Vector3d residual = velocity - v_;
