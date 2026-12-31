@@ -27,6 +27,11 @@ constexpr double kKnownVelocity = 1.0;    // m/s; if less sure, the Doppler has 
 constexpr double kCleanChi2 = 2.0;       // per degree of freedom
 constexpr double kFirstVelocitySigma = 0.3;  // m/s, on top
 constexpr int kDopplerSatellites = 6;
+constexpr double kRestWindowS = 0.25;
+constexpr double kMoving = 4.0;          // standard deviations of the mean of a window
+constexpr double kMostMisfit = 0.7;      // of the satellites: more likely the attitude is wrong than all of them
+constexpr double kDoubt = 0.03;          // rad/sqrt(s), reported on top meanwhile
+constexpr double kDoubtFadesS = 2.0;
 constexpr int kDropped = 4;              // satellites
 
 /// The value most of the others agree with, each within its `reach`; on a circle of length `turn` if that is above 0.
@@ -97,30 +102,88 @@ void MultiAntennaInertial::propagate(const Eigen::Vector3d& gyro, const Eigen::V
     }
 }
 
+void MultiAntennaInertial::level(const GNSSTime& time) {
+    bg_ = rest_gyro_ / rest_count_;
+    const Eigen::Vector3d up = rest_accel_.normalized();
+    q_ = Eigen::Quaterniond::FromTwoVectors(up, Eigen::Vector3d::UnitZ());
+    leveled_ = true;
+    level_time_ = time;
+    check_time_ = time;
+    if (antennas_body_.cols() == 1 && config_.initial_yaw_rad) {
+        // Turn the level attitude so that body x points along the heading.
+        const Eigen::Vector3d x = q_ * Eigen::Vector3d::UnitX();
+        const double turn = *config_.initial_yaw_rad - std::atan2(x.y(), x.x());
+        initialize(smallAngleQuaternion(Eigen::Vector3d(0.0, 0.0, turn)) * q_,
+                   std::pow(config_.rest_tilt_sigma_rad, 2) * Eigen::Matrix3d::Identity() +
+                       std::pow(config_.initial_yaw_sigma_rad, 2) * up * up.transpose());
+    }
+}
+
+void MultiAntennaInertial::rest(const ImuSample& sample) {
+    // Window by window. waiting_ holds the last one, which counts once the next has shown that the vehicle was still
+    // at rest, and from window_ on the one that is being filled.
+    const auto sum = [this](std::size_t from, std::size_t to, Eigen::Vector3d* gyro, Eigen::Vector3d* accel) {
+        for (std::size_t k = from; k < to; ++k) {
+            *gyro += waiting_[k].gyro_raw_radps;
+            *accel += waiting_[k].accel_raw;
+        }
+    };
+    const auto count_in = [&](std::size_t end) {
+        sum(0, end, &rest_gyro_, &rest_accel_);
+        rest_count_ += static_cast<int>(end);
+        waiting_.erase(waiting_.begin(), waiting_.begin() + static_cast<std::ptrdiff_t>(end));
+        window_ = waiting_.size();
+    };
+    const bool over = sample.time - *first_time_ > config_.rest_s;
+    const double seconds = window_ < waiting_.size() ? sample.time - waiting_[window_].time : 0.0;
+    if (seconds >= kRestWindowS || (over && seconds > 0.0)) {
+        Eigen::Vector3d gyro_before = rest_gyro_;
+        Eigen::Vector3d accel_before = rest_accel_;
+        sum(0, window_, &gyro_before, &accel_before);
+        const double before = rest_count_ + static_cast<double>(window_);
+        Eigen::Vector3d gyro = Eigen::Vector3d::Zero();
+        Eigen::Vector3d accel = Eigen::Vector3d::Zero();
+        sum(window_, waiting_.size(), &gyro, &accel);
+        const double now = static_cast<double>(waiting_.size() - window_);
+        const double reach = kMoving / std::sqrt(std::min(seconds, kRestWindowS));
+        moved_ = before > 0.0 && ((gyro / now - gyro_before / before).cwiseAbs().maxCoeff() > reach * config_.gyro_noise ||
+                                  (accel / now - accel_before / before).cwiseAbs().maxCoeff() > reach * config_.accel_noise);
+        if (!moved_) {
+            count_in(over ? waiting_.size() : window_);
+        } else if (rest_count_ == 0) {
+            count_in(window_);  // the first window has to do
+        }
+        if (moved_ || over) {
+            const GNSSTime start = waiting_.empty() ? state_time_ : waiting_.front().time;
+            rested_s_ = std::max(start - *first_time_, 0.1);
+            level(start);
+            for (std::size_t k = 1; k < waiting_.size(); ++k) {
+                const double dt = waiting_[k].time - waiting_[k - 1].time;
+                if (dt > 0.0 && dt < 0.5) {
+                    propagate(0.5 * (waiting_[k - 1].gyro_raw_radps + waiting_[k].gyro_raw_radps),
+                              0.5 * (waiting_[k - 1].accel_raw + waiting_[k].accel_raw), dt);
+                }
+            }
+            waiting_.clear();
+            return;
+        }
+    }
+    waiting_.push_back(sample);
+}
+
 void MultiAntennaInertial::processImu(const ImuSample& sample) {
     if (!first_time_) {
         first_time_ = sample.time;
     }
-    if (!leveled_) {
+    if (!leveled_ && config_.drop_reflections) {
+        rest(sample);
+    } else if (!leveled_) {
         if (sample.time - *first_time_ <= config_.rest_s) {
             rest_gyro_ += sample.gyro_raw_radps;
             rest_accel_ += sample.accel_raw;
             ++rest_count_;
         } else {
-            bg_ = rest_gyro_ / rest_count_;
-            const Eigen::Vector3d up = rest_accel_.normalized();
-            q_ = Eigen::Quaterniond::FromTwoVectors(up, Eigen::Vector3d::UnitZ());
-            leveled_ = true;
-            level_time_ = state_time_;
-            check_time_ = state_time_;
-            if (antennas_body_.cols() == 1 && config_.initial_yaw_rad) {
-                // Turn the level attitude so that body x points along the heading.
-                const Eigen::Vector3d x = q_ * Eigen::Vector3d::UnitX();
-                const double turn = *config_.initial_yaw_rad - std::atan2(x.y(), x.x());
-                initialize(smallAngleQuaternion(Eigen::Vector3d(0.0, 0.0, turn)) * q_,
-                           std::pow(config_.rest_tilt_sigma_rad, 2) * Eigen::Matrix3d::Identity() +
-                               std::pow(config_.initial_yaw_sigma_rad, 2) * up * up.transpose());
-            }
+            level(state_time_);
         }
     }
     if (leveled_) {
@@ -206,6 +269,7 @@ void MultiAntennaInertial::restart(const MultiAntennaFix& alone, const GNSSTime&
     v_ = v;
     good_time_ = time;
     disagreements_ = 0;
+    doubt_ = 0.0;
     ++restarts_;
 }
 
@@ -360,11 +424,11 @@ bool MultiAntennaInertial::firstVelocity(MultiAntennaEpoch epoch, const Eigen::V
     return false;
 }
 
-bool MultiAntennaInertial::persists(const Eigen::Quaterniond& alone, Eigen::Quaterniond* last, int* count) const {
+bool MultiAntennaInertial::persists(const Eigen::Quaterniond& alone, Repeated* seen) const {
     const Eigen::Quaterniond apart = alone * q_.conjugate();
-    *count = *count > 0 && apart.angularDistance(*last) < 0.5 * kApartRad ? *count + 1 : 1;
-    *last = apart;
-    return *count >= kPersistent;
+    seen->count = seen->count > 0 && apart.angularDistance(seen->apart) < 0.5 * kApartRad ? seen->count + 1 : 1;
+    seen->apart = apart;
+    return seen->count >= kPersistent;
 }
 
 MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& given) {
@@ -375,6 +439,11 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
         state_time_ = given.time;
     }
     const MultiAntennaEpoch epoch = screened ? withoutReflections(given) : given;
+    if (screened && epoch_time_) {
+        const double dt = std::clamp(given.time - *epoch_time_, 0.0, 1.0);
+        const bool most = static_cast<double>(left_out_.size()) > kMostMisfit * static_cast<double>(given.satellites.size());
+        doubt_ = most ? doubt_ + kDoubt * kDoubt * dt : doubt_ * std::exp(-dt / kDoubtFadesS);
+    }
     MultiAntennaFix fix;
     if (!leveled_) {
         return fix;
@@ -401,14 +470,14 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
         if (config_.drop_reflections && fix.fixed) {
             // A wrong first attitude would condemn the good satellites.
             const double off = std::acos(std::clamp((fix.q * *prior.up_body).z(), -1.0, 1.0));
-            fix.fixed = off < kFirstTilt * prior.up_sigma_rad && persists(fix.q, &apart_, &disagreements_);
+            fix.fixed = off < kFirstTilt * prior.up_sigma_rad && persists(fix.q, &with_level_);
         }
         if (config_.drop_reflections && !fix.fixed && antennas_body_.cols() >= 3 &&
             epoch.time - check_time_ >= config_.check_interval_s) {
             // The vehicle may have moved while it was taken to be at rest: do without the level.
             check_time_ = epoch.time;
             fix = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_, map_);
-            fix.fixed = fix.fixed && persists(fix.q, &first_apart_, &first_count_);
+            fix.fixed = fix.fixed && persists(fix.q, &without_level_);
             rested = !fix.fixed;
             prior.up_sigma_rad = rested ? prior.up_sigma_rad : 1.0;
         }
@@ -422,9 +491,10 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
                               std::max(1.0, fix.chi2 / std::max(fix.dof, 1)));
         if (config_.drop_reflections) {
             p_.topLeftCorner<3, 3>() += std::pow(kFirstSigmaRad, 2) * Eigen::Matrix3d::Identity();
-            // The gyro bias is the mean over the rest, not a guess, unless there was none.
-            const double mean = 1.5 * config_.gyro_noise / std::sqrt(std::max(config_.rest_s, 0.1));
-            const double bias = rested ? std::min(config_.initial_gyro_bias, mean) : std::max(config_.initial_gyro_bias, kMovedGyroBias);
+            // The gyro bias is the mean over the rest, not a guess, unless there was none or it was cut short.
+            const double mean = 1.5 * config_.gyro_noise / std::sqrt(rested_s_);
+            const double guess = config_.initial_gyro_bias;
+            const double bias = !rested ? std::max(guess, kMovedGyroBias) : moved_ ? guess : std::min(guess, mean);
             p_.block<3, 3>(6, 6) = bias * bias * Eigen::Matrix3d::Identity();
         }
         good_time_ = epoch.time;
@@ -475,8 +545,8 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
                     // its uncertainty cannot explain, again and again, replaces it.
                     const double sure = std::sqrt(p_.topLeftCorner<3, 3>().trace());
                     const bool apart = q_.angularDistance(alone.q) > std::max(kSureRad, 4.0 * sure);
-                    other = apart && persists(alone.q, &apart_, &disagreements_);
-                    disagreements_ = apart ? disagreements_ : 0;
+                    other = apart && persists(alone.q, &apart_);
+                    apart_.count = apart && !other ? apart_.count : 0;
                 } else {
                     disagreements_ = q_.angularDistance(alone.q) > kApartRad ? disagreements_ + 1 : 0;
                     other = lost || disagreements_ >= 3;

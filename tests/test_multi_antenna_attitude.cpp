@@ -408,6 +408,9 @@ TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitude
     MultiAntennaInertial filter(square(), {}, config);
     std::mt19937 rng(10);
     double worst = 0.0;
+    double before = 0.0;
+    double meanwhile = 0.0;
+    double after = 0.0;
     for (int k = 0; k <= 1400; ++k) {
         const double t = 0.01 * k;
         filter.processImu(turningImu(t));
@@ -426,10 +429,47 @@ TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitude
         if (t > 5.0) {
             ASSERT_TRUE(filter.initialized());
             worst = std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg);
+            const double sigma = std::sqrt(filter.attitudeCovariance().trace()) / kDeg;
+            before = k == 590 ? sigma : before;
+            meanwhile = k == 1090 ? sigma : meanwhile;
+            after = sigma;
         }
     }
     EXPECT_LT(worst, 1.5);
     EXPECT_EQ(filter.restarts(), 0);
+    EXPECT_GT(meanwhile, before + 3.0);  // it says that something is wrong
+    EXPECT_LT(after, 0.7 * meanwhile);   // fades over seconds
+}
+
+TEST(MultiAntennaAttitudeTest, ARestCutShortCountsOnlyUntilTheVehicleMoves) {
+    // The vehicle turns from 1 s on, in the middle of the 2 s of rest.
+    MultiAntennaInertialConfig config;
+    config.drop_reflections = true;
+    MultiAntennaInertial filter(square(), {}, config);
+    std::mt19937 rng(11);
+    const Eigen::Vector3d bias(0.01, -0.005, 0.008);
+    double worst = 0.0;
+    for (int k = 0; k <= 800; ++k) {
+        const double t = 0.01 * k;
+        auto sample = turningImu(t + 2.0);
+        sample.gyro_raw_radps += bias;
+        sample.time = GNSSTime(2300, 1000.0 + t);
+        filter.processImu(sample);
+        if (k == 200) {
+            EXPECT_LT((filter.gyroBias() - bias).norm(), 0.003);
+        }
+        if (k % 10 != 0) {
+            continue;
+        }
+        auto epoch = turningEpoch(t + 2.0, rng);
+        epoch.time = GNSSTime(2300, 1000.0 + t);
+        filter.processEpoch(epoch);
+        if (t > 4.0) {
+            ASSERT_TRUE(filter.initialized());
+            worst = std::max(worst, filter.attitude().angularDistance(turning(t + 2.0)) / kDeg);
+        }
+    }
+    EXPECT_LT(worst, 1.0);
 }
 
 TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {

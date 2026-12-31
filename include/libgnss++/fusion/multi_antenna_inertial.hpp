@@ -43,7 +43,9 @@ struct MultiAntennaInertialConfig {
     /// another attitude from the antennas alone, the first one included, is
     /// only taken once it has been found several times, turning as the
     /// gyroscope says. The first one also has to agree with the accelerometer,
-    /// or to be found for longer.
+    /// or to be found for longer. If the vehicle moves before rest_s is over
+    /// only the rest until then counts, and while most satellites do not fit
+    /// attitudeCovariance() grows, as the attitude itself may be wrong.
     bool drop_reflections = false;
     double reflection_hold_s = 1.0;  ///< left out this long after the last misfit
 };
@@ -79,7 +81,7 @@ public:
     const Eigen::Quaterniond& attitude() const { return q_; }
     const Eigen::Vector3d& velocity() const { return v_; }
     const Eigen::Vector3d& gyroBias() const { return bg_; }
-    Eigen::Matrix3d attitudeCovariance() const { return p_.topLeftCorner<3, 3>(); }
+    Eigen::Matrix3d attitudeCovariance() const { return p_.topLeftCorner<3, 3>() + doubt_ * Eigen::Matrix3d::Identity(); }
     int restarts() const { return restarts_; }
     /// With drop_reflections: the satellites the last epoch did without.
     const std::vector<SatelliteId>& leftOut() const { return left_out_; }
@@ -87,12 +89,18 @@ public:
 private:
     using Vector12 = Eigen::Matrix<double, 12, 1>;
     using Matrix12 = Eigen::Matrix<double, 12, 12>;
+    struct Repeated {
+        Eigen::Quaterniond apart = Eigen::Quaterniond::Identity();  // of the last, world
+        int count = 0;
+    };
 
     void propagate(const Eigen::Vector3d& gyro, const Eigen::Vector3d& accel, double dt);
     void initialize(const Eigen::Quaterniond& q, const Eigen::Matrix3d& covariance);
     void update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual, const Eigen::MatrixXd& r);
     bool updateAttitude(const MultiAntennaFix& fix, double inflation);
     void restart(const MultiAntennaFix& alone, const GNSSTime& time);
+    void level(const GNSSTime& time);
+    void rest(const ImuSample& sample);
     void align(const MultiAntennaEpoch& epoch);
     /// The epoch without the satellites that do not fit the prediction.
     MultiAntennaEpoch withoutReflections(const MultiAntennaEpoch& epoch);
@@ -100,7 +108,7 @@ private:
     bool firstVelocity(MultiAntennaEpoch epoch, const Eigen::Vector3d& rate_body, Eigen::Vector3d* velocity,
                        Eigen::Matrix3d* covariance) const;
     /// Another attitude, often enough and always the same one but for the turning.
-    bool persists(const Eigen::Quaterniond& alone, Eigen::Quaterniond* last, int* count) const;
+    bool persists(const Eigen::Quaterniond& alone, Repeated* seen) const;
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);
 
     Eigen::Matrix3Xd antennas_body_;
@@ -123,10 +131,11 @@ private:
     GNSSTime check_time_;
     std::optional<GNSSTime> epoch_time_;
     int disagreements_ = 0;
-    Eigen::Quaterniond apart_ = Eigen::Quaterniond::Identity();  // of the last disagreement, world
-    Eigen::Quaterniond first_apart_ = Eigen::Quaterniond::Identity();  // the same of first attitudes without the level
-    int first_count_ = 0;
+    Repeated apart_;          // with drop_reflections: another attitude
+    Repeated with_level_;     // first attitudes
+    Repeated without_level_;
     std::vector<SatelliteId> left_out_;
+    double doubt_ = 0.0;  // rad^2, reported on top while most satellites do not fit
     std::map<SatelliteId, GNSSTime> misfit_;                     // when a satellite last did not fit
     double bridged_s_ = 0.0;  // gap not yet confirmed
     std::optional<VelocityAlignment> alignment_;  // after a long gap
@@ -137,6 +146,11 @@ private:
     Eigen::Vector3d rest_gyro_ = Eigen::Vector3d::Zero();
     Eigen::Vector3d rest_accel_ = Eigen::Vector3d::Zero();
     int rest_count_ = 0;
+    // With drop_reflections, to see the end of the rest:
+    std::vector<ImuSample> waiting_;
+    std::size_t window_ = 0;  // where the last window starts in it
+    double rested_s_ = 0.0;
+    bool moved_ = false;
     int restarts_ = 0;
 };
 

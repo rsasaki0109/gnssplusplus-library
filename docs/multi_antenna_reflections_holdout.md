@@ -82,3 +82,28 @@ epoch and not once a second, so that "five times in a row" is only half a second
 
 The two cities that are not judged told nothing. In `midtown` no set of options gave an attitude in any flight, in `cityoflondon` none in 18 of 60 (too few of
 the satellites are in the orbits at hand); in the other 42 no flight went over 10° with any set.
+
+# Third holdout, for a hurried start
+
+Written and committed before any flight of it was simulated.
+
+**What was wrong**: the gyro bias and the level come from the first 2 s. A vehicle that already moved then got a wrong bias that the filter was sure of: with `--reflections drop`
+18 of 180 flights that lift off up to 3.5 s earlier (`study_city_flights.py --hurried`, `nishishinjuku` 0-99 and `umeda` 0-79) went over 10°. Now a window of 0.25 s whose mean gyro or accelerometer
+is not that of the rest before ends the rest: 1 of 180. And while more than 70 % of the satellites do not fit, the reported standard deviation grows (the attitude is
+computed as before), because then the attitude itself is more likely wrong.
+
+The weakness noted above, five times in a row within half a second, made no difference: asking for 1 or 3 s instead changed neither the number of flights over 10° nor the errors of the
+620 recorded flights. It is left as it is.
+
+**Tuned on** those flights, all flights of the two holdouts above, and `towers` 0-19.
+
+**Holdout**, once, nothing changed afterwards: *hurried*, `marunouchi` 200-279 and `shibuya` 200-279; *ordinary*, `central` 200-279 and `rafflesplace` 200-279. New flights, times and
+noise, in streets that were flown before. Sets: default, `--reflections drop` before this change, `--reflections drop`.
+
+**Pass**, for `--reflections drop`, in each of the two groups:
+
+1. at most 3 % of the flights (4 of 160) go over 10°, and at most half as many as with the default,
+2. the median of the 95 % errors is at most 1.5° in each city,
+3. an attitude is there for at least 85 % of the time in each city,
+4. the error is above both 1° and three times the reported standard deviation at no more than 1 % of the epochs, and
+5. that is not bought with an empty warning: the median over the flights of the median reported standard deviation is at most 4° in each city.
