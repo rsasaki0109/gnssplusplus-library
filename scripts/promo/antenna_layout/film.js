@@ -2,7 +2,9 @@
 // computed from its antennas, with five layouts on the same part of one simulated flight.
 // window.frame(n) draws frame n (30 per second) and gives it back as JPEG. Every hit and number comes from make_data.py.
 import * as THREE from '../../../web/vendor/three/three.min.js';
-import { buildVillage, makeDrone, placeDrone } from '../../../web/js/dronemodel.js';
+import { makeCityscape } from '../../../web/js/cityscape.js';
+import { makeArmAntenna, makeDetailedDrone } from '../../../web/js/dronedetail.js';
+import { placeDrone } from '../../../web/js/dronemodel.js';
 import { ANTENNA_COLORS } from '../../../web/js/droneview.js';
 
 const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ja';
@@ -10,12 +12,12 @@ const TEXT = {
   ja: {
     heads: [['アンテナが近いと', '的を外す'], ['離して置くと', '当たりが寄る'], ['1本減らすと', '少し広がる'], ['2本だけだと', '姿勢が出ない'], ['3本＋IMUなら', 'ほぼ真ん中']],
     names: ['4本・間隔は半分', '4本・四隅', '3本・角', '2本・対角', '3本・角 ＋ IMU'], tag: 'シミュレーション', fast: '同じ飛行を3倍速', aim: '計算した姿勢をたよりに、50 m先の的を狙う', error: '姿勢の誤差（12回の飛行の95 %がこれ以内）', off: (m) => `50 m先で 約${m} m`, none: '決まらない', noneWhy: 'IMUなしでは3本いる', imu: 'IMUなし', imu1: 'IMUあり',
-    end: ['組む前に、', '置き方を比べる'], sub: ['前後50 cm × 左右40 cm の機体、12回の模擬飛行', '実機の誤差はこれより大きいはず。比べる目安に'], cmd: '$ gnss antenna-layout --size 0.5x0.4', repo: 'github.com/rsasaki0109/gnssplusplus-library',
+    end: ['組む前に、', '置き方を比べる'], town: '背景の街は計算と無関係。建物の形と高さ：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0。窓・道路・車・木と周囲の街は想像', sub: ['前後50 cm × 左右40 cm の機体、12回の模擬飛行', '実機の誤差はこれより大きいはず。比べる目安に'], cmd: '$ gnss antenna-layout --size 0.5x0.4', repo: 'github.com/rsasaki0109/gnssplusplus-library',
   },
   en: {
     heads: [['Antennas close:', 'it misses'], ['Farther apart,', 'the hits close in'], ['One less,', 'a little wider'], ['With only two,', 'no attitude'], ['Three and an IMU:', 'near the middle']],
     names: ['4, half as far apart', '4 corners', '3 corners', '2, diagonal', '3 corners + IMU'], tag: 'Simulated', fast: 'the same flight, 3x speed', aim: 'Aiming at a target 50 m away by the computed attitude', error: 'Attitude error (95 % within, 12 flights)', off: (m) => `about ${m} m at 50 m`, none: 'unknown', noneWhy: 'three are needed without an IMU', imu: 'no IMU', imu1: 'with IMU',
-    end: ['Compare layouts', 'before you build'], sub: ['A frame of 50 cm by 40 cm, 12 simulated flights', 'Expect larger errors on a real one: use it to compare'], cmd: '$ gnss antenna-layout --size 0.5x0.4', repo: 'github.com/rsasaki0109/gnssplusplus-library',
+    end: ['Compare layouts', 'before you build'], town: 'The town is only a background. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0. Windows, streets, cars, trees and the town around are made up', sub: ['A frame of 50 cm by 40 cm, 12 simulated flights', 'Expect larger errors on a real one: use it to compare'], cmd: '$ gnss antenna-layout --size 0.5x0.4', repo: 'github.com/rsasaki0109/gnssplusplus-library',
   },
 }[lang];
 const [W, H, FPS] = [1080, 1920, 30], [INK, MUTED, TEAL, RED, PAPER] = ['#25282c', '#6a6862', '#00796c', '#c2491d', '#f1ede5'], FONT = 'Inter, "Noto Sans CJK JP", "Noto Sans JP", "IPAPGothic", sans-serif';
@@ -31,21 +33,40 @@ function panel(x, y, w, h, r, color, shadow = 0.12) { ctx.save(); ctx.shadowColo
 function tag(words, x, y, color) { ctx.font = `700 32px ${FONT}`; const w = ctx.measureText(words).width + 48; panel(x, y, w, 58, 29, color, 0); write(words, x + 24, y + 41, 32, { color: '#fff' }); return x + w + 14; }
 
 // ---------------------------------------------------------------- scene: x east, y up, z south
-const canvas = document.querySelector('#scene'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); renderer.setSize(W, H, false); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#dfe6e6'); scene.fog = new THREE.Fog('#dfe6e6', 60, 330);
-const camera = new THREE.PerspectiveCamera(38, W / H, 0.05, 500); scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc2, 1.7));
-const HOME = new THREE.Vector3(-26, 19, 58), AIM = HOME.clone().add(new THREE.Vector3(0, 0, -FAR));
-const sun = new THREE.DirectionalLight(0xffeccf, 2.4); sun.position.copy(HOME).add(new THREE.Vector3(34, 70, 40)); sun.target.position.copy(HOME).add(new THREE.Vector3(0, -8, -28)); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
-Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 5, far: 220 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.02; scene.add(sun, sun.target); buildVillage(scene);
-const lamp = new THREE.DirectionalLight(0xffffff, 0.5); lamp.position.set(0, 4, 10); scene.add(lamp);
+const canvas = document.querySelector('#scene'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); renderer.setSize(W, H, false);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(38, W / H, 0.2, 3000);
+const { buildings } = await (await fetch('/tests/fixtures/multi_antenna_city/scene.json')).json();
+const ROOF = [132, -56, 86], RISE = 8.5; // the target stands on this roof (east, north, up): nothing is between it and the drone to its south
+const AIM = new THREE.Vector3(ROOF[0], ROOF[2] + RISE, -ROOF[1]), HOME = AIM.clone().add(new THREE.Vector3(0, 0, FAR));
 const face = document.createElement('canvas'); face.width = face.height = 1024; const draw = face.getContext('2d'), skin = new THREE.CanvasTexture(face); skin.colorSpace = 'srgb'; skin.anisotropy = 8;
-const board = new THREE.Mesh(new THREE.CircleGeometry(BOARD, 96), new THREE.MeshBasicMaterial({ map: skin, fog: false })); board.position.copy(AIM); scene.add(board);
-const back = new THREE.Mesh(new THREE.CylinderGeometry(BOARD + 0.12, BOARD + 0.12, 0.3, 96), new THREE.MeshLambertMaterial({ color: '#8b6b4a' })); back.rotation.x = Math.PI / 2; back.position.copy(AIM).add(new THREE.Vector3(0, 0, -0.2)); back.castShadow = true; scene.add(back);
-for (const s of [-1, 1]) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, AIM.y + 1, 16), new THREE.MeshLambertMaterial({ color: '#8b6b4a' })); post.position.set(AIM.x + s * 2.6, (AIM.y - 1) / 2, AIM.z - 0.5); post.castShadow = true; scene.add(post); }
+const board = new THREE.Mesh(new THREE.CircleGeometry(BOARD, 96), new THREE.MeshBasicMaterial({ map: skin, color: '#e4e2dc', fog: false, toneMapped: false })); board.position.copy(AIM); scene.add(board);
+{ // the frame that holds it
+  const steel = new THREE.MeshStandardMaterial({ color: '#8d9296', roughness: 0.7 }), dark = new THREE.MeshStandardMaterial({ color: '#4c5055', roughness: 0.8 }), up = new THREE.Vector3(0, 1, 0), solid = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; scene.add(o); return o; };
+  const bar = (a, b, r = 0.11) => { const [p, q] = [a, b].map((v) => new THREE.Vector3(...v).add(AIM)), d = q.clone().sub(p), o = solid(new THREE.CylinderGeometry(r, r, d.length(), 12), steel); o.position.copy(p).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(up, d.normalize()); };
+  const back = solid(new THREE.CylinderGeometry(BOARD + 0.1, BOARD + 0.1, 0.24, 96), dark); back.rotation.x = Math.PI / 2; back.position.copy(AIM).add(new THREE.Vector3(0, 0, -0.17));
+  for (const x of [-3, 3]) { bar([x, 3.2, -0.45], [x, -RISE, -0.45], 0.14); bar([x, 1.5, -0.45], [x, -RISE, -4.6]); bar([x, -RISE + 0.1, -0.45], [x, -RISE + 0.1, -4.6]); for (const z of [-0.45, -4.6]) { const foot = solid(new THREE.BoxGeometry(0.9, 0.35, 0.9), dark); foot.position.copy(AIM).add(new THREE.Vector3(x, -RISE + 0.17, z)); } }
+  for (const y of [-2.6, 0, 2.6]) bar([-3.4, y, -0.45], [3.4, y, -0.45], 0.09); bar([-3, -4.6, -0.45], [3, -RISE + 0.3, -0.45], 0.08); bar([3, -4.6, -0.45], [-3, -RISE + 0.3, -0.45], 0.08);
+}
+const town = makeCityscape(renderer, scene, buildings, Array.from({ length: 11 }, () => [HOME.x, -HOME.z, HOME.y]));
+const fill = new THREE.DirectionalLight(0xffffff, 0.55); scene.add(fill, fill.target); // from the viewer, for the side in the shade
 
-// The drone has its four arms in every layout; its antennas move along them. makeDrone() adds nine parts per arm, the last four are the antenna.
-const CORNERS = [[0.25, 0.2, 0], [0.25, -0.2, 0], [-0.25, -0.2, 0], [-0.25, 0.2, 0]], drone = makeDrone(CORNERS, ANTENNA_COLORS); scene.add(drone.group);
-const antennas = CORNERS.map((_, k) => drone.group.children.slice(1 + 9 * k + 5, 1 + 9 * k + 9)); antennas.flat().forEach((m) => { m.userData.home = m.position.clone(); m.userData.scale = m.scale.clone(); });
+// The drone has its four arms in every layout; its antennas move along them.
+const CORNERS = [[0.25, 0.2, 0], [0.25, -0.2, 0], [-0.25, -0.2, 0], [-0.25, 0.2, 0]], drone = makeDetailedDrone(CORNERS, ANTENNA_COLORS, { bare: true }); scene.add(drone.group);
+const whirl = drone.rotors.map((rotor) => { // blades too quick to see
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'), g = x.createRadialGradient(128, 128, 12, 128, 128, 126); for (const [r, a] of [[0, 0.5], [0.5, 0.36], [0.9, 0.32], [0.97, 0.5], [1, 0]]) g.addColorStop(r, `rgba(28,30,34,${a})`); x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, side: THREE.DoubleSide })); rotor.userData.blades.visible = false;
+  m.rotation.x = -Math.PI / 2; m.scale.setScalar(0.238 * rotor.userData.blades.scale.x); m.position.copy(rotor.position); m.position.y += 0.002; m.renderOrder = 1; drone.group.add(m); return m;
+});
+const antennas = CORNERS.map((c, k) => new Map([1, 0.5].map((share) => { const g = makeArmAntenna(c.map((v) => v * share), ANTENNA_COLORS[k]); drone.group.add(g); return [share, g]; })));
+drone.group.traverse((o) => { o.receiveShadow = false; }); // the shadows of the town are too coarse for it
+// The beam from the camera under the nose, equally wide on the screen all along, and its spot.
+const beam = [['#0b5bd3', 0.0052, 0.8], ['#a9cbff', 0.0015, 1]].map(([color, width, opacity], n) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, fog: false, toneMapped: false })); m.frustumCulled = false; m.renderOrder = 3 + n; m.userData.width = width; scene.add(m); return m; });
+const mark = [['#ffffff', 0.36], ['#0b5bd3', 0.26]].map(([color, r], n) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshBasicMaterial({ color, fog: false, toneMapped: false })); m.userData.off = 0.06 + 0.02 * n; scene.add(m); return m; });
+function shine(from, to) {
+  [...beam, ...mark].forEach((m) => { m.visible = Boolean(to); }); if (!to) return; const d = to.clone().sub(from).normalize();
+  for (const m of beam) { const pos = []; for (const p of [from, to]) { const eye = camera.position.clone().sub(p), side = d.clone().cross(eye).normalize().multiplyScalar(m.userData.width * eye.length() / 2.2); for (const s of [-1, 1]) pos.push(...p.clone().addScaledVector(side, s).toArray()); } m.geometry.dispose(); m.geometry = new THREE.BufferGeometry(); m.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); m.geometry.setIndex([0, 1, 2, 2, 1, 3]); }
+  for (const m of mark) m.position.copy(to).add(new THREE.Vector3(0, 0, m.userData.off));
+}
 /** Where antenna k is in each layout: [share of the arm, there or not]. */
 const SPOTS = D.shots.map(({ places }) => CORNERS.map((c) => { const p = places.find((q) => Math.sign(q[0]) === Math.sign(c[0]) && Math.sign(q[1]) === Math.sign(c[1])); return p ? [p[0] / c[0], 1] : [1, 0]; }));
 
@@ -74,20 +95,20 @@ function paintBoard(i, t, fresh) {
 function drawTake(s) {
   const i = stepAt(s), since = s - CUTS[i], t = FROM + SPEED * since, shot = D.shots[i], change = i ? ease(since / 0.45) : 1;
   let pose = poseIn(i, s); if (i && change < 1) pose = poseIn(i - 1, s).slerp(pose, change); // back to the start of the same part of the flight
-  const place = HOME.clone().add(new THREE.Vector3(0.05 * Math.sin(1.3 * s), 0.035 * Math.sin(1.9 * s + 1), 0)), R = rows(pose); placeDrone(drone.group, R, place); drone.rotors.forEach((r, n) => { r.rotation.y = (n % 2 ? -1 : 1) * (s * 61 + n); });
-  antennas.forEach((parts, k) => { const [to, from] = [SPOTS[i][k], SPOTS[Math.max(0, i - 1)][k]], share = mix(from[0], to[0], change), there = mix(from[1], to[1], change); parts.forEach((m) => { m.position.copy(m.userData.home).add(new THREE.Vector3(CORNERS[k][0] * (share - 1), 0.25 * (1 - there), -CORNERS[k][1] * (share - 1))); m.scale.copy(m.userData.scale).multiplyScalar(Math.max(there, 1e-3)); m.visible = there > 0.02; }); });
+  const place = HOME.clone().add(new THREE.Vector3(0.05 * Math.sin(1.3 * s), 0.035 * Math.sin(1.9 * s + 1), 0)), R = rows(pose); placeDrone(drone.group, R, place);
+  antennas.forEach((built, k) => { // the one built for the layout, sliding in from its last place, or lifted off
+    const [to, from] = [SPOTS[i][k], SPOTS[Math.max(0, i - 1)][k]], share = mix(from[0], to[0], change), there = mix(from[1], to[1], change), size = Math.max(there, 1e-3);
+    built.forEach((g, own) => { g.visible = there > 0.02 && own === to[0]; g.scale.setScalar(size); g.position.set(CORNERS[k][0] * (share - own * size), 0.2 * (1 - there), -CORNERS[k][1] * (share - own * size)); });
+  });
   paintBoard(i, t, 1);
-  const near = 1 - ease(s / 2.4), side = 0.2 * Math.sin(s / 3.1 - 0.6), back = mix(2.25, 1.75, near), high = mix(0.31, 0.27, near), down = 0.062;
-  camera.position.copy(HOME).add(new THREE.Vector3(side, high, back)); camera.lookAt(camera.position.x - side * 0.6, camera.position.y - 10 * down, camera.position.z - 10); camera.updateMatrixWorld(); renderer.render(scene, camera); ctx.drawImage(canvas, 0, 0);
-  const spot = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; }, body = (p, q = pose) => { const v = new THREE.Vector3(...p).applyQuaternion(q); return new THREE.Vector3(v.x, v.z, -v.y).add(place); };
-  const point = change >= 1 ? hit(shot, t) : null;
-  if (point) { // the beam
-    const [a, b] = [spot(body([0.12, 0, -0.07])), spot(AIM.clone().add(new THREE.Vector3(point[0], point[1], 0.05)))]; ctx.save(); ctx.lineCap = 'round'; for (const [w, c] of [[26, 'rgba(20,110,255,0.16)'], [13, 'rgba(20,110,255,0.35)'], [5, '#e9f3ff']]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
-    const glow = ctx.createRadialGradient(...b, 2, ...b, 46); glow.addColorStop(0, '#fff'); glow.addColorStop(0.3, 'rgba(40,130,255,0.85)'); glow.addColorStop(1, 'rgba(40,130,255,0)'); ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(...b, 46, 0, 7); ctx.fill(); ctx.restore();
-  }
+  const near = 1 - ease(s / 2.4), side = 0.2 * Math.sin(s / 3.1 - 0.6), back = mix(2.6, 2.25, near), high = mix(0.36, 0.30, near), down = 0.062;
+  camera.position.copy(HOME).add(new THREE.Vector3(side, high, back)); camera.lookAt(camera.position.x - side * 0.6, camera.position.y - 10 * down, camera.position.z - 10); camera.updateMatrixWorld(); fill.position.copy(camera.position); fill.target.position.copy(place);
+  const body = (p) => { const v = new THREE.Vector3(...p).applyQuaternion(pose); return new THREE.Vector3(v.x, v.z, -v.y).add(place); }, point = change >= 1 ? hit(shot, t) : null;
+  shine(body([0.113, 0, -0.097]), point && AIM.clone().add(new THREE.Vector3(point[0], point[1], 0.05)));
+  town.render(camera, s); ctx.drawImage(canvas, 0, 0);
   const g = ctx.createLinearGradient(0, 0, 0, 540); g.addColorStop(0, 'rgba(241,237,229,1)'); g.addColorStop(0.78, 'rgba(241,237,229,0.95)'); g.addColorStop(1, 'rgba(241,237,229,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, 540);
   const u = i ? ease(since / 0.25) : 1, bad = i === 0 || i === 3; TEXT.heads[i].forEach((words, n) => write(words, 70, 206 + 116 * n + 26 * (1 - u), 96, { weight: 800, alpha: u, color: n ? (bad ? RED : i === 4 || i === 1 ? TEAL : INK) : INK })); tag(TEXT.fast, tag(TEXT.tag, 70, 364, RED), 364, '#5b5f63');
-  drawPanel(i, shot, since);
+  drawPanel(i, shot, since); ctx.fillStyle = 'rgba(241,237,229,0.9)'; ctx.fillRect(0, 1850, W, 70); write(TEXT.town, 60, 1893, 24, { weight: 500, color: MUTED, max: W - 120 });
 }
 function diagram(i, x, y, size) { // from above, front up
   const at2 = ([a, b]) => [x - (b / 0.25) * size, y - (a / 0.25) * size]; ctx.save(); ctx.strokeStyle = '#cfc9bc'; ctx.lineWidth = 9; ctx.lineCap = 'round'; for (const n of [0, 1]) { ctx.beginPath(); ctx.moveTo(...at2(CORNERS[n])); ctx.lineTo(...at2(CORNERS[n + 2])); ctx.stroke(); } ctx.fillStyle = '#cfc9bc'; ctx.beginPath(); ctx.moveTo(x, y - size * 1.12); ctx.lineTo(x + 14, y - size * 0.86); ctx.lineTo(x - 14, y - size * 0.86); ctx.fill();

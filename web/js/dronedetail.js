@@ -87,8 +87,16 @@ export function makeTripod(height) {
   } all.into(g); return g;
 }
 
-/** A drone with an antenna (phase centre) at each of `places` (forward, left, up), marked in `colors`. Its matrix is set by hand: see placeDrone in dronemodel.js. Returns { group, rotors }, each rotor with its blades in userData.blades. */
-export function makeDetailedDrone(places, colors) {
+/** Plug and cable of an antenna at x, y, z on an arm, which leaves the body at `root` from the middle. */
+function lead(all, m, [x, py, z], root) {
+  const long = Math.hypot(x, z), [c, s] = [x / long, z / long], Y = -0.036, on = (r, y, side = 0) => [r * c - side * s, y, r * s + side * c];
+  all.rod(on(long - 0.020, py - 0.0125), on(long - 0.020, py - 0.0190), 0.0030, m.brass, 0.0030, 6); all.cable([on(long - 0.020, py - 0.0190), on(long - 0.024, py - 0.0250), on(long - 0.036, Y + 0.0135, 0.004), on(long - 0.050, Y + 0.0125, 0.004), on(root + 0.055, Y + 0.0130, 0.004)], 0.0014, m.wire);
+}
+/** One antenna with its cable for a `bare` drone, to be put in the group of the drone. */
+export function makeArmAntenna([f, l, u], color) { const g = new THREE.Group(), all = kit(), m = makeMaterials(); antenna(all, m, [f, u, -l], color); lead(all, m, [f, u, -l], 0.058); all.into(g); return g; }
+
+/** A drone with an antenna (phase centre) at each of `places` (forward, left, up), marked in `colors`. Its matrix is set by hand: see placeDrone in dronemodel.js. Returns { group, rotors }, each rotor with its blades in userData.blades. `bare`: without the antennas. */
+export function makeDetailedDrone(places, colors, { bare = false } = {}) {
   const drone = new THREE.Group(); drone.matrixAutoUpdate = false; const all = kit(), rotors = [], hubs = places.map((p) => [p[0], p[2], -p[1]]), arm = Math.min(...hubs.map(([x, , z]) => Math.min(Math.abs(x), Math.abs(z)))), size = Math.min(1, Math.max(0.55, arm / 0.2)), rotorSize = Math.min(1, (0.93 * arm) / 0.12);
   const mats = makeMaterials(), { top, black, rubber, carbon, alloy, dark, copper, brass, glass, orange, dome, wire, red, blue } = mats;
   const body = new THREE.Group(), hull = kit(); body.scale.setScalar(size); drone.add(body); const mid = -0.034;
@@ -138,8 +146,7 @@ export function makeDetailedDrone(places, colors) {
       const piece = (from, to) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(index); g.computeVertexNormals(); g.setIndex(index.slice(from * m * 6, to * m * 6)); return g; }; wings.add(piece(0, 22), twoSided(black)); wings.add(piece(22, n), twoSided(orange));
     }
     spin.into(rotor); wings.into(blades); blades.scale.set(rotorSize, 1, rotorSize); rotors.push(rotor);
-    antenna(all, mats, [x, py, z], colors[i % colors.length]);
-    all.rod(on(long - 0.020, py - 0.0125), on(long - 0.020, py - 0.0190), 0.0030, brass, 0.0030, 6); all.cable([on(long - 0.020, py - 0.0190), on(long - 0.024, py - 0.0250), on(long - 0.036, Y + 0.0135, 0.004), on(long - 0.050, Y + 0.0125, 0.004), on(root + 0.055, Y + 0.0130, 0.004)], 0.0014, wire);
+    if (!bare) { antenna(all, mats, [x, py, z], colors[i % colors.length]); lead(all, mats, h, root); }
   });
   all.into(drone); return { group: drone, rotors };
 }

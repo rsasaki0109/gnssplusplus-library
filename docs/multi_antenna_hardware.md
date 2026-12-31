@@ -60,10 +60,11 @@ antennas without an IMU reach 0.9° with GPS and 0.8° with both.
 
 Motor noise, reflections off buildings and a frame that bends are not simulated: expect more on a real vehicle.
 
-<video src="../antenna_layout.mp4" poster="../antenna_layout.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone over a village aims a beam at a round target 50 m away. With four antennas close together the hits lie up to 4 m off, with four in the corners and with three they gather nearer the middle, with two there is no attitude, and with three and an IMU all hits are at the middle"></video>
+<video src="../antenna_layout.mp4" poster="../antenna_layout.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone above a town aims a beam at a round target 50 m away. With four antennas close together the hits lie up to 4 m off, with four in the corners and with three they gather nearer the middle, with two there is no attitude, and with three and an IMU all hits are at the middle"></video>
 
 [Film](antenna_layout.mp4) (20 s, no sound): five of these layouts aim at a target 50 m away by their computed attitude, all on the same part of one simulated
 flight at three times its speed. The hits are at true scale. The figures shown are those of all 12 flights, so the hits of this one part spread less.
+The town is only a background. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; the rest of it is made up.
 Made with `scripts/promo/antenna_layout/`.
 
 Measure the places from any one point of the vehicle to 2 or 3 mm: **x forward, y left, z up**, in metres. On a 0.4 m square
