@@ -398,6 +398,37 @@ TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
     EXPECT_LT(filter.velocity().norm(), 0.2);
 }
 
+TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitudeIsKept) {
+    // From 6 to 11 s the phases are those of other attitudes, none of which lasts.
+    MultiAntennaInertialConfig config;
+    config.drop_reflections = true;
+    MultiAntennaInertial filter(square(), {}, config);
+    std::mt19937 rng(10);
+    double worst = 0.0;
+    for (int k = 0; k <= 1400; ++k) {
+        const double t = 0.01 * k;
+        filter.processImu(turningImu(t));
+        if (k % 10 != 0) {
+            continue;
+        }
+        auto epoch = turningEpoch(t, rng);
+        if (t > 6.0 && t < 11.0) {
+            const auto away = makeEpoch(pose(77.0 * k, 9.0, 40.0 * k), square(), 8, rng);
+            epoch.carrier_m = away.carrier_m;
+            for (Eigen::Index j = 0; j < 8; ++j) {
+                epoch.range_rate_mps.col(j).setConstant(j % 2 == 0 ? 2.0 + j : -3.0 - j);
+            }
+        }
+        filter.processEpoch(epoch);
+        if (t > 5.0) {
+            ASSERT_TRUE(filter.initialized());
+            worst = std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg);
+        }
+    }
+    EXPECT_LT(worst, 1.5);
+    EXPECT_EQ(filter.restarts(), 0);
+}
+
 TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {
     std::mt19937 rng(12);
     MultiAntennaPredictor predictor(square(), {}, {});
