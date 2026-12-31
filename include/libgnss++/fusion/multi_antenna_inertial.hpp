@@ -5,6 +5,7 @@
 #include <libgnss++/fusion/velocity_alignment.hpp>
 #include <libgnss++/io/imu.hpp>
 
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -49,6 +50,35 @@ struct MultiAntennaInertialConfig {
     /// attitudeCovariance() grows, as the attitude itself may be wrong.
     bool drop_reflections = false;
     double reflection_hold_s = 1.0;  ///< left out this long after the last misfit
+    /// Compare what the IMU says the vehicle did over the last moments with
+    /// what the antennas saw (their attitude needs three or more, the velocity
+    /// one). Where they differ by more than the noise of the antennas
+    /// explains, the IMU counts for as much less, down to the antennas alone:
+    /// vibration can look like slow turns once it is sampled. Not for places where walls reflect
+    /// the signals: a wrong attitude of the antennas counts against the IMU.
+    bool check_imu = false;
+};
+
+/// How far the change of an integrated value (attitude, velocity) is from the
+/// change that was measured, beyond the noise of the measurements.
+class IntegralCheck {
+public:
+    /// `off`: measured less integrated value, neither ever set back.
+    /// `variance`: of the measurement, summed over the axes.
+    void add(double time, const Eigen::Vector3d& off, double variance);
+    /// Variance per second that explains it, 0 if the noise does.
+    double excess(double time) const;
+    void clear();
+
+private:
+    struct Point {
+        double time;
+        Eigen::Vector3d off;
+        double variance;
+    };
+    std::deque<Point> points_;
+    double excess_ = 0.0;
+    double excess_time_ = 0.0;
 };
 
 /// Inertial attitude and velocity corrected by the carrier phase and Doppler
@@ -84,6 +114,8 @@ public:
     const Eigen::Vector3d& gyroBias() const { return bg_; }
     Eigen::Matrix3d attitudeCovariance() const { return p_.topLeftCorner<3, 3>() + doubt_ * Eigen::Matrix3d::Identity(); }
     int restarts() const { return restarts_; }
+    /// With check_imu: at how many epochs the IMU counted for less than its noise settings say.
+    int doubted() const { return doubted_; }
     /// With drop_reflections: the satellites the last epoch did without.
     const std::vector<SatelliteId>& leftOut() const { return left_out_; }
 
@@ -110,6 +142,7 @@ private:
                        Eigen::Matrix3d* covariance) const;
     /// Another attitude, often enough and always the same one but for the turning.
     bool persists(const Eigen::Quaterniond& alone, Repeated* seen) const;
+    void checkTurn(const MultiAntennaFix& fix);
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);
 
     Eigen::Matrix3Xd antennas_body_;
@@ -153,6 +186,15 @@ private:
     double rested_s_ = 0.0;
     bool moved_ = false;
     int restarts_ = 0;
+    // With check_imu:
+    double check_clock_ = 0.0;  // s of IMU data
+    IntegralCheck turn_check_;
+    IntegralCheck velocity_check_;
+    Eigen::Quaterniond turned_ = Eigen::Quaterniond::Identity();  // by the gyroscope since the last attitude
+    std::optional<Eigen::Quaterniond> seen_;                      // the last attitude of the antennas alone
+    Eigen::Vector3d turned_off_ = Eigen::Vector3d::Zero();
+    Eigen::Vector3d gained_ = Eigen::Vector3d::Zero();  // velocity, by the accelerometer
+    int doubted_ = 0;
 };
 
 }  // namespace attitude

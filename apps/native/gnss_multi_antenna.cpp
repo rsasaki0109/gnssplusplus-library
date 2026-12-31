@@ -71,6 +71,8 @@ void printUsage(const char* name) {
         << "                                   epochs closer than this count for less (default: 5)\n"
         << "  --reflections <keep|drop>        With IMU, among buildings: drop leaves out satellites whose\n"
         << "                                   signal does not fit the prediction (default: keep)\n"
+        << "  --imu-check <off|on>             With IMU: on compares it with the antennas and trusts it as much less\n"
+        << "                                   as they differ, for vibration it does not filter (default: off)\n"
         << "  --reflections-out <csv>          The satellites left out at each epoch (tow, satellite)\n"
         << "  --min-margin <x>                 How much worse the next integers must fit (default: 25)\n"
         << "  --max-tilt <deg>                 Largest tilt searched without IMU (default: 60)\n"
@@ -156,6 +158,12 @@ Options parseArguments(int argc, char* argv[]) {
     if (!o.imu_path.empty() && o.antennas.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
     }
+    if (o.inertial.check_imu && (o.imu_path.empty() || o.antennas.size() < 3)) {
+        argumentError("--imu-check needs --imu and three antennas or more", argv[0]);
+    }
+    if (o.inertial.check_imu && o.inertial.drop_reflections) {
+        argumentError("--imu-check on does not go with --reflections drop", argv[0]);
+    }
     if (!o.left_out_path.empty() && !o.inertial.drop_reflections) {
         argumentError("--reflections-out needs --reflections drop", argv[0]);
     }
@@ -207,6 +215,8 @@ std::vector<std::vector<libgnss::ObservationData>> readObservations(const std::v
         out.push_back(std::move(row));
     }
 }
+
+constexpr double kWarnShare = 0.1;
 
 }  // namespace
 
@@ -311,11 +321,18 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
         }
+        if (written > 0 && filter.doubted() > kWarnShare * written) {
+            std::cerr << "Warning: at " << filter.doubted() << " of " << written << " epochs the IMU did not fit the antennas. "
+                      << "Is it filtered against vibration, or does it give the mean between its samples?\n";
+        }
         if (!o.quiet) {
             std::cout << epochs.size() << " epochs of " << o.antennas.size() << " antennas: attitude at " << written
                       << ", carrier phase fixed at " << fixed;
             if (!o.imu_path.empty()) {
                 std::cout << ", " << filter.restarts() << " restarts";
+                if (o.inertial.check_imu) {
+                    std::cout << ", IMU doubted at " << filter.doubted();
+                }
             }
             std::cout << " -> " << o.out_path << "\n";
         }

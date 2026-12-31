@@ -97,6 +97,8 @@ void printUsage(const char* name) {
         << "  --carrier-sigma <m>     Carrier phase error at the zenith (default: 0.004)\n"
         << "  --reflections <keep|drop>  With --imu, among buildings: drop leaves out satellites whose signal does\n"
         << "                          not fit the prediction (default: keep)\n"
+        << "  --imu-check <off|on>    With --imu: on compares it with the antennas and trusts it as much less as\n"
+        << "                          they differ, for vibration it does not filter (default: off)\n"
         << "  --min-margin <x>        How much worse the next integers must fit (default: 25)\n"
         << "  --max-tilt <deg>        Largest tilt searched (default: 60)\n"
         << "  --elevation-mask-deg <deg>  (default: 10)\n"
@@ -191,6 +193,12 @@ Options parseArguments(int argc, char* argv[]) {
     }
     if (!o.imu_source.empty() && o.sources.size() == 1 && !o.inertial.initial_yaw_rad) {
         argumentError("one antenna needs --initial-heading", argv[0]);
+    }
+    if (o.inertial.check_imu && (o.imu_source.empty() || o.sources.size() < 3)) {
+        argumentError("--imu-check needs --imu and three antennas or more", argv[0]);
+    }
+    if (o.inertial.check_imu && o.inertial.drop_reflections) {
+        argumentError("--imu-check on does not go with --reflections drop", argv[0]);
     }
     if (!o.map_out_path.empty() && o.sources.size() < 2) {
         argumentError("an antenna map needs two antennas or more", argv[0]);
@@ -970,6 +978,9 @@ int main(int argc, char* argv[]) {
                       << (o.rate_hz > 0.0 ? "rows " : "attitude at ") << latency_ms.size() << ", " << incomplete << " epochs without all antennas, " << sync.late()
                       << " parts too late, " << skipped << " epochs skipped";
             if (with_imu) {
+                if (o.inertial.check_imu) {
+                    std::cerr << ", IMU doubted at " << predictor.atEpoch().doubted();
+                }
                 std::cerr << ", " << predictor.atEpoch().restarts() << " restarts, " << predictor.dropped()
                           << " IMU samples and " << behind << " epochs too late, " << imu_lines.bad()
                           << " IMU lines not understood";

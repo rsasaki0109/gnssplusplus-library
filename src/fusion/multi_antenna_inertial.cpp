@@ -37,6 +37,12 @@ constexpr double kMostMisfit = 0.7;      // of the satellites: more likely the a
 constexpr double kDoubt = 0.03;          // rad/sqrt(s), reported on top meanwhile
 constexpr double kDoubtFadesS = 2.0;
 constexpr int kDropped = 4;              // satellites
+// With check_imu, found on simulated flights (scripts/analysis/study_vibration.py):
+constexpr double kCheckS = 8.0;       // over the last seconds: slow errors only show after some
+constexpr double kCheckHoldS = 8.0;   // what was found fades with this time
+constexpr double kCheckAddedS = 8.0;  // of it at once, for what was missed meanwhile
+constexpr double kExplained = 5.0;    // times the variance of the antennas
+constexpr double kSeenInformation = 100.0;  // rad^-2, of the axis the antennas see worst
 
 /// The value most of the others agree with, each within its `reach`; on a circle of length `turn` if that is above 0.
 double agreed(const std::vector<double>& values, const std::vector<double>& reach, double turn) {
@@ -62,6 +68,29 @@ double agreed(const std::vector<double>& values, const std::vector<double>& reac
     return best;
 }
 }
+
+void IntegralCheck::add(double time, const Eigen::Vector3d& off, double variance) {
+    while (!points_.empty() && time - points_.front().time > kCheckS + 1e-3) {
+        points_.pop_front();
+    }
+    double most = 0.0;
+    for (const Point& p : points_) {
+        const double beyond = (off - p.off).squaredNorm() - kExplained * (variance + p.variance);
+        most = std::max(most, beyond / std::max(time - p.time, 0.1));
+    }
+    const double before = excess(time);
+    if (most >= before) {
+        excess_ = most;
+        excess_time_ = time;
+    }
+    points_.push_back({time, off, variance});
+}
+
+double IntegralCheck::excess(double time) const {
+    return excess_ * std::exp(-std::max(0.0, time - excess_time_) / kCheckHoldS);
+}
+
+void IntegralCheck::clear() { points_.clear(); }
 
 MultiAntennaInertial::MultiAntennaInertial(const Eigen::Matrix3Xd& antennas_body,
                                            const MultiAntennaConfig& antennas,
@@ -98,11 +127,20 @@ void MultiAntennaInertial::propagate(const Eigen::Vector3d& gyro, const Eigen::V
     phi.block<3, 3>(3, 9) = -dt * middle;
     q_ = (q_ * smallAngleQuaternion(dt * w)).normalized();
     v_ += dt * (middle * f + kGravity);
+    double gyro_variance = config_.gyro_noise * config_.gyro_noise;
+    double accel_variance = config_.accel_noise * config_.accel_noise;
+    if (config_.check_imu) {
+        turned_ = (turned_ * smallAngleQuaternion(dt * w)).normalized();
+        gained_ += dt * (middle * f + kGravity);
+        check_clock_ += dt;
+        gyro_variance = std::max(gyro_variance, turn_check_.excess(check_clock_));
+        accel_variance = std::max(accel_variance, velocity_check_.excess(check_clock_));
+    }
     p_ = phi * p_ * phi.transpose();
-    const double densities[4] = {config_.gyro_noise, config_.accel_noise, config_.gyro_bias_walk,
-                                 config_.accel_bias_walk};
+    const double variances[4] = {gyro_variance, accel_variance, config_.gyro_bias_walk * config_.gyro_bias_walk,
+                                 config_.accel_bias_walk * config_.accel_bias_walk};
     for (int k = 0; k < 4; ++k) {
-        p_.block<3, 3>(3 * k, 3 * k) += dt * densities[k] * densities[k] * Eigen::Matrix3d::Identity();
+        p_.block<3, 3>(3 * k, 3 * k) += dt * variances[k] * Eigen::Matrix3d::Identity();
     }
 }
 
@@ -217,6 +255,9 @@ void MultiAntennaInertial::bridgeGap(double seconds) {
     p_.block<3, 3>(0, 0) += std::pow(std::min(seconds, 0.5), 2) * Eigen::Matrix3d::Identity();
     p_.block<3, 3>(3, 3) += std::pow(5.0 * std::min(seconds, 4.0), 2) * Eigen::Matrix3d::Identity();
     bridged_s_ = std::max(bridged_s_, seconds);
+    seen_.reset();
+    turn_check_.clear();
+    velocity_check_.clear();
 }
 
 void MultiAntennaInertial::update(const Eigen::MatrixXd& h, const Eigen::VectorXd& residual,
@@ -264,6 +305,20 @@ bool MultiAntennaInertial::updateAttitude(const MultiAntennaFix& fix, double inf
     }
     update(h, z, r);
     return true;
+}
+
+void MultiAntennaInertial::checkTurn(const MultiAntennaFix& fix) {
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(fix.information);
+    if (eigen.eigenvalues()(0) < kSeenInformation) {
+        return;  // an axis they do not see to 0.1 rad
+    }
+    const Eigen::Quaterniond q = (fix.q * smallAngleQuaternion(fix.information.ldlt().solve(fix.gradient))).normalized();
+    if (seen_) {
+        turned_off_ += q * quaternionToRotationVector((*seen_ * turned_).conjugate() * q);
+    }
+    seen_ = q;
+    turned_.setIdentity();
+    turn_check_.add(check_clock_, turned_off_, fix.information.inverse().trace() * std::max(1.0, fix.chi2 / std::max(fix.dof, 1)));
 }
 
 void MultiAntennaInertial::restart(const MultiAntennaFix& alone, const GNSSTime& time) {
@@ -531,8 +586,24 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
         } else {
             fix = solveMultiAntennaAttitude(map_.degree > 0 ? withoutAntennaPhase(epoch, map_, q_) : epoch, antennas_body_, prior, config);
         }
-        const double inflation =
-            interval > 0.0 ? std::max(1.0, 2.0 * config_.multipath_time_s / interval) : 1.0;
+        double inflation = interval > 0.0 ? std::max(1.0, 2.0 * config_.multipath_time_s / interval) : 1.0;
+        if (config_.check_imu && !alignment_) {
+            const double before = turn_check_.excess(check_clock_);
+            if (!fix.fixed && before > 0.0 && antennas_body_.cols() >= 3) {
+                fix = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_, map_);
+            }
+            if (fix.fixed) {
+                checkTurn(fix);
+            }
+            const double excess = turn_check_.excess(check_clock_);
+            // What the last moments have added already.
+            p_.topLeftCorner<3, 3>() += std::max(0.0, excess - before) * kCheckAddedS * Eigen::Matrix3d::Identity();
+            if (excess > config_.gyro_noise * config_.gyro_noise) {
+                ++doubted_;
+                // The less the IMU says between them, the more each epoch has to.
+                inflation = std::max(1.0, inflation * config_.gyro_noise / std::sqrt(excess));
+            }
+        }
         fix.fixed = fix.fixed && updateAttitude(fix, inflation);
         if (fix.fixed) {
             good_time_ = epoch.time;
@@ -577,6 +648,12 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
                                                                        &velocity, &covariance)) {
         Eigen::MatrixXd h = Eigen::MatrixXd::Zero(3, 12);
         h.block<3, 3>(0, 3).setIdentity();
+        if (config_.check_imu) {
+            const double before = velocity_check_.excess(check_clock_);
+            velocity_check_.add(check_clock_, velocity - gained_, covariance.trace());
+            const double excess = velocity_check_.excess(check_clock_);
+            p_.block<3, 3>(3, 3) += std::max(0.0, excess - before) * kCheckAddedS * Eigen::Matrix3d::Identity();
+        }
         const Eigen::Vector3d residual = velocity - v_;
         const Eigen::Matrix3d s = p_.block<3, 3>(3, 3) + covariance;
         if (residual.dot(s.ldlt().solve(residual)) < 30.0) {

@@ -36,7 +36,7 @@ study = flex.study
 CASES = [("no vibration", 0), ("samples", 15), ("samples", 30), ("samples", 60), ("means", 15), ("means", 30), ("means", 60),
          ("arms", 0.3), ("arms", 1), ("arms", 3), ("shift", 1), ("shift", 3), ("shift", 13)]
 UNITS = {"samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
-RUNS = {"antennas": [], "with IMU": ["--imu", "imu.csv"]}
+RUNS = {"antennas": None, "with IMU": [], "with IMU, checked": ["--imu-check", "on"]}
 FINE = 20  # steps between two samples of the IMU, 200 a second
 MASS, INERTIA, HOVER_HZ, ARM_HZ = 1.5, np.array([0.02, 0.02, 0.035]), 85.0, 47.0
 ARMS = np.array(flex.PLACES)
@@ -119,7 +119,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, help="CSV of every vehicle")
     args = parser.parse_args()
     results: list[dict] = []
-    cases = [c for c in CASES if not args.cases or c[0] in args.cases]
+    cases = [c for c in CASES if not args.cases or c[0] in args.cases or not c[1]]
     options = [x for name, value in zip(args.imu_options[::2], args.imu_options[1::2]) for x in (f"--{name}", value)]
 
     def one(vehicle: int, folder: Path, pool: ThreadPoolExecutor) -> None:
@@ -160,7 +160,7 @@ def main() -> None:
             antennas = [x for k, p in enumerate(flex.PLACES) for x in ("--obs", f"{name}{k}.obs", "--antenna", ",".join(map(str, p)))]
             for run in RUNS:
                 out = f"{name} {run}.csv"
-                study.run(folder, "multi-antenna", "--nav", "sky.nav", "--out", out, "--quiet", *antennas, *(["--imu", f"{name}.imu", *options] if RUNS[run] else []))
+                study.run(folder, "multi-antenna", "--nav", "sky.nav", "--out", out, "--quiet", *antennas, *(["--imu", f"{name}.imu", *RUNS[run], *options] if RUNS[run] is not None else []))
                 rows = np.atleast_1d(np.genfromtxt(folder / out, delimiter=",", names=True))
                 rows = rows[(rows["tow"] >= flex.TOW + 5) & (rows["tow"] < flex.TOW + flex.SECONDS - 0.5)] if rows.size else rows
                 angle = study.compare.difference(rows, truth)[0] if rows.size else np.array([])
