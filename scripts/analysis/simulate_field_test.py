@@ -190,7 +190,7 @@ def main() -> int:
     rng = np.random.default_rng(args.seed)
     t, axes, place = session(rng, args.pose_seconds, args.hand_seconds, handled=not args.not_handled, troubles=tuple(args.trouble))
     of_board = args.seed if args.board is None else args.board
-    layout.write_navigation(args.out / "sky.nav", "gps+galileo")
+    layout.write_navigation(args.out / "sky.nav", "gps")
     lat, lon = math.radians(35.6812), math.radians(139.7671)
     origin, world = flight.ecef(lat, lon, 60.0), flight.enu_axes(lat, lon)
 

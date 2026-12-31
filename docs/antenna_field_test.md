@@ -90,7 +90,7 @@ out of the other, so that nothing is judged on what it was made from; the file g
 
 ## How far to trust it
 
-Simulated sessions, twelve of each kind, with the truth at hand (`scripts/analysis/study_antenna_field_test.py`). Boards of 0.4 m, GPS and Galileo, places
+Simulated sessions, twelve of each kind, with the truth at hand (`scripts/analysis/study_antenna_field_test.py`). Boards of 0.4 m, GPS alone, places
 measured to 2 mm, every antenna with a reflecting surface of its own next to it; or no reflections and exact places, so that no map can help. Median of the errors of roll and pitch that 95 % of the epochs at rest stay below:
 
 | Board | Verdict on the map | Without map: found / true | Another recording: without / with the map |
