@@ -1,23 +1,28 @@
 // Vertical film: the same flight computed before and after the way back from a gap in the IMU was changed, side by side.
 // window.frame(n) draws frame n (30 per second) and gives it back as JPEG. The flight comes from make_data.sh; the figures
 // of the end card are those of docs/multi_antenna_attitude.md (one antenna, IMU silent for 3 s, 400 gaps).
-import { angleBetween } from '../../../web/js/attitude_search.js';
-import { makeDroneView } from '../../../web/js/droneview.js';
+import * as THREE from '../../../web/vendor/three/three.min.js';
+import { angleBetween, apply } from '../../../web/js/attitude_search.js';
+import { makeCityscape } from '../../../web/js/cityscape.js';
+import { makeArmAntenna, makeDetailedDrone } from '../../../web/js/dronedetail.js';
+import { placeDrone } from '../../../web/js/dronemodel.js';
+import { ANTENNA_COLORS } from '../../../web/js/droneview.js';
 import { attitudeAt, DRONE_SAMPLE, parseFlight } from '../../../web/js/flight_data.js';
+import { whirl } from '../antenna_layout/stage.js';
 
 const lang = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ja';
 const TEXT = {
   ja: {
     heads: [['同じ飛行、同じ電波。', '片方だけ、向きが違う'], ['3秒の途切れで、', '差がついた'], ['センサーが止まる。', 'どちらも見失う'], ['センサーが戻った。', '向きを探し直す'], ['修正後が、先に', '正しく見つけた'], ['修正前は、', '間違った向きを出した'], ['修正前は、直るまでに', 'さらに数秒かかった']],
     slow: '1/4倍のスロー', real: '実際の速さ', tag: 'シミュレーションの飛行', names: ['修正前', '修正後'], none: ['姿勢なし', '見失っている'], off: 'ずれ', imu: 'IMU停止', chart: '本当の姿勢とのずれ',
-    legend: '機体＝本当の姿勢　線の枠＝計算した姿勢（アンテナ1本＋IMU）', secs: '秒',
+    legend: '機体＝本当の姿勢　線の枠＝計算した姿勢（アンテナ1本＋IMU）', secs: '秒', town: '背景の街は計算と無関係。建物の形と高さ：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0。窓・道路・車・木と周囲の街は想像',
     end: ['同じ途切れを', '400回くらべた'], rows: ['いちばん大きなずれ', '5°を超えてずれた回数', '姿勢が戻るまで（95%がこの秒数以内）'], units: ['°', '回', '秒'],
     sub: ['アンテナ1本・IMUを3秒停止。調整に使っていない模擬飛行80本', '前半の飛行は、修正前がいちばん大きくずれた1回'],
   },
   en: {
     heads: [['Same flight, same signals.', 'Only one is right'], ['Three seconds', 'made the difference'], ['The motion sensor stops.', 'Both are lost'], ['The sensor is back.', 'Finding the way again'], ['After the fix:', 'found first, and right'], ['Before the fix:', 'a wrong attitude'], ['Before the fix:', 'seconds more to recover']],
     slow: '1/4 speed', real: 'Real speed', tag: 'Simulated flight', names: ['Before', 'After'], none: ['No attitude', 'Lost'], off: 'Off by', imu: 'IMU silent', chart: 'Difference from the true attitude',
-    legend: 'Drone: true attitude. Line frame: computed (1 antenna + IMU)', secs: 's',
+    legend: 'Drone: true attitude. Line frame: computed (1 antenna + IMU)', secs: 's', town: 'The town is only a background. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0. Windows, streets, cars, trees and the town around are made up',
     end: ['The same gap,', '400 times'], rows: ['Largest error', 'Times off by more than 5°', 'Attitude back within (95 %)'], units: ['°', '', ' s'],
     sub: ['One antenna, IMU silent for 3 s, 80 simulated flights not used for tuning', 'The flight shown is the one that was worst before the fix'],
   },
@@ -44,20 +49,34 @@ function write(text, x, y, size, { color = INK, weight = 700, align = 'left', al
 function panel(x, y, w, h, r, color, shadow = 0.12) { ctx.save(); ctx.shadowColor = `rgba(40,36,28,${shadow})`; ctx.shadowBlur = 40; ctx.shadowOffsetY = 12; ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); ctx.restore(); }
 function pill(text, x, y, color) { ctx.font = `700 32px ${FONT}`; const w = ctx.measureText(text).width + 48; panel(x, y, w, 56, 28, color, 0); write(text, x + 24, y + 39, 32, { color: '#fff' }); return x + w + 14; }
 
-const scenes = ['before', 'after'].map((id, k) => { const canvas = document.querySelector(`#${id}`); const view = makeDroneView(canvas, { label: 1.5, frame: COLORS[k], village: { houses: 330, trees: 950, ball: [14, 10] } }); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); return { canvas, view }; });
+// One picture for both halves, as the flight is the same: x east, y up, z south. The drone moves as it flew, above every roof.
+const [TOP, TALL] = [440, 900], [WIDE, PLACES] = [540, DRONE_SAMPLE.antennas.map((a) => a.place)];
+const canvas = document.querySelector('#scene'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); renderer.setSize(WIDE, TALL, false);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, WIDE / TALL, 0.2, 3000), { buildings } = await (await fetch('/tests/fixtures/multi_antenna_city/scene.json')).json();
+const flown = (await (await fetch('/data/truth.csv')).text()).trim().split('\n').map((l) => l.split(',')), column = ['tow', 'east', 'north', 'up'].map((name) => flown[0].findIndex((c) => c.startsWith(name))), track = flown.slice(1).map((l) => column.map((c) => Number(l[c])));
+const step = track[1][0] - track[0][0], where = (t) => { const x = clamp((t - track[0][0]) / step, 0, track.length - 1.001), i = Math.floor(x); return track[i].map((v, c) => mix(v, track[i + 1][c], x - i)); };
+const start = where(zero + BACK), HIGH_UP = [49, 232, 327], placeAt = (t) => { const [, e, n, u] = where(t); return new THREE.Vector3(HIGH_UP[0] + e - start[1], HIGH_UP[1] + u - start[3], HIGH_UP[2] - n + start[2]); };
+const town = makeCityscape(renderer, scene, buildings, Array.from({ length: 121 }, (_, i) => placeAt(zero + BACK + i / 11)).map((p) => [p.x, -p.z, p.y]));
+const fill = new THREE.DirectionalLight(0xffffff, 0.55); scene.add(fill, fill.target); // from the viewer, for the side in the shade
+const drone = makeDetailedDrone(PLACES, ANTENNA_COLORS, { bare: true }); drone.group.add(makeArmAntenna(PLACES[0], ANTENNA_COLORS[0])); const discs = whirl(drone); drone.group.traverse((o) => { o.receiveShadow = false; }); scene.add(drone.group);
+const spot = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * WIDE, ((1 - q.y) / 2) * TALL]; };
 
-const [TOP, TALL] = [440, 900];
 function drawFlight(s) {
   const slow = s < TURN, f = slow ? REPLAY + s / 4 : BACK + (s - TURN), t = zero + f, real = attitudeAt(truth, t);
-  const steps = [BACK, GAP[0], GAP[1], found[1], found[0], calm]; const step = slow ? 0 : 1 + steps.findLastIndex((at) => f >= at);
+  const steps = [BACK, GAP[0], GAP[1], found[1], found[0], calm]; const step = slow ? 0 : 1 + steps.findLastIndex((from) => f >= from);
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
   const stop = f >= GAP[0] && f < GAP[1];
-  scenes.forEach(({ canvas, view }, k) => {
+  const place = placeAt(t), [az, el, far] = [((197 + 6 * Math.sin(s / 3)) * Math.PI) / 180, 0.56, mix(1.62, 1.82, slow ? ease(s / 3) : 1)]; placeDrone(drone.group, real.R, place); discs.forEach((m, i) => { m.rotation.z = (i % 2 ? -1 : 1) * 34 * f; });
+  camera.position.copy(place).add(new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(far)); camera.lookAt(place.x, place.y - 0.04, place.z); camera.updateMatrixWorld(); fill.position.copy(camera.position); fill.target.position.copy(place); fill.target.updateMatrixWorld(); town.render(camera, f);
+  COLORS.forEach((color, k) => {
     const solved = lost(k, f) ? null : attitudeAt(runs[k], t);
-    Object.assign(view.view, { az: 200 + 5 * Math.sin(s / 3), el: 44, dist: mix(1.5, 1.7, slow ? ease(s / 3) : 1) }); view.setFits(solved ? [{ R: solved.R }] : [], Boolean(solved));
-    view.draw({ R: real.R, used: [], wave: null, shift: 0, spin: 34 * (slow ? s / 4 : s), off: [1, 2, 3] });
-    ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, 540 * k, TOP, 540, TALL);
-    if (stop) { ctx.fillStyle = 'rgba(241,237,229,0.45)'; ctx.fillRect(540 * k, TOP, 540, TALL); }
+    ctx.save(); ctx.beginPath(); ctx.rect(WIDE * k, TOP, WIDE, TALL); ctx.clip(); ctx.translate(WIDE * k, TOP); ctx.drawImage(canvas, 0, 0);
+    if (solved) {
+      const line = (...points) => { ctx.beginPath(); points.forEach((p, i) => { const [e, n, u] = apply(solved.R, p), [x, y] = spot(new THREE.Vector3(e, u, -n).add(place)); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); };
+      ctx.lineCap = ctx.lineJoin = 'round'; for (const [c, wide] of [['rgba(255,255,255,0.9)', 9], [color, 5]]) { ctx.strokeStyle = c; ctx.lineWidth = wide; line(...PLACES, PLACES[0]); line([0, 0, 0], [0.36, 0, 0]); line([0.32, 0.025, 0], [0.36, 0, 0], [0.32, -0.025, 0]); line([0, 0, 0], [0, 0, 0.2]); }
+    }
+    ctx.restore();
+    if (stop) { ctx.fillStyle = 'rgba(241,237,229,0.3)'; ctx.fillRect(540 * k, TOP, 540, TALL); }
     panel(540 * k + 30, TOP + 30, 220, 84, 42, COLORS[k], 0.2); write(TEXT.names[k], 540 * k + 140, TOP + 88, 46, { color: '#fff', align: 'center', weight: 800, max: 180 });
     // how far off
     const [x, y] = [540 * k + 30, TOP + TALL - 190]; const now = errors[k].findLast(([at]) => at <= f + 1e-6);
@@ -68,8 +87,8 @@ function drawFlight(s) {
   const u = s < 0.3 || slow ? 1 : ease((f - steps[step - 1]) / 0.2);
   TEXT.heads[step].forEach((line, i) => write(line, 60, 170 + 104 * i + 22 * (1 - u), 88, { weight: 800, alpha: u, color: step === 5 && i ? RED : INK, max: W - 120 }));
   pill(TEXT.tag, pill(slow ? TEXT.slow : TEXT.real, 60, 338, slow ? RED : INK), 338, MUTED);
-  if (stop) { panel(300, TOP + 330, 480, 130, 65, RED, 0.3); write(`${TEXT.imu} ${(f - GAP[0]).toFixed(1)}${lang === 'ja' ? '' : ' '}${TEXT.secs}`, W / 2, TOP + 414, 54, { color: '#fff', align: 'center', weight: 800, max: 430 }); }
-  chart(f, slow);
+  if (stop) { panel(300, TOP + 136, 480, 120, 60, RED, 0.3); write(`${TEXT.imu} ${(f - GAP[0]).toFixed(1)}${lang === 'ja' ? '' : ' '}${TEXT.secs}`, W / 2, TOP + 215, 54, { color: '#fff', align: 'center', weight: 800, max: 430 }); }
+  chart(f, slow); write(TEXT.town, 60, 1876, 24, { weight: 500, color: MUTED, max: W - 120 });
 }
 
 function chart(f, whole) {
