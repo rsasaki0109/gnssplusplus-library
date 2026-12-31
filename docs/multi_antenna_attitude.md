@@ -217,6 +217,9 @@ then counts, and while most satellites do not fit, the reported deviation grows.
 but also 29 % of those received straight. It is off by default: it
 [passed its fourth holdout](multi_antenna_reflections_holdout.md) after missing two and passing one in part, still about 2 ordinary flights in 100 go wrong, and no real flight among buildings was tried.
 
+With real signals, but in the open and with a **simulated IMU**, it does no harm: see [below](#leaving-reflections-out-of-it). With two antennas the first attitude is asked for less, as one baseline
+rarely gives more; of 80 of the simulated flights 6 then went over 10° wrong, 11 if it is not asked for more at all.
+
 Made with `scripts/promo/city_flight/`, the other flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
 
 ## One real recording
@@ -267,6 +270,23 @@ The table was computed again after satellites whose half cycle is still open are
   that restarts the filter with IMU. The table is with the correction.
 
 `scripts/promo/render_real_antennas.py` draws the turns, and the two antennas before and after the correction, as a video.
+
+### Leaving reflections out of it
+
+`--reflections drop` needs an IMU and this recording has none, so one is simulated from the attitude that the five antennas give. That cannot show that it helps, and the turns are followed partly because
+the IMU knows them; it does show what `drop` makes of real signals, and whether it starts. The IMU of this table keeps the same tilt all the time, although reflections make the antennas
+say up to 4° more or less from one standstill to the next: the harder of two cases tried. Errors are against the five antennas without IMU; heading is the largest, turns included. The 86 starts are 100 s apart.
+
+| Antennas | `--reflections` | Attitude given | Deviation p95, roll / pitch / heading | Heading, largest | Left out per epoch | Starts, median and longest wait |
+|---|---|---|---|---|---|---|
+| all five | keep | 100.0 % | 1.4° / 0.9° / 0.3° | 1.0° | - | 86 of 86, 3 s, 3 s |
+| | drop | 99.9 % | 1.5° / 0.9° / 0.3° | 1.1° | 0.27 of 15.7 | 86 of 86, 7 s, 11 s |
+| A1 A2 A5 | keep | 100.0 % | 2.2° / 0.9° / 0.4° | 8.6° | - | 86 of 86, 3 s, 7 s |
+| | drop | 99.9 % | 2.2° / 1.0° / 0.4° | 1.1° | 0.27 of 15.6 | 86 of 86, 7 s, 13 s |
+| A1 A2 | keep | 99.9 % | 2.3° / 1.1° / 0.4° | 1.9° | - | 86 of 86, 3 s, 7 s |
+| | drop | 99.8 % | 2.3° / 1.1° / 0.4° | 1.0° | 0.25 of 15.5 | 86 of 86, 7 s, 11 s |
+
+No start was more than 10° wrong. Made with `scripts/analysis/study_reflections_turntable.py`. It also found a mistake, now repaired: two antennas had often not started within 90 s.
 
 ## A map of what the vehicle adds
 

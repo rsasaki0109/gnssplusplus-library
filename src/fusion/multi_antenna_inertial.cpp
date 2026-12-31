@@ -21,7 +21,10 @@ constexpr int kPersistent = 5;     // times in a row
 // With drop_reflections:
 constexpr double kFirstSigmaRad = 0.05;  // of the first attitude, on top: reflections stay the same at rest
 constexpr double kFirstTilt = 2.0;       // standard deviations of the tilt from the accelerometer
-constexpr double kFirstMargin = 150.0;   // to the next best integers; few satellites agree on a wrong attitude, but not that clearly
+// To the next best integers: a few satellites agree on a wrong attitude, but not that clearly. One baseline alone
+// rarely gets there.
+constexpr double kFirstMargin = 150.0;
+constexpr double kFirstMarginOfTwo = 50.0;
 constexpr double kSureRad = 0.1;          // no other attitude if nearer than this
 constexpr double kMovedGyroBias = 0.03;  // rad/s
 constexpr double kKnownVelocity = 1.0;    // m/s; if less sure, the Doppler has to agree in itself
@@ -467,7 +470,8 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
         MultiAntennaConfig config = antennas_;
         MultiAntennaConfig without_level = antennas_;
         if (config_.drop_reflections) {
-            without_level.min_margin = std::max(without_level.min_margin, kFirstMargin);
+            const auto antennas = (!epoch.carrier_m.array().isNaN()).rowwise().any().count();  // that are on
+            without_level.min_margin = std::max(without_level.min_margin, antennas > 2 ? kFirstMargin : kFirstMarginOfTwo);
             config.min_margin = without_level.min_margin;
         }
         config.min_dof = 1;  // the level counts too

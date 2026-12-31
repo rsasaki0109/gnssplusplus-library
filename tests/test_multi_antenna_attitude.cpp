@@ -441,6 +441,29 @@ TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitude
     EXPECT_LT(after, 0.7 * meanwhile);   // fades over seconds
 }
 
+TEST(MultiAntennaAttitudeTest, WithoutReflectionsTwoAntennasStartToo) {
+    MultiAntennaInertialConfig config;
+    config.drop_reflections = true;
+    const Eigen::Matrix3Xd two = square().leftCols(2);
+    MultiAntennaInertial filter(two, {}, config);
+    std::mt19937 rng(12);
+    double margin = 0.0;
+    for (int k = 0; k <= 600; ++k) {
+        const double t = 0.01 * k;
+        filter.processImu(turningImu(t));
+        if (k % 10 == 0) {
+            auto epoch = makeEpoch(turning(t), two, 5, rng);
+            epoch.time = GNSSTime(2300, 1000.0 + t);
+            const bool before = filter.initialized();
+            const auto fix = filter.processEpoch(epoch);
+            margin = !before && filter.initialized() ? fix.margin : margin;
+        }
+    }
+    ASSERT_TRUE(filter.initialized());
+    EXPECT_LT(margin, 150.0);  // more would be asked of three
+    EXPECT_LT(filter.attitude().angularDistance(turning(6.0)) / kDeg, 3.0);
+}
+
 TEST(MultiAntennaAttitudeTest, ARestCutShortCountsOnlyUntilTheVehicleMoves) {
     // The vehicle turns from 1 s on, in the middle of the 2 s of rest.
     MultiAntennaInertialConfig config;
