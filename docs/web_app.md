@@ -87,7 +87,8 @@ kept in the link.
 25 s between the towers of Nishi-Shinjuku (`tests/fixtures/multi_antenna_city`): as it is, and with the experimental `--reflections drop`. A signal
 off a wall is late, like an echo; with four of them the computed attitude is up to 64° wrong, mostly in roll, without them at most 1.2°. The drone shows the true attitude, the frame the computed one.
 Blue signals arrive straight, yellow ones off a wall, red ones were left out. The flight was chosen because it goes wrong. The ways of the signals are
-drawn from the simulation; which are left out comes from the tool.
+drawn from the simulation; which are left out comes from the tool. Outlines and heights of the buildings
+are data (Project PLATEAU); windows, streets, traffic, trees and the town around them (`web/js/cityscape.js`) are made up and have no part in the signals.
 
 ## Attitude from several antennas
 

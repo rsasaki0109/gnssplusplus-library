@@ -21,8 +21,8 @@ const I18N = {
     chartTitle: '姿勢のずれ', result: 'この飛行での最大のずれ', computing: 'このブラウザで計算中…', failed: '計算できませんでした: {msg}', took: '2通りの計算は、このブラウザで{s}秒でした。',
     manyTitle: '別の街で200回飛ばすと', many: '10°以上狂った飛行は、全部の電波で計算すると74回、はね返りを外すと3回でした（香港とシンガポールの街での模擬飛行、アンテナ4本とIMU）。0回にはなりません。',
     command: '同じ計算をするコマンド', noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。数字とグラフだけを表示します。',
-    caveat: 'すべてシミュレーションです。飛行、衛星の電波、壁での反射、受信機、IMUは作ったもので、実際のドローンは飛んでいません。はね返りを外す機能は実験的で、実際の街ではまだ確かめていません。計算はブラウザの中の gnss multi-antenna が行います。電波の動きは大幅に遅く描いています。',
-    credits: '建物：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓と道路は想像です。3D表示: three.js（MIT ライセンス）。',
+    caveat: 'すべてシミュレーションです。飛行、衛星の電波、壁での反射、受信機、IMUは作ったもので、実際のドローンは飛んでいません。大きく狂う飛行を選んでいます。はね返りを外す機能は実験的で、実際の街ではまだ確かめていません。計算はブラウザの中の gnss multi-antenna が行います。電波の動きは大幅に遅く描いています。',
+    credits: '建物：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓・道路・車・木と、そのまわりの街並みは想像です。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
     navProp: 'Radio propagation', navAntennas: 'Drone attitude from waves', navDrone: 'Drone attitude solver', navGui: 'Full GUI', navDocs: 'How it works',
@@ -37,8 +37,8 @@ const I18N = {
     chartTitle: 'Attitude error', result: 'Largest error on this flight', computing: 'Computing in your browser…', failed: 'Could not compute: {msg}', took: 'Both computations took {s} s in this browser.',
     manyTitle: '200 flights in other cities', many: 'More than 10° wrong at some point: 74 flights with every signal, 3 with the echoes left out (simulated in Hong Kong and Singapore, four antennas and an IMU). Not zero.',
     command: 'The command for the same computation', noWebgl: 'This browser cannot draw in 3D (WebGL). Only the numbers and the chart are shown.',
-    caveat: 'All of it is simulated: the flight, the satellite signals, the reflections, the receivers and the IMU. No real drone flew. Leaving out echoes is experimental and not yet tried in a real city. The computation is gnss multi-antenna itself, running in the browser. The signals are drawn far slower than real.',
-    credits: 'Buildings: MLIT Project PLATEAU (Shinjuku, Tokyo), modified, CC BY 4.0. Windows and streets are made up. 3D drawing: three.js (MIT licence).',
+    caveat: 'All of it is simulated: the flight, the satellite signals, the reflections, the receivers and the IMU. No real drone flew. The flight was chosen because it goes wrong. Leaving out echoes is experimental and not yet tried in a real city. The computation is gnss multi-antenna itself, running in the browser. The signals are drawn far slower than real.',
+    credits: 'Buildings: MLIT Project PLATEAU (Shinjuku, Tokyo), modified, CC BY 4.0. Windows, streets, cars, trees and the town around them are made up. 3D drawing: three.js (MIT licence).',
   },
 };
 const [START, END, BAD] = [8, 33.5, 10]; // s of the recording that are shown; more than BAD degrees counts as fooled
@@ -47,7 +47,7 @@ const KINDS = ['keep', 'drop'], COLOR = { keep: COLORS.fooled, drop: COLORS.clea
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; // since START
 const degrees = (v) => `${v.toFixed(v < 10 ? 1 : 0)}°`;
 
-let [scene, view, kind, time, playing, stamp, queued, problem, seconds] = [null, null, 'keep', START, false, 0, false, null, 0];
+let [scene, view, kind, time, playing, stamp, queued, problem, seconds, slow] = [null, null, 'keep', START, false, 0, false, null, 0, 0];
 const results = {}; // keep, drop: { flight, errors: { t, value }, max, left, commandLine }
 
 const truthAt = (s) => scene.R[Math.max(0, Math.min(scene.R.length - 1, Math.round(s / scene.step)))];
@@ -69,7 +69,7 @@ const save = () => writeHash({ drop: kind === 'drop' ? 1 : '', t: playing ? '' :
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
-  queued = false; const dt = Math.min(0.1, Math.max(0, (now - stamp) / 1000)); stamp = now; if (playing) { time += dt; if (time >= END) time = START; } if (!scene) return;
+  queued = false; const took = now - stamp, dt = Math.min(0.1, Math.max(0, took / 1000)); stamp = now; if (playing && view) { slow = took > 45 ? slow + 1 : Math.max(0, slow - 1); if (slow > 12) { slow = 0; view.easier(); } } if (playing) { time += dt; if (time >= END) time = START; } if (!scene) return;
   const got = results[kind], solved = got ? attitudeAt(got.flight, time) : null, off = solved ? angleBetween(solved.R, truthAt(time)) : null, fooled = off !== null && off > BAD;
   if (view) { const n = view.draw({ t: time, solved: solved && solved.R, color: COLOR[kind], left: got && got.left }); for (const key of ['direct', 'bounced', 'cut']) $(`#n-${key}`).textContent = String(n[key]); }
   $('#off').textContent = off === null ? '–' : degrees(off); $('#verdict').textContent = !got ? t('computing') : off === null ? t('noneNote') : fooled ? t('wrong') : t(kind === 'drop' ? 'saved' : 'fine'); $('#meter').classList.toggle('fooled', fooled); $('#try').hidden = !(fooled && kind === 'keep');
@@ -90,7 +90,7 @@ async function main() {
   for (const b of $$('[data-lang]')) b.addEventListener('click', () => { setLanguage(b.dataset.lang); labels(); redraw(); if (!playing) save(); }); window.addEventListener('resize', redraw);
   try {
     scene = JSON.parse(await (await sample('city_scene.json')).text());
-    try { view = makeCityView($('#scene'), scene); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#stage').hidden = true; $('#no-webgl').hidden = false; }
+    try { view = makeCityView($('#scene'), scene, { slim: window.matchMedia('(pointer: coarse)').matches }); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#stage').hidden = true; $('#no-webgl').hidden = false; }
     const from = Number(hash.t); if (hash.t && Number.isFinite(from)) seek(from); else { seek(OPEN); if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setPlaying(true); }
     await Promise.all(KINDS.map(compute));
   } catch (error) { console.warn(error); problem = error.message; labels(); }
