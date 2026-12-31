@@ -1,11 +1,11 @@
-// 3D view of echo.html: a drone between towers at dusk and the ways of every satellite signal to its antennas, straight or off a wall.
+// 3D view of echo.html: a drone between towers and the ways of every satellite signal to its antennas, straight or off a wall.
 // The look is that of the film in scripts/promo/city_flight; the ways come with the sample, nothing is traced here.
 import * as THREE from '../vendor/three/three.min.js';
 import { geometry, makeDrone, placeDrone } from './dronemodel.js';
 import { makeCityscape } from './cityscape.js';
 
 export const COLORS = Object.freeze({ direct: '#4fc3ff', bounced: '#ffab2e', cut: '#ff3b30', fooled: '#ff6fb5', cleaned: '#3df0c0', hidden: '#6f7aa5' });
-const [ADD, MANY, GLOWS] = [THREE.AdditiveBlending, 900, 90], { Quaternion, Matrix4 } = THREE;
+const [MANY, GLOWS] = [900, 90], { Quaternion, Matrix4 } = THREE;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, u) => a + (b - a) * u, smooth = (x) => { const u = clamp(x); return u * u * (3 - 2 * u); };
 const V = (...p) => new THREE.Vector3(...p), E = (v) => V(v[0], v[2], -v[1]); // east, north, up to the scene
 
@@ -24,13 +24,13 @@ export function makeCityView(canvas, data, { slim = false } = {}) {
   const drone = makeDrone(data.places, ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e']); scene.add(drone.group); drone.rotors.forEach((rotor) => { // blades too quick to see
     const blur = new THREE.Mesh(new THREE.CircleGeometry(0.119, 48), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, map: picture(256, 256, (c) => { const g = c.createRadialGradient(128, 128, 12, 128, 128, 127); [[0, 'rgba(20,24,34,0.5)'], [0.7, 'rgba(40,48,66,0.3)'], [0.93, 'rgba(150,170,205,0.34)'], [1, 'rgba(150,170,205,0)']].forEach(([k, v]) => g.addColorStop(k, v)); c.fillStyle = g; c.fillRect(0, 0, 256, 256); }) }));
     blur.rotation.x = -Math.PI / 2; blur.position.copy(rotor.position); blur.scale.copy(rotor.scale).setY(rotor.scale.x); blur.position.y += 0.002; rotor.visible = false; drone.group.add(blur);
-  }); const lamp = new THREE.DirectionalLight(0xfff1dd, 1.1); scene.add(lamp, lamp.target);
+  }); drone.group.traverse((m) => { if (m.material && 'clearcoat' in m.material) Object.assign(m.material, { clearcoat: 0, roughness: 0.85 }); }); const lamp = new THREE.DirectionalLight(0xffffff, 0.35); scene.add(lamp, lamp.target);
   // Light drawn into the scene, so that the towers hide it.
   const light = geometry(new Array(MANY * 18).fill(0), new Array(MANY * 24).fill(0), true), uvs = []; for (let i = 0; i < MANY; i += 1) uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1); light.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  const soft = picture(128, 128, (c) => { for (let y = 0; y < 128; y += 1) { const u = Math.abs(y - 63.5) / 63.5, a = 0.85 * Math.exp(-((u / 0.2) ** 2)) + 0.3 * Math.exp(-((u / 0.55) ** 2)) * (1 - u); c.fillStyle = `rgba(255,255,255,${a})`; c.fillRect(0, y, 128, 1); } });
-  const lightMesh = new THREE.Mesh(light, new THREE.MeshBasicMaterial({ map: soft, vertexColors: true, transparent: true, blending: ADD, depthWrite: false, side: THREE.DoubleSide, fog: false })); lightMesh.frustumCulled = false; scene.add(lightMesh);
-  const halo = picture(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 0, 64, 64, 64); [[0, 'rgba(255,255,255,1)'], [0.18, 'rgba(255,255,255,0.7)'], [0.5, 'rgba(255,255,255,0.16)'], [1, 'rgba(255,255,255,0)']].forEach(([k, v]) => g.addColorStop(k, v)); c.fillStyle = g; c.fillRect(0, 0, 128, 128); });
-  const glows = Array.from({ length: GLOWS }, () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: halo, transparent: true, blending: ADD, depthWrite: false, fog: false })); scene.add(m); return m; });
+  const soft = picture(128, 128, (c) => { for (let y = 0; y < 128; y += 1) { const u = Math.abs(y - 63.5) / 63.5, a = clamp((0.42 - u) / 0.1); c.fillStyle = `rgba(255,255,255,${a})`; c.fillRect(0, y, 128, 1); } });
+  const lightMesh = new THREE.Mesh(light, new THREE.MeshBasicMaterial({ map: soft, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false })); lightMesh.frustumCulled = false; scene.add(lightMesh);
+  const halo = picture(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 0, 64, 64, 64); [[0, 'rgba(255,255,255,1)'], [0.42, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,0)'], [1, 'rgba(255,255,255,0)']].forEach(([k, v]) => g.addColorStop(k, v)); c.fillStyle = g; c.fillRect(0, 0, 128, 128); });
+  const glows = Array.from({ length: GLOWS }, () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: halo, transparent: true, depthWrite: false, fog: false })); scene.add(m); return m; });
   const names = Object.keys(data.sats); let [used, lit, focal, yaw, lift, far, share] = [0, 0, 500, 0.5, 0.3, 1.75, 1];
 
   /** A streak of light, `wide` CSS pixels across. */
@@ -51,7 +51,7 @@ export function makeCityView(canvas, data, { slim = false } = {}) {
   /** The computed attitude as a frame through the drone, wider than it, with a point to the front. */
   function frame(q, place, color, wide) {
     const P = (x, y) => onBody([x, y, 0.03], q, place), r = 0.36, way = [[r, r], [r + 0.2, 0], [r, -r], [-r, -r], [-r, r]].map((p) => P(...p));
-    way.forEach((a, k) => { streak(a, way[(k + 1) % way.length], wide, color, 0.95); glow(a, 12, color, 0.7); }); streak(way[2], way[4], wide * 0.5, color, 0.5); streak(way[0], way[3], wide * 0.5, color, 0.5);
+    way.forEach((a, k) => { streak(a, way[(k + 1) % way.length], wide, color, 0.95); glow(a, 9, color, 1); }); streak(way[2], way[4], wide * 0.5, color, 0.5); streak(way[0], way[3], wide * 0.5, color, 0.5);
   }
 
   return {
@@ -77,15 +77,15 @@ export function makeCityView(canvas, data, { slim = false } = {}) {
           const ray = (way, long, c, bright, tail, wide) => {
             const at = (m) => foot.clone().addScaledVector(way, Math.min(m, long));
             if (gone > 0) { const stop = 0.95 * gone; streak(at(stop), at(long), 1.5 * shown, COLORS.cut, 0.6, tail); streak(at(0), at(stop), 1.2 * shown, COLORS.cut, 0.25 * flash); if (k === 0 || flash > 0) glow(at(stop), 8 + 22 * flash, COLORS.cut, 0.55 + 0.45 * flash); return; }
-            streak(at(0), at(long), 1.35 * wide * shown, c, 0.34 * wide, tail); const a = 0.25 + Math.min(long, 7) * (1 - beat) ** 2; streak(at(a), at(a * 1.1 + 0.08), 2 * wide * shown, bright, 0.6 * Math.min(1.5, wide));
+            streak(at(0), at(long), 1.1 * wide * shown, c, Math.min(0.95, 0.75 * wide), tail); const a = 0.25 + Math.min(long, 7) * (1 - beat) ** 2; streak(at(a), at(a * 1.05 + 0.05), 1.1 * wide * shown, bright, 0.95);
           };
-          if (!free) ray(d, 260, COLORS.direct, '#a9dcff', 0.03, 0.8);
-          if (spot) { const wall = E(spot), way = wall.clone().sub(foot), long = way.length(); if (free || !broken) ray(way.normalize(), long, COLORS.bounced, '#ffd27a', 0.6, 2); if (!k) { const c = broken ? COLORS.cut : COLORS.bounced; streak(wall, wall.clone().addScaledVector(d, 200), 3 * shown, c, 0.8, 0.05); glow(wall, 80, c, 1); } }
+          if (!free) ray(d, 260, '#1c93ea', '#ffffff', 0.3, 0.9);
+          if (spot) { const wall = E(spot), way = wall.clone().sub(foot), long = way.length(); if (free || !broken) ray(way.normalize(), long, COLORS.bounced, '#ffffff', 0.9, 1.2); if (!k) { const c = broken ? COLORS.cut : COLORS.bounced; streak(wall, wall.clone().addScaledVector(d, 200), 3 * shown, c, 0.8, 0.05); glow(wall, 22, c, 1); } }
         });
       });
-      data.places.forEach((p) => glow(onBody([p[0] * 0.8, p[1] * 0.8, -0.05], q, place), 9, p[0] < 0 ? '#ffffff' : p[1] > 0 ? '#ff3020' : '#30ff60', 0.9)); if (solved) frame(spin(solved), place, color, 5 * shown);
+      data.places.forEach((p) => glow(onBody([p[0] * 0.8, p[1] * 0.8, -0.05], q, place), 9, p[0] < 0 ? '#ffffff' : p[1] > 0 ? '#ff3020' : '#30ff60', 0.9)); if (solved) frame(spin(solved), place, color, 3 * shown);
       light.setDrawRange(0, used * 6); light.attributes.position.needsUpdate = true; light.attributes.color.needsUpdate = true; for (let i = lit; i < GLOWS; i += 1) glows[i].visible = false;
-      town.render(camera, t, focal); return counts;
+      town.render(camera, t); return counts;
     },
   };
 }
