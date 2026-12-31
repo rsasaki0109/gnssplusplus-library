@@ -165,8 +165,8 @@ def fly(way: list, weave: np.ndarray, sway: float = 3.2, rest: float = REST, loo
     return t[keep] - t[20], p[keep], a[keep], axes[keep]
 
 
-def towers(seed: int) -> tuple:
-    return fly(TOWERS, 2 * math.pi * np.random.default_rng(seed).random(2) if seed else np.zeros(2), look=1)
+def towers(seed: int, rest: float = REST) -> tuple:
+    return fly(TOWERS, 2 * math.pi * np.random.default_rng(seed).random(2) if seed else np.zeros(2), rest=rest, look=1)
 
 
 def record(place: Place, flown: tuple, work: Path, noise: int, seeds: int, tow: float = TOW, more: tuple = ()) -> tuple:
