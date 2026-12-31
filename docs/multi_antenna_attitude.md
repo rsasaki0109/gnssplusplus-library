@@ -350,6 +350,31 @@ epoch is solved again near its first answer, which adds some 1 to 2 ms (Intel Xe
 `--antenna-map-out map.csv` works live too: the map is written when the run is ended with Ctrl-C. It takes about 1 ms more per epoch and some
 30 MB with four antennas.
 
+### Arms that bend, antennas whose phase centre wanders
+
+**Simulated**, 12 vehicles with four antennas on 0.4 m by 0.4 m, GPS only, reflections off the vehicle as [above](#comparison), flights with tilts to
+some 50°, the map from a calmer flight of 2 min an hour earlier (`scripts/analysis/study_flexible_frame.py`). Angle error, 95 %:
+
+| | Antennas | Antennas, map | With IMU | With IMU, map |
+|---|---|---|---|---|
+| As designed | 1.88° | 0.63° | 0.45° | 0.42° |
+| All four arms bend up by 20 mm in the hover | 1.90° | 0.63° | 0.45° | 0.42° |
+| One arm bends, 5 mm | 2.30° | 0.68° | 0.46° | 0.43° |
+| One arm bends, 20 mm | 4.12° | 1.16° | 0.52° | 0.45° |
+| Phase centres wander by 2 mm RMS | 2.31° | 0.63° | 0.47° | 0.42° |
+| 4 mm | 3.14° | 0.65° | 0.51° | 0.42° |
+| 8 mm | 5.52° (98 % of epochs, 6 wrong) | 0.68° (98 %, 1 wrong) | 0.65° | 0.43° |
+
+- **Arms that all bend alike do no harm**: only differences of height between the antennas matter. One soft arm does.
+- **A map does not take all of a bend away**, for it grows with the thrust and the map is fixed.
+- **Hovering, the IMU helps less**: 2.01° with it at 8 mm, 0.52° with the map too.
+- The maker of the u-blox ANN-MB gives less than 5 mm for the variation of its L1 phase centre
+  ([Wielgocka et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8001986)). How much the arms of a drone bend was not found, so the amounts are a choice.
+- Left out: vibration, and arms that swing instead of following the load at once.
+
+Where the map moves the attitude by more than a degree it is read again at the new one. Before, it was read once, and the 8 mm gave 0.96° instead of 0.68°; on
+12 other vehicles, looked at only afterwards, 0.88° and 0.69°.
+
 ### Has the vehicle turned and tilted enough?
 
 <img src="../antenna_coverage.jpg" width="720" alt="Under the connection check the page says how much of the sky is covered. For each of four antennas a disc of 92 cells shows from where signals have come; some cells are still empty">
