@@ -126,7 +126,7 @@ def route(place: Place, seed: int) -> list[tuple[float, float, float]]:
     raise RuntimeError("no way through this city")
 
 
-def fly(way: list, weave: np.ndarray, sway: float = 3.2, rest: float = REST) -> tuple[np.ndarray, ...]:
+def fly(way: list, weave: np.ndarray, sway: float = 3.2, rest: float = REST, look: int = 3) -> tuple[np.ndarray, ...]:
     """Times, places (east, north, up), accelerations and body axes every millisecond.  The rounding starts the flight 2 to 3 s before `rest` is over."""
     way = np.array(way, float)
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))])
@@ -146,7 +146,7 @@ def fly(way: list, weave: np.ndarray, sway: float = 3.2, rest: float = REST) -> 
     ease = ease**3 * (10 - 15 * ease + 6 * ease**2)
     u = t - rest
     v = np.gradient(p, FINE, axis=0)
-    first = way[min(3, len(way) - 1), :2] - way[0, :2]
+    first = way[look, :2] - way[0, :2]  # where the nose points at rest
     ahead = v[:, :2] + 0.5 * first / np.linalg.norm(first)
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
     side = np.stack([-ahead[:, 1], ahead[:, 0]], 1)
@@ -164,7 +164,7 @@ def fly(way: list, weave: np.ndarray, sway: float = 3.2, rest: float = REST) -> 
 
 
 def towers(seed: int) -> tuple:
-    return fly(TOWERS, 2 * math.pi * np.random.default_rng(seed).random(2) if seed else np.zeros(2))
+    return fly(TOWERS, 2 * math.pi * np.random.default_rng(seed).random(2) if seed else np.zeros(2), look=1)
 
 
 def record(place: Place, flown: tuple, work: Path, noise: int, seeds: int, tow: float = TOW, more: tuple = ()) -> tuple:

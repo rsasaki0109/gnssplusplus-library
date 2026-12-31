@@ -206,7 +206,13 @@ largest error of each:
 
 So the reflections are the cause, and dropping weak signals helps but does not make it safe: one flight in ten still went wrong. The 38 dB-Hz were picked on flight 0,
 and depend on the antenna and receiver. Same streets and satellites every time, one bounce, flat walls; not tried in a real city.
-Made with `scripts/promo/city_flight/`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
+
+**Experimental: `--reflections drop`** (with `--imu`, also in `multi-antenna-live`) leaves out each satellite whose Doppler or carrier phase does not fit the prediction,
+and takes a first or a different attitude only after it was found five times in a row, so that the first one comes a little later. On 180 simulated flights in three
+cities that were not used to build it, the usual (median) 95 % error fell from 1.1–4.7° to 0.6–1.1°, and 5 flights instead of 14 went more than 10° wrong. That
+[missed its own rule by one flight](multi_antenna_reflections_holdout.md), so it is off by default. When it does go wrong, up to 31° here, the reported standard deviation does not tell.
+
+Made with `scripts/promo/city_flight/`, the 180 flights with `scripts/analysis/study_city_flights.py`. Buildings: Project PLATEAU (Shinjuku), MLIT, modified, CC BY 4.0.
 
 ## One real recording
 

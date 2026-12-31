@@ -95,6 +95,8 @@ void printUsage(const char* name) {
         << "  --stall-timeout-ms <ms>    A tcp:// or serial source silent for this long has dropped (default: 0, off)\n"
         << "  --gps-week <n>          Week of the data, for recordings (default: that of --nav, else today's)\n"
         << "  --carrier-sigma <m>     Carrier phase error at the zenith (default: 0.004)\n"
+        << "  --reflections <keep|drop>  With --imu, among buildings: drop leaves out satellites whose signal does\n"
+        << "                          not fit the prediction (default: keep)\n"
         << "  --min-margin <x>        How much worse the next integers must fit (default: 25)\n"
         << "  --max-tilt <deg>        Largest tilt searched (default: 60)\n"
         << "  --elevation-mask-deg <deg>  (default: 10)\n"
