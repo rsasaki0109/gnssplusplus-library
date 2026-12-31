@@ -68,6 +68,8 @@ void printUsage(const char* name) {
         << "  --accel-noise <m/s2/rtHz>        (default: 0.03)\n"
         << "  --multipath-time <s>             With IMU: how long an error of the carrier phase lasts;\n"
         << "                                   epochs closer than this count for less (default: 5)\n"
+        << "  --reflections <keep|drop>        With IMU, among buildings: drop leaves out satellites whose\n"
+        << "                                   signal does not fit the prediction (default: keep)\n"
         << "  --min-margin <x>                 How much worse the next integers must fit (default: 25)\n"
         << "  --max-tilt <deg>                 Largest tilt searched without IMU (default: 60)\n"
         << "  --elevation-mask-deg <deg>       (default: 10)\n"

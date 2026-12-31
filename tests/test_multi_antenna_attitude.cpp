@@ -360,6 +360,75 @@ TEST(MultiAntennaPredictorTest, LateEpochsGiveWhatTheyGiveInTime) {
     EXPECT_EQ(predictor.dropped(), 1u);
 }
 
+TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
+    // From 5 s on three of eight satellites come off a wall: another Doppler, another phase at every antenna.
+    MultiAntennaInertialConfig config;
+    config.drop_reflections = true;
+    MultiAntennaInertial filter(square(), {}, config);
+    std::mt19937 rng(9);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    Eigen::MatrixXd phase(4, 3);
+    double worst = 0.0;
+    int used = 0;
+    for (int k = 0; k <= 1200; ++k) {
+        const double t = 0.01 * k;
+        filter.processImu(turningImu(t));
+        if (k % 10 != 0) {
+            continue;
+        }
+        auto epoch = turningEpoch(t, rng);
+        if (t > 5.0) {
+            for (int j = 0; j < 3; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    phase(i, j) = k % 100 == 0 || t < 5.2 ? 0.04 * gauss(rng) : phase(i, j);
+                    epoch.carrier_m(i, j) += phase(i, j);
+                    epoch.range_rate_mps(i, j) += 3.0 + j;
+                }
+            }
+        }
+        const auto fix = filter.processEpoch(epoch);
+        if (t > 5.0) {
+            ASSERT_TRUE(filter.initialized());
+            worst = std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg);
+            used += fix.fixed ? 1 : 0;
+        }
+    }
+    EXPECT_LT(worst, 1.0);
+    EXPECT_GT(used, 60);
+    EXPECT_LT(filter.velocity().norm(), 0.2);
+}
+
+TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitudeIsKept) {
+    // From 6 to 11 s the phases are those of other attitudes, none of which lasts.
+    MultiAntennaInertialConfig config;
+    config.drop_reflections = true;
+    MultiAntennaInertial filter(square(), {}, config);
+    std::mt19937 rng(10);
+    double worst = 0.0;
+    for (int k = 0; k <= 1400; ++k) {
+        const double t = 0.01 * k;
+        filter.processImu(turningImu(t));
+        if (k % 10 != 0) {
+            continue;
+        }
+        auto epoch = turningEpoch(t, rng);
+        if (t > 6.0 && t < 11.0) {
+            const auto away = makeEpoch(pose(77.0 * k, 9.0, 40.0 * k), square(), 8, rng);
+            epoch.carrier_m = away.carrier_m;
+            for (Eigen::Index j = 0; j < 8; ++j) {
+                epoch.range_rate_mps.col(j).setConstant(j % 2 == 0 ? 2.0 + j : -3.0 - j);
+            }
+        }
+        filter.processEpoch(epoch);
+        if (t > 5.0) {
+            ASSERT_TRUE(filter.initialized());
+            worst = std::max(worst, filter.attitude().angularDistance(turning(t)) / kDeg);
+        }
+    }
+    EXPECT_LT(worst, 1.5);
+    EXPECT_EQ(filter.restarts(), 0);
+}
+
 TEST(MultiAntennaPredictorTest, AfterAGapInTheImuTheAttitudeIsFoundAgain) {
     std::mt19937 rng(12);
     MultiAntennaPredictor predictor(square(), {}, {});
