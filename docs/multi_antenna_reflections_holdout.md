@@ -138,3 +138,16 @@ noise, in streets that were flown before. Sets: default, `--reflections drop` be
 With the second holdout, 10 of 360 ordinary flights in these two cities went over 10° with `--reflections drop`, 133 with the default.
 
 In all 7 the first or an early attitude, found within 6 s of the first one, was already off by 9 to 49°, and most satellites did not fit afterwards.
+
+# Fourth holdout, for the first attitude
+
+Written and committed before any flight of it was simulated.
+
+**What was wrong**: of 1140 recorded flights the first attitude was more than 5° off in 9. In the 7 that were off by 19° or more only 5 or 6 satellites agreed on it, and the next best set of integers cost only 62 to 136 more (the median of the
+right ones is 675). Now the first attitude needs a margin of 150 instead of 25. Two other remedies, to give a first attitude up or to look for another one when most satellites do not
+fit after it, did not help and were not kept.
+
+**Tuned on** flights of all holdouts above: over 10° in 9 of 680 instead of 13, 20° at most instead of 92°, with an attitude for 91.7 % of the time instead of 93.5 %.
+
+**Holdout**, once, nothing changed afterwards: *hurried*, `marunouchi` and `shibuya` 300-379; *ordinary*, `central` and `rafflesplace` 300-379. Sets and conditions as for the third
+holdout, but condition 3 asks for 80 % of the time instead of 85 %, as this change gives time away on purpose.

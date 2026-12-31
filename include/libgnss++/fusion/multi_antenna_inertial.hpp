@@ -43,7 +43,8 @@ struct MultiAntennaInertialConfig {
     /// another attitude from the antennas alone, the first one included, is
     /// only taken once it has been found several times, turning as the
     /// gyroscope says. The first one also has to agree with the accelerometer,
-    /// or to be found for longer. If the vehicle moves before rest_s is over
+    /// or to be found for longer, and the next best integers have to be far
+    /// worse. If the vehicle moves before rest_s is over
     /// only the rest until then counts, and while most satellites do not fit
     /// attitudeCovariance() grows, as the attitude itself may be wrong.
     bool drop_reflections = false;

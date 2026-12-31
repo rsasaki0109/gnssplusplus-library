@@ -21,6 +21,7 @@ constexpr int kPersistent = 5;     // times in a row
 // With drop_reflections:
 constexpr double kFirstSigmaRad = 0.05;  // of the first attitude, on top: reflections stay the same at rest
 constexpr double kFirstTilt = 2.0;       // standard deviations of the tilt from the accelerometer
+constexpr double kFirstMargin = 150.0;   // to the next best integers; few satellites agree on a wrong attitude, but not that clearly
 constexpr double kSureRad = 0.1;          // no other attitude if nearer than this
 constexpr double kMovedGyroBias = 0.03;  // rad/s
 constexpr double kKnownVelocity = 1.0;    // m/s; if less sure, the Doppler has to agree in itself
@@ -464,6 +465,11 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
                                        std::pow(config_.gyro_noise, 2) * waited +
                                        std::pow(1e-3 * waited, 2));
         MultiAntennaConfig config = antennas_;
+        MultiAntennaConfig without_level = antennas_;
+        if (config_.drop_reflections) {
+            without_level.min_margin = std::max(without_level.min_margin, kFirstMargin);
+            config.min_margin = without_level.min_margin;
+        }
         config.min_dof = 1;  // the level counts too
         fix = solveMultiAntennaAttitude(epoch, antennas_body_, prior, config, map_);
         bool rested = true;
@@ -476,7 +482,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
             epoch.time - check_time_ >= config_.check_interval_s) {
             // The vehicle may have moved while it was taken to be at rest: do without the level.
             check_time_ = epoch.time;
-            fix = solveMultiAntennaAttitude(epoch, antennas_body_, {}, antennas_, map_);
+            fix = solveMultiAntennaAttitude(epoch, antennas_body_, {}, without_level, map_);
             fix.fixed = fix.fixed && persists(fix.q, &without_level_);
             rested = !fix.fixed;
             prior.up_sigma_rad = rested ? prior.up_sigma_rad : 1.0;
