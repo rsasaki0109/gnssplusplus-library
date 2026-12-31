@@ -107,3 +107,34 @@ noise, in streets that were flown before. Sets: default, `--reflections drop` be
 3. an attitude is there for at least 85 % of the time in each city,
 4. the error is above both 1° and three times the reported standard deviation at no more than 1 % of the epochs, and
 5. that is not bought with an empty warning: the median over the flights of the median reported standard deviation is at most 4° in each city.
+
+## Result: hurried passed, ordinary not
+
+| Flights | Options | over 10° | Median of the 95 % errors | Largest error | Time with an attitude | Epochs of condition 4 | Median reported deviation |
+|---|---|---|---|---|---|---|---|
+| hurried, marunouchi | default | 17 of 80 | 3.24° | 80° | 98.5 % | 13.13 % | 1.0° |
+| hurried, marunouchi | `drop`, before | 7 of 80 | 0.99° | 137° | 96.4 % | 5.68 % | 0.8° |
+| hurried, marunouchi | `drop` | 1 of 80 | 0.88° | 23° | 97.8 % | 0.63 % | 1.1° |
+| hurried, shibuya | default | 2 of 80 | 1.67° | 19° | 99.0 % | 4.83 % | 0.6° |
+| hurried, shibuya | `drop`, before | 4 of 80 | 0.77° | 46° | 97.0 % | 2.62 % | 0.6° |
+| hurried, shibuya | `drop` | 0 of 80 | 0.70° | 4° | 98.4 % | 0.03 % | 0.6° |
+| ordinary, central | default | 26 of 80 | 5.76° | 175° | 94.7 % | 22.66 % | 1.4° |
+| ordinary, central | `drop`, before | 4 of 80 | 1.01° | 46° | 93.8 % | 1.95 % | 1.0° |
+| ordinary, central | `drop` | 4 of 80 | 1.01° | 46° | 93.8 % | 0.66 % | 2.3° |
+| ordinary, rafflesplace | default | 33 of 80 | 6.01° | 174° | 93.7 % | 23.71 % | 1.6° |
+| ordinary, rafflesplace | `drop`, before | 3 of 80 | 1.15° | 52° | 90.5 % | 2.68 % | 1.2° |
+| ordinary, rafflesplace | `drop` | 3 of 80 | 1.15° | 52° | 90.5 % | 2.22 % | 3.2° |
+| hurried, both | default | 19 of 160 | 2.28° | 80° | 98.7 % | 8.96 % | 0.9° |
+| hurried, both | `drop`, before | 11 of 160 | 0.89° | 137° | 96.7 % | 4.14 % | 0.7° |
+| hurried, both | `drop` | 1 of 160 | 0.79° | 23° | 98.1 % | 0.33 % | 0.7° |
+| ordinary, both | default | 59 of 160 | 5.77° | 175° | 94.2 % | 23.18 % | 1.5° |
+| ordinary, both | `drop`, before | 7 of 160 | 1.07° | 52° | 92.1 % | 2.31 % | 1.1° |
+| ordinary, both | `drop` | 7 of 160 | 1.07° | 52° | 92.1 % | 1.42 % | 2.9° |
+
+- *Hurried*: all five conditions are met; 1 flight of 160 over 10°, before the change 11.
+- *Ordinary*: conditions 1 and 4 are missed: 7 flights of 160 over 10° (4 were allowed; the default has 59), and 1.42 % of the epochs (1 % was allowed; 2.31 % before the change). The change was not
+  meant to lower the first number and did not: the same flights fail as before it.
+
+With the second holdout, 10 of 360 ordinary flights in these two cities went over 10° with `--reflections drop`, 133 with the default.
+
+In all 7 the first or an early attitude, found within 6 s of the first one, was already off by 9 to 49°, and most satellites did not fit afterwards.
