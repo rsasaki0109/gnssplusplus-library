@@ -1,8 +1,9 @@
 // 3D view of antennas.html and drone.html: a drone above a town or a made-up village, the wave fronts of the satellites at true spacing and the attitudes that fit.
 import * as THREE from '../vendor/three/three.min.js';
 import { apply, LAMBDA, SATELLITES } from './attitude_search.js';
-import { makeCityscape, STREET } from './cityscape.js';
-import { buildVillage, geometry, isQuad, makeDrone, makeRig, matte, placeDrone } from './dronemodel.js';
+import { makeCityscape, STREET, SUN } from './cityscape.js';
+import { makeDetailedDrone, makeDetailedRig, makeTripod } from './dronedetail.js';
+import { buildVillage, geometry, isQuad, makeDrone, makeRig, placeDrone } from './dronemodel.js';
 
 export const ANTENNA_COLORS = ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e', '#4f7d2f', '#b0457a', '#5b6470', '#8c5a2b'];
 const TEAL = '#00897b', SKY = 0xe4e6e2, FONT = 'system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif';
@@ -26,6 +27,7 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
   sun.target.position.copy(at); sun.position.copy(at).add(new THREE.Vector3(3.8, 7.8, 3.3)); if (!town) { scene.add(sun, sun.target); buildVillage(scene, village); }
   let drone = null; let places = []; let reach = 1; // how much larger than a 40 cm drone
   const glass = (more = {}) => new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, ...more });
+  const fill = new THREE.DirectionalLight(0xffffff, 0.45); if (town) scene.add(fill, fill.target); // from the viewer, for the side in the shade
   const layer = (material, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.frustumCulled = false; m.renderOrder = order; scene.add(m); return m; };
   const waves = layer(glass(), 2), ghosts = layer(glass({ depthWrite: true }), 1), answer = layer(glass({ depthTest: false }), 4);
   const redo = (mesh, pos, col) => { mesh.geometry.dispose(); mesh.geometry = geometry(pos, col, true); mesh.visible = pos.length > 0; };
@@ -54,7 +56,7 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
   function setPlaces(next, scale = 1) {
     places = next; reach = scale; const box = reach; Object.assign(sun.shadow.camera, { left: -box, right: box, top: box, bottom: -box }); sun.shadow.camera.updateProjectionMatrix();
     if (drone) { scene.remove(drone.group); drone.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); }
-    drone = isQuad(places) ? makeDrone(places, ANTENNA_COLORS) : makeRig(places, ANTENNA_COLORS); if (town) matte(drone.group); scene.add(drone.group); shape();
+    drone = isQuad(places) ? (town ? makeDetailedDrone : makeDrone)(places, ANTENNA_COLORS) : (town ? makeDetailedRig : makeRig)(places, ANTENNA_COLORS); if (town) drone.group.traverse((o) => { o.receiveShadow = false; }); /* the shadows of the town are too coarse for it */ scene.add(drone.group); shape();
   }
   /** fits: [{ R }]; `known`: one answer is left, drawn as a green frame. */
   function setFits(fits, known) {
@@ -73,11 +75,17 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
     redo(answer, pos, col);
   }
 
-  const view = { az: town ? 172 : 200, el: town ? 20 : 14, dist: 2.45 };
+  const view = { az: town ? 172 : 200, el: town ? 20 : 14, dist: 2.45, aim: 0.05 };
+  let tripod = null; const below = new THREE.Scene(), flat = new THREE.Matrix4(), top = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2), cast = new THREE.WebGLRenderTarget(1024, 1024), black = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, toneMapped: false }); // what stands on the ground, pressed flat along the sun
+  top.position.y = 1; top.up.set(0, 0, -1); top.lookAt(0, 0, 0); { const [x, z, h] = [SUN.x / SUN.y, SUN.z / SUN.y, -0.74]; flat.set(1, -x, 0, x * h, 0, 0, 0, 0, 0, -z, 1, z * h, 0, 0, 0, 1); }
+  function castShade() {
+    below.clear(); for (const [group, M] of [[drone.group, drone.group.matrix.clone().setPosition(0, 0, 0)], [tripod, new THREE.Matrix4().makeTranslation(0, tripod.position.y, 0)]]) for (const part of group.children) if (part.isMesh) { const m = new THREE.Mesh(part.geometry, black); m.frustumCulled = false; m.matrixAutoUpdate = false; m.matrix.copy(flat).multiply(M); below.add(m); }
+    renderer.setRenderTarget(cast); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(below, top); renderer.setRenderTarget(null);
+  }
   const stand = new THREE.Group(); stand.visible = false; if (town) { // a post under what stands on the ground, and its shade
-    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
-    const shade = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); shade.rotation.x = -Math.PI / 2; shade.position.y = -0.7; shade.renderOrder = 1;
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 20), new THREE.MeshStandardMaterial({ color: '#8a6a45', roughness: 0.9 })); post.position.y = -0.39; const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 32), post.material); foot.position.y = -0.7; stand.add(shade, post, foot); stand.position.copy(GROUND); scene.add(stand);
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.25)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    const shade = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); shade.rotation.x = -Math.PI / 2; shade.position.y = -0.7; shade.renderOrder = 1;
+const legs = makeTripod(0.64); legs.position.y = -0.10; stand.add(shade, legs); tripod = legs; { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ color: '#0b0e14', alphaMap: cast.texture, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -400 })); m.rotation.x = -Math.PI / 2; m.position.y = -0.734; m.renderOrder = 3; stand.add(m); } stand.position.copy(GROUND); scene.add(stand);
   }
   const spot = (v, W, H) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; };
   /** state: { R (null: no vehicle to show), used: [indices], wave: index or null, shift: metres the waves have moved, spin: radians, off: [indices of antennas without data], seconds: for the traffic of the town } */
@@ -86,9 +94,9 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
     const [w, h] = [Math.round(W * share), Math.round(H * share)]; if (gl.width !== w || gl.height !== h) renderer.setSize(w, h, false);
     drone.group.visible = Boolean(R); if (R) placeDrone(drone.group, R, at); drone.rotors.forEach((r, i) => { r.rotation.y = (i % 2 ? -1 : 1) * (spin + i); });
-    const [a, e] = [(view.az * Math.PI) / 180, (view.el * Math.PI) / 180]; const look = at.clone().add(new THREE.Vector3(0, 0.05, 0));
+    const [a, e] = [(view.az * Math.PI) / 180, (view.el * Math.PI) / 180]; const look = at.clone().add(new THREE.Vector3(0, view.aim, 0)); if (stand.visible && R) castShade();
     camera.aspect = W / H; camera.fov = W / H < 1.2 ? 42 : 34; camera.updateProjectionMatrix();
-    camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(view.dist * reach)); camera.lookAt(look); camera.updateMatrixWorld();
+    camera.position.copy(look).add(new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).multiplyScalar(view.dist * reach)); camera.lookAt(look); camera.updateMatrixWorld(); fill.position.copy(camera.position); fill.target.position.copy(look);
     const [pos, col] = [[], []];
     for (const n of used) if (n !== wave) { const u = enu(SATELLITES[n].dir); const facing = clamp((0.75 - camera.position.clone().sub(at).normalize().dot(u)) / 0.3, 0, 1); if (facing) fronts(pos, col, u, shift, 0.35, 2.6, 0.085, 0.16 * facing, 0.85 * facing); }
     if (wave !== null) fronts(pos, col, enu(SATELLITES[wave].dir), shift, -0.6, 1.7, 0.42, 0.09, 0.9);
@@ -109,6 +117,8 @@ export function makeDroneView(canvas, { label = 1, frame, village = { houses: 17
     draw, setPlaces, setFits, view,
     /** On the ground of the town, for a recording that was made there, or up in the air. */
     stand(ground) { stand.visible = Boolean(town && ground); at.copy(stand.visible ? GROUND : HIGH); if (town) Object.assign(view, stand.visible ? { az: 215, el: 12 } : { az: 172, el: 17 }); },
+    /** Lays something about the stand: its origin is the middle of the vehicle, the ground 0.75 m below. */
+    lay(object) { stand.add(object); },
     /** Fewer pixels, for a slow machine; false when there is no less. */
     easier() { if (!city || share < 0.5) return false; share *= 0.75; return true; },
     turn(dx, dy) { view.az = (view.az + dx * 0.4 + 360) % 360; view.el = clamp(view.el + dy * 0.3, -12, 85); },

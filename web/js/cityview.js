@@ -1,7 +1,8 @@
 // 3D view of echo.html: a drone between towers and the ways of every satellite signal to its antennas, straight or off a wall.
 // The look is that of the film in scripts/promo/city_flight; the ways come with the sample, nothing is traced here.
 import * as THREE from '../vendor/three/three.min.js';
-import { geometry, makeDrone, matte, placeDrone } from './dronemodel.js';
+import { makeDetailedDrone } from './dronedetail.js';
+import { geometry, placeDrone } from './dronemodel.js';
 import { makeCityscape } from './cityscape.js';
 
 export const COLORS = Object.freeze({ direct: '#4fc3ff', bounced: '#ffab2e', cut: '#ff3b30', fooled: '#ff6fb5', cleaned: '#3df0c0', hidden: '#6f7aa5' });
@@ -21,10 +22,10 @@ export function wayAt(way, tenths) {
 
 export function makeCityView(canvas, data, { slim = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: 'high-performance' }), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(58, 1, 0.05, 3000), town = makeCityscape(renderer, scene, data.buildings, data.p, { light: slim });
-  const drone = makeDrone(data.places, ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e']); scene.add(drone.group); drone.rotors.forEach((rotor) => { // blades too quick to see
+  const drone = makeDetailedDrone(data.places, ['#c2491d', '#d99a1c', '#3a6fb0', '#8a4a9e']); scene.add(drone.group); drone.rotors.forEach((rotor) => { // blades too quick to see
     const blur = new THREE.Mesh(new THREE.CircleGeometry(0.119, 48), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, map: picture(256, 256, (c) => { const g = c.createRadialGradient(128, 128, 12, 128, 128, 127); [[0, 'rgba(20,24,34,0.5)'], [0.7, 'rgba(40,48,66,0.3)'], [0.93, 'rgba(150,170,205,0.34)'], [1, 'rgba(150,170,205,0)']].forEach(([k, v]) => g.addColorStop(k, v)); c.fillStyle = g; c.fillRect(0, 0, 256, 256); }) }));
-    blur.rotation.x = -Math.PI / 2; blur.position.copy(rotor.position); blur.scale.copy(rotor.scale).setY(rotor.scale.x); blur.position.y += 0.002; rotor.visible = false; drone.group.add(blur);
-  }); matte(drone.group); const lamp = new THREE.DirectionalLight(0xffffff, 0.35); scene.add(lamp, lamp.target);
+    blur.rotation.x = -Math.PI / 2; blur.position.copy(rotor.position); blur.scale.setScalar(rotor.userData.blades.scale.x); blur.position.y += 0.002; rotor.userData.blades.visible = false; drone.group.add(blur);
+  }); const lamp = new THREE.DirectionalLight(0xffffff, 0.35); scene.add(lamp, lamp.target);
   // Light drawn into the scene, so that the towers hide it.
   const light = geometry(new Array(MANY * 18).fill(0), new Array(MANY * 24).fill(0), true), uvs = []; for (let i = 0; i < MANY; i += 1) uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1); light.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   const soft = picture(128, 128, (c) => { for (let y = 0; y < 128; y += 1) { const u = Math.abs(y - 63.5) / 63.5, a = clamp((0.42 - u) / 0.1); c.fillStyle = `rgba(255,255,255,${a})`; c.fillRect(0, y, 128, 1); } });
