@@ -5,6 +5,7 @@
 #include <libgnss++/fusion/velocity_alignment.hpp>
 #include <libgnss++/io/imu.hpp>
 
+#include <map>
 #include <optional>
 
 namespace libgnss {
@@ -36,6 +37,14 @@ struct MultiAntennaInertialConfig {
     /// Every so often the attitude is also found from the antennas alone (three
     /// or more). Three times in a row off by more than 10 degrees: start again.
     double check_interval_s = 1.0;
+    /// For places where walls reflect the signals. Satellites whose Doppler or
+    /// carrier phase does not fit the prediction are left out for a while, and
+    /// another attitude from the antennas alone, the first one included, is
+    /// only taken once it has been found several times, turning as the
+    /// gyroscope says. The first one also has to agree with the accelerometer,
+    /// or to be found for longer.
+    bool drop_reflections = false;
+    double reflection_hold_s = 1.0;  ///< left out this long after the last misfit
 };
 
 /// Inertial attitude and velocity corrected by the carrier phase and Doppler
@@ -82,6 +91,10 @@ private:
     bool updateAttitude(const MultiAntennaFix& fix, double inflation);
     void restart(const MultiAntennaFix& alone, const GNSSTime& time);
     void align(const MultiAntennaEpoch& epoch);
+    /// The epoch without the satellites that do not fit the prediction.
+    MultiAntennaEpoch withoutReflections(const MultiAntennaEpoch& epoch);
+    /// Another attitude, often enough and always the same one but for the turning.
+    bool persists(const Eigen::Quaterniond& alone, Eigen::Quaterniond* last, int* count) const;
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);
 
     Eigen::Matrix3Xd antennas_body_;
@@ -104,6 +117,10 @@ private:
     GNSSTime check_time_;
     std::optional<GNSSTime> epoch_time_;
     int disagreements_ = 0;
+    Eigen::Quaterniond apart_ = Eigen::Quaterniond::Identity();  // of the last disagreement, world
+    Eigen::Quaterniond first_apart_ = Eigen::Quaterniond::Identity();  // the same of first attitudes without the level
+    int first_count_ = 0;
+    std::map<SatelliteId, GNSSTime> misfit_;                     // when a satellite last did not fit
     double bridged_s_ = 0.0;  // gap not yet confirmed
     std::optional<VelocityAlignment> alignment_;  // after a long gap
     double enough_rad_ = 0.0;

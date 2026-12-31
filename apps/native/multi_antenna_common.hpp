@@ -122,6 +122,11 @@ inline bool parseMultiAntennaInertialOption(const std::string& option, const std
         config->accel_noise = number();
     } else if (option == "--multipath-time") {
         config->multipath_time_s = number();
+    } else if (option == "--reflections") {
+        if (value != "keep" && value != "drop") {
+            throw std::invalid_argument("--reflections is keep or drop");
+        }
+        config->drop_reflections = value == "drop";
     } else {
         return false;
     }
