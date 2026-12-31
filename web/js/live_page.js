@@ -1,6 +1,7 @@
 // live.html: the attitude of `gnss multi-antenna-live` in 3D while it is computed. Served by `gnss attitude-view`, not part of the published site.
 import { angleBetween, received, SATELLITES } from './attitude_search.js';
 import { drawChart } from './attitudeview.js';
+import { townDetail } from './cityscape.js';
 import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, GAP_S, parseFlight, START_S } from './flight_data.js';
 import { cellOutlines, coverage, judge } from './live_check.js';
@@ -16,7 +17,7 @@ const I18N = {
     detail: '衛星{s}機・計算の遅れ {l} ms', since: '・最後のアンテナのデータから {a} 秒', errorNow: '本当の姿勢との差 {e}°', errorRun: '（開始{f}秒以降の95%で {p}° 以内）', noneDetail: '材料が足りないか、確かめ直しているところです。',
     errorTitle: '本当の姿勢との差（直近30秒）', solved: '計算', truth: '本当の姿勢', now: 'いま', ago: '30秒前',
     noWebgl: 'このブラウザでは3D表示（WebGL）を使えません。', caveatDemo: '実際の飛行ではありません。飛行、GPSの電波、受信機、IMUはシミュレーションで、姿勢の計算だけを gnss multi-antenna-live がその場で行っています。電波の帯は衛星の方向を表し、動きは大幅に遅くしています。',
-    credits: '村は模型。3D表示: three.js（MIT ライセンス）。',
+    credits: '背景の街は計算と無関係です。ビルの形と高さ：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓・道路・車・木と、そのまわりの街並みは想像です。3D表示: three.js（MIT ライセンス）。',
     check: '接続チェック', ready: 'すべて正常です。姿勢が出ています。', notReady: '確認してください', getting: '準備中です', partly: '姿勢は出ていますが、確認してください',
     seen: '衛星{used}/{seen}機を使用', strength: '強さ {c} dB-Hz', noSignal: 'データなし', stateGood: '正常', stateBad: '要確認', stateWait: '準備中',
     keyUsed: '計算に使用', keyOrbit: '軌道待ち', keyOther: '未使用（弱い・低いなど）', barsHint: '棒は衛星1機ずつの電波の強さ。長いほど強い。',
@@ -38,7 +39,7 @@ const I18N = {
     detail: '{s} satellites, computed {l} ms after the data', since: ', {a} s since the last antenna data', errorNow: '{e}° from the truth', errorRun: ' (95% within {p}° from {f} s on)', noneDetail: 'Too little to go on, or it is being found again.',
     errorTitle: 'Difference from the truth (last 30 s)', solved: 'computed', truth: 'truth', now: 'now', ago: '30 s ago',
     noWebgl: 'This browser cannot draw in 3D (WebGL).', caveatDemo: 'No real flight: the flight, the GPS signals, the receivers and the IMU are simulated; only the attitude is computed on the spot, by gnss multi-antenna-live. The bands show the directions of the satellites, moving far slower than real ones.',
-    credits: 'The village is a model. 3D drawing: three.js (MIT licence).',
+    credits: 'The town has no part in the computation. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; windows, streets, cars, trees and the town around them are made up. 3D drawing: three.js (MIT licence).',
     check: 'Connections', ready: 'All good, there is an attitude.', notReady: 'Please check', getting: 'Getting ready', partly: 'There is an attitude, but please check',
     seen: '{used} of {seen} satellites used', strength: '{c} dB-Hz', noSignal: 'no data', stateGood: 'good', stateBad: 'check', stateWait: 'getting ready',
     keyUsed: 'used', keyOrbit: 'waiting for its orbit', keyOther: 'not used (weak, low, …)', barsHint: 'One bar per satellite: the longer, the stronger.',
@@ -123,13 +124,13 @@ function makeSwitches() {
 }
 
 function frame(ms) {
-  requestAnimationFrame(frame); const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - stamp)); stamp = now; shift += 0.07 * dt; spin += 40 * dt;
+  requestAnimationFrame(frame); if (view) view.pace(ms - 1000 * stamp); const now = ms / 1000, dt = Math.min(0.1, Math.max(0, now - stamp)); stamp = now; shift += 0.07 * dt; spin += 40 * dt;
   const at = link === 'ended' && flight.n ? flight.t[flight.n - 1] : flight.time(now, dt);
   const solved = at === null ? null : attitudeAt(flight, at); if (solved) held = solved;
   const real = truth ? attitudeAt(truth, at === null ? truth.t[0] : Math.min(truth.t[truth.n - 1], Math.max(truth.t[0], at))) : null; const body = real || solved || held; const quiet = setup.demo && off.slice(0, setup.antennas.length).every(Boolean);
   if (view) {
     view.setFits(real && solved ? [{ R: solved.R }] : [], Boolean(real && solved));
-    view.draw({ R: body && body.R, used: setup.demo && real && !quiet ? SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)) : [], wave: null, shift, spin, off: setup.antennas.map((_, i) => i).filter((i) => off[i]) });
+    view.draw({ R: body && body.R, used: setup.demo && real && !quiet ? SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)) : [], wave: null, shift, spin, off: setup.antennas.map((_, i) => i).filter((i) => off[i]), seconds: now });
   }
   if (now - charted < 0.1) return; charted = now; // the numbers would flicker, the charts cost time
   for (const key of ANGLES) {
@@ -169,8 +170,10 @@ async function main() {
   setup = await (await fetch('setup')).json(); off = setup.off; flight = new LiveFlight({ speed: setup.speed });
   if (setup.truth) { truth = parseFlight('truth.csv', await (await fetch('truth.csv')).text()); $('#error-box').hidden = false; }
   try {
-    view = makeDroneView($('#scene')); const n = setup.antennas.length, mid = [0, 1, 2].map((k) => setup.antennas.reduce((sum, p) => sum + p[k] / n, 0)), around = setup.antennas.map((p) => p.map((v, k) => v - mid[k]));
-    view.setPlaces(around, Math.max(1, ...around.map((p) => Math.hypot(...p) / 0.35))); view.view.dist = 1.85; wireView($('#scene'), view, () => {});
+    const town = await fetch('town.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); // without it: a made-up village
+    view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: townDetail() } }); const n = setup.antennas.length, mid = [0, 1, 2].map((k) => setup.antennas.reduce((sum, p) => sum + p[k] / n, 0)), around = setup.antennas.map((p) => p.map((v, k) => v - mid[k]));
+    view.setPlaces(around, Math.max(1, ...around.map((p) => Math.hypot(...p) / 0.42))); view.view.dist = 1.85; wireView($('#scene'), view, () => {});
+    view.draw({ R: null, used: [], wave: null, shift, spin }); // the first picture takes long: before the data, not between them
   } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   makeSwitches(); labels(); requestAnimationFrame(frame);
   const source = new EventSource('events'); source.onmessage = (e) => take(JSON.parse(e.data)); source.onerror = () => { link = 'lost'; $('#link').textContent = t(link); };

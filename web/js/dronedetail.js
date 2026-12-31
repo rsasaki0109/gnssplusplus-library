@@ -59,8 +59,18 @@ function antenna(all, m, [x, py, z], color) {
     all.add(turned([[0, -0.0088], [0.0306, -0.0088], [0.0308, -0.0030], [0.0290, -0.0022], [0, -0.0022]], 64), std(color, 0.6), [x, py, z]); all.add(turned([[0.0286, -0.0022], [0.0288, 0.0006], ...Array.from({ length: 14 }, (_, k) => [0.0286 * Math.cos((TAU / 4) * (k / 13)) ** 0.8, 0.0012 + 0.0135 * Math.sin((TAU / 4) * (k / 13))])], 64), m.dome, [x, py, z]);
 }
 
+const LARGE_M = 0.45; // farthest antenna from the middle up to which the parts have their real size
+/** On a larger vehicle the parts grow with it: seen from far enough to fit in, thin bars and small antennas would vanish. */
+function grown(make) {
+  return (places, colors) => {
+    const k = Math.max(...places.map((p) => Math.hypot(p[0], p[1]))) / LARGE_M; if (!(k > 1)) return make(places, colors);
+    const { group: inner, rotors } = make(places.map((p) => p.map((v) => v / k)), colors), group = new THREE.Group(); inner.matrix.makeScale(k, k, k); group.matrixAutoUpdate = false; group.add(inner); return { group, rotors };
+  };
+}
+
 /** Antennas on aluminium bars about a hub, for places that are no quadcopter; same result as makeRig in dronemodel.js. */
-export function makeDetailedRig(places, colors) {
+export const makeDetailedRig = grown(rigOf);
+function rigOf(places, colors) {
   const rig = new THREE.Group(); rig.matrixAutoUpdate = false; const all = kit(), m = makeMaterials(), low = Math.min(...places.map((p) => p[2])) - 0.040;
   all.add(turned([[0, 0.026], [0.050, 0.026], [0.056, 0.020], [0.056, -0.014], [0.070, -0.018], [0.070, -0.028], [0.030, -0.034], [0.030, -0.060], [0, -0.060]], 56), m.dark, [0, low, 0]); for (let k = 0; k < 6; k += 1) { const a = (TAU * k) / 6; all.rod([0.036 * Math.cos(a), low + 0.026, 0.036 * Math.sin(a)], [0.036 * Math.cos(a), low + 0.031, 0.036 * Math.sin(a)], 0.0042, m.alloy, 0.0042, 6); } all.rod([0, low + 0.026, 0], [0, low + 0.034, 0], 0.013, m.orange, 0.012, 24);
   places.forEach(([f, l, u], i) => {
@@ -79,7 +89,8 @@ export function makeTripod(height) {
 }
 
 /** A drone with an antenna (phase centre) at each of `places` (forward, left, up), marked in `colors`. Its matrix is set by hand: see placeDrone in dronemodel.js. Returns { group, rotors }, each rotor with its blades in userData.blades. */
-export function makeDetailedDrone(places, colors) {
+export const makeDetailedDrone = grown(droneOf);
+function droneOf(places, colors) {
   const drone = new THREE.Group(); drone.matrixAutoUpdate = false; const all = kit(), rotors = [], hubs = places.map((p) => [p[0], p[2], -p[1]]), arm = Math.min(...hubs.map(([x, , z]) => Math.min(Math.abs(x), Math.abs(z)))), size = Math.min(1, Math.max(0.55, arm / 0.2)), rotorSize = Math.min(1, (0.93 * arm) / 0.12);
   const mats = makeMaterials(), { top, black, rubber, carbon, alloy, dark, copper, brass, glass, orange, dome, wire, red, blue } = mats;
   const body = new THREE.Group(), hull = kit(); body.scale.setScalar(size); drone.add(body); const mid = -0.034;

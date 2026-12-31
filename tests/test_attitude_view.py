@@ -79,6 +79,7 @@ class AttitudeViewTest(unittest.TestCase):
         self.assertEqual((setup["antennas"], setup["demo"], setup["truth"]), ([[0, 0, 0], [1, 0, 0]], False, False))
         self.assertIn(b"live_page.js", view.get(""))
         self.assertIn(b"LiveFlight", view.get("js/live_data.js"))
+        self.assertGreater(len(json.loads(view.get("town.json"))["buildings"]), 10)  # the scenery
         for path in ("truth.csv", "../README.md", "../apps/gnss.py", "js/../../mkdocs.yml", "%2e%2e/README.md"):
             self.assertEqual(view.refused(path), 404, path)
         self.assertEqual(view.refused("switch", b'{"index":0,"off":true}'), 404)
