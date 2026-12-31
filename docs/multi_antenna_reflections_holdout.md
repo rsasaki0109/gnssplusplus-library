@@ -57,3 +57,28 @@ uncertainty of the filter cannot explain, found five times in a row, replaces it
 
 **Not judged, but reported**: `midtown` (New York) and `cityoflondon`, flights 0-59. The orbits at hand are those seen from Tokyo, so that even an open sky has only
 6 to 8 satellites there, and 9 to 12, where 18 or so would be real.
+
+## Result: not passed, by condition 4
+
+| City | Options | Flights | over 10° | over 60° | Median of the 95 % errors | Largest error | Time with an attitude | Epochs of condition 4 |
+|---|---|---|---|---|---|---|---|---|
+| central | default | 100 | 29 | 10 | 4.41° | 180° | 95.0 % | 23.0 % |
+| central | `--min-cn0 38` | 100 | 7 | 3 | 2.16° | 159° | 97.2 % | 10.8 % |
+| central | `--reflections drop` | 100 | 2 | 1 | 0.96° | 92° | 92.3 % | 1.3 % |
+| central | both | 100 | 1 | 0 | 0.98° | 11° | 94.5 % | 0.2 % |
+| rafflesplace | default | 100 | 45 | 17 | 7.26° | 179° | 93.1 % | 29.4 % |
+| rafflesplace | `--min-cn0 38` | 100 | 16 | 3 | 3.24° | 142° | 94.5 % | 15.8 % |
+| rafflesplace | `--reflections drop` | 100 | 1 | 0 | 1.21° | 15° | 88.0 % | 0.9 % |
+| rafflesplace | both | 100 | 1 | 0 | 1.20° | 15° | 91.4 % | 0.1 % |
+
+- Condition 1 is met: 3 flights of 200 over 10°, where the default has 74 and `--min-cn0 38` 23.
+- Conditions 2 and 3 are met.
+- Condition 4 is missed: 1.07 % of the epochs of both cities (1.3 and 0.9 % as the mean of the flights), 1 % was allowed.
+
+`--reflections drop --min-cn0 38` would have met all four, but was not the set to be judged.
+
+A weakness found while the flights were computed, and left as it is: when no satellite has fitted for 2 s the attitude from the antennas alone is looked at in every
+epoch and not once a second, so that "five times in a row" is only half a second at 10 Hz.
+
+The two cities that are not judged told nothing. In `midtown` no set of options gave an attitude in any flight, in `cityoflondon` none in 18 of 60 (too few of
+the satellites are in the orbits at hand); in the other 42 no flight went over 10° with any set.

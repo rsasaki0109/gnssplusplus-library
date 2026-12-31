@@ -215,7 +215,11 @@ def make(place: Place, seed: int, work: Path) -> None:
         return
     rng = np.random.default_rng(2000 + seed)
     for attempt in range(40):  # until the rounded and weaving flight keeps clear of the walls too
-        flown = fly(route(place, seed + 100 * attempt), 2 * math.pi * rng.random(2), 2.5, REST + 3.5)  # at rest for the 2 s from which the tool takes the gyro bias
+        try:
+            way = route(place, seed + 100 * attempt)
+        except RuntimeError:  # the streets are too narrow at this height
+            continue
+        flown = fly(way, 2 * math.pi * rng.random(2), 2.5, REST + 3.5)  # at rest for the 2 s from which the tool takes the gyro bias
         p = flown[1][::50]
         if clearance(place, p[:, 2] - 1.5, p[:, 0], p[:, 1]).min() > 2.0:
             break
