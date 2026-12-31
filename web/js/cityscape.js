@@ -1,4 +1,4 @@
-// The town of echo.html by day, around the real outlines and heights of the buildings: windows with rooms behind them, streets with traffic, trees, roof gear and sky.  Matte on purpose: no glare, no neon.
+// The town of echo.html and drone.html by day, around the real outlines and heights of the buildings: windows with rooms behind them, streets with traffic, trees, roof gear and sky.  Matte on purpose: no glare, no neon.
 // Only the outlines and heights of `buildings` are data (PLATEAU).  Everything else is made up here for looks and has no part in the signals:
 // what is added stays below the ways of the signals from the flight.
 import * as THREE from '../vendor/three/three.min.js';
@@ -119,7 +119,7 @@ const inside = (ring, x, y) => { let odd = false; for (let i = 0, j = ring.lengt
 const gap = (ring, x, y) => { let best = Infinity; for (let i = 0; i < ring.length; i += 1) { const [a, b] = [ring[i], ring[(i + 1) % ring.length]], [dx, dy] = [b[0] - a[0], b[1] - a[1]], s = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)); best = Math.min(best, Math.hypot(x - a[0] - s * dx, y - a[1] - s * dy)); } return best; };
 
 // Green for the streets that go north until 16 s, for the others from 17.5 to 29 s, then north again: seconds of driving since the start.
-const GREEN = [[[-60, 16], [30.5, 90]], [[17.5, 29]]];
+const GREEN = [[[-60, 16], [30.5, 1e5]], [[17.5, 29]]];
 const driven = (t, k) => GREEN[k].reduce((sum, [a, b]) => { const x = clamp(t, a, b + 1.5) - a, whole = b + 1.5 - a, up = Math.min(x, 1.5), stop = Math.max(0, x - (whole - 1.5)); return sum + x - 1.5 * (up / 1.5) + (up * up) / 3 - (stop * stop) / 3; }, 0);
 
 // ---------------------------------------------------------------- tone after the drawing, with a trace of softness
