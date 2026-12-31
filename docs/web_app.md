@@ -96,9 +96,9 @@ are data (Project PLATEAU); windows, streets, traffic, trees and the town around
 pitch and heading in 3D. The town around it is the one of `echo.html`, for looks only: the simulated flight hovers above every roof, as nothing blocks its
 signals, and the platform of the real recording stands on the ground, though not where it was recorded.
 
-<video src="../drone_page.mp4" poster="../drone_page.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone tilts above a village with a green frame, the computed attitude, on top of it; a wooden platform with five antennas turns on a dial until the computed angle reads 89.6 degrees; the page scrolls on a phone"></video>
+<video src="../drone_page.mp4" poster="../drone_page.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A model drone tilts above a town with a green frame, the computed attitude, on top of it; a wooden platform with five antennas turns on a dial until the computed angle reads 89.6 degrees; the page scrolls on a phone"></video>
 
-[Film](drone_page.mp4) (20 s, no sound, with an earlier background): the simulated flight, the real recording at 3.5 times its speed (data: F. Kapralov, A. Kozlov,
+[Film](drone_page.mp4) (20 s, no sound): the simulated flight, the real recording at 3.5 times its speed (data: F. Kapralov, A. Kozlov,
 [Sensors 2025, 25(21):6761](https://doi.org/10.3390/s25216761), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cut and
 thinned out) and the page. The look of the platform is made up; where no attitude was found, the turn is joined across and drawn grey.
 Made with `scripts/promo/drone_page/`.

@@ -12,12 +12,12 @@ const TEXT = {
   ja: {
     a: ['アンテナだけで、', 'ドローンの傾きが分かる'], aTag: 'シミュレーション', aSub: ['機体は本当の姿勢。緑の枠が、', '4つのアンテナの電波から計算した姿勢'], roll: '左右の傾き', pitch: '前後の傾き', heading: '向き', error: (e) => `誤差 ${e}° 以内`, share: '95%の時間で（シミュレーションの40秒間）',
     b: ['実際の電波でも計算', '台を約90°回すと？'], bTag: '実際の記録・3.5倍速', turned: '計算した回転の角度', bNote: ['アンテナ5つ、モスクワで記録。本当の角度の記録はない', '台の絵は想像。灰色は姿勢が決まらず、前後をつないだ区間'], credit: 'Data: F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761, CC BY 4.0（短縮・間引き）',
-    c: ['ブラウザで、', '自分のデータも計算できる'], cSub: ['アンテナごとの観測データ（RINEX）と位置を入れる', 'ファイルは外に送らない'], north: '北',
+    c: ['ブラウザで、', '自分のデータも計算できる'], cSub: ['アンテナごとの観測データ（RINEX）と位置を入れる', 'ファイルは外に送らない'], north: '北', town: '背景の街は計算と無関係。建物の形と高さ：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0。窓・道路・車・木と周囲の街は想像',
   },
   en: {
     a: ['A drone’s tilt,', 'from its antennas alone'], aTag: 'Simulation', aSub: ['The drone shows the true attitude, the green frame', 'the one computed from the signals at four antennas'], roll: 'Roll', pitch: 'Pitch', heading: 'Heading', error: (e) => `Within ${e}°`, share: 'for 95% of the time (simulated flight, 40 s)',
     b: ['With real signals, too', 'A platform turned by about 90°'], bTag: 'Real recording · 3.5× speed', turned: 'Turn computed from the signals', bNote: ['Five antennas, recorded in Moscow. The true angle was not recorded', 'The look of the platform is made up. Grey: no attitude, joined across'], credit: 'Data: F. Kapralov, A. Kozlov, Sensors 2025, 25(21):6761, CC BY 4.0 (cut, thinned out)',
-    c: ['Compute your own data', 'in the browser'], cSub: ['Add the RINEX file and the place of every antenna', 'Your files are not sent anywhere'], north: 'N',
+    c: ['Compute your own data', 'in the browser'], cSub: ['Add the RINEX file and the place of every antenna', 'Your files are not sent anywhere'], north: 'N', town: 'The town is only a background. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0. Windows, streets, cars, trees and the town around are made up',
   },
 }[lang];
 const [W, H, FPS] = [1080, 1920, 30]; const [PAPER, INK, MUTED, TEAL, RED] = ['#f1ede5', '#25282c', '#6a6862', '#00796c', '#c2491d'];
@@ -45,36 +45,37 @@ function heading(lines, tagText, color) {
 const signed = (v) => `${v < -0.5 ? '−' : v >= 0.5 ? '+' : ''}${Math.abs(v).toFixed(0)}°`;
 
 // ---------------------------------------------------------------- the flight
-const scene = document.querySelector('#scene'); const drone = makeDroneView(scene, { label: 2, village: { houses: 330, trees: 950, ball: [14, 10] } }); drone.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place));
+const scene = document.querySelector('#scene'); const { buildings } = await (await fetch('/tests/fixtures/multi_antenna_city/scene.json')).json(), drone = makeDroneView(scene, { label: 2, town: { buildings } }); drone.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place));
 function drawFlight(s) {
   const t = truth.t[0] + FLIGHT_FROM + s, real = attitudeAt(truth, t), solved = attitudeAt(flight, t);
-  drone.view.az = 214 - 5 * s; drone.view.el = 17 + 3 * Math.sin(s / 2.4); drone.view.dist = mix(1.55, 1.95, ease(s / 2.5));
+  drone.view.az = 196 - 5 * s; drone.view.el = 19 + 3 * Math.sin(s / 2.4); drone.view.dist = mix(2.0, 2.2, ease(s / 2.5));
   drone.setFits(solved ? [{ R: solved.R }] : [], Boolean(solved));
-  drone.draw({ R: real.R, used: SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)), wave: null, shift: 0.07 * s, spin: 34 * s }); ctx.drawImage(scene, 0, 0, W, H);
+  drone.draw({ R: real.R, used: SATELLITES.map((_, n) => n).filter((n) => received(real.R, SATELLITES[n].dir)), wave: null, shift: 0.07 * s, spin: 34 * s, seconds: s }); ctx.drawImage(scene, 0, 0, W, H);
   heading(TEXT.a, TEXT.aTag, RED);
   panel(50, 1330, W - 100, 440, 44, 'rgba(255,254,250,0.95)');
   TEXT.aSub.forEach((line, i) => write(line, 100, 1396 + 46 * i, 33, { weight: 500, color: MUTED, max: W - 200 }));
   ['roll', 'pitch', 'heading'].forEach((key, i) => { const x = 100 + 300 * i; write(TEXT[key], x, 1520, 32, { weight: 600, color: MUTED }); write(solved ? (key === 'heading' ? `${Math.round(solved.heading) % 360}°` : signed(solved[key])) : '–', x, 1606, 88, { weight: 800, color: TEAL }); });
   const show = ease((s - 1.2) / 0.5); if (show) { write(TEXT.error(p95), 100, 1700, 52, { weight: 800, alpha: show }); write(TEXT.share, W - 100, 1698, 28, { weight: 500, color: MUTED, align: 'right', alpha: show, max: 500 }); }
+  ctx.fillStyle = 'rgba(241,237,229,0.9)'; ctx.fillRect(0, 1842, W, 78); write(TEXT.town, 60, 1890, 24, { weight: 500, color: MUTED, max: W - 120 });
 }
 
 // ---------------------------------------------------------------- the platform
 const gl = document.createElement('canvas'); const renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const world = new THREE.Scene(); world.background = new THREE.Color(0xe9e4d9); world.fog = new THREE.Fog(0xe9e4d9, 5, 14); world.add(new THREE.HemisphereLight(0xffffff, 0xcfc8bd, 1.6));
 const sun = new THREE.DirectionalLight(0xfff1dc, 1.75); sun.position.set(-1.6, 4.8, 1.2); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 1, far: 9 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.004; world.add(sun, sun.target);
-const solid = (color, roughness = 0.5) => new THREE.MeshPhysicalMaterial({ color, roughness, clearcoat: 0.3, clearcoatRoughness: 0.4 });
+const solid = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
 const add = (shape, material, to, [x, y, z] = [0, 0, 0]) => { const m = new THREE.Mesh(shape, material); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; to.add(m); return m; };
 const ground = add(new THREE.PlaneGeometry(60, 60), new THREE.MeshLambertMaterial({ color: 0xe9e4d9 }), world, [0, -0.62, 0]); ground.rotation.x = -Math.PI / 2;
 const DIAL = 1400; const face = document.createElement('canvas'); face.width = DIAL; face.height = DIAL; const paper = new THREE.CanvasTexture(face); paper.colorSpace = 'srgb'; paper.anisotropy = 8;
 add(new THREE.CylinderGeometry(0.98, 0.98, 0.03, 160), solid(0xfbfaf6), world, [0, -0.6, 0]); const dial = add(new THREE.CircleGeometry(0.96, 160), new THREE.MeshLambertMaterial({ map: paper }), world, [0, -0.582, 0]); dial.rotation.x = -Math.PI / 2; dial.castShadow = false;
-add(new THREE.CylinderGeometry(0.035, 0.05, 0.48, 48), solid(0x2e3134), world, [0, -0.34, 0]); add(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 64), solid(0xb9bec2, 0.3), world, [0, -0.1, 0]);
+add(new THREE.CylinderGeometry(0.035, 0.05, 0.48, 48), solid(0x2e3134), world, [0, -0.34, 0]); add(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 64), solid(0xb9bec2), world, [0, -0.1, 0]);
 const board = new THREE.Group(); board.matrixAutoUpdate = false; world.add(board);
 const mid = [0.4388, -0.1575]; const wood = [0xcfa36c, 0xc6985f, 0xd3a974];
-wood.forEach((color, i) => add(new THREE.BoxGeometry(1.02, 0.028, 0.148), solid(color, 0.75), board, [0, -0.075, (i - 1) * 0.15])); for (const x of [-0.36, 0.36]) add(new THREE.BoxGeometry(0.06, 0.02, 0.44), solid(0xa97c48, 0.8), board, [x, -0.098, 0]);
+wood.forEach((color, i) => add(new THREE.BoxGeometry(1.02, 0.028, 0.148), solid(color), board, [0, -0.075, (i - 1) * 0.15])); for (const x of [-0.36, 0.36]) add(new THREE.BoxGeometry(0.06, 0.02, 0.44), solid(0xa97c48), board, [x, -0.098, 0]);
 const hubs = TURN_SAMPLE.antennas.map(({ place: [x, y, z] }) => [x - mid[0], z, -(y - mid[1])]);
 hubs.forEach(([x, y, z], i) => {
-  const foot = y + 0.061; add(new THREE.CylinderGeometry(0.008, 0.008, foot, 24), solid(0xb9bec2, 0.3), board, [x, y - foot / 2, z]); add(new THREE.CylinderGeometry(0.066, 0.066, 0.006, 64), solid(0xb9bec2, 0.3), board, [x, y - 0.018, z]); add(new THREE.CylinderGeometry(0.052, 0.056, 0.014, 64), solid(ANTENNA_COLORS[i], 0.35), board, [x, y - 0.008, z]);
-  add(new THREE.SphereGeometry(0.05, 48, 24, 0, 2 * Math.PI, 0, Math.PI / 2), solid(0xfbfaf6, 0.35), board, [x, y - 0.001, z]).scale.set(1, 0.5, 1);
+  const foot = y + 0.061; add(new THREE.CylinderGeometry(0.008, 0.008, foot, 24), solid(0xb9bec2), board, [x, y - foot / 2, z]); add(new THREE.CylinderGeometry(0.066, 0.066, 0.006, 64), solid(0xb9bec2), board, [x, y - 0.018, z]); add(new THREE.CylinderGeometry(0.052, 0.056, 0.014, 64), solid(ANTENNA_COLORS[i]), board, [x, y - 0.008, z]);
+  add(new THREE.SphereGeometry(0.05, 48, 24, 0, 2 * Math.PI, 0, Math.PI / 2), solid(0xfbfaf6), board, [x, y - 0.001, z]).scale.set(1, 0.5, 1);
 });
 const camera = new THREE.PerspectiveCamera(34, W / H, 0.05, 60);
 /** The attitude at `t`; `held`: no answer there, drawn between the two neighbours. */
