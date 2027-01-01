@@ -61,11 +61,18 @@ public:
     }
 
     /// None: the filter is past this time already.
-    std::optional<MultiAntennaFix> processEpoch(const MultiAntennaEpoch& epoch) {
+    /// `next`: the first sample after the epoch, if it is known but was not added yet.
+    std::optional<MultiAntennaFix> processEpoch(const MultiAntennaEpoch& epoch, const ImuSample* next = nullptr) {
         if ((epoch_ && epoch.time <= *epoch_) || (used_ && epoch.time < *used_)) {
             return std::nullopt;
         }
         use(epoch.time);
+        if (!waiting_.empty()) {
+            next = &waiting_.front();
+        }
+        if (next) {
+            filter_.state.reach(epoch.time, *next);
+        }
         const MultiAntennaFix fix = filter_.state.processEpoch(epoch);
         epoch_ = epoch.time;
         if (gap_end_ && epoch.time >= *gap_end_) {

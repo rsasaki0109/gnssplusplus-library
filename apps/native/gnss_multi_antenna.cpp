@@ -285,6 +285,9 @@ int main(int argc, char* argv[]) {
             Eigen::Quaterniond q;
             Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
             if (!o.imu_path.empty()) {
+                if (next_imu < imu.samples.size()) {
+                    filter.reach(epoch.time, imu.samples[next_imu]);
+                }
                 fix = filter.processEpoch(epoch);
                 for (const auto& satellite : filter.leftOut()) {
                     left_out << time.tow << "," << satellite.toString() << "\n";

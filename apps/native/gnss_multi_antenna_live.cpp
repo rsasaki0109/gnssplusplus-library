@@ -786,7 +786,7 @@ int main(int argc, char* argv[]) {
             const bool imu_alive = with_imu && predictor.alive(epoch.time);
             bool filtered = false;
             if (imu_alive) {
-                const auto processed = predictor.processEpoch(prepared);
+                const auto processed = predictor.processEpoch(prepared, held.empty() ? nullptr : &held.front());
                 if (!processed) {
                     ++behind;
                     status.add(raw, epoch.antennas, &prepared, std::nullopt, false);

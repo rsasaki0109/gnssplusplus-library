@@ -16,6 +16,7 @@ constexpr double kApartRad = 10.0 * 3.14159265358979323846 / 180.0;  // not the 
 constexpr double kAlignSpanS = 20.0;
 constexpr double kAlignChi2 = 4.0;  // per degree of freedom
 constexpr double kLongGapS = 0.5;  // the vehicle may have turned anywhere
+constexpr double kInterpolatedS = 0.1;  // samples further apart tell nothing of the time between them
 constexpr double kMisfit = 3.0;    // standard deviations
 constexpr int kPersistent = 5;     // times in a row
 // With drop_reflections:
@@ -314,6 +315,23 @@ void MultiAntennaInertial::processImu(const ImuSample& sample) {
     }
     state_time_ = sample.time;
     last_ = sample;
+}
+
+void MultiAntennaInertial::reach(const GNSSTime& time, const ImuSample& next) {
+    if (!last_) {
+        return;
+    }
+    const double whole = next.time - last_->time;
+    const double part = time - last_->time;
+    if (!(part > 0.0 && part < whole && whole < kInterpolatedS)) {
+        return;
+    }
+    const double share = part / whole;
+    ImuSample between = *last_;
+    between.time = time;
+    between.gyro_raw_radps += share * (next.gyro_raw_radps - last_->gyro_raw_radps);
+    between.accel_raw += share * (next.accel_raw - last_->accel_raw);
+    processImu(between);
 }
 
 void MultiAntennaInertial::bridgeGap(double seconds) {

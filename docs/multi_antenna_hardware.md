@@ -193,18 +193,18 @@ Then [measure](https://ardupilot.org/copter/docs/common-measuring-vibration.html
 What that does, **simulated**: 12 vehicles shaking at 30 m/s², IMU at 200 Hz, its samples 1 ms after the GNSS epochs
 (`scripts/analysis/study_vibration.py --first 401 --offset-ms 1 --cases samples means filter timed`). Error of 95 % of the epochs; the antennas alone have 1.76°:
 
-| IMU | As the software is | If it also interpolated the IMU to the GNSS epochs |
-|---|---:|---:|
-| No vibration | 0.43° | 0.42° |
-| Moments | 8.87° | 8.84° |
-| Filter 99 Hz, time corrected | 2.23° | 1.96° |
-| Filter 64 Hz, time corrected | 1.50° | 0.80° |
-| Filter 47 Hz, time corrected | 1.29° | 0.55° |
-| Filter 23 Hz, time corrected | 0.50° | 0.43° |
-| Filter 23 Hz, time not corrected | 1.41° | 1.37° |
-| Means | 5.76° | 0.44° |
+| IMU | Error |
+|---|---:|
+| No vibration | 0.42° |
+| **Means** | **0.44°** |
+| Filter 23 Hz, time corrected | 0.43° |
+| Filter 47 Hz, time corrected | 0.55° |
+| Filter 64 Hz, time corrected | 0.80° |
+| Filter 99 Hz, time corrected | 1.96° |
+| Filter 23 Hz, time not corrected | 1.37° |
+| Moments | 8.84° |
 
-So a strong filter with corrected times is the safe choice today. **Means alone are not enough yet**, unless the samples fall exactly on the GNSS epochs (half a millisecond off gave 5° in the one vehicle tried):
-the software splits the IMU data at each epoch in a way that lets vibration back in. The filters are modelled as Butterworth filters of 2nd order, which the makers do not promise.
+So take means, or a strong filter with corrected times. The filters are modelled as Butterworth filters of 2nd order, which the makers do not promise.
+Use a version of this software from 2027 on: before, samples between the GNSS epochs let vibration back in, and means gave 5.76° here.
 
 Follow the flight rules of your country.

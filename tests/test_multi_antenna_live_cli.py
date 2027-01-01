@@ -3,6 +3,7 @@
 
 import csv
 import json
+import math
 import os
 import signal
 import subprocess
@@ -100,6 +101,30 @@ class MultiAntennaLiveTest(unittest.TestCase):
         self.assertEqual(live.keys(), self.files.keys(), err)
         self.assert_same_attitude(live)
         self.assertTrue(all(r["antennas"] == "4" and float(r["latency_ms"]) >= 0.0 for r in live.values()))
+
+    def test_shaking_imu_with_samples_between_the_epochs(self):
+        # 80 Hz and 20 m/s^2, 1 ms after the epochs; it averages out if the IMU is interpolated to them.
+        head, *lines = self.imu.read_text().splitlines()
+        shaken = self.dir / "shaken.csv"
+        for k, line in enumerate(lines):
+            x = line.split(",")
+            x[0] = f"{float(x[0]) + 1e-3:.4f}"
+            x[2] = f"{float(x[2]) + (20 * math.sin(2 * math.pi * 80 * (k / 200 + 1e-3) + 1) if k > 600 else 0):.6f}"
+            lines[k] = ",".join(x)
+        shaken.write_text("\n".join([head, *lines]) + "\n")
+        command = [APPS / "gnss_multi_antenna", "--nav", NAV, "--out", self.dir / "shaken_out.csv", "--quiet", "--imu", shaken]
+        for k in range(2):
+            command += ["--obs", self.dir / f"ant{k + 1}.obs", "--antenna", PLACES[k]]
+        subprocess.run([str(c) for c in command], check=True, timeout=60)
+        files = rows(self.dir / "shaken_out.csv")
+        self.assert_same_attitude(files, self.files_imu, 1.0)  # a time stamp 1 ms late alone makes some tenths
+        live, _ = self.finish(self.live(self.rtcm[:2], "--nav", str(NAV), "--imu", str(shaken)))
+        self.assertEqual(live.keys(), files.keys())
+        self.assert_same_attitude(live, files)
+        *ports, imu = self.replay("--imu", str(shaken), antennas=2)
+        live, err = self.finish(self.live(ports, "--nav", str(NAV), "--imu", imu, "--max-wait-ms", "5000", "--max-lag-ms", "60000"))
+        self.assertEqual(live.keys(), files.keys(), err)
+        self.assert_same_attitude(live, files)
 
     def test_receiver_clocks_off_by_whole_milliseconds(self):
         # As in the RXM-RAWX of u-blox receivers: time tag, pseudorange and carrier phase move together.
