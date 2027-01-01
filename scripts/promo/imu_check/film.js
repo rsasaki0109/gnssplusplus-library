@@ -13,7 +13,7 @@ const TEXT = {
   ja: {
     heads: [['固定したドローンの', 'モーターを回す'], ['動いていないのに', '「傾いた」と出る'], ['別のIMUなら', '機体に重なる'], ['見分け方は', 'CSVを置くだけ'], ['替えたIMUも', 'すぐ確かめる']],
     tag: 'シミュレーション', fast: '10倍速・揺れは強調', real: ['実際の速さ・揺れは強調', '同じ時間をもう一度'],
-    shake: '揺れの強さ', shakeUnit: 'm/s²', off: '計算した姿勢のずれ', names: ['瞬間の値を出すIMU', '平均の値を出すIMU'],
+    shake: '揺れの強さ', shakeUnit: 'm/s²', most: '最大', off: '計算した姿勢のずれ', names: ['瞬間の値を出すIMU', '平均の値を出すIMU'],
     legend: '線の枠＝計算した姿勢（アンテナ4本＋IMU）　機体＝本当の姿勢',
     foot: '背景の街は計算と無関係。建物の形と高さ：国土交通省 PLATEAU（新宿区）を加工、CC BY 4.0。屋上・窓・道路・車・木と周囲の街は想像',
     page: '実際のページの画面。ファイルを選び「固定していた」に印', end: ['その IMU、', '姿勢計算に使える？'],
@@ -23,7 +23,7 @@ const TEXT = {
   en: {
     heads: [['Tie a drone down,', 'run its motors'], ['It does not move,', 'yet it “tilts”'], ['With another IMU:', 'right on the drone'], ['To tell them apart,', 'just drop the CSV'], ['Another IMU?', 'Check it, too']],
     tag: 'Simulated', fast: '10x speed, shaking exaggerated', real: ['Real speed, shaking exaggerated', 'The same seconds again'],
-    shake: 'Vibration', shakeUnit: 'm/s²', off: 'Computed attitude off by', names: ['IMU that gives moments', 'IMU that gives means'],
+    shake: 'Vibration', shakeUnit: 'm/s²', most: 'At most', off: 'Computed attitude off by', names: ['IMU that gives moments', 'IMU that gives means'],
     legend: 'Line frame: computed (4 antennas + IMU). Drone: true attitude',
     foot: 'The town is only a background. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0. Roof, windows, streets, cars, trees and the town around are made up',
     page: 'The real page: choose the file, tick “tied down”', end: ['Is your IMU fit', 'for attitude?'],
@@ -160,7 +160,8 @@ function drawTied(part, s, n) {
   for (const [c, w] of [['rgba(255,255,255,0.92)', 15], [color, 9]]) { ctx.strokeStyle = c; ctx.lineWidth = w; line(...D.places, D.places[0]); line([0, 0, 0], [0.38, 0, 0]); line([0.335, 0.03, 0], [0.38, 0, 0], [0.335, -0.03, 0]); line([0, 0, 0], [0, 0, 0.22]); }
   header(part, since, TEXT.real[part - 1]); footer(); panel(50, 1380, W - 100, 448, 44, 'rgba(255,254,250,0.97)');
   const series = (name) => D.runs[name].t.map((v, i) => [v, D.runs[name].off[i]]), now = number(D.runs[run].t, D.runs[run].off, t);
-  write(TEXT.off, 100, 1450, 34, { weight: 600, color: MUTED, max: 400 }); write(`${now.toFixed(1)}°`, 94, 1596, 150, { weight: 800, color, max: 380 }); write(TEXT.names[part - 1], 100, 1664, 32, { weight: 700, max: 380 });
+  write(TEXT.off, 100, 1450, 34, { weight: 600, color: MUTED, max: 400 }); write(`${now.toFixed(1)}°`, 94, 1596, 150, { weight: 800, color, max: 380 }); write(TEXT.names[part - 1], 100, 1654, 32, { weight: 700, max: 380 });
+  const most = Math.max(now, ...series(run).filter(([v]) => v >= FROM && v <= t).map(([, v]) => v)); write(`${TEXT.most} ${most.toFixed(1)}°`, 100, 1712, 42, { weight: 800, color, max: 380 });
   const [X, Y] = axes(580, 1430, 400, 286, FROM, TO, 5, [0, 2, 4], '°');
   if (part === 2) { ctx.globalAlpha = 0.4; curve(series('moments').filter(([v]) => v >= FROM && v <= TO), X, Y, RED); ctx.globalAlpha = 1; }
   curve(series(run).filter(([v]) => v >= FROM && v < t).concat([[t, now]]), X, Y, color, true); write(TEXT.legend, 100, 1786, 28, { weight: 500, color: MUTED, max: 880 });
