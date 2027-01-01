@@ -346,6 +346,11 @@ COMMANDS = {
         "target": python_target("gnss_antenna_layout.py"),
         "summary": "Compare places for the antennas on a vehicle on simulated flights: attitude error, few satellites, a broken antenna, computing time.",
     },
+    "imu-check": {
+        "kind": "python",
+        "target": python_target("gnss_imu_check.py"),
+        "summary": "Judge an IMU recording before it goes into an attitude filter: vibration, time stamps, units, what running motors do to it.",
+    },
     "antenna-field-test": {
         "kind": "python",
         "target": python_target("gnss_antenna_field_test.py"),
