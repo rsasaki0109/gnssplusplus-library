@@ -12,6 +12,7 @@ Vehicles, reflections and flights as in study_flexible_frame.py. Added is one of
     timed N      the same, with the time of every sample set back by the delay of the filter
     late N       the same vibration, means, but every sample has a time N ms too late
     arms N       every arm swings on its own near 47 Hz, by N mm RMS at the antenna
+    mount N      the IMU is turned by N deg about some axis against the vehicle
     shift N      the gyro reads N deg/s more, and the accelerometer N/65 g, from the moment the rotors run
 
 Every rotor turns 85 times a second in the hover (10 inch, 1.5 kg), faster by the root of its load. It is out of balance by a random
@@ -19,8 +20,9 @@ amount, and its two blades push up and down twice a turn, half as hard. From the
 motion of vehicle and antennas and what an IMU at the middle feels. The receivers follow all of it, which no real one does.
 The blades then push some 200 times a second in the faster parts of a flight: what 200 samples a second make of that is a slow turn that
 is not there. --hover-hz 60 keeps clear of it.
-The filter, timed and late cases run only if --cases names them.
-Prints the 95th percentile of the angle error, the share of epochs with an attitude, and the epochs more than 10 deg off.
+The filter, timed, late and mount cases run only if --cases names them.
+Prints the 95th percentile of the angle error, the share of epochs with an attitude, and the epochs more than 10 deg off; at the end
+how many vehicles the program warned of, as their IMU does not fit the antennas.
 """
 
 import argparse
@@ -40,9 +42,9 @@ import study_flexible_frame as flex  # noqa: E402
 study = flex.study
 CASES = [("no vibration", 0), ("samples", 15), ("samples", 30), ("samples", 60), ("means", 15), ("means", 30), ("means", 60),
          ("arms", 0.3), ("arms", 1), ("arms", 3), ("shift", 1), ("shift", 3), ("shift", 13)]
-FILTERS = [(what, hz) for what in ("filter", "timed") for hz in (23, 47, 64, 99)] + [("late", 2.5), ("late", 5), ("late", 10)]
+FILTERS = [(what, hz) for what in ("filter", "timed") for hz in (23, 47, 64, 99)] + [("late", 2.5), ("late", 5), ("late", 10), ("mount", 1), ("mount", 2), ("mount", 3)]
 FILTERED = 30  # m/s^2 in these
-UNITS = {"filter": "Hz", "timed": "Hz", "late": "ms", "samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
+UNITS = {"filter": "Hz", "timed": "Hz", "late": "ms", "mount": "deg", "samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
 RUNS = {"antennas": None, "with IMU": [], "with IMU, checked": ["--imu-check", "on"]}
 FINE = 20  # steps between two samples of the IMU, 200 a second
 MASS, INERTIA, HOVER_HZ, ARM_HZ = 1.5, np.array([0.02, 0.02, 0.035]), 85.0, 47.0
@@ -191,15 +193,22 @@ def main() -> None:
                 ways /= np.linalg.norm(ways, axis=1, keepdims=True)
                 mine[:, 2:5] += flying * ways[0] * size / 65 * study.flight.G
                 mine[:, 5:8] += flying * ways[1] * size
+            elif what == "mount":
+                axis = np.random.default_rng([vehicle, 91]).normal(size=3)
+                x, y, z = axis / np.linalg.norm(axis)
+                cross = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+                angle = math.radians(size)
+                turned = np.eye(3) + math.sin(angle) * cross + (1 - math.cos(angle)) * cross @ cross
+                mine[:, 2:5], mine[:, 5:8] = mine[:, 2:5] @ turned, mine[:, 5:8] @ turned
             np.savetxt(folder / f"{name}.imu", mine, fmt="%.4f,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f", comments="", header=header)
             antennas = [x for k, p in enumerate(flex.PLACES) for x in ("--obs", f"{name}{k}.obs", "--antenna", ",".join(map(str, p)))]
             for run in RUNS:
                 out = f"{name} {run}.csv"
-                study.run(folder, "multi-antenna", "--nav", "sky.nav", "--out", out, "--quiet", *antennas, *(["--imu", f"{name}.imu", *RUNS[run], *options] if RUNS[run] is not None else []))
+                said = study.run(folder, "multi-antenna", "--nav", "sky.nav", "--out", out, "--quiet", *antennas, *(["--imu", f"{name}.imu", *RUNS[run], *options] if RUNS[run] is not None else []))
                 rows = np.atleast_1d(np.genfromtxt(folder / out, delimiter=",", names=True))
                 rows = rows[(rows["tow"] >= flex.TOW + 5) & (rows["tow"] < flex.TOW + flex.SECONDS - 0.5)] if rows.size else rows
                 angle = study.compare.difference(rows, truth)[0] if rows.size else np.array([])
-                results.append({"what": what, "size": size, "run": run, "vehicle": vehicle, "epochs": len(angle), "wrong": int((angle > 10).sum()),
+                results.append({"what": what, "size": size, "run": run, "vehicle": vehicle, "told": int("IMU does not fit" in said), "epochs": len(angle), "wrong": int((angle > 10).sum()),
                                 "p50": np.median(angle) if len(angle) else math.nan, "p95": np.percentile(angle, 95) if len(angle) else math.nan, "angle": angle})
         list(pool.map(lambda c: case(*c), cases))
 
@@ -207,16 +216,16 @@ def main() -> None:
         for vehicle in range(args.first, args.first + args.vehicles):
             one(vehicle, Path(tmp) / str(vehicle), pool)
     whole = args.vehicles * int(round((flex.SECONDS - 5.5) * 10))
-    print(f"{'':16}" + "".join(f"{run:>30}" for run in RUNS))
+    print(f"{'':16}" + "".join(f"{run:>30}" for run in RUNS) + "   warned")
     for what, size in cases:
         text = f"{what + (f' {size} {UNITS[what]}' if size else ''):16}"
         for run in RUNS:
             angle = np.concatenate([r["angle"] for r in results if (r["what"], r["size"], r["run"]) == (what, size, run)])
             text += f"{np.percentile(angle, 95) if len(angle) else math.nan:11.2f} deg {100 * len(angle) / whole:4.0f} % {int((angle > 10).sum()):4d}"
-        print(text)
+        print(text + f"{sum(r['told'] for r in results if (r['what'], r['size'], r['run']) == (what, size, 'with IMU')):6d} of {args.vehicles}")
     if args.out:
         with args.out.open("w", newline="") as file:
-            writer = csv.DictWriter(file, ["what", "size", "run", "vehicle", "epochs", "wrong", "p50", "p95"], extrasaction="ignore")
+            writer = csv.DictWriter(file, ["what", "size", "run", "vehicle", "told", "epochs", "wrong", "p50", "p95"], extrasaction="ignore")
             writer.writeheader()
             writer.writerows(results)
 

@@ -1674,6 +1674,7 @@ test('live page: what is wrong with the connections', () => {
   assert.deepEqual(judge(line({}, { ...none, orders: [[2, 0, 1, 3]] })).findings[0].moved, [[1, 3], [2, 1], [3, 2]]);
   assert.deepEqual(keys(line({}, { ...none, without: 2 })), ['oddOne3']);
   assert.deepEqual([keys(line({}, none)), keys(line({}, { fixed: 2 }))], [['noFit'], ['rarely']]);
+  assert.deepEqual([null, true, false].map((fits) => keys(line({}, { imu_fits: fits }))), [[], [], ['imuMisfit']]);
 });
 
 test('live page: how much of the sky an antenna map would know', () => {

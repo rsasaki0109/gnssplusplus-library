@@ -8,6 +8,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace libgnss {
@@ -78,6 +79,8 @@ public:
     const Eigen::Matrix3d& biasCovariance() const { return bias_covariance_; }
     /// Variance per second that explains it, 0 if the noise does.
     double excess(double time) const;
+    /// The same of the last point alone, without what was found before it.
+    double now(const Eigen::Vector3d& bias) const { return points_.empty() ? 0.0 : misfit(0, bias); }
     void clear();
 
 private:
@@ -140,6 +143,11 @@ public:
     int restarts() const { return restarts_; }
     /// With check_imu: at how many epochs the IMU counted for less than its noise settings say.
     int doubted() const { return doubted_; }
+    /// Three antennas or more, without drop_reflections: for how many of the last 20 s the gyroscope has contradicted the
+    /// antennas by more than the noise of both. It has no effect on the attitude; see kMisfitS.
+    double imuMisfit() const;
+    /// From this long on something is wrong with the IMU: simulated ones without a fault stay at 0.
+    static constexpr double kMisfitS = 5.0;
     /// With drop_reflections: the satellites the last epoch did without.
     const std::vector<SatelliteId>& leftOut() const { return left_out_; }
 
@@ -166,7 +174,9 @@ private:
                        Eigen::Matrix3d* covariance) const;
     /// Another attitude, often enough and always the same one but for the turning.
     bool persists(const Eigen::Quaterniond& alone, Repeated* seen) const;
-    void checkTurn(const MultiAntennaFix& fix);
+    /// Three antennas, and no walls that could make them wrong.
+    bool comparesImu() const { return antennas_body_.cols() >= 3 && !config_.drop_reflections; }
+    void compareTurn(const MultiAntennaFix& fix, double interval);
     void restartAfterGap(const MultiAntennaFix& alone, const GNSSTime& time);
 
     Eigen::Matrix3Xd antennas_body_;
@@ -210,15 +220,18 @@ private:
     double rested_s_ = 0.0;
     bool moved_ = false;
     int restarts_ = 0;
-    // With check_imu:
+    // The IMU compared with the antennas:
     double check_clock_ = 0.0;  // s of IMU data
-    IntegralCheck turn_check_;
-    IntegralCheck velocity_check_;
+    IntegralCheck watch_;
+    std::deque<std::pair<double, double>> misfits_;  // when, for how long
     Eigen::Quaterniond turned_ = Eigen::Quaterniond::Identity();  // by the gyroscope since the last attitude
     std::optional<Eigen::Quaterniond> seen_;                      // the last attitude of the antennas alone
     Eigen::Vector3d turned_off_ = Eigen::Vector3d::Zero();
-    Eigen::Vector3d gained_ = Eigen::Vector3d::Zero();  // velocity, by the accelerometer
     Eigen::Matrix3d axes_ = Eigen::Matrix3d::Zero();    // integral of the rotation from body to world
+    // With check_imu:
+    IntegralCheck turn_check_;
+    IntegralCheck velocity_check_;
+    Eigen::Vector3d gained_ = Eigen::Vector3d::Zero();  // velocity, by the accelerometer
     double tilted_ = 0.0;  // m/s, what an attitude slightly off adds to it
     int doubted_ = 0;
 };

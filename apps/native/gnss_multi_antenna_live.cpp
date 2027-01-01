@@ -405,6 +405,17 @@ public:
     }
     bool wanted() const { return out_.is_open(); }
 
+    /// How long the IMU has not fitted the antennas; none if it was not compared with them.
+    void compareImu(const std::optional<double>& misfit_s) {
+        if (!misfit_s) {
+            imu_fits_.reset();
+        } else if (*misfit_s >= libgnss::attitude::MultiAntennaInertial::kMisfitS) {
+            imu_fits_ = false;
+        } else if (*misfit_s == 0.0 || !imu_fits_) {
+            imu_fits_ = true;
+        }
+    }
+
     /// `q`: the attitude, if there is one; `fixed`: from the carrier phase of this epoch.
     void add(const std::vector<libgnss::ObservationData>& raw, const std::vector<libgnss::ObservationData>& aligned,
              const libgnss::attitude::MultiAntennaEpoch* prepared, const std::optional<Eigen::Quaterniond>& q, bool fixed) {
@@ -467,7 +478,8 @@ public:
             }
             out_ << "]";
         }
-        out_ << "],\"without\":" << result.without << ",\"mapping\":" << (mapping_ ? "true" : "false") << "}" << std::endl;
+        out_ << "],\"without\":" << result.without << ",\"mapping\":" << (mapping_ ? "true" : "false")
+             << ",\"imu_fits\":" << (!imu_fits_ ? "null" : *imu_fits_ ? "true" : "false") << "}" << std::endl;
         if (epochs_ == 0) {
             raw_.clear();  // nothing came: do not show the old again
             prepared_.reset();
@@ -534,6 +546,7 @@ private:
     }
 
     bool mapping_;  // --antenna-map-out
+    std::optional<bool> imu_fits_;
     libgnss::attitude::MultiAntennaConfig config_;
     libgnss::attitude::MultiAntennaDiagnosis diagnosis_;
     libgnss::attitude::AntennaCoverage coverage_;  // since the start
@@ -756,6 +769,7 @@ int main(int argc, char* argv[]) {
             }
         };
         const double begin_s = now();
+        bool imu_warning = false;
 
         const auto write = [&](const libgnss::GNSSTime& time, const Eigen::Quaterniond& q,
                                const Eigen::Matrix3d& covariance, double arrival_s) {
@@ -785,6 +799,7 @@ int main(int argc, char* argv[]) {
             libgnss::attitude::MultiAntennaFix fix;
             const bool imu_alive = with_imu && predictor.alive(epoch.time);
             bool filtered = false;
+            std::optional<double> imu_misfit_s;
             if (imu_alive) {
                 const auto processed = predictor.processEpoch(prepared, held.empty() ? nullptr : &held.front());
                 if (!processed) {
@@ -794,7 +809,12 @@ int main(int argc, char* argv[]) {
                 }
                 fix = *processed;
                 filtered = predictor.valid();
+                libgnss_apps::warnOfImu(predictor.atEpoch(), epoch.time, o.inertial.check_imu, &imu_warning);
+                if (o.sources.size() >= 3 && !o.inertial.drop_reflections && predictor.atEpoch().initialized()) {
+                    imu_misfit_s = predictor.atEpoch().imuMisfit();
+                }
             }
+            status.compareImu(imu_misfit_s);
             if (live && !clock_warning && predictor.newest() && now() - last_imu_s < 1.0 &&
                 std::abs(epoch.time - *predictor.newest()) > 5.0) {
                 clock_warning = true;

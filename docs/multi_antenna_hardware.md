@@ -256,4 +256,6 @@ A gyro 1 deg/s off got `care` and one 3 deg/s off `bad` every time, one 0.3 deg/
 - `unknown` with a strong filter: so little vibration is left in the data that it could also have been a calm motor.
 - Not tried on a real drone. The simulated one shakes as in the air, not as on a rig.
 
+In flight `multi-antenna` and `multi-antenna-live` also warn of an IMU that [does not fit the antennas](multi_antenna_attitude.md#rotors-that-shake-the-imu), on the live page too; they miss weaker vibration.
+
 Follow the flight rules of your country.

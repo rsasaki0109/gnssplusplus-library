@@ -102,6 +102,27 @@ class MultiAntennaLiveTest(unittest.TestCase):
         self.assert_same_attitude(live)
         self.assertTrue(all(r["antennas"] == "4" and float(r["latency_ms"]) >= 0.0 for r in live.values()))
 
+    def test_an_imu_that_does_not_fit_the_antennas_is_told_of(self):
+        # Slow turns that are not there, as vibration makes them where the samples are too few for it.
+        head, *lines = self.imu.read_text().splitlines()
+        wrong = self.dir / "wrong.csv"
+        for k, line in enumerate(lines):
+            x = line.split(",")
+            x[5] = f"{float(x[5]) + (8 * math.sin(1.5 * (k / 200 - 3)) if k > 600 else 0):.6f}"
+            lines[k] = ",".join(x)
+        wrong.write_text("\n".join([head, *lines]) + "\n")
+        command = [APPS / "gnss_multi_antenna", "--nav", NAV, "--out", self.dir / "wrong_out.csv", "--quiet"]
+        for k, place in enumerate(PLACES, 1):
+            command += ["--obs", self.dir / f"ant{k}.obs", "--antenna", place]
+        for imu, told in ((self.imu, []), (wrong, ["--imu-check on trusts"])):
+            files = subprocess.run([str(c) for c in [*command, "--imu", imu]], check=True, capture_output=True, text=True, timeout=60).stderr
+            path = self.dir / "imu_status.jsonl"
+            _, live = self.finish(self.live(self.rtcm, "--nav", str(NAV), "--imu", str(imu), "--status", str(path)))
+            self.assertIs(json.loads(path.read_text().splitlines()[-1])["imu_fits"], not told)
+            for err in (files, live):
+                self.assertEqual(err.count("the IMU does not fit the antennas, seen at TOW"), len(told), err)
+                self.assertTrue(all(text in err for text in told), err)
+
     def test_shaking_imu_with_samples_between_the_epochs(self):
         # 80 Hz and 20 m/s^2, 1 ms after the epochs; it averages out if the IMU is interpolated to them.
         head, *lines = self.imu.read_text().splitlines()
