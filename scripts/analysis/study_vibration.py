@@ -8,6 +8,9 @@ Vehicles, reflections and flights as in study_flexible_frame.py. Added is one of
     samples N    the rigid vehicle shakes by N m/s^2 (standard deviation, of the axis of the accelerometer that shakes most), the
                  IMU gives its state at the moment of each of its 200 samples a second
     means N      the same, but the IMU gives the mean over the time between two samples
+    filter N     30 m/s^2, and the IMU passes everything through a low-pass filter of 2nd order at N Hz before it takes its samples
+    timed N      the same, with the time of every sample set back by the delay of the filter
+    late N       the same vibration, means, but every sample has a time N ms too late
     arms N       every arm swings on its own near 47 Hz, by N mm RMS at the antenna
     shift N      the gyro reads N deg/s more, and the accelerometer N/65 g, from the moment the rotors run
 
@@ -16,6 +19,7 @@ amount, and its two blades push up and down twice a turn, half as hard. From the
 motion of vehicle and antennas and what an IMU at the middle feels. The receivers follow all of it, which no real one does.
 The blades then push some 200 times a second in the faster parts of a flight: what 200 samples a second make of that is a slow turn that
 is not there. --hover-hz 60 keeps clear of it.
+The filter, timed and late cases run only if --cases names them.
 Prints the 95th percentile of the angle error, the share of epochs with an attitude, and the epochs more than 10 deg off.
 """
 
@@ -36,7 +40,9 @@ import study_flexible_frame as flex  # noqa: E402
 study = flex.study
 CASES = [("no vibration", 0), ("samples", 15), ("samples", 30), ("samples", 60), ("means", 15), ("means", 30), ("means", 60),
          ("arms", 0.3), ("arms", 1), ("arms", 3), ("shift", 1), ("shift", 3), ("shift", 13)]
-UNITS = {"samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
+FILTERS = [(what, hz) for what in ("filter", "timed") for hz in (23, 47, 64, 99)] + [("late", 2.5), ("late", 5), ("late", 10)]
+FILTERED = 30  # m/s^2 in these
+UNITS = {"filter": "Hz", "timed": "Hz", "late": "ms", "samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
 RUNS = {"antennas": None, "with IMU": [], "with IMU, checked": ["--imu-check", "on"]}
 FINE = 20  # steps between two samples of the IMU, 200 a second
 MASS, INERTIA, HOVER_HZ, ARM_HZ = 1.5, np.array([0.02, 0.02, 0.035]), 85.0, 47.0
@@ -46,7 +52,8 @@ ARMS = np.array(flex.PLACES)
 class Shaking:
     """The vibration of one flight for 1 m/s^2: at every fine step the acceleration (forward, left, up), the turn (rad) and the rate."""
 
-    def __init__(self, load: np.ndarray, rng: np.random.Generator, hover: float, only: tuple = (1, 2)) -> None:
+    def __init__(self, load: np.ndarray, rng: np.random.Generator, hover: float, only: tuple = (1, 2), offset: int = 0) -> None:
+        self.offset = offset  # fine steps from the full 5 ms to the samples of the IMU
         steps = len(load) * FINE
         when = np.arange(steps) / FINE
         dt = 1 / (200 * FINE)
@@ -84,11 +91,25 @@ class Shaking:
         more = level * self.accel - np.cross(turn, force)
         spin = rate - 0.5 * np.cross(turn, rate) - np.cross(turn, np.repeat(gyro, FINE, 0))
         if not means:
-            return more[::FINE], spin[::FINE]
+            return more[self.offset::FINE], spin[self.offset::FINE]
         def mean(x: np.ndarray) -> np.ndarray:  # centred on the sample
             sums = np.vstack([np.zeros(3), np.cumsum(np.vstack([np.repeat(x[:1], FINE // 2, 0), x, np.repeat(x[-1:], FINE // 2, 0)]), 0)])
-            return ((sums[FINE:] - sums[:-FINE]) / FINE)[:-1:FINE]
+            return ((sums[FINE:] - sums[:-FINE]) / FINE)[self.offset:-1:FINE]
         return mean(more), mean(spin)
+
+    def filtered(self, accel: np.ndarray, gyro: np.ndarray, level: float, hz: float) -> tuple[np.ndarray, np.ndarray]:
+        """What the IMU adds if a Butterworth filter of 2nd order at hz comes before its samples; it also delays the calm part."""
+        turn, rate = level * self.turn, level * self.rate
+        when = (np.arange(len(turn)) - self.offset) / FINE  # accel and gyro are those at the samples
+        force, spin = (np.column_stack([np.interp(when, np.arange(len(x)), x[:, i]) for i in range(3)]) for x in (accel, gyro))
+        out = []
+        for calm, x in ((accel, force + level * self.accel - np.cross(turn, force)), (gyro, spin + rate - 0.5 * np.cross(turn, rate) - np.cross(turn, spin))):
+            lead = 200 * FINE  # a second at rest in front, one at the end
+            long = np.vstack([np.repeat(x[:1], lead, 0), x, np.repeat(x[-1:], lead, 0)])
+            f = np.fft.rfftfreq(len(long), 1 / (200 * FINE)) / hz
+            smooth = np.fft.irfft(np.fft.rfft(long, axis=0) / (1 - f**2 + 1j * math.sqrt(2) * f)[:, None], len(long), axis=0)
+            out.append(smooth[lead:-lead][self.offset::FINE] - calm)
+        return out[0], out[1]
 
     def antenna(self, k: int, level: float) -> np.ndarray:
         """Where the vibration moves antenna k (m), a row per sample of the IMU."""
@@ -113,6 +134,7 @@ def main() -> None:
     parser.add_argument("--first", type=int, default=1, help="number of the first vehicle")
     parser.add_argument("--agility", type=float, default=2.0)
     parser.add_argument("--hover-hz", type=float, default=HOVER_HZ, help="turns of a rotor per second in the hover")
+    parser.add_argument("--offset-ms", type=float, default=0, help="the IMU takes its samples this much after every full 5 ms (0 to 4.75), and says so")
     parser.add_argument("--only", type=int, nargs="+", default=[1, 2], help="1: rotors out of balance, 2: blades passing (default: both)")
     parser.add_argument("--cases", nargs="+", help="only these, for example samples")
     parser.add_argument("--imu-options", nargs="+", default=[], help="for the run with IMU, without the dashes: gyro-noise 0.03")
@@ -121,7 +143,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, help="CSV of every vehicle")
     args = parser.parse_args()
     results: list[dict] = []
-    cases = [c for c in CASES if not args.cases or c[0] in args.cases or not c[1]]
+    cases = [c for c in CASES + (FILTERS if args.cases else []) if not args.cases or c[0] in args.cases or not c[1]]
     options = [x for name, value in zip(args.imu_options[::2], args.imu_options[1::2]) for x in (f"--{name}", value)]
 
     def one(vehicle: int, folder: Path, pool: ThreadPoolExecutor) -> None:
@@ -133,7 +155,10 @@ def main() -> None:
         truth = np.genfromtxt(folder / "truth.csv", delimiter=",", names=True)
         header, *_ = (folder / "imu.csv").read_text().split("\n", 1)
         imu = np.loadtxt(folder / "imu.csv", delimiter=",", skiprows=1)
-        shaking = Shaking(load, np.random.default_rng([vehicle, 5]), args.hover_hz, tuple(args.only))
+        if args.offset_ms:
+            moved = imu[:, 0] + args.offset_ms / 1000
+            imu = np.column_stack([moved, imu[:, 1], *(np.interp(moved, imu[:, 0], imu[:, k]) for k in range(2, 8))])
+        shaking = Shaking(load, np.random.default_rng([vehicle, 5]), args.hover_hz, tuple(args.only), round(args.offset_ms * FINE / 5))
         flying = (load[:, 0] > 0)[:, None]
         if vehicle == args.first:
             print("at 15 m/s2: rate", np.round(np.degrees(15 * shaking.rate[20000:].std(0)), 1), "deg/s, antennas",
@@ -146,6 +171,8 @@ def main() -> None:
                 moved = np.zeros((len(load), 3))
                 if what in ("samples", "means"):
                     moved = shaking.antenna(k, size)
+                elif what in ("filter", "timed", "late"):
+                    moved = shaking.antenna(k, FILTERED)
                 elif what == "arms":
                     moved[:, 2] = 1e-3 * size * swinging(load, k, np.random.default_rng([vehicle, k, 6]))
                 receiver.write(folder / f"{name}{k}.obs", -np.einsum("ni,ni->n", moved[receiver.row], receiver.direction))
@@ -153,6 +180,12 @@ def main() -> None:
                 accel, spin = shaking.feel(imu[:, 2:5], np.radians(imu[:, 5:8]), size, what == "means")
                 mine[:, 2:5] += accel
                 mine[:, 5:8] += np.degrees(spin)
+            elif what in ("filter", "timed", "late"):
+                calm = imu[:, 2:5], np.radians(imu[:, 5:8])
+                accel, spin = shaking.feel(*calm, FILTERED, True) if what == "late" else shaking.filtered(*calm, FILTERED, size)
+                mine[:, 2:5] += accel
+                mine[:, 5:8] += np.degrees(spin)
+                mine[:, 0] += size / 1000 if what == "late" else -math.sqrt(2) / (2 * math.pi * size) if what == "timed" else 0
             elif what == "shift":
                 ways = np.random.default_rng([vehicle, 7]).normal(size=(2, 3))
                 ways /= np.linalg.norm(ways, axis=1, keepdims=True)

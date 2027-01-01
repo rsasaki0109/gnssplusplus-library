@@ -408,6 +408,8 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
 | 3 deg/s | 1.50° | 2.14° | 1.29° |
 | 13 deg/s | 1.50° | 14.44° | 1.46° |
 
+- **The samples of this IMU fall exactly on the GNSS epochs.** With 12 other vehicles and samples 1 ms after them, means at 30 m/s² give 5.76° instead of some 0.4°. What to do:
+  [Setting up the IMU](multi_antenna_hardware.md#setting-up-the-imu).
 - **The antennas hardly notice.** Arms that swing by 3 mm at some 47 Hz cost them 0.3° (with IMU nothing, with the option 0.2°).
 - `--imu-check on` (also in `multi-antenna-live`, off by default) compares the IMU with the antennas over the last 8 s and trusts it as much less as they differ.
   If another bias of the gyro explains the difference, it takes that one and trusts the IMU again: with 3 deg/s the error from 20 s on is within 0.81°.

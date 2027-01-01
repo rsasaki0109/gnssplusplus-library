@@ -158,6 +158,53 @@ Tilt the board by hand and watch the page. In `live.csv`, `antennas` should be 3
    Move antennas and cables until it is gone.
 2. **Fly low and record only.** Do not let an autopilot steer by this attitude. Keep its own next to it and compare afterwards.
 3. **Then add an IMU** (`--imu`). It carries the attitude through tilts that hide satellites and roughly halves the error in the simulation. Its samples
-   need GPS time, for example from the pulse per second of a receiver, and the drone stands still for the first 2 s.
+   need GPS time, for example from the pulse per second of a receiver, and the drone stands still for the first 2 s. [Set it up](#setting-up-the-imu) against the shaking of the rotors first.
+
+## Setting up the IMU
+
+Rotors shake an IMU, and one that is read at single moments turns fast shaking into slow turns that are not there ([why](multi_antenna_attitude.md#rotors-that-shake-the-imu)).
+**The values below come from the makers' documents; none of these IMUs was tried with this software.**
+
+**1. Shake it less.** From [ArduPilot](https://ardupilot.org/copter/docs/common-vibration-damping.html): balance the propellers, rest the board on soft pads at its four
+corners, do not press it down with a tight strap, and use few, flexible wires. Do not put dampers under the motor arms. Keep antennas and IMU on the same stiff part, for a soft mount also lets the IMU turn against the antennas.
+Then [measure](https://ardupilot.org/copter/docs/common-measuring-vibration.html): below 30 m/s² is normally acceptable, above 60 m/s² nearly always a problem there.
+
+**2. Take means, not moments.** Best is the mean over the whole time between two samples. Two ways:
+
+- **The IMU does it:**
+
+| IMU | Setting for 200 samples a second |
+|---|---|
+| Analog Devices [ADIS16470](https://docs.rs-online.com/ac83/A700000008454000.pdf) (Rev. C, p. 12 and 27) | `DEC_RATE` = 9: averages 10 of its 2000 samples a second. As delivered it is 0, no averaging |
+| VectorNav [VN-200](https://www.navtechgps.com/wp-content/uploads/assets/1/7/VN200UserManual_UM004_080514.pdf) (UM004, 2.02, register 85) | acceleration and gyro window 4, mode 3: averages 4 of its 800 samples a second. Or divide delta theta and delta velocity (register 80) by their delta time |
+| Xsens [MTi 10 and 100](https://www.xsens.com/hubfs/Downloads/usermanual/MTi_usermanual.pdf) (MT0605P 2020.A, 3.5.2 and 5.8) | `RateOfTurn` and `Acceleration`, which come from its integration at a high rate. Not `RateOfTurnHR`, `AccelerationHR` or the raw output |
+
+- **Your microcontroller does it:** read a plain IMU chip 1000 or 2000 times a second and write the mean of every 5 or 10 readings.
+
+**3. If the chip must run at 200 Hz, use its filter.** What these call a low-pass filter is no mean, and it delays the data:
+
+| Chip | Gyro | Accelerometer | Delay |
+|---|---|---|---|
+| Bosch [BMI088](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmi088-ds001.pdf) (1.9, 4.4 and 5.5.6) | `GYRO_BANDWIDTH` 0x04: 23 Hz (0x06: 64 Hz) | `ACC_CONF` OSR4: 20 Hz (normal: 80 Hz) | not in the tables we read |
+| TDK [ICM-42688-P](https://invensense.tdk.com/products/icm-42688-p/) (DS-000347 1.9, 5.5 and 14.40) | `GYRO_ACCEL_CONFIG0` 0x55: 23.8 Hz (as delivered 0x11: 92.3 Hz) | the same register | 12.9 ms (as delivered 5.1 ms) |
+
+**4. Give every sample the time of its middle.** A mean over 5 ms belongs 2.5 ms before its end, a filtered value its delay earlier.
+
+What that does, **simulated**: 12 vehicles shaking at 30 m/s², IMU at 200 Hz, its samples 1 ms after the GNSS epochs
+(`scripts/analysis/study_vibration.py --first 401 --offset-ms 1 --cases samples means filter timed`). Error of 95 % of the epochs; the antennas alone have 1.76°:
+
+| IMU | As the software is | If it also interpolated the IMU to the GNSS epochs |
+|---|---:|---:|
+| No vibration | 0.43° | 0.42° |
+| Moments | 8.87° | 8.84° |
+| Filter 99 Hz, time corrected | 2.23° | 1.96° |
+| Filter 64 Hz, time corrected | 1.50° | 0.80° |
+| Filter 47 Hz, time corrected | 1.29° | 0.55° |
+| Filter 23 Hz, time corrected | 0.50° | 0.43° |
+| Filter 23 Hz, time not corrected | 1.41° | 1.37° |
+| Means | 5.76° | 0.44° |
+
+So a strong filter with corrected times is the safe choice today. **Means alone are not enough yet**, unless the samples fall on the GNSS epochs to a tenth of a millisecond:
+the software splits the IMU data at each epoch in a way that lets vibration back in. The filters are modelled as Butterworth filters of 2nd order, which the makers do not promise.
 
 Follow the flight rules of your country.
