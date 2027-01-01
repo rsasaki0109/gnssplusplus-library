@@ -46,8 +46,10 @@ constexpr double kTiltRad = 0.006;      // at most: an attitude off by this look
 constexpr double kSameErrorS = 2.0;     // the errors of the antennas stay about the same for so long
 constexpr double kAnyBias = 0.3;        // rad/s, to start the fit with
 constexpr double kShifted = 3.0;        // standard deviations
+constexpr double kBiasKnown = 0.012;    // rad/s, standard deviation: a rough one would have to be corrected soon
 constexpr double kLeft = 0.1;           // of the excess, if it was a shift of the bias
-constexpr double kShiftAgainS = 20.0;   // sooner it is no shift
+constexpr double kShiftAgainS = 20.0;   // sooner it corrects the last one,
+constexpr int kCorrected = 1;           // once: after that it is no shift
 constexpr double kSeenInformation = 100.0;  // rad^-2, of the axis the antennas see worst
 
 /// The value most of the others agree with, each within its `reach`; on a circle of length `turn` if that is above 0.
@@ -142,10 +144,12 @@ bool IntegralCheck::shifted(const Eigen::Vector3d& bias, const Eigen::Matrix3d& 
         fit(from, bias, covariance);
         const Eigen::Vector3d d = bias_ - bias;
         const double left = misfit(from, bias_);
-        if (left > kLeft * most || d.dot((covariance + bias_covariance_).ldlt().solve(d)) < kShifted * kShifted) {
+        if (left > kLeft * most || bias_covariance_.trace() > 3.0 * kBiasKnown * kBiasKnown ||
+            d.dot((covariance + bias_covariance_).ldlt().solve(d)) < kShifted * kShifted) {
             continue;
         }
-        if (!shift_time_ || time - *shift_time_ > kShiftAgainS) {
+        corrected_ = shift_time_ && time - *shift_time_ <= kShiftAgainS ? corrected_ + 1 : 0;
+        if (corrected_ <= kCorrected) {
             // The IMU is as good as before: forget the doubt.
             excess_ = left;
             excess_time_ = time;

@@ -438,6 +438,33 @@ TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
     EXPECT_EQ(calm, farthest(false, 0.0, &none));
 }
 
+TEST(MultiAntennaAttitudeTest, AGyroscopeThatShiftsIsMeasuredAgain) {
+    // Long after its bias was settled it changes for good.
+    const Eigen::Vector3d shift = Eigen::Vector3d(3.0, -2.0, 1.0) * kDeg;
+    const auto run = [&shift](bool check) {
+        MultiAntennaInertialConfig config;
+        config.check_imu = check;
+        MultiAntennaInertial filter(square(), {}, config);
+        std::mt19937 rng(6);
+        for (int k = 0; k <= 4500; ++k) {
+            const double t = 0.01 * k;
+            auto sample = turningImu(t);
+            if (t > 20.0) {
+                sample.gyro_raw_radps += shift;
+            }
+            filter.processImu(sample);
+            if (k % 10 == 0) {
+                filter.processEpoch(turningEpoch(t, rng));
+            }
+        }
+        return filter;
+    };
+    EXPECT_LT((run(true).gyroBias() - shift).norm(), 0.3 * kDeg);
+    const int doubted = run(true).doubted();
+    EXPECT_GT(doubted, 0);
+    EXPECT_LT(doubted, 150);  // and believed again
+}
+
 TEST(MultiAntennaAttitudeTest, WhileEverySatelliteIsReflectedTheInertialAttitudeIsKept) {
     // From 6 to 11 s the phases are those of other attitudes, none of which lasts.
     MultiAntennaInertialConfig config;

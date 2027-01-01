@@ -72,7 +72,7 @@ public:
     void add(double time, const Eigen::Vector3d& off, double variance, double drift, const Eigen::Matrix3d& turned,
              const Eigen::Vector3d& bias);
     /// Does another bias than this one explain the last seconds? If so bias() is that one,
-    /// and the excess found so far is forgotten, unless this happens again and again.
+    /// and the excess found so far is forgotten, unless this happens again and again in short time.
     bool shifted(const Eigen::Vector3d& bias, const Eigen::Matrix3d& covariance);
     const Eigen::Vector3d& bias() const { return bias_; }
     const Eigen::Matrix3d& biasCovariance() const { return bias_covariance_; }
@@ -96,6 +96,7 @@ private:
     double excess_ = 0.0;
     double excess_time_ = 0.0;
     std::optional<double> shift_time_;
+    int corrected_ = 0;  // shifts, each soon after the last
     Eigen::Vector3d bias_ = Eigen::Vector3d::Zero();
     Eigen::Matrix3d bias_covariance_ = Eigen::Matrix3d::Identity();
 };
