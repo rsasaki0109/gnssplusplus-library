@@ -97,9 +97,21 @@
         <button type="button" class="btn" data-imu="0" data-i18n="without"></button>
         <button type="button" class="btn" data-imu="1" data-i18n="with"></button>
       </div>
+      <div id="shake-box" class="shake" hidden>
+        <h3 data-i18n="shakeTitle"></h3>
+        <label class="level"><input type="range" id="shake" min="0" max="60" step="5" value="0"> <output id="shake-value" for="shake"></output></label>
+        <div class="controls" id="gives" role="group">
+          <button type="button" class="btn" data-means="0" data-i18n="moments"></button>
+          <button type="button" class="btn" data-means="1" data-i18n="means"></button>
+        </div>
+        <label class="check"><input type="checkbox" id="doubt"> <span data-i18n="doubt"></span></label>
+        <p class="note" data-i18n="shakeNote"></p>
+        <button type="button" class="btn" id="save-imu" data-i18n="saveImu" hidden></button>
+      </div>
       <div id="error-box">
         <h3 data-i18n="errorTitle"></h3>
         <canvas class="angle-chart" id="error-chart" aria-label="error over time"></canvas>
+        <div class="legend" id="error-names"></div>
       </div>
       <h3 data-i18n="roll"></h3>
       <canvas class="angle-chart" id="roll-chart" aria-label="roll over time"></canvas>

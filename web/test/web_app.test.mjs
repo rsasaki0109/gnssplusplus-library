@@ -44,6 +44,7 @@ import { positionsOf } from '../js/handoff.js';
 import * as search from '../js/attitude_search.js';
 import { cellOutlines, coverage, judge, RINGS } from '../js/live_check.js';
 import { LiveFlight, quantile } from '../js/live_data.js';
+import { rotorShake } from '../js/rotor_shake.js';
 import { attitudeAt, CITY_SAMPLE, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight, parseLeft } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
@@ -1684,6 +1685,22 @@ test('live page: how much of the sky an antenna map would know', () => {
   assert.deepEqual([of(sky([2, 3]), sky([1, 2, 3])).advice, of(sky([2, 3]), sky([1, 2, 3])).state], ['tilt', 'wait']);
   const enough = of(sky([0, 1, 2, 3]), sky([0, 1, 2, 3, 4, 5])); assert.deepEqual([enough.state, enough.advice], ['good', null]); assert.ok(Math.abs(enough.share - 80 / 92) < 1e-12);
   assert.equal(coverage({ antennas: [{}, {}] }), null); // of an older version
+});
+
+test('drone page: rotors that shake the IMU', () => {
+  // At rest for 3 s, then hovering for 27 s.
+  const header = 'GPS TOW (s),GPS Week,Acc X (m/s^2),Acc Y (m/s^2),Acc Z (m/s^2),Ang Rate X (deg/s),Ang Rate Y (deg/s),Ang Rate Z (deg/s)';
+  const calm = `${header}\n${Array.from({ length: 6000 }, (_, i) => `${(1000 + i / 200).toFixed(4)},2324,0.000000,0.000000,9.806650,0.000000,0.000000,0.000000`).join('\n')}\n`;
+  const shaker = rotorShake(calm); assert.equal(shaker.shaken(0, false), calm);
+  const column = (csv, k, from, to) => csv.trim().split('\n').slice(1 + from, 1 + to).map((l) => Number(l.split(',')[k])), spread = (a) => { const m = a.reduce((x, y) => x + y) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+  const [moments, means] = [shaker.shaken(30, false), shaker.shaken(30, true)];
+  assert.equal(moments.split('\n')[0], header); assert.equal(moments.split('\n')[1], calm.split('\n')[1], 'still at rest');
+  assert.ok(Math.abs(Math.max(...[2, 3, 4].map((k) => spread(column(moments, k, 1000, 5800)))) - 30) < 3);
+  assert.ok(spread(column(means, 5, 1000, 5800)) < 0.3 * spread(column(moments, 5, 1000, 5800)), 'the mean between the samples hides most of it');
+  assert.equal(rotorShake(calm).shaken(30, false), moments);
+  const cmd = (more) => buildMultiAntennaCommand({ ...DRONE_SAMPLE, imu: 'drone_imu.csv', ...more });
+  assert.match(cmd({ imuCheck: true }).commandLine, /--imu drone_imu\.csv --imu-check on --out/); assert.doesNotMatch(cmd({}).commandLine, /imu-check/);
+  assert.throws(() => cmd({ imuCheck: true, imu: null }), /doubting the IMU/);
 });
 
 test('drone page: reading the result and scoring it', () => {
