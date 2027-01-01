@@ -20,6 +20,7 @@ Prints the 95th percentile of the angle error, the share of epochs with an attit
 """
 
 import argparse
+import contextlib
 import csv
 import math
 import sys
@@ -115,6 +116,7 @@ def main() -> None:
     parser.add_argument("--only", type=int, nargs="+", default=[1, 2], help="1: rotors out of balance, 2: blades passing (default: both)")
     parser.add_argument("--cases", nargs="+", help="only these, for example samples")
     parser.add_argument("--imu-options", nargs="+", default=[], help="for the run with IMU, without the dashes: gyro-noise 0.03")
+    parser.add_argument("--keep", type=Path, help="a folder for the files of the flights, which are left there")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out", type=Path, help="CSV of every vehicle")
     args = parser.parse_args()
@@ -168,7 +170,7 @@ def main() -> None:
                                 "p50": np.median(angle) if len(angle) else math.nan, "p95": np.percentile(angle, 95) if len(angle) else math.nan, "angle": angle})
         list(pool.map(lambda c: case(*c), cases))
 
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(args.jobs) as pool:
+    with (contextlib.nullcontext(args.keep) if args.keep else tempfile.TemporaryDirectory()) as tmp, ThreadPoolExecutor(args.jobs) as pool:
         for vehicle in range(args.first, args.first + args.vehicles):
             one(vehicle, Path(tmp) / str(vehicle), pool)
     whole = args.vehicles * int(round((flex.SECONDS - 5.5) * 10))
