@@ -386,32 +386,34 @@ Where the map moves the attitude by more than a degree it is read again at the n
 
 <video src="../rotor_shake.mp4" poster="../rotor_shake.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas above a town, shaking in slow motion. A chart shows its turning go up and down while the samples of the IMU all fall on the peaks, as if it turned steadily. Then a flight three times with the computed attitude as a line frame: it drifts off the drone by up to six degrees, goes off by four degrees and comes back, and with an IMU that averages stays on the drone. The last picture compares the errors."></video>
 
-[Film](rotor_shake.mp4) (23 s, no sound), all simulated: one of the vehicles below at 30 m/s². The shaking is drawn 200 times larger and 40 times slower,
+[Film](rotor_shake.mp4) (23 s, no sound), all simulated: one of 12 other vehicles at 30 m/s², with `--imu-check` as it was before it also measured the bias again. The shaking is drawn 200 times larger and 40 times slower,
 the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the rest of the town is made up. Made with `scripts/promo/rotor_shake/`.
 
 **Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
 faster than that comes out as slow turns that are not there, and four antennas with such an IMU are worse than without.
 
 **Simulated**, 12 vehicles, flights and reflections as in the section above, IMU at 200 Hz, two-bladed 10 inch propellers at 85 turns a second in the hover,
-so that the blades pass some 200 times a second in the faster parts (`scripts/analysis/study_vibration.py --first 101`). Angle error, 95 %:
+so that the blades pass some 200 times a second in the faster parts (`scripts/analysis/study_vibration.py --first 301`). Angle error, 95 %:
 
 | | Antennas | With IMU | With IMU, `--imu-check on` |
 |---|---|---|---|
-| No vibration | 1.80° | 0.49° | 0.48° |
-| 15 m/s², IMU gives moments | 1.79° | 5.11° | 2.39° |
-| 30 m/s² | 1.80° | 8.40° | 1.97° |
-| 60 m/s² | 1.80° | 12.93° | 1.79° |
-| 30 m/s², IMU gives means | 1.80° | 0.48° | 0.48° |
-| Gyro 1 deg/s off once the rotors run | 1.80° | 0.87° | 1.43° |
-| 3 deg/s | 1.80° | 2.29° | 1.71° |
-| 13 deg/s | 1.80° | 14.03° | 1.79° |
+| No vibration | 1.50° | 0.43° | 0.44° |
+| 15 m/s², IMU gives moments | 1.50° | 4.17° | 2.17° |
+| 30 m/s² | 1.50° | 8.05° | 1.58° |
+| 60 m/s² | 1.51° | 12.38° | 1.56° |
+| 30 m/s², IMU gives means | 1.50° | 0.42° | 0.43° |
+| Gyro 1 deg/s off once the rotors run | 1.50° | 0.74° | 0.96° |
+| 3 deg/s | 1.50° | 2.14° | 1.29° |
+| 13 deg/s | 1.50° | 14.44° | 1.46° |
 
 - **The antennas hardly notice.** Arms that swing by 3 mm at some 47 Hz cost them 0.3° (with IMU nothing, with the option 0.2°).
 - `--imu-check on` (also in `multi-antenna-live`, off by default) compares the IMU with the antennas over the last 8 s and trusts it as much less as they differ.
-  `multi-antenna` warns when that was so at more than a tenth of the epochs. **It is a safety net, not a cure**: at 15 m/s² the result is still worse than
-  without the IMU, and with a gyro that is only 1 deg/s off it doubts too much and is worse than without the option.
+  If another bias of the gyro explains the difference, it takes that one and trusts the IMU again: with 3 deg/s the error from 20 s on is within 0.81°.
+- **It is a safety net, not a cure.** At 15 m/s² the result is still worse than without the IMU, for the turns that are not there change their
+  speed all the time and are no bias. With a gyro that is only 1 deg/s off it is a little worse than without the option.
+- `multi-antenna` warns when the IMU counted for less at more than a tenth of the epochs. That also happened without vibration, for 5 to 6 of 36 vehicles.
 - It needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
-- It was tuned on 12 other vehicles and does better there where the errors are small: 1.90° at 15 m/s², 0.98° at 1 deg/s.
+- It was tuned on 36 other vehicles: there 1.95° at 15 m/s² (antennas 1.92°), 0.92° at 1 deg/s and 1.59° at 3 deg/s.
 - The levels are standard deviations of the accelerometer: [ArduPilot](https://ardupilot.org/copter/docs/common-measuring-vibration.html) calls less than
   30 m/s² normally acceptable and more than 60 m/s² nearly always a problem. The first bending of an [F450 arm](https://dergipark.org.tr/en/download/article-file/4811441)
   was computed at about 47 Hz. How far arms swing, the balance of the rotors, 1.5 kg and the shifts of the gyro are a choice.
