@@ -756,6 +756,7 @@ int main(int argc, char* argv[]) {
             }
         };
         const double begin_s = now();
+        bool imu_warning = false;
 
         const auto write = [&](const libgnss::GNSSTime& time, const Eigen::Quaterniond& q,
                                const Eigen::Matrix3d& covariance, double arrival_s) {
@@ -794,6 +795,7 @@ int main(int argc, char* argv[]) {
                 }
                 fix = *processed;
                 filtered = predictor.valid();
+                libgnss_apps::warnOfImu(predictor.atEpoch(), epoch.time, o.inertial.check_imu, &imu_warning);
             }
             if (live && !clock_warning && predictor.newest() && now() - last_imu_s < 1.0 &&
                 std::abs(epoch.time - *predictor.newest()) > 5.0) {

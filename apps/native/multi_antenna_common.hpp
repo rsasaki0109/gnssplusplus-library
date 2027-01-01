@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <optional>
 #include <ostream>
 #include <sstream>
@@ -136,6 +137,20 @@ inline bool parseMultiAntennaInertialOption(const std::string& option, const std
         return false;
     }
     return true;
+}
+
+/// Once, when the IMU has not fitted the antennas for a while. `checked`: with --imu-check on.
+inline void warnOfImu(const libgnss::attitude::MultiAntennaInertial& filter, const libgnss::GNSSTime& time, bool checked,
+                      bool* warned) {
+    if (*warned || filter.imuMisfit() < libgnss::attitude::MultiAntennaInertial::kMisfitS) {
+        return;
+    }
+    *warned = true;
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(1) << "Warning: the IMU does not fit the antennas, seen at TOW " << time.tow
+         << ": vibration that its samples take for turns, a gyro that is off, or axes that are not those of the antennas. "
+         << "gnss imu-check tells more" << (checked ? "" : "; --imu-check on trusts the IMU less") << ".\n";
+    std::cerr << text.str();
 }
 
 inline Eigen::Matrix3d multiAntennaCovariance(const libgnss::attitude::MultiAntennaFix& fix) {

@@ -403,7 +403,8 @@ TEST(MultiAntennaAttitudeTest, ReflectionsAreLeftOutWhenAsked) {
 
 TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
     // From 5 s on the gyroscope tells of slow turns that are not there, as from vibration that its samples are too few for.
-    const auto farthest = [](bool check, double wrong_dps, int* doubted) {
+    double misfit = 0.0;
+    const auto farthest = [&misfit](bool check, double wrong_dps, int* doubted) {
         MultiAntennaInertialConfig config;
         config.check_imu = check;
         MultiAntennaInertial filter(square(), {}, config);
@@ -422,11 +423,13 @@ TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
             }
         }
         *doubted = filter.doubted();
+        misfit = filter.imuMisfit();
         return worst;
     };
     int doubted = 0;
     const double believed = farthest(false, 8.0, &doubted);
     EXPECT_EQ(doubted, 0);
+    EXPECT_GT(misfit, MultiAntennaInertial::kMisfitS);  // it is told of, believed or not
     const double checked = farthest(true, 8.0, &doubted);
     EXPECT_GT(doubted, 100);
     EXPECT_GT(believed, 8.0);
@@ -436,6 +439,7 @@ TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
     EXPECT_EQ(doubted, 0);
     int none = 0;
     EXPECT_EQ(calm, farthest(false, 0.0, &none));
+    EXPECT_EQ(misfit, 0.0);
 }
 
 TEST(MultiAntennaAttitudeTest, VibrationBetweenSamplesAndEpochsAveragesOut) {

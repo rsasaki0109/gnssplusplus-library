@@ -216,8 +216,6 @@ std::vector<std::vector<libgnss::ObservationData>> readObservations(const std::v
     }
 }
 
-constexpr double kWarnShare = 0.1;
-
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -262,6 +260,7 @@ int main(int argc, char* argv[]) {
         }
         std::size_t next_imu = 0;
         std::size_t written = 0;
+        bool imu_warning = false;
         std::size_t fixed = 0;
         for (auto& antennas : epochs) {
             for (const auto& antenna : antennas) {
@@ -289,6 +288,7 @@ int main(int argc, char* argv[]) {
                     filter.reach(epoch.time, imu.samples[next_imu]);
                 }
                 fix = filter.processEpoch(epoch);
+                libgnss_apps::warnOfImu(filter, time, o.inertial.check_imu, &imu_warning);
                 for (const auto& satellite : filter.leftOut()) {
                     left_out << time.tow << "," << satellite.toString() << "\n";
                 }
@@ -323,10 +323,6 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Error: " << problem << "\n";
                 return 1;
             }
-        }
-        if (written > 0 && filter.doubted() > kWarnShare * written) {
-            std::cerr << "Warning: at " << filter.doubted() << " of " << written << " epochs the IMU did not fit the antennas. "
-                      << "Is it filtered against vibration, or does it give the mean between its samples?\n";
         }
         if (!o.quiet) {
             std::cout << epochs.size() << " epochs of " << o.antennas.size() << " antennas: attitude at " << written
