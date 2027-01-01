@@ -384,6 +384,11 @@ Where the map moves the attitude by more than a degree it is read again at the n
 
 ### Rotors that shake the IMU
 
+<video src="../rotor_shake.mp4" poster="../rotor_shake.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas above a town, shaking in slow motion. A chart shows its turning go up and down while the samples of the IMU all fall on the peaks, as if it turned steadily. Then a flight three times with the computed attitude as a line frame: it drifts off the drone by up to six degrees, goes off by four degrees and comes back, and with an IMU that averages stays on the drone. The last picture compares the errors."></video>
+
+[Film](rotor_shake.mp4) (23 s, no sound), all simulated: one of the vehicles below at 30 m/s². The shaking is drawn 200 times larger and 40 times slower,
+the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the rest of the town is made up. Made with `scripts/promo/rotor_shake/`.
+
 **Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
 faster than that comes out as slow turns that are not there, and four antennas with such an IMU are worse than without.
 
