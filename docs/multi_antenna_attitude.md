@@ -406,7 +406,7 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
   `multi-antenna` warns when that was so at more than a tenth of the epochs. **It is a safety net, not a cure**: at 15 m/s² the result is still worse than
   without the IMU, and with a gyro that is only 1 deg/s off it doubts too much and is worse than without the option.
 - It needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
-- It was tuned on 12 other vehicles, with much the same figures (15 m/s²: 1.90°, 1 deg/s: 0.98°).
+- It was tuned on 12 other vehicles and does better there where the errors are small: 1.90° at 15 m/s², 0.98° at 1 deg/s.
 - The levels are standard deviations of the accelerometer: [ArduPilot](https://ardupilot.org/copter/docs/common-measuring-vibration.html) calls less than
   30 m/s² normally acceptable and more than 60 m/s² nearly always a problem. The first bending of an [F450 arm](https://dergipark.org.tr/en/download/article-file/4811441)
   was computed at about 47 Hz. How far arms swing, the balance of the rotors, 1.5 kg and the shifts of the gyro are a choice.
