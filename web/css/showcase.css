@@ -318,3 +318,11 @@ body.daylight {
 .shake .level input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .shake .level output { min-width: 5em; font-weight: 700; font-variant-numeric: tabular-nums; }
 .shake .check { display: flex; gap: 8px; align-items: center; margin: 12px 0 8px; }
+
+/* imu.html */
+.imu canvas.chart { height: 190px; cursor: crosshair; touch-action: pan-y; }
+.imu #charts h2 { margin-top: 14px; }
+.imu [data-sample][aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 700; }
+.imu #motors input { width: 5.5em; }
+.imu td.mark { white-space: nowrap; font-weight: 700; padding-right: 12px; }
+.imu .mark.good { color: var(--good); } .imu .mark.care { color: #f59e0b; } .imu .mark.bad { color: var(--bad); } .imu .mark.unknown { color: var(--muted); }

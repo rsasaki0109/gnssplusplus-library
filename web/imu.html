@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Is your IMU fit for an attitude filter? Check a recording in your browser | libgnss++</title>
+  <meta name="description" content="Drop the CSV of an IMU and see vibration, missing samples, wrong units and what running motors do to the gyro. The file stays in your browser.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="その IMU、姿勢計算に使える？ | libgnss++">
+  <meta property="og:description" content="IMU の CSV を置くだけで、揺れの強さ、読み取りの抜け、単位の間違い、モーターによるジャイロのずれを調べます。ファイルは外に送りません。">
+  <meta property="og:url" content="https://rsasaki0109.github.io/gnssplusplus-library/app/imu.html">
+  <link rel="stylesheet" href="css/showcase.css">
+  <script type="module" src="js/imu_page.js"></script>
+</head>
+<body class="imu">
+  <header class="top">
+    <a class="brand" href="./"><b>libgnss++</b> Web</a>
+    <nav>
+      <a href="drone.html" data-i18n="navDrone">Drone attitude solver</a>
+      <a href="antennas.html" data-i18n="navAntennas">Drone attitude from waves</a>
+      <a href="echo.html" data-i18n="navEcho">Signals off buildings</a>
+      <a href="attitude.html" data-i18n="navAttitude">Car attitude in 3D</a>
+      <a href="logcheck.html" data-i18n="navLog">Check your log</a>
+      <a href="./" data-i18n="navGui">Full GUI</a>
+      <a href="../docs/multi_antenna_hardware/#did-it-work" data-i18n="navDocs">How to record</a>
+      <a href="https://github.com/rsasaki0109/gnssplusplus-library" target="_blank" rel="noreferrer">GitHub</a>
+      <span class="lang"><button type="button" data-lang="ja">日本語</button> <button type="button" data-lang="en">EN</button></span>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <h1 data-i18n="title">Is your IMU fit for an attitude filter?</h1>
+    <p data-i18n="lead"></p>
+  </section>
+
+  <main class="stage">
+    <section class="card">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".csv,.txt,text/csv">
+        <b data-i18n="dropTitle">Drop the CSV of an IMU here, or tap to choose</b>
+        <span data-i18n="dropPrivate"></span>
+      </label>
+      <div class="controls">
+        <span class="note" data-i18n="samples">Simulated drones, tied down:</span>
+        <button type="button" class="btn" data-sample="moments" data-i18n="tryMoments">An IMU that gives moments</button>
+        <button type="button" class="btn" data-sample="means" data-i18n="tryMeans">An IMU that gives means</button>
+      </div>
+      <div class="status" id="status" role="status"></div>
+      <div id="charts" hidden>
+        <div class="verdict" id="verdict" aria-live="polite"></div>
+        <h2 data-i18n="shakeTitle">Strength of the vibration (m/s²)</h2>
+        <canvas class="chart" id="shake" role="img"></canvas>
+        <div id="turn-box">
+          <h2 id="turn-title"></h2>
+          <canvas class="chart" id="turn" role="img"></canvas>
+        </div>
+        <p class="note" id="readout"></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="details" hidden>
+        <h2 data-i18n="pointsTitle">What was checked</h2>
+        <table class="checks" id="points"></table>
+        <h2 style="margin-top:14px" data-i18n="aboutTitle">About this recording</h2>
+        <div class="controls">
+          <label><input type="checkbox" id="tied"> <span data-i18n="tied">The vehicle was tied down</span></label>
+        </div>
+        <form class="controls" id="motors">
+          <label><span data-i18n="motorsFrom">Motors on from</span> <input type="number" id="from" min="0" step="any"></label>
+          <label><span data-i18n="motorsTo">to</span> <input type="number" id="to" min="0" step="any"> <span data-i18n="secondsUnit">s</span></label>
+          <button class="btn" data-i18n="apply">Apply</button>
+        </form>
+        <p class="note" data-i18n="motorsNote"></p>
+        <details>
+          <summary data-i18n="cmdTitle">Same check on the command line</summary>
+          <pre class="cmdline" id="cmdline"></pre>
+        </details>
+      </div>
+      <h2 style="margin-top:14px" data-i18n="howTitle">How to record</h2>
+      <ol class="how">
+        <li data-i18n="how1"></li>
+        <li data-i18n="how2"></li>
+        <li data-i18n="how3"></li>
+      </ol>
+      <p class="note" data-i18n="columns"></p>
+    </section>
+  </main>
+
+  <footer class="note">
+    <p data-i18n="caveat"></p>
+  </footer>
+</body>
+</html>
