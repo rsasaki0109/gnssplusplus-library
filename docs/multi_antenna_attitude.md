@@ -408,6 +408,9 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
 | 3 deg/s | 1.50° | 2.14° | 1.29° |
 | 13 deg/s | 1.50° | 14.44° | 1.46° |
 
+- The samples of this IMU fall exactly on the GNSS epochs. With 12 other vehicles and samples 1 ms after them, as an IMU on its own clock has them, means at 30 m/s² give 0.44°,
+  like no vibration (0.42°): the IMU is interpolated to the epoch. Until 2027 it was not, and this gave 5.76°. On six real drives (PPC-Dataset, one antenna, each with six
+  choices of every 2nd to 4th IMU sample) that changed little: heading better in 23 of 36, worse in 13, 5.7° on average. How to set up a real one: [Setting up the IMU](multi_antenna_hardware.md#setting-up-the-imu).
 - **The antennas hardly notice.** Arms that swing by 3 mm at some 47 Hz cost them 0.3° (with IMU nothing, with the option 0.2°).
 - `--imu-check on` (also in `multi-antenna-live`, off by default) compares the IMU with the antennas over the last 8 s and trusts it as much less as they differ.
   If another bias of the gyro explains the difference, it takes that one and trusts the IMU again: with 3 deg/s the error from 20 s on is within 0.81°.

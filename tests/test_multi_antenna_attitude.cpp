@@ -438,6 +438,54 @@ TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
     EXPECT_EQ(calm, farthest(false, 0.0, &none));
 }
 
+TEST(MultiAntennaAttitudeTest, VibrationBetweenSamplesAndEpochsAveragesOut) {
+    // 80 Hz, which 200 samples a second do see. They come 1 ms after the epochs, as those of an IMU that runs on its own.
+    const auto sampleAt = [](int k) {
+        const double t = 0.005 * k + 0.001;
+        auto sample = turningImu(t);
+        sample.accel_raw.x() += t > 3.0 ? 20.0 * std::sin(2.0 * M_PI * 80.0 * t + 1.0) : 0.0;
+        return sample;
+    };
+    const auto worst = [&](bool reach, MultiAntennaPredictor* predictor) {
+        MultiAntennaInertial filter(square(), {}, {});
+        std::mt19937 rng(12);
+        double largest = 0.0;
+        for (int k = 0; k <= 4000; ++k) {
+            if (k % 20 == 0) {
+                const double t = 0.005 * k;
+                const auto epoch = turningEpoch(t, rng);
+                const auto next = sampleAt(k);
+                if (reach) {
+                    filter.reach(epoch.time, next);
+                }
+                filter.processEpoch(epoch);
+                if (predictor) {
+                    // Live the next sample is here already, from a file it is only known.
+                    const bool live = k % 40 == 0;
+                    if (live) {
+                        predictor->addImu(next);
+                    }
+                    predictor->processEpoch(epoch, live ? nullptr : &next);
+                }
+                largest = t > 5.0 ? std::max(largest, filter.attitude().angularDistance(turning(t)) / kDeg) : 0.0;
+            }
+            filter.processImu(sampleAt(k));
+            if (predictor) {
+                predictor->addImu(sampleAt(k));
+            }
+        }
+        if (predictor) {
+            EXPECT_EQ(predictor->atImu().attitude().coeffs(), filter.attitude().coeffs());
+        }
+        return largest;
+    };
+    MultiAntennaPredictor predictor(square(), {}, {});
+    const double with = worst(true, &predictor);
+    const double without = worst(false, nullptr);
+    EXPECT_GT(without, 2.0);
+    EXPECT_LT(with, 1.0);
+}
+
 TEST(MultiAntennaAttitudeTest, AGyroscopeThatShiftsIsMeasuredAgain) {
     // Long after its bias was settled it changes for good.
     const Eigen::Vector3d shift = Eigen::Vector3d(3.0, -2.0, 1.0) * kDeg;

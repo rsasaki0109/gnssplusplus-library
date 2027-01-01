@@ -115,6 +115,10 @@ public:
                          const MultiAntennaInertialConfig& config, const AntennaPhaseMap& map = {});
 
     void processImu(const ImuSample& sample);
+    /// To be called before an epoch at `time` with the first sample after it, if there is one: the filter gets there with the
+    /// IMU interpolated between the samples around it. Without this the last sample counts for all the time up to
+    /// the epoch and again for half of the time after it, and out of fast vibration comes a steady error.
+    void reach(const GNSSTime& time, const ImuSample& next);
     /// Samples are missing for this long: what the vehicle did meanwhile is not
     /// known, so the attitude (to at most 0.5 rad) and velocity become uncertain.
     /// To be called before the first sample after the gap. With three antennas or more the
