@@ -114,6 +114,14 @@ The page has two samples:
 - **a real recording** of 40 s (`tests/fixtures/multi_antenna_turntable`, Kapralov and Kozlov, CC BY 4.0): five antennas on
   a platform turned by about 90°. The heading changes by 89.7°; how exactly the platform turned is not known. It has no true attitude, so the page states no error.
 
+With the simulated flight you can **let the rotors shake**: choose how strong the vibration at the IMU is, whether the IMU gives its state at single moments
+or the mean between its samples, and whether the command doubts it (`--imu-check on`). Each change is computed again in the browser, and the chart
+keeps the antennas alone for comparison. At 30 m/s² the error is within 9.9° for 95 % of the epochs with single moments, 1.9° where the IMU is doubted and 1.1°
+with means; the antennas alone stay within 2.2°. This is one flight and one set of rotors, the one nearest to the middle of eight;
+[Rotors that shake the IMU](multi_antenna_attitude.md#rotors-that-shake-the-imu) has twelve. The 0.1 mm or so by which the antennas shake is left out.
+The address of the page keeps the settings ([30 m/s²](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html#imu=1&shake=30&t=20)), and
+the shaken IMU data can be saved.
+
 For your own data, drop one RINEX observation file per antenna, a navigation file and, if there is one, an IMU CSV, and
 enter where each antenna is on the vehicle. The files stay in the browser. Three antennas are enough without IMU, two
 with. More antennas, and antennas further apart, take longer; both samples take a few seconds at most.
