@@ -166,7 +166,7 @@ Rotors shake an IMU, and one that is read at single moments turns fast shaking i
 **The values below come from the makers' documents; none of these IMUs was tried with this software.**
 
 **1. Shake it less.** From [ArduPilot](https://ardupilot.org/copter/docs/common-vibration-damping.html): balance the propellers, rest the board on soft pads at its four
-corners, do not press it down with a tight strap, and use few, flexible wires. Do not put dampers under the motor arms. Keep antennas and IMU on the same stiff part, for a soft mount also lets the IMU turn against the antennas.
+corners, do not press it down with a tight strap, and use few, flexible wires. Do not put dampers under the motor arms. Our own advice: keep antennas and IMU on the same stiff part, for a soft mount also lets the IMU turn against the antennas.
 Then [measure](https://ardupilot.org/copter/docs/common-measuring-vibration.html): below 30 m/s² is normally acceptable, above 60 m/s² nearly always a problem there.
 
 **2. Take means, not moments.** Best is the mean over the whole time between two samples. Two ways:
@@ -204,7 +204,7 @@ What that does, **simulated**: 12 vehicles shaking at 30 m/s², IMU at 200 Hz, i
 | Filter 23 Hz, time not corrected | 1.41° | 1.37° |
 | Means | 5.76° | 0.44° |
 
-So a strong filter with corrected times is the safe choice today. **Means alone are not enough yet**, unless the samples fall on the GNSS epochs to a tenth of a millisecond:
+So a strong filter with corrected times is the safe choice today. **Means alone are not enough yet**, unless the samples fall exactly on the GNSS epochs (half a millisecond off gave 5° in the one vehicle tried):
 the software splits the IMU data at each epoch in a way that lets vibration back in. The filters are modelled as Butterworth filters of 2nd order, which the makers do not promise.
 
 Follow the flight rules of your country.
