@@ -1,5 +1,5 @@
 // Render the vertical film of film.js: node render.cjs DATA_DIR OUT.mp4 [ja|en] [only these frames, e.g. 30,280,500]
-// FILM=attitude_gap, attitude_check, antenna_layout, antenna_map, overview, flexible_frame, rotor_shake or city_flight renders the film of that folder beside this one instead (its data: make_data.sh or .py there).
+// FILM=attitude_gap, attitude_check, antenna_layout, antenna_map, overview, flexible_frame, rotor_shake, imu_check or city_flight renders the film of that folder beside this one instead (its data: make_data.sh or .py there).
 //
 // DATA_DIR holds live.csv, made with `bash make_data.sh DATA_DIR`. Needs Playwright with Chromium and ffmpeg.
 // With a list of frames it writes OUT.mp4.<frame>.jpg instead.
