@@ -419,6 +419,10 @@ if(GTest_FOUND)
         PROPERTIES ENVIRONMENT "GNSSPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
     )
     add_test(
+        NAME python_imu_check_tests
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_imu_check.py
+    )
+    add_test(
         NAME python_antenna_field_test_tests
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_antenna_field_test.py
     )
@@ -1064,6 +1068,7 @@ if(GTest_FOUND)
         python_multi_antenna_live_cli_tests
         python_attitude_view_tests
         python_antenna_layout_tests
+        python_imu_check_tests
         python_antenna_field_test_tests
         python_city_rtk_cli_tests
         python_rtk_plan_tests

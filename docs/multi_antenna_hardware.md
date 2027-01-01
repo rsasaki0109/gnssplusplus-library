@@ -207,4 +207,44 @@ What that does, **simulated**: 12 vehicles shaking at 30 m/s², IMU at 200 Hz, i
 So take means, or a strong filter with corrected times. The filters are modelled as Butterworth filters of 2nd order, which the makers do not promise.
 Use a version of this software from 2027 on: before, samples between the GNSS epochs let vibration back in, and means gave 5.76° here.
 
+### Did it work?
+
+```bash
+gnss imu-check --imu flight.csv         # a recording that begins with 2 s at rest
+gnss imu-check --imu tied.csv --tied    # the vehicle fixed to the ground while the motors ran
+```
+
+Every point is judged `good`, `care`, `bad` or `unknown`:
+
+| | Any recording | With `--tied` |
+|---|---|---|
+| Missing samples, times that jump or are those of arrival | yes | yes |
+| Units of the accelerometer, z up | yes | yes |
+| Strength of the vibration that is in the data | yes | yes |
+| Gyro off while the motors run | unknown | yes |
+| Vibration that comes out as slow turns | unknown | yes |
+
+For `--tied`: 10 s without motors, then slowly up to the highest speed you will fly with in some 40 s, then 10 s without. **Propellers off first**; that shows what the
+motors' currents do to the gyro. The blades shake only with propellers on: do that only on a rig that surely holds, with nobody near it. Without one, leave the last point unknown.
+If the motors hardly shake the IMU, `--motors 10,50` says when they ran.
+
+How often it is right, **simulated**: 24 drones, IMU at 200 Hz, rotors up to 120 turns a second (`scripts/analysis/study_imu_check.py --first 201 --vehicles 24`). Verdicts on slow turns:
+
+| IMU, vibration | good | care | bad | unknown |
+|---|---:|---:|---:|---:|
+| Moments, 15 m/s² | 0 | 1 | 23 | 0 |
+| Moments, 30 m/s² | 0 | 0 | 24 | 0 |
+| Means, 15 m/s² | 23 | 1 | 0 | 0 |
+| Means, 30 m/s² | 22 | 2 | 0 | 0 |
+| Filter 99 Hz, 30 m/s² | 0 | 6 | 18 | 0 |
+| Filter 64 Hz, 30 m/s² | 2 | 19 | 3 | 0 |
+| Filter 23 Hz, 30 m/s² | 0 | 1 | 0 | 23 |
+
+A gyro 1 deg/s off got `care` and one 3 deg/s off `bad` every time, one 0.3 deg/s off `good`.
+
+- **It only holds for the speeds in the recording.** With rotors up to 80 turns a second the same IMU that gives moments got `good` in 23 of 24 at 15 m/s²: trouble starts where the blades
+  pass about as often as the IMU is read.
+- `unknown` with a strong filter: so little vibration is left in the data that it could also have been a calm motor.
+- Not tried on a real drone. The simulated one shakes as in the air, not as on a rig.
+
 Follow the flight rules of your country.
