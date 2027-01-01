@@ -116,7 +116,9 @@ class MultiAntennaLiveTest(unittest.TestCase):
             command += ["--obs", self.dir / f"ant{k}.obs", "--antenna", place]
         for imu, told in ((self.imu, []), (wrong, ["--imu-check on trusts"])):
             files = subprocess.run([str(c) for c in [*command, "--imu", imu]], check=True, capture_output=True, text=True, timeout=60).stderr
-            _, live = self.finish(self.live(self.rtcm, "--nav", str(NAV), "--imu", str(imu)))
+            path = self.dir / "imu_status.jsonl"
+            _, live = self.finish(self.live(self.rtcm, "--nav", str(NAV), "--imu", str(imu), "--status", str(path)))
+            self.assertIs(json.loads(path.read_text().splitlines()[-1])["imu_fits"], not told)
             for err in (files, live):
                 self.assertEqual(err.count("the IMU does not fit the antennas, seen at TOW"), len(told), err)
                 self.assertTrue(all(text in err for text in told), err)

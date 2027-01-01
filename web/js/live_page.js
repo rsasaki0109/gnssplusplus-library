@@ -29,6 +29,7 @@ const I18N = {
     order: 'アンテナの順番が違うようです。合う並び：{moved}。', move: 'アンテナ{a}は位置{b}', comma: '、', oddOne: 'アンテナ{n}だけが合いません。入力した位置、固定のゆるみ、近くの反射を確かめてください。',
     mapTitle: '反射の補正を作る準備', mapGood: '{p} %：足りています', mapSome: '{p} %：あと少し', mapWait: '{p} %：まだ足りません', turn: '空の開けた場所で、機首をゆっくり1周まわしてください。', tilt: '前後左右に20〜30°傾けながら、向きも変えてください。',
     mapSaved: '終了すると、補正ファイルが保存されます。', mapUnsaved: '補正を保存するには --antenna-map-out map.csv を付けて起動してください。', keySeen: '電波を受けた方向', keyUnseen: 'まだの方向', mapHint: '機体を上から見た空（上が前、外側ほど低い方向）。85 %は模擬飛行で決めた目安。補正は、機体で跳ねた電波の影響を減らす任意の機能です。',
+    imuMisfit: 'IMUがアンテナと合いません。揺れを回転と間違えていないか（平均を出す設定か、フィルタ）、ジャイロのずれ、IMUを付けた向きを確かめてください。gnss imu-check で調べられます。',
     noFit: '衛星は足りていますが、姿勢が決まりません。10秒ほど原因を調べます。続くなら、測った位置と周囲の壁を確かめてください。', rarely: '姿勢がときどきしか出ません。いま出ている値は間違っているかもしれません。10秒ほど原因を調べます。',
   },
   en: {
@@ -51,6 +52,7 @@ const I18N = {
     order: 'The antennas seem to be in another order. This fits: {moved}.', move: 'antenna {a} at place {b}', comma: ', ', oddOne: 'Only antenna {n} does not fit. Check the place given, whether it is loose, and reflections nearby.',
     mapTitle: 'Ready for an antenna map?', mapGood: '{p}%: enough', mapSome: '{p}%: not much missing', mapWait: '{p}%: not enough yet', turn: 'Under open sky, turn the vehicle slowly once all the way round.', tilt: 'Tilt it by 20 to 30° to every side while turning it.',
     mapSaved: 'The map is written when the program ends.', mapUnsaved: 'To keep the map, start with --antenna-map-out map.csv.', keySeen: 'signals received from there', keyUnseen: 'not yet', mapHint: 'The sky from above the vehicle: front up, low directions outside. 85% is a rule from simulated flights. The map is optional: it takes out reflections off the vehicle.',
+    imuMisfit: 'The IMU does not fit the antennas. Does it take vibration for turns (set it to give means, or to filter), is its gyro off, are its axes those of the vehicle? gnss imu-check tells more.',
     noFit: 'Enough satellites, but no attitude fits. Looking for the reason, 10 s or so. If it stays, check the places and walls nearby.', rarely: 'An attitude only now and then, and it may be wrong. Looking for the reason, 10 s or so.',
   },
 };

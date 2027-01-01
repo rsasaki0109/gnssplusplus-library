@@ -32,6 +32,7 @@ export function judge(status) {
     if (swaps.every((moved) => moved.length === 2)) say('swapped', 'bad', { pairs: swaps.map((moved) => moved[0]) }); else say('order', 'bad', { moved: swaps[0] });
   } else if (status.without >= 0) say('oddOne', 'bad', { n: status.without + 1 });
   else if (!solving && status.epochs > 0 && !findings.length) say(status.fixed ? 'rarely' : 'noFit', 'wait');
+  if (status.imu_fits === false) say('imuMisfit', 'bad');
   // An antenna that does not fit is not good, however strong its signals.
   for (const f of findings) { if (f.key === 'swapped' && f.pairs.length === 1) for (const n of f.pairs[0]) antennas[n - 1].state = 'bad'; if (f.key === 'order') for (const [n] of f.moved) antennas[n - 1].state = 'bad'; if (f.key === 'oddOne') antennas[f.n - 1].state = 'bad'; }
   return { antennas, findings, ready: solving && !findings.length, solving };

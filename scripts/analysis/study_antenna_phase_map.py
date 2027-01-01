@@ -30,10 +30,11 @@ import simulate_drone_flight as flight  # noqa: E402
 GNSS = [sys.executable, str(ROOT / "apps" / "gnss.py")]
 
 
-def run(folder: Path, *command) -> None:
+def run(folder: Path, *command) -> str:
     done = subprocess.run([*GNSS, *map(str, command)], cwd=folder, capture_output=True, text=True)
     if done.returncode:
         raise RuntimeError(done.stderr[-500:])
+    return done.stderr
 
 
 def fly(folder: Path, seed: int, places, seconds: float, agility: float, tow: float) -> None:

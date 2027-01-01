@@ -397,16 +397,16 @@ faster than that comes out as slow turns that are not there, and four antennas w
 **Simulated**, 12 vehicles, flights and reflections as in the section above, IMU at 200 Hz, two-bladed 10 inch propellers at 85 turns a second in the hover,
 so that the blades pass some 200 times a second in the faster parts (`scripts/analysis/study_vibration.py --first 301`). Angle error, 95 %:
 
-| | Antennas | With IMU | With IMU, `--imu-check on` |
-|---|---|---|---|
-| No vibration | 1.50° | 0.43° | 0.44° |
-| 15 m/s², IMU gives moments | 1.50° | 4.17° | 2.17° |
-| 30 m/s² | 1.50° | 8.05° | 1.58° |
-| 60 m/s² | 1.51° | 12.38° | 1.56° |
-| 30 m/s², IMU gives means | 1.50° | 0.42° | 0.43° |
-| Gyro 1 deg/s off once the rotors run | 1.50° | 0.74° | 0.96° |
-| 3 deg/s | 1.50° | 2.14° | 1.29° |
-| 13 deg/s | 1.50° | 14.44° | 1.46° |
+| | Antennas | With IMU | With IMU, `--imu-check on` | Warned |
+|---|---|---|---|---|
+| No vibration | 1.50° | 0.43° | 0.44° | 0 of 12 |
+| 15 m/s², IMU gives moments | 1.50° | 4.17° | 2.17° | 5 of 12 |
+| 30 m/s² | 1.50° | 8.05° | 1.58° | 12 of 12 |
+| 60 m/s² | 1.51° | 12.38° | 1.56° | 12 of 12 |
+| 30 m/s², IMU gives means | 1.50° | 0.42° | 0.43° | 0 of 12 |
+| Gyro 1 deg/s off once the rotors run | 1.50° | 0.74° | 0.96° | 0 of 12 |
+| 3 deg/s | 1.50° | 2.14° | 1.29° | 2 of 12 |
+| 13 deg/s | 1.50° | 14.44° | 1.46° | 12 of 12 |
 
 - The samples of this IMU fall exactly on the GNSS epochs. With 12 other vehicles and samples 1 ms after them, as an IMU on its own clock has them, means at 30 m/s² give 0.44°,
   like no vibration (0.42°): the IMU is interpolated to the epoch. Until 2027 it was not, and this gave 5.76°. On six real drives (PPC-Dataset, one antenna, each with six
@@ -416,7 +416,12 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
   If another bias of the gyro explains the difference, it takes that one and trusts the IMU again: with 3 deg/s the error from 20 s on is within 0.81°.
 - **It is a safety net, not a cure.** At 15 m/s² the result is still worse than without the IMU, for the turns that are not there change their
   speed all the time and are no bias. With a gyro that is only 1 deg/s off it is a little worse than without the option.
-- `multi-antenna` warns when the IMU counted for less at more than a tenth of the epochs. That also happened without vibration, for 5 to 6 of 36 vehicles.
+- **Without any option the program warns of an IMU that does not fit** (`multi-antenna` and `multi-antenna-live`, three antennas or more): once the gyro has contradicted
+  the antennas by more than the noise of both for 5 of the last 20 s. The attitude stays the same. Over 48 simulated flights of 40 s (the 12 above and `--first 501 --vehicles 36`) it told of no sound
+  IMU, of all 48 at 30 m/s² and of all with 13 deg/s, 15 to 25 s after the start as a rule, **but of only 32 of 48 at 15 m/s²** and 5 of 48 with 3 deg/s. So no warning is no proof: [check it on the ground](multi_antenna_hardware.md#did-it-work).
+- It also warns of an IMU whose axes are not those of the antennas: turned by 2 deg for 20 of 36 vehicles, by 3 deg for 35. It cannot say which of the reasons it is.
+- **The real IMU of a car** raised no false alarm in 29 parts of 3 minutes (PPC-Dataset; the four antennas that move with it are simulated), nor between simulated walls of 30 m. With a false
+  turn of 3 deg/s back and forth added it warned of 29 and 26 of 29 (`scripts/analysis/study_imu_misfit_car.py`).
 - It needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
 - It was tuned on 36 other vehicles: there 1.95° at 15 m/s² (antennas 1.92°), 0.92° at 1 deg/s and 1.59° at 3 deg/s.
 - The levels are standard deviations of the accelerometer: [ArduPilot](https://ardupilot.org/copter/docs/common-measuring-vibration.html) calls less than
@@ -554,9 +559,10 @@ do when something is wrong:
 | weaker than the others | by 6 dB or more in the middle of the satellites they share |
 | collecting orbits | known for fewer than 5 satellites |
 | swapped, or in another order | another order fits at 80 % of the epochs or more, and clearly better than the places given |
+| the IMU does not fit | the [warning](#rotors-that-shake-the-imu) above, until the IMU has fitted for 20 s |
 | only one antenna does not fit | the places given fit at 40 % of the epochs at most, and without that antenna at 80 % or more (four or more antennas) |
 
-The last two take 8 to 10 s. They also look when there is an attitude, for it can be a wrong one: a square at rest with
+Swapped antennas and a single one that does not fit take 8 to 10 s to find. The check also looks when there is an attitude, for it can be a wrong one: a square at rest with
 opposite corners swapped gave a steady attitude, tilted by 10 to 65°, at about half of the headings tried. In two minutes of a [real recording](#one-real-recording) four
 ways of swapping cables were named correctly, and in 24 minutes of it with the right places, for four choices of antennas, nobody was blamed. **What it cannot see:** an order that is the same shape turned, such as all four cables of a square moved on by one. That
 gives a good attitude with a wrong heading. With opposite corners of a square swapped it names both pairs, for either fits. Of five antennas or more only pairs are tried.
