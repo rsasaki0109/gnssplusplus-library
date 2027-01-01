@@ -470,6 +470,10 @@ export function buildMultiAntennaCommand(opts) {
     const rest = finite(opts.rest);
     if (rest !== null) cmd.flag('--rest', rest);
   }
+  if (opts.imuCheck) {
+    if (!opts.imu || antennas.length < 3) throw new Error('doubting the IMU needs one, and at least three antennas');
+    cmd.flag('--imu-check', 'on');
+  }
   if (opts.reflections === 'drop') {
     if (!opts.imu) throw new Error('leaving out reflections needs an IMU');
     cmd.flag('--reflections', 'drop');

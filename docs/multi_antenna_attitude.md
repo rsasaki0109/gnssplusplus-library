@@ -389,6 +389,8 @@ Where the map moves the attitude by more than a degree it is read again at the n
 [Film](rotor_shake.mp4) (23 s, no sound), all simulated: one of 12 other vehicles at 30 m/s², with `--imu-check` as it was before it also measured the bias again. The shaking is drawn 200 times larger and 40 times slower,
 the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the rest of the town is made up. Made with `scripts/promo/rotor_shake/`.
 
+[Try it in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html#imu=1&shake=30&t=20): one flight, with the vibration and the IMU as you set them.
+
 **Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
 faster than that comes out as slow turns that are not there, and four antennas with such an IMU are worse than without.
 

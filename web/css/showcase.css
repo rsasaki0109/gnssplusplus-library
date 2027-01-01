@@ -312,3 +312,9 @@ body.daylight {
 .echo #worst b { display: block; font-size: 34px; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .echo .card h2 { margin-top: 12px; }
 @media (max-width: 600px) { .echo .scene { aspect-ratio: 4 / 5; } .echo #meter { left: 8px; top: 8px; padding: 6px 10px 8px; font-size: 12.5px; max-width: 58%; } .echo #meter b { font-size: 34px; } .echo #switch { flex-wrap: nowrap; gap: 8px; } .echo #switch .btn { flex: 1; padding: 8px 4px; font-size: 13px; margin: 0; } }
+
+/* drone.html: the vibration of the rotors */
+.shake .level { display: flex; gap: 12px; align-items: center; margin: 8px 0 12px; }
+.shake .level input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.shake .level output { min-width: 5em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.shake .check { display: flex; gap: 8px; align-items: center; margin: 12px 0 8px; }

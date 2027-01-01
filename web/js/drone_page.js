@@ -6,6 +6,7 @@ import { townDetail } from './cityscape.js';
 import { buildMultiAntennaCommand } from './commands.js';
 import { ANTENNA_COLORS, makeDroneView, wireView } from './droneview.js';
 import { attitudeAt, DRONE_SAMPLE, errorSummary, GAP_S, headingChange, kindOf, median, parseFlight, START_S, STILL_S, TURN_SAMPLE } from './flight_data.js';
+import { rotorShake } from './rotor_shake.js';
 import { $, $$, currentLang, download, downloadCanvas, readHash, run, sample, setLanguage, setupLanguage, t, text, writeHash } from './showcase.js';
 
 const I18N = {
@@ -19,6 +20,7 @@ const I18N = {
     now: 'この時刻：衛星{n}機', nowError: '・本当の姿勢との差 {e}°', nowNone: 'この時刻の姿勢は決まっていません。', nowHeld: '3Dは直前の姿勢のままです。',
     resultTitle: '計算の結果', computing: '計算中…', verdictError: '95%の時間で誤差 {e}° 以内', verdictShare: '{p}%の時刻で姿勢が決まった', verdictTurn: '約90°の回転を {a}° と計算', none: '姿勢が決まった時刻がない',
     detail: '{all}時刻のうち{n}時刻で姿勢が決まり、計算は{s}秒でした。', detailScore: '誤差は離陸後（開始{f}秒以降）の値です。', detailTurn: '回転の前と後、止まっている{s}秒ずつの向きを比べました。', detailOwn: '推定誤差の中央値は左右 {r}°・前後 {p}°・向き {h}°です。', detailNone: 'アンテナの位置と順番、観測データの時刻、L1の搬送波位相が入っているかを確かめてください。',
+    shakeTitle: 'ロータの揺れを加える', moments: 'IMUが瞬間の値を出す', means: 'IMUが平均の値を出す', doubt: 'アンテナと合わないときIMUを疑う', shakeNone: 'なし', shakeLevel: '{v} m/s²', shakeNote: 'IMUに伝わる揺れです。羽根の揺れが毎秒200回近くになり、IMUの読み取り回数と重なると、瞬間の値ではゆっくりした回転に見えます。30 m/s²未満が普通、60を超えるとほぼ必ず問題になる、という目安があります（ArduPilot）。', doubted: 'IMUを疑ったのは{n}時刻です。', saveImu: '揺れを加えたIMUデータを保存',
     without: 'アンテナだけ', with: 'IMUも使う', errorTitle: '本当の姿勢との差', solved: '計算', truth: '本当の姿勢', saveCsv: '結果をCSVで保存', savePng: '画像を保存', command: '同じ計算をするコマンド',
     ownTitle: '自分のデータで計算する', dropTitle: 'ファイルをまとめてここに置く／タップして選ぶ', dropKinds: '各アンテナの観測データと航法データ（RINEX）。IMUのCSVはなくても可', dropPrivate: 'ファイルはこのブラウザの中だけで読みます。外には送りません。',
     ownFiles: '観測データ {n}個、航法データ {nav}、IMU {imu}', absent: 'なし', placeNote: '機体の上での各アンテナの位置を、同じ1点から測ってメートルで入れてください。IMUを使うときは、IMUの位置が基準です。', forward: '前', left: '左', up: '上', rest: 'はじめに止まっている時間', compute: 'この位置で計算する', backToSample: '見本に戻す',
@@ -40,6 +42,7 @@ const I18N = {
     now: 'At this moment: {n} satellites', nowError: ', {e}° from the truth', nowNone: 'No attitude at this moment.', nowHeld: ' The 3D view keeps the last one.',
     resultTitle: 'Result', computing: 'Computing…', verdictError: 'Within {e}° for 95% of the time', verdictShare: 'Attitude at {p}% of the epochs', verdictTurn: 'A turn of about 90° comes out as {a}°', none: 'No attitude at any epoch',
     detail: 'Attitude at {n} of {all} epochs, computed in {s} s.', detailScore: 'The error counts from {f} s on, after take-off.', detailTurn: 'Heading while standing still, {s} s before and after the turn.', detailOwn: 'Median estimated error: roll {r}°, pitch {p}°, heading {h}°.', detailNone: 'Check the places and the order of the antennas, the times of the observations, and that they hold L1 carrier phase.',
+    shakeTitle: 'Let the rotors shake', moments: 'IMU gives moments', means: 'IMU gives means', doubt: 'Doubt the IMU where it contradicts the antennas', shakeNone: 'none', shakeLevel: '{v} m/s²', shakeNote: 'The vibration that reaches the IMU. The blades pass nearly 200 times a second, as often as the IMU is read: values of single moments then look like a slow turn. As a rule of thumb, less than 30 m/s² is normal and more than 60 nearly always a problem (ArduPilot).', doubted: 'The IMU was doubted at {n} of them.', saveImu: 'Save the shaken IMU data',
     without: 'Antennas only', with: 'With IMU', errorTitle: 'Difference from the truth', solved: 'computed', truth: 'truth', saveCsv: 'Save result as CSV', savePng: 'Save image', command: 'The command for the same computation',
     ownTitle: 'Use your own data', dropTitle: 'Drop all files here, or tap to choose', dropKinds: 'observations of every antenna and a navigation file (RINEX); an IMU CSV if you have one', dropPrivate: 'The files are read in this browser only. Nothing is sent.',
     ownFiles: '{n} observation files, navigation {nav}, IMU {imu}', absent: 'none', placeNote: 'Enter where each antenna is on the vehicle, in metres from one common point. With an IMU, that point is the IMU.', forward: 'Forward', left: 'Left', up: 'Up', rest: 'Standing still at the start for', compute: 'Compute', backToSample: 'Back to the sample',
@@ -52,6 +55,7 @@ const I18N = {
     credits: 'The town has no part in the computation. Building outlines and heights: Project PLATEAU (Shinjuku, Tokyo), MLIT, modified, CC BY 4.0; windows, streets, cars, trees and the town around them are made up. 3D drawing: three.js (MIT licence).',
   },
 };
+const [FLIGHT_IMU, SHAKEN_IMU] = ['drone_imu.csv', 'drone_imu_shaken.csv'];
 const ANGLES = ['roll', 'pitch', 'heading'];
 const [TEAL, GREY, RED] = ['#00897b', '#8b8a86', '#c2491d'];
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -62,6 +66,9 @@ let truth = null; // of the simulated flight
 let job = null; // what is computed: { files, nav, antennas, imuFile, imu (used), rest, own (no truth), data ('flight', 'turn' or null for own files) }
 let result = null; // { flight, all, seconds, errors, csv, start, end } of the job
 let problem = null; // [key, vars]
+let alone = null; // errors of the simulated flight without IMU, to compare
+let shaker = null;
+const shake = { level: 0, means: false, doubt: false }; // of the simulated flight
 let choice = null; // own files waiting for the places: { files, obs, nav, imu }
 let [question, time, playing, stamp, queued, moved, spin] = [0, 0, false, 0, false, 0, 0];
 
@@ -69,12 +76,13 @@ let [question, time, playing, stamp, queued, moved, spin] = [0, 0, false, 0, fal
 async function compute(next) {
   job = next; result = null; problem = null; question += 1; const mine = question; labels(); redraw();
   try {
-    const cmd = buildMultiAntennaCommand({ nav: job.nav, antennas: job.antennas, imu: job.imu ? job.imuFile : null, rest: job.data ? null : job.rest, out: 'attitude.csv' });
+    const cmd = buildMultiAntennaCommand({ nav: job.nav, antennas: job.antennas, imu: job.imu ? job.imuFile : null, rest: job.data ? null : job.rest, imuCheck: job.imuCheck, out: 'attitude.csv' });
     $('#cmdline').textContent = cmd.commandLine; const files = await job.files(cmd.inputs); if (mine !== question) return;
     const ran = await run(cmd, files); if (mine !== question) return; // another computation was asked for meanwhile
     const csv = ran.outputs.get('attitude.csv'), flight = parseFlight('attitude.csv', text(csv));
     const all = Number((/^(\d+) epochs/m.exec(ran.log.join('\n')) || [])[1]) || flight.n; const score = !job.own && truth;
     result = { flight, csv, all, seconds: ran.elapsedMs / 1000, errors: score ? errorSummary(flight, truth) : null, start: score ? truth.t[0] : flight.t[0], end: score ? truth.t[truth.n - 1] : flight.t[flight.n - 1] };
+    if (job.data === 'flight' && !job.imu) alone = result.errors; result.doubted = Number((/IMU doubted at (\d+)/.exec(ran.log.join('\n')) || [])[1]) || 0;
     time = Math.min(time, length()); $('#seek').max = String(length());
   } catch (error) { if (mine !== question) return; console.warn(error); problem = ['failed', { msg: error.message }]; }
   labels(); redraw();
@@ -88,11 +96,22 @@ async function openTurn() {
   choice = null; $('#own').hidden = true; showPlaces(TURN_SAMPLE.antennas.map((a) => a.place)); view?.stand(true);
   await compute({ ...TURN_SAMPLE, own: true, data: 'turn', imuFile: null, imu: false, files: fetchSamples });
 }
+/** The files of the flight, the IMU with the vibration that is set. */
+async function flightFiles(list) {
+  const { level, means } = shake, files = await fetchSamples(list.map((name) => (name === SHAKEN_IMU ? FLIGHT_IMU : name))); if (!list.includes(SHAKEN_IMU)) return files;
+  shaker ||= rotorShake(await files.get(FLIGHT_IMU).text()); return files.set(SHAKEN_IMU, new Blob([shaker.shaken(level, means)], { type: 'text/csv' }));
+}
+/** The errors without IMU, if they were not computed yet. The page does without them if this fails. */
+async function compareAlone() {
+  if (alone || !truth) return;
+  try { const cmd = buildMultiAntennaCommand({ ...DRONE_SAMPLE, out: 'attitude.csv' }), ran = await run(cmd, await fetchSamples(cmd.inputs)); alone = errorSummary(parseFlight('attitude.csv', text(ran.outputs.get('attitude.csv'))), truth); labels(); redraw(); } catch (error) { console.warn(error); }
+}
 async function openSample(imu) {
   choice = null; const names = ['drone_truth.csv'];
   try { if (!truth) truth = parseFlight(names[0], await (await sample(names[0])).text()); } catch (error) { problem = ['failed', { msg: error.message }]; labels(); return; }
   if (view) { view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); view.stand(false); } $('#own').hidden = true;
-  await compute({ ...DRONE_SAMPLE, own: false, data: 'flight', imuFile: 'drone_imu.csv', imu, files: fetchSamples });
+  await compute({ ...DRONE_SAMPLE, own: false, data: 'flight', imuFile: shake.level ? SHAKEN_IMU : FLIGHT_IMU, imu, imuCheck: imu && shake.doubt, files: flightFiles });
+  if (imu && job.data === 'flight' && result) compareAlone();
 }
 
 // ---------------------------------------------------------------- own files
@@ -128,17 +147,21 @@ function labels() {
   const data = job ? job.data : 'flight'; for (const b of $$('#samples button')) b.setAttribute('aria-pressed', String(b.dataset.sample === data));
   $('#caveat').textContent = data ? t(data === 'turn' ? 'caveatTurn' : 'caveat') : ''; $('#source').hidden = data !== 'turn'; $('#methods').hidden = data === 'turn';
   for (const b of $$('#methods button')) { const imu = b.dataset.imu === '1'; b.setAttribute('aria-pressed', String(Boolean(job) && Boolean(job.imu) === imu)); b.disabled = !job || (imu ? !job.imuFile : job.antennas.length < 3); }
+  $('#shake-box').hidden = data !== 'flight'; $('#shake').value = String(shake.level); $('#shake-value').textContent = shake.level ? t('shakeLevel', { v: shake.level }) : t('shakeNone'); $('#doubt').checked = shake.doubt; $('#save-imu').hidden = !shake.level;
+  for (const b of $$('#gives button')) b.setAttribute('aria-pressed', String((b.dataset.means === '1') === shake.means));
   if (choice) $('#own-files').textContent = t('ownFiles', { n: choice.obs.length, nav: choice.nav, imu: choice.imu || t('absent') });
   $('#status').textContent = problem ? t(...problem) : ''; $('#status').classList.toggle('error', Boolean(problem)); $('#save-csv').disabled = !result; $('#play').disabled = !length(); $('#error-box').hidden = Boolean(job && job.own);
   const names = [['solved', TEAL], ...(job && job.own ? [] : [['truth', GREY]])]; $('#names').replaceChildren(...names.map(([key, color]) => { const s = document.createElement('span'), i = document.createElement('i'); i.style.background = color; s.append(i, t(key)); return s; }));
+  $('#error-names').replaceChildren(...(comparing() ? [['with', RED], ['without', GREY]] : []).map(([key, color]) => { const s = document.createElement('span'), i = document.createElement('i'); i.style.background = color; s.append(i, t(key)); return s; }));
   const [verdict, detail] = [$('#verdict'), $('#detail')]; detail.textContent = '';
   if (!result) { verdict.textContent = problem && job ? '–' : t('computing'); return; }
   const { flight: f, errors, all, seconds } = result; if (!f.n) { verdict.textContent = t('none'); detail.textContent = t('detailNone'); return; }
   verdict.textContent = job.data === 'turn' ? t('verdictTurn', { a: Math.abs(headingChange(f)).toFixed(1) }) : errors ? t('verdictError', { e: errors.p95.toFixed(1) }) : t('verdictShare', { p: Math.floor((100 * f.n) / all) });
-  detail.textContent = `${t('detail', { n: f.n, all, s: seconds.toFixed(1) })} ${job.data === 'turn' ? t('detailTurn', { s: STILL_S }) : errors ? t('detailScore', { f: START_S }) : t('detailOwn', { r: median(f.rollSigma).toFixed(1), p: median(f.pitchSigma).toFixed(1), h: median(f.headingSigma).toFixed(1) })}`;
+  detail.textContent = `${t('detail', { n: f.n, all, s: seconds.toFixed(1) })} ${job.data === 'turn' ? t('detailTurn', { s: STILL_S }) : errors ? t('detailScore', { f: START_S }) : t('detailOwn', { r: median(f.rollSigma).toFixed(1), p: median(f.pitchSigma).toFixed(1), h: median(f.headingSigma).toFixed(1) })}${result.doubted ? ` ${t('doubted', { n: result.doubted })}` : ''}`;
   save();
 }
-function save() { writeHash({ data: job.data === 'turn' ? 'turn' : '', imu: !job.own && job.imu ? 1 : '', t: job.data && time && !playing ? time.toFixed(1) : '', lang: currentLang() }); }
+const comparing = () => Boolean(alone && job && job.data === 'flight' && job.imu);
+function save() { const on = job.data === 'flight' && job.imu; writeHash({ data: job.data === 'turn' ? 'turn' : '', imu: !job.own && job.imu ? 1 : '', shake: on && shake.level ? shake.level : '', means: on && shake.means ? 1 : '', doubt: on && shake.doubt ? 1 : '', t: job.data && time && !playing ? time.toFixed(1) : '', lang: currentLang() }); }
 
 function redraw() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 function frame(now) {
@@ -161,7 +184,7 @@ function charts(at, solved, real, own, error) {
     const series = [[own ? null : truth, GREY, real], [flight, TEAL, solved]].flatMap(([f, color, state]) => (!f ? [] : key === 'heading' ? turns(f).map((part, i) => ({ ...part, sigma: null, color, now: state && !i ? state.heading : null })) : [{ t: f.t, value: f[key], sigma: null, color, now: state && state[key] }]));
     drawChart($(`#${key}-chart`), { ...common, series });
   }
-  if (errors && errors.t.length) drawChart($('#error-chart'), { ...common, floor: 0, series: [{ t: errors.t, value: errors.value, sigma: null, color: RED, now: error }] });
+  if (errors && errors.t.length) drawChart($('#error-chart'), { ...common, floor: 0, series: [...(comparing() ? [{ t: alone.t, value: alone.value, sigma: null, color: GREY, now: null }] : []), { t: errors.t, value: errors.value, sigma: null, color: RED, now: error }] });
 }
 /** The heading as pieces between 0 and 360 degrees, so that no line jumps from one end to the other. */
 function turns(f) {
@@ -179,6 +202,9 @@ async function main() {
   try { const town = await backdrop; view = makeDroneView($('#scene'), { town: town && { buildings: town.buildings, slim: townDetail() } }); view.setPlaces(DRONE_SAMPLE.antennas.map((a) => a.place)); wireView($('#scene'), view, redraw); } catch (error) { console.warn(error); view = null; $('#scene').hidden = true; $('#no-webgl').hidden = false; }
   $('#play').addEventListener('click', () => setPlaying(!playing)); $('#seek').addEventListener('input', (e) => { if (playing) setPlaying(false); seek(Number(e.target.value)); }); $('#seek').addEventListener('change', () => job && save());
   for (const b of $$('#methods button')) b.addEventListener('click', () => { const imu = b.dataset.imu === '1'; if (job.own) compute({ ...job, imu }); else openSample(imu); });
+  $('#save-imu').addEventListener('click', async () => download(SHAKEN_IMU, (await flightFiles([SHAKEN_IMU])).get(SHAKEN_IMU)));
+  $('#shake').addEventListener('input', (e) => { const v = Number(e.target.value); $('#shake-value').textContent = v ? t('shakeLevel', { v }) : t('shakeNone'); }); $('#shake').addEventListener('change', (e) => { shake.level = Number(e.target.value); openSample(true); });
+  for (const b of $$('#gives button')) b.addEventListener('click', () => { shake.means = b.dataset.means === '1'; openSample(true); }); $('#doubt').addEventListener('change', (e) => { shake.doubt = e.target.checked; openSample(true); });
   for (const b of $$('#samples button')) b.addEventListener('click', () => { time = 0; if (b.dataset.sample === 'turn') openTurn(); else openSample(false); });
   for (const c of $$('.angle-chart')) c.addEventListener('click', (e) => { const r = c.getBoundingClientRect(); if (length()) seek(((e.clientX - r.left - 48) / (r.width - 56)) * length()); });
   $('#files').addEventListener('change', async (e) => { const list = [...e.target.files]; e.target.value = ''; await take(list); });
@@ -186,7 +212,7 @@ async function main() {
   $('#compute').addEventListener('click', () => computeOwn(Boolean(choice.imu))); $('#sample').addEventListener('click', () => { time = 0; openSample(false); });
   $('#save-csv').addEventListener('click', () => download('attitude.csv', new Blob([result.csv], { type: 'text/csv' }))); $('#save-png').addEventListener('click', () => downloadCanvas($('#scene'), 'drone_attitude.png'));
   for (const b of $$('[data-lang]')) b.addEventListener('click', () => { setLanguage(b.dataset.lang); labels(); redraw(); });
-  window.addEventListener('resize', redraw); labels(); const from = Number(hash.t); const turn = hash.data === 'turn'; await (turn ? openTurn() : openSample(hash.imu === '1'));
+  window.addEventListener('resize', redraw); const level = Math.round(Number(hash.shake) / 5) * 5; Object.assign(shake, { level: level > 0 ? Math.min(60, level) : 0, means: hash.means === '1', doubt: hash.doubt === '1' }); labels(); const from = Number(hash.t); const turn = hash.data === 'turn'; await (turn ? openTurn() : openSample(hash.imu === '1'));
   if (hash.t && Number.isFinite(from)) seek(from); else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) { seek(turn ? STILL_S : 12); setPlaying(true); }
 }
 
