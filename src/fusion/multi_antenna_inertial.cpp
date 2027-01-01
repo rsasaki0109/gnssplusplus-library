@@ -41,7 +41,13 @@ constexpr int kDropped = 4;              // satellites
 constexpr double kCheckS = 8.0;       // over the last seconds: slow errors only show after some
 constexpr double kCheckHoldS = 8.0;   // what was found fades with this time
 constexpr double kCheckAddedS = 8.0;  // of it at once, for what was missed meanwhile
-constexpr double kExplained = 5.0;    // times the variance of the antennas
+constexpr double kExplained = 4.0;    // times the variance of the antennas
+constexpr double kTiltRad = 0.006;      // at most: an attitude off by this looks like an acceleration
+constexpr double kSameErrorS = 2.0;     // the errors of the antennas stay about the same for so long
+constexpr double kAnyBias = 0.3;        // rad/s, to start the fit with
+constexpr double kShifted = 3.0;        // standard deviations
+constexpr double kLeft = 0.1;           // of the excess, if it was a shift of the bias
+constexpr double kShiftAgainS = 20.0;   // sooner it is no shift
 constexpr double kSeenInformation = 100.0;  // rad^-2, of the axis the antennas see worst
 
 /// The value most of the others agree with, each within its `reach`; on a circle of length `turn` if that is above 0.
@@ -69,21 +75,86 @@ double agreed(const std::vector<double>& values, const std::vector<double>& reac
 }
 }
 
-void IntegralCheck::add(double time, const Eigen::Vector3d& off, double variance) {
+void IntegralCheck::fit(std::size_t from, const Eigen::Vector3d& bias, const Eigen::Matrix3d& covariance) {
+    const double n = static_cast<double>(points_.size() - from);
+    Eigen::Matrix3d turned = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d off = Eigen::Vector3d::Zero();
+    for (std::size_t k = from; k < points_.size(); ++k) {
+        turned += points_[k].turned / n;
+        off += points_[k].off / n;
+    }
+    const double dt = std::max((points_.back().time - points_[from].time) / (n - 1.0), 1e-3);
+    Eigen::Matrix3d a = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d b = Eigen::Vector3d::Zero();
+    for (std::size_t k = from; k < points_.size(); ++k) {
+        const double w = 3.0 / (points_[k].variance * std::max(1.0, kSameErrorS / dt));
+        const Eigen::Matrix3d j = points_[k].turned - turned;
+        a += w * j.transpose() * j;
+        b -= w * j.transpose() * (points_[k].off - off);
+    }
+    const Eigen::Matrix3d before = covariance + kAnyBias * kAnyBias * Eigen::Matrix3d::Identity();
+    bias_covariance_ = (a + before.inverse()).inverse();
+    bias_ = bias + bias_covariance_ * (b - a * bias);
+}
+
+double IntegralCheck::misfit(std::size_t from, const Eigen::Vector3d& bias) const {
+    double most = 0.0;
+    const Point& now = points_.back();
+    for (std::size_t k = from; k + 1 < points_.size(); ++k) {
+        const Point& p = points_[k];
+        const double explained = now.variance + p.variance + std::pow(now.drift - p.drift, 2);
+        const double beyond = (now.off - p.off + (now.turned - p.turned) * bias).squaredNorm() - kExplained * explained;
+        most = std::max(most, beyond / std::max(now.time - p.time, 0.1));
+    }
+    return most;
+}
+
+void IntegralCheck::add(double time, const Eigen::Vector3d& off, double variance, double drift, const Eigen::Matrix3d& turned,
+                        const Eigen::Vector3d& bias) {
     while (!points_.empty() && time - points_.front().time > kCheckS + 1e-3) {
         points_.pop_front();
     }
-    double most = 0.0;
-    for (const Point& p : points_) {
-        const double beyond = (off - p.off).squaredNorm() - kExplained * (variance + p.variance);
-        most = std::max(most, beyond / std::max(time - p.time, 0.1));
-    }
-    const double before = excess(time);
-    if (most >= before) {
-        excess_ = most;
+    points_.push_back({time, off, variance, drift, turned});
+    raise(time, misfit(0, bias));
+}
+
+void IntegralCheck::raise(double time, double excess_now) {
+    if (excess_now >= excess(time)) {
+        excess_ = excess_now;
         excess_time_ = time;
     }
-    points_.push_back({time, off, variance});
+}
+
+bool IntegralCheck::shifted(const Eigen::Vector3d& bias, const Eigen::Matrix3d& covariance) {
+    const double most = points_.empty() ? 0.0 : misfit(0, bias);
+    if (most <= 0.0) {
+        return false;
+    }
+    const double time = points_.back().time;
+    for (const double seconds : {8.0, 6.0, 4.0, 3.0, 2.0}) {
+        std::size_t from = 0;
+        while (time - points_[from].time > seconds + 1e-3) {
+            ++from;
+        }
+        if (points_.size() - from < 5) {
+            return false;
+        }
+        fit(from, bias, covariance);
+        const Eigen::Vector3d d = bias_ - bias;
+        const double left = misfit(from, bias_);
+        if (left > kLeft * most || d.dot((covariance + bias_covariance_).ldlt().solve(d)) < kShifted * kShifted) {
+            continue;
+        }
+        if (!shift_time_ || time - *shift_time_ > kShiftAgainS) {
+            // The IMU is as good as before: forget the doubt.
+            excess_ = left;
+            excess_time_ = time;
+            points_.erase(points_.begin(), points_.begin() + static_cast<std::ptrdiff_t>(from));
+        }
+        shift_time_ = time;
+        return true;
+    }
+    return false;
 }
 
 double IntegralCheck::excess(double time) const {
@@ -130,8 +201,10 @@ void MultiAntennaInertial::propagate(const Eigen::Vector3d& gyro, const Eigen::V
     double gyro_variance = config_.gyro_noise * config_.gyro_noise;
     double accel_variance = config_.accel_noise * config_.accel_noise;
     if (config_.check_imu) {
-        turned_ = (turned_ * smallAngleQuaternion(dt * w)).normalized();
-        gained_ += dt * (middle * f + kGravity);
+        turned_ = (turned_ * smallAngleQuaternion(dt * gyro)).normalized();
+        gained_ += dt * (middle * accel + kGravity);
+        axes_ += dt * middle;
+        tilted_ += dt * 9.80665 * std::min(kTiltRad, std::sqrt(p_.topLeftCorner<2, 2>().trace()));
         check_clock_ += dt;
         gyro_variance = std::max(gyro_variance, turn_check_.excess(check_clock_));
         accel_variance = std::max(accel_variance, velocity_check_.excess(check_clock_));
@@ -318,7 +391,15 @@ void MultiAntennaInertial::checkTurn(const MultiAntennaFix& fix) {
     }
     seen_ = q;
     turned_.setIdentity();
-    turn_check_.add(check_clock_, turned_off_, fix.information.inverse().trace() * std::max(1.0, fix.chi2 / std::max(fix.dof, 1)));
+    turn_check_.add(check_clock_, turned_off_, fix.information.inverse().trace() * std::max(1.0, fix.chi2 / std::max(fix.dof, 1)),
+                    0.0, axes_, bg_);
+    if (turn_check_.shifted(bg_, p_.block<3, 3>(6, 6))) {
+        const Eigen::Vector3d d = turn_check_.bias() - bg_;
+        p_.block<3, 3>(6, 6) += d * d.transpose() + turn_check_.biasCovariance();
+        Eigen::MatrixXd h = Eigen::MatrixXd::Zero(3, 12);
+        h.block<3, 3>(0, 6).setIdentity();
+        update(h, d, turn_check_.biasCovariance());
+    }
 }
 
 void MultiAntennaInertial::restart(const MultiAntennaFix& alone, const GNSSTime& time) {
@@ -650,7 +731,7 @@ MultiAntennaFix MultiAntennaInertial::processEpoch(const MultiAntennaEpoch& give
         h.block<3, 3>(0, 3).setIdentity();
         if (config_.check_imu) {
             const double before = velocity_check_.excess(check_clock_);
-            velocity_check_.add(check_clock_, velocity - gained_, covariance.trace());
+            velocity_check_.add(check_clock_, velocity - gained_, covariance.trace(), tilted_, axes_, ba_);
             const double excess = velocity_check_.excess(check_clock_);
             p_.block<3, 3>(3, 3) += std::max(0.0, excess - before) * kCheckAddedS * Eigen::Matrix3d::Identity();
         }

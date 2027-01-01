@@ -54,7 +54,8 @@ struct MultiAntennaInertialConfig {
     /// what the antennas saw (their attitude needs three or more, the velocity
     /// one). Where they differ by more than the noise of the antennas
     /// explains, the IMU counts for as much less, down to the antennas alone:
-    /// vibration can look like slow turns once it is sampled. Not for places where walls reflect
+    /// vibration can look like slow turns once it is sampled. If another bias of
+    /// the gyroscope explains it, that one is taken instead. Not for places where walls reflect
     /// the signals: a wrong attitude of the antennas counts against the IMU.
     bool check_imu = false;
 };
@@ -63,9 +64,18 @@ struct MultiAntennaInertialConfig {
 /// change that was measured, beyond the noise of the measurements.
 class IntegralCheck {
 public:
-    /// `off`: measured less integrated value, neither ever set back.
-    /// `variance`: of the measurement, summed over the axes.
-    void add(double time, const Eigen::Vector3d& off, double variance);
+    /// `off`: measured less integrated value, neither ever set back and the
+    /// latter without any bias taken off. `variance`: of the measurement, summed
+    /// over the axes. `drift`: integral of an error the integrated value may
+    /// have for another reason. `turned`: integral of the rotation from body to
+    /// world: a bias b of the sensor makes -turned * b of `off`. `bias`: as known.
+    void add(double time, const Eigen::Vector3d& off, double variance, double drift, const Eigen::Matrix3d& turned,
+             const Eigen::Vector3d& bias);
+    /// Does another bias than this one explain the last seconds? If so bias() is that one,
+    /// and the excess found so far is forgotten, unless this happens again and again.
+    bool shifted(const Eigen::Vector3d& bias, const Eigen::Matrix3d& covariance);
+    const Eigen::Vector3d& bias() const { return bias_; }
+    const Eigen::Matrix3d& biasCovariance() const { return bias_covariance_; }
     /// Variance per second that explains it, 0 if the noise does.
     double excess(double time) const;
     void clear();
@@ -75,10 +85,19 @@ private:
         double time;
         Eigen::Vector3d off;
         double variance;
+        double drift;
+        Eigen::Matrix3d turned;
     };
+    void fit(std::size_t from, const Eigen::Vector3d& bias, const Eigen::Matrix3d& covariance);
+    double misfit(std::size_t from, const Eigen::Vector3d& bias) const;
+    void raise(double time, double excess_now);
+
     std::deque<Point> points_;
     double excess_ = 0.0;
     double excess_time_ = 0.0;
+    std::optional<double> shift_time_;
+    Eigen::Vector3d bias_ = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d bias_covariance_ = Eigen::Matrix3d::Identity();
 };
 
 /// Inertial attitude and velocity corrected by the carrier phase and Doppler
@@ -194,6 +213,8 @@ private:
     std::optional<Eigen::Quaterniond> seen_;                      // the last attitude of the antennas alone
     Eigen::Vector3d turned_off_ = Eigen::Vector3d::Zero();
     Eigen::Vector3d gained_ = Eigen::Vector3d::Zero();  // velocity, by the accelerometer
+    Eigen::Matrix3d axes_ = Eigen::Matrix3d::Zero();    // integral of the rotation from body to world
+    double tilted_ = 0.0;  // m/s, what an attitude slightly off adds to it
     int doubted_ = 0;
 };
 
