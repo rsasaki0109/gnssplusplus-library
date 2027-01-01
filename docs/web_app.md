@@ -63,6 +63,9 @@ Four standalone pages, made to be shared
 - [`echo.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/echo.html),
   a simulated drone between towers: signals that come off the walls tilt its computed attitude, and a switch leaves them
   out ([below](#signals-off-buildings)).
+- [`imu.html`](https://rsasaki0109.github.io/gnssplusplus-library/app/imu.html),
+  the check of an IMU recording that [`gnss imu-check`](multi_antenna_hardware.md#did-it-work) makes, in JavaScript: vibration and false turns
+  over time, and two simulated examples, an IMU that gives moments and one that gives means.
 
 Every run prints the equivalent `gnss ...` command, so a browser session can
 be repeated natively, for example on a larger dataset or in a script.

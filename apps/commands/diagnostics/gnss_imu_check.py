@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+# web/js/imu_check.js is the browser twin: change both.
 G = 9.80665
 WINDOW_S = 0.5
 HIGHPASS_HZ = 5.0  # as the vibration level of ArduPilot

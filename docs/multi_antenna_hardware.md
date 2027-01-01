@@ -214,6 +214,8 @@ gnss imu-check --imu flight.csv         # a recording that begins with 2 s at re
 gnss imu-check --imu tied.csv --tied    # the vehicle fixed to the ground while the motors ran
 ```
 
+Or [in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/imu.html), with charts; the file is not sent anywhere.
+
 Every point is judged `good`, `care`, `bad` or `unknown`:
 
 | | Any recording | With `--tied` |
@@ -244,6 +246,7 @@ A gyro 1 deg/s off got `care` and one 3 deg/s off `bad` every time, one 0.3 deg/
 
 - **It only holds for the speeds in the recording.** With rotors up to 80 turns a second the same IMU that gives moments got `good` in 23 of 24 at 15 m/s²: trouble starts where the blades
   pass about as often as the IMU is read.
+- **Run the motors up slowly.** In 26 s instead of 40 s, 3 of 12 IMUs that give moments got only `care` at 15 m/s².
 - `unknown` with a strong filter: so little vibration is left in the data that it could also have been a calm motor.
 - Not tried on a real drone. The simulated one shakes as in the air, not as on a rig.
 

@@ -7,7 +7,7 @@
 //   node scripts/docs/make_og_cards.mjs site pages/img [name ...]
 //
 // Writes og-sky.jpg, og-prop.jpg, og-spoof.jpg, og-logcheck.jpg, og-simulator.jpg, og-attitude.jpg, og-antennas.jpg, og-drone.jpg,
-// og-echo.jpg and og-home.jpg (the landing page, pages/index.html); the pages' og:image tags at them on the Pages site (pages/ is copied to the site root).
+// og-echo.jpg, og-imu.jpg and og-home.jpg (the landing page, pages/index.html); the pages' og:image tags at them on the Pages site (pages/ is copied to the site root).
 
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -134,6 +134,17 @@ const CARDS = [
     foot: 'ブラウザで動く（シミュレーション）<br><small>建物：国交省 PLATEAU（新宿区）を加工、CC&nbsp;BY&nbsp;4.0</small>',
   },
   {
+    name: 'imu',
+    url: 'imu.html#lang=ja&sample=moments',
+    css: '#charts { width: 646px; background: #0f172a; padding: 14px; } #readout { display: none; } .imu canvas.chart { height: 184px; }',
+    ready: () => /向きません/.test(document.querySelector('#verdict').textContent),
+    shot: '#charts',
+    title: 'その IMU、<br>姿勢計算に<br>使える？',
+    sub: 'CSVを置くだけ。揺れ、抜け、モーターによるずれを調べます。',
+    en: 'Check an IMU recording in your browser',
+    foot: 'ファイルは外に送りません<br>（絵はシミュレーション）',
+  },
+  {
     name: 'home',
     url: 'drone.html#lang=ja&t=16',
     closer: 1,
@@ -162,7 +173,10 @@ for (const card of CARDS.filter((c) => !names.length || names.includes(c.name)))
   } else {
     if (card.run) await demo.click(card.run);
     await demo.waitForFunction(card.ready, null, { timeout: 300000 });
-    if (card.css) await demo.addStyleTag({ content: card.css });
+    if (card.css) {
+      await demo.addStyleTag({ content: card.css });
+      await demo.evaluate(() => window.dispatchEvent(new Event('resize'))); // charts are drawn to size
+    }
     if (card.fill) {
       await demo.setViewportSize({ width: 1200, height: 630 });
       await demo.addStyleTag({ content: `${card.shot} { position: fixed !important; z-index: 9999; max-width: none !important; max-height: none !important; border-radius: 0 !important; ${Object.entries(card.fill).map(([k, v]) => `${k}: ${v}px !important`).join('; ')} }` });

@@ -11,7 +11,7 @@ import { $, $$, currentLang, download, downloadCanvas, readHash, run, sample, se
 
 const I18N = {
   ja: {
-    navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navEcho: '反射した電波を見破る', navGui: 'フル機能GUI', navDocs: '使い方',
+    navSky: '衛星見え方マップ', navProp: '電波伝搬シミュレーター', navSpoof: 'GPSスプーフィング実験', navLog: 'ログの妨害チェック', navSim: '信号シミュレータ', navAttitude: '車の姿勢3Dビューア', navAntennas: 'ドローンの傾き当て', navEcho: '反射した電波を見破る', navImu: 'IMU の記録チェック', navGui: 'フル機能GUI', navDocs: '使い方',
     pageTitle: 'アンテナのデータからドローンの姿勢を計算する | libgnss++', title: 'アンテナのデータからドローンの姿勢を計算する',
     lead: '機体に載せた複数のGNSSアンテナの観測データから、傾きと向きを計算して3Dで再生します。見本は、シミュレーションの飛行と、実際に記録したデータの2つです。',
     dataFlight: '飛行（シミュレーション）', dataTurn: '回転台（実際の記録）',
@@ -33,7 +33,7 @@ const I18N = {
     credits: '背景の街は計算と無関係です。ビルの形と高さ：国土交通省 Project PLATEAU（東京都新宿区）を加工して作成、CC BY 4.0。窓・道路・車・木と、そのまわりの街並みは想像です。3D表示: three.js（MIT ライセンス）。',
   },
   en: {
-    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navAntennas: 'Drone attitude from waves', navEcho: 'Signals off buildings', navGui: 'Full GUI', navDocs: 'How it works',
+    navSky: 'GNSS visibility map', navProp: 'Radio propagation', navSpoof: 'GPS spoofing demo', navLog: 'Check your log', navSim: 'Signal simulator', navAttitude: 'Car attitude in 3D', navAntennas: 'Drone attitude from waves', navEcho: 'Signals off buildings', navImu: 'Check your IMU', navGui: 'Full GUI', navDocs: 'How it works',
     pageTitle: 'Attitude of a drone from its antennas | libgnss++', title: 'Attitude of a drone from its antennas',
     lead: 'Computes tilt and heading from the observations of several GNSS antennas on one vehicle and replays them in 3D. Two samples: a simulated flight and a real recording.',
     dataFlight: 'Flight (simulated)', dataTurn: 'Turning platform (real)',

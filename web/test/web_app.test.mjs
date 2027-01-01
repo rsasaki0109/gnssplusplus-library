@@ -1,8 +1,8 @@
 // Unit tests for the browser app's pure modules (no wasm needed):
 //   node --test web/test/web_app.test.mjs
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -36,6 +36,7 @@ import {
 import {
   bestAndWorst, cellIndex, localClock, losClass, parseCityGrid, pdopClass, timeIndexForHour, timeStats, toLatLon, toLocal,
 } from '../js/skymap.js';
+import { checkImu, readImu } from '../js/imu_check.js';
 import { checkInterference, readLog } from '../js/interference.js';
 import { clock } from '../js/logcheckview.js';
 import { mp4File } from '../js/mp4.js';
@@ -1731,4 +1732,55 @@ test('drone page: kinds of files and the change of heading', () => {
   assert.equal(kindOf('hello'), null);
   const rows = Array.from({ length: 41 }, (_, i) => `${i},0,0,${(300 + (i < 10 ? 0 : i > 30 ? 90 : (i - 10) * 4.5)) % 360}`);
   assert.equal(headingChange(parseFlight('a.csv', `tow,roll_deg,pitch_deg,heading_deg\n${rows.join('\n')}\n`)), 90);
+});
+
+// ---------------------------------------------------------------- IMU check
+test('IMU check: the same verdicts and numbers as gnss imu-check', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'imu-'));
+  const read = (path) => readFileSync(join(ROOT, 'tests/fixtures', path), 'utf8');
+  const [moments, means] = ['moments', 'means'].map((name) => read(`imu_check/${name}.csv`));
+  const edit = (csv, change) => {
+    const [head, ...rows] = csv.trim().split('\n');
+    return `${[head, ...rows.map((row, i) => change(row.split(',').map(Number), i)).filter(Boolean).map((row) => row.join(','))].join('\n')}\n`;
+  };
+  const add = (k, what) => (row, i) => { row[k] += what(row, i); return row; };
+  const cases = {
+    moments: [moments, { tied: true }, 'good good good good bad'],
+    means: [means, { tied: true }, 'good good good good good'],
+    flight: [read('multi_antenna_flight/imu.csv'), {}, 'good good good unknown unknown'],
+    drive: [read('realtime_stress/imu.csv'), {}],
+    named: [means, { tied: true, motors: [10, 30.2] }],
+    shifted: [edit(means, add(6, (row, i) => (i > 800 && i < 8800 ? 1 : 0))), { tied: true }, 'good good good care good'],
+    gaps: [edit(means, (row, i) => (i % 700 > 30 || i < 2000 ? row : null)), { tied: true }, 'bad good good good good'],
+    swapped: [edit(means, add(0, (row, i) => (i === 500 ? 0.0071 : 0))), { tied: true }, 'bad good good good good'],
+    jitter: [edit(means, add(0, (row, i) => ((i * 7919) % 97) / 40000)), {}, 'care good good unknown unknown'],
+    clipped: [edit(moments, (row) => { row[4] = Math.min(row[4], 18); return row; }), { tied: true }],
+    inG: [edit(means, (row) => row.map((v, k) => (k > 1 && k < 5 ? v / 9.80665 : v))), {}, 'good bad'],
+    leaning: [edit(means, (row) => [row[0], row[1], row[4], row[3], row[2], ...row.slice(5)]), {}],
+    noMotors: [edit(means, (row, i) => (i < 780 ? row : null)), {}],
+    short: [edit(means, (row, i) => (i < 400 ? row : null)), {}, 'good unknown'],
+  };
+  for (const [name, [csv, options, expected]] of Object.entries(cases)) {
+    const result = checkImu(await readImu(new Blob([csv])), options);
+    const [input, out] = [join(dir, 'imu.csv'), join(dir, 'out.json')];
+    writeFileSync(input, csv);
+    const args = ['--imu', input, '--json', out, ...(options.tied ? ['--tied'] : []), ...(options.motors ? ['--motors', options.motors.join(',')] : [])];
+    spawnSync('python3', [join(ROOT, 'apps/commands/diagnostics/gnss_imu_check.py'), ...args]);
+    const python = JSON.parse(readFileSync(out, 'utf8')).items;
+    rmSync(out);
+    assert.deepEqual(result.items.map((x) => [x.name, x.verdict]), python.map((x) => [x.name, x.verdict]), name);
+    if (expected) assert.equal(result.items.map((x) => x.verdict).join(' '), expected, name);
+    for (const [i, point] of python.entries()) {
+      for (const [key, value] of Object.entries(point.values)) {
+        assert.ok(Math.abs(result.items[i].values[key] - value) < 2e-4, `${name} ${point.name} ${key}: ${result.items[i].values[key]} ${value}`);
+      }
+    }
+  }
+});
+
+test('IMU check: files that cannot be read say why', async () => {
+  const head = 'tow,ax,ay,az,gx,gy,gz\n'.replace(/g/g, 'w');
+  for (const [text, key, vars] of [['', 'column', { what: 'time' }], ['time,ax,ay\n1,2,3\n', 'column', { what: 'az' }], [`${head}1,0,0,9.8,0,0,0\n`, 'few', {}], [`${head}1,0,0,,0,0,0\n`, 'numbers', { line: 2 }]]) {
+    await assert.rejects(readImu(new Blob([text])), (error) => { assert.deepEqual([error.key, error.vars], [key, vars]); return true; });
+  }
 });

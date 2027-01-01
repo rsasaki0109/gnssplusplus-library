@@ -732,6 +732,33 @@ try {
   assert.match(page.url(), /drop=1/);
   log(`echo page: ${await text('#max-keep')} with every signal, ${await text('#max-drop')} without reflections`);
 
+  // IMU check: the two simulated examples, a file of the visitor's own, and one that is none.
+  await page.goto(`${base}imu.html#lang=en`, { waitUntil: 'networkidle' });
+  const marks = async () => (await page.$$eval('#points td.mark', (cells) => cells.map((c) => c.textContent.slice(2)))).join(' ');
+  const opened = (what) => page.waitForFunction((re) => new RegExp(re).test(document.querySelector('#status').textContent), what);
+  await opened('^Simulated example');
+  assert.match(await text('#verdict'), /Not fit/);
+  assert.equal(await marks(), 'good good good good bad');
+  await page.hover('#turn', { position: { x: 300, y: 60 } });
+  assert.match(await text('#readout'), /s · vibration .* · turning/);
+  await shot('web_app_imu.png');
+  await page.click('[data-sample="means"]');
+  await page.waitForFunction(() => /Everything checked is fine/.test(document.querySelector('#verdict').textContent));
+  assert.match(page.url(), /sample=means/);
+  await page.setInputFiles('#file', { name: 'mine.csv', mimeType: 'text/csv', buffer: await (await page.request.get(`${base}samples/drone_imu.csv`)).body() });
+  await opened('^mine.csv');
+  assert.equal(await marks(), 'good good good unknown unknown');
+  await page.click('#tied');
+  assert.doesNotMatch(await marks(), /unknown$/);
+  assert.match(await page.textContent('#cmdline'), /--tied/);
+  await page.fill('#from', '9');
+  await page.click('#motors button');
+  await opened('^Give both times');
+  await page.setInputFiles('#file', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await opened('^No column for "time"');
+  assert.equal(await page.isVisible('#charts'), false);
+  log('IMU check page: both examples, an own file, a file that is none');
+
   // Attitude viewer: the bundled drive plays, then files of the visitor's own.
   await page.goto(`${base}attitude.html#lang=en&t=14`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => /^Sample/.test(document.querySelector('#status').textContent));
