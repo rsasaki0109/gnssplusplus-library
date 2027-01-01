@@ -151,6 +151,10 @@
           <img src="img/echo.jpg" alt="" loading="lazy">
           <div><h3 data-i18n="echoTitle">Reflections spoil the attitude</h3><p data-i18n="echoText">Fly between towers, watch reflected signals tip the result, then leave them out.</p></div>
         </a>
+        <a class="demo" href="app/imu.html">
+          <img src="img/imu.jpg" alt="" loading="lazy">
+          <div><h3 data-i18n="imuTitle">Is your IMU fit for it?</h3><p data-i18n="imuText">Drop a recording to check vibration, missing samples and what running motors do to the gyro.</p></div>
+        </a>
       </div>
       <a href="docs/multi_antenna_attitude/" data-i18n="attMore">How it works, results and limits →</a>
     </div>
@@ -207,6 +211,7 @@ python3 apps/gnss.py solve --rover rover.obs --base base.obs --nav base.nav --ou
         antTitle: '傾けて、衛星を選んで試す', antText: 'アンテナの間隔や衛星を変えると、電波の波に合う姿勢が何通り残るかを見られます。',
         droneTitle: '自分のデータで姿勢を出す', droneText: '複数アンテナの RINEX ファイルを置くと、姿勢を計算して 3D で再生します。',
         echoTitle: '反射で姿勢が狂う様子を見る', echoText: 'ビルの谷間を飛ばし、反射した電波で狂う姿勢と、反射を外した姿勢を比べます。',
+        imuTitle: 'その IMU、姿勢計算に使える？', imuText: '記録を置くと、揺れの強さ、読み取りの抜け、モーターによるジャイロのずれを調べます。',
         attMore: '仕組み・結果・限界（英語）→',
         open: '開く →',
         guiTitle: 'ブラウザで動く RTKLIB 風 GUI',
