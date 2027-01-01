@@ -216,6 +216,12 @@ gnss imu-check --imu tied.csv --tied    # the vehicle fixed to the ground while 
 
 Or [in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/imu.html), with charts; the file is not sent anywhere.
 
+<video src="../imu_check.mp4" poster="../imu_check.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas strapped to a roof, its rotors running up. With one IMU a line frame for the computed attitude tilts off the drone by up to 4.4 degrees, with another it stays within 0.8. Then the recordings of both are dropped on the web page, which calls the first not fit and the second fine."></video>
+
+[Film](imu_check.mp4) (22 s, no sound), all simulated: the two example recordings of the page, and the attitude that `gnss multi-antenna` computes with them and four antennas.
+The shaking is drawn larger in all scenes with the drone, the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku), modified, CC BY 4.0; the roof and the
+rest of the town are made up. Made with `scripts/promo/imu_check/`.
+
 Every point is judged `good`, `care`, `bad` or `unknown`:
 
 | | Any recording | With `--tied` |
