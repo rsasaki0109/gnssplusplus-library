@@ -71,7 +71,7 @@ let job = null; // what is computed: { files, nav, antennas, imuFile, imu (used)
 let result = null; // { flight, all, seconds, errors, csv, start, end } of the job
 let problem = null; // [key, vars]
 let alone = null; // errors of the simulated flight without IMU, to compare
-let believed = null; // { imu, errors } of the simulated flight with this IMU when it was not doubted
+let believed = null; // { imu, errors, warned } of the simulated flight with this IMU when it was not doubted
 let shaker = null;
 const shake = { level: 0, means: false, doubt: false }; // of the simulated flight
 let choice = null; // own files waiting for the places: { files, obs, nav, imu }
@@ -87,7 +87,8 @@ async function compute(next) {
     const csv = ran.outputs.get('attitude.csv'), flight = parseFlight('attitude.csv', text(csv));
     const all = Number((/^(\d+) epochs/m.exec(ran.log.join('\n')) || [])[1]) || flight.n; const score = !job.own && truth;
     result = { flight, csv, all, seconds: ran.elapsedMs / 1000, errors: score ? errorSummary(flight, truth) : null, start: score ? truth.t[0] : flight.t[0], end: score ? truth.t[truth.n - 1] : flight.t[flight.n - 1] };
-    const warned = imuWarning(ran.log.join('\n')); result.warned = warned === null ? null : warned - result.start; if (job.data === 'flight' && job.imu && !job.imuCheck) believed = { imu: shakenAs(), errors: result.errors };
+    const warned = imuWarning(ran.log.join('\n')); result.warned = warned === null ? null : warned - result.start; if (job.data === 'flight' && job.imu && !job.imuCheck) believed = { imu: shakenAs(), errors: result.errors, warned: result.warned };
+    if (job.data === 'flight' && job.imuCheck && believed && believed.imu === shakenAs()) result.warned = believed.warned; // the warning that led here; once doubted it comes later
     if (job.data === 'flight' && !job.imu) alone = result.errors; result.doubted = Number((/IMU doubted at (\d+)/.exec(ran.log.join('\n')) || [])[1]) || 0;
     time = Math.min(time, length()); $('#seek').max = String(length());
   } catch (error) { if (mine !== question) return; console.warn(error); problem = ['failed', { msg: error.message }]; }

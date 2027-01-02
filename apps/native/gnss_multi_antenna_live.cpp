@@ -405,16 +405,8 @@ public:
     }
     bool wanted() const { return out_.is_open(); }
 
-    /// How long the IMU has not fitted the antennas; none if it was not compared with them.
-    void compareImu(const std::optional<double>& misfit_s) {
-        if (!misfit_s) {
-            imu_fits_.reset();
-        } else if (*misfit_s >= libgnss::attitude::MultiAntennaInertial::kMisfitS) {
-            imu_fits_ = false;
-        } else if (*misfit_s == 0.0 || !imu_fits_) {
-            imu_fits_ = true;
-        }
-    }
+    /// Does the IMU fit the antennas? None if it was not compared with them.
+    void compareImu(const std::optional<bool>& fits) { imu_fits_ = fits; }
 
     /// `q`: the attitude, if there is one; `fixed`: from the carrier phase of this epoch.
     void add(const std::vector<libgnss::ObservationData>& raw, const std::vector<libgnss::ObservationData>& aligned,
@@ -799,7 +791,7 @@ int main(int argc, char* argv[]) {
             libgnss::attitude::MultiAntennaFix fix;
             const bool imu_alive = with_imu && predictor.alive(epoch.time);
             bool filtered = false;
-            std::optional<double> imu_misfit_s;
+            std::optional<bool> imu_fits;
             if (imu_alive) {
                 const auto processed = predictor.processEpoch(prepared, held.empty() ? nullptr : &held.front());
                 if (!processed) {
@@ -811,10 +803,10 @@ int main(int argc, char* argv[]) {
                 filtered = predictor.valid();
                 libgnss_apps::warnOfImu(predictor.atEpoch(), epoch.time, o.inertial.check_imu, &imu_warning);
                 if (o.sources.size() >= 3 && !o.inertial.drop_reflections && predictor.atEpoch().initialized()) {
-                    imu_misfit_s = predictor.atEpoch().imuMisfit();
+                    imu_fits = predictor.atEpoch().imuFits();
                 }
             }
-            status.compareImu(imu_misfit_s);
+            status.compareImu(imu_fits);
             if (live && !clock_warning && predictor.newest() && now() - last_imu_s < 1.0 &&
                 std::abs(epoch.time - *predictor.newest()) > 5.0) {
                 clock_warning = true;

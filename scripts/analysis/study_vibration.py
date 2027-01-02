@@ -20,7 +20,7 @@ amount, and its two blades push up and down twice a turn, half as hard. From the
 motion of vehicle and antennas and what an IMU at the middle feels. The receivers follow all of it, which no real one does.
 The blades then push some 200 times a second in the faster parts of a flight: what 200 samples a second make of that is a slow turn that
 is not there. --hover-hz 60 keeps clear of it.
-The filter, timed, late and mount cases run only if --cases names them.
+The filter, timed, late and mount cases and samples 8 and 10 run only if --cases names them.
 Prints the 95th percentile of the angle error, the share of epochs with an attitude, and the epochs more than 10 deg off; at the end
 how many vehicles the program warned of, as their IMU does not fit the antennas.
 """
@@ -42,7 +42,7 @@ import study_flexible_frame as flex  # noqa: E402
 study = flex.study
 CASES = [("no vibration", 0), ("samples", 15), ("samples", 30), ("samples", 60), ("means", 15), ("means", 30), ("means", 60),
          ("arms", 0.3), ("arms", 1), ("arms", 3), ("shift", 1), ("shift", 3), ("shift", 13)]
-FILTERS = [(what, hz) for what in ("filter", "timed") for hz in (23, 47, 64, 99)] + [("late", 2.5), ("late", 5), ("late", 10), ("mount", 1), ("mount", 2), ("mount", 3)]
+FILTERS = [(what, hz) for what in ("filter", "timed") for hz in (23, 47, 64, 99)] + [("late", 2.5), ("late", 5), ("late", 10), ("samples", 8), ("samples", 10), ("mount", 1), ("mount", 2), ("mount", 3)]
 FILTERED = 30  # m/s^2 in these
 UNITS = {"filter": "Hz", "timed": "Hz", "late": "ms", "mount": "deg", "samples": "m/s2", "means": "m/s2", "arms": "mm", "shift": "deg/s"}
 RUNS = {"antennas": None, "with IMU": [], "with IMU, checked": ["--imu-check", "on"]}

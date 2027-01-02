@@ -7,6 +7,7 @@
 There is no recording with three antennas or more and an IMU at hand. So four simulated antennas (1.0 m by 0.8 m) move as the reference
 of the real car says, and the IMU is the recorded one. Every part is 180 s long and begins at rest. Also with a turn that is not there,
 3 deg/s back and forth about the forward axis from 10 s on. --canyon: streets 20 m wide between walls of 30 m.
+The first five parts of every drive served to choose the rule of the warning; --later takes those after them, which did not.
 Prints of how many parts the program warned, and the 95th percentile of the angle error in the median part.
 """
 
@@ -34,16 +35,16 @@ def write_imu(path: Path, rows: np.ndarray) -> None:
     np.savetxt(path, rows, fmt="%.4f,%d" + ",%.6f" * 6, header=HEADER, comments="")
 
 
-def cut(source: Path, out: Path) -> None:
-    """Up to five parts of a run."""
+def cut(source: Path, out: Path, later: bool = False) -> None:
+    """The first five parts of a run, or those after them."""
     ref, imu = (np.genfromtxt(source / name, delimiter=",", skip_header=1) for name in ("reference.csv", "imu.csv"))
     speed, rows = np.linalg.norm(ref[:, 11:14], axis=1), 5 * SECONDS
     starts, i = [], 0
-    while i + rows < len(ref) and len(starts) < 5:
+    while i + rows < len(ref) and (later or len(starts) < 5):
         good = (speed[i:i + 15] < 0.03).all() and speed[i:i + rows].max() > 5
         starts += [i] if good else []
         i += rows if good else 5
-    for start in starts:
+    for start in starts[5:] if later else starts:
         part = ref[start:start + rows + 1]
         when = part[:, 0] - part[0, 0]
         if not np.allclose(np.diff(when), 0.2, atol=0.01):
@@ -90,10 +91,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--canyon", action="store_true")
+    parser.add_argument("--later", action="store_true")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda run: cut(run, Path(tmp)), sorted(args.dataset.glob("*/run*"))))
+        list(pool.map(lambda run: cut(run, Path(tmp), args.later), sorted(args.dataset.glob("*/run*"))))
         folders = sorted(Path(tmp).iterdir())
         list(pool.map(lambda job: receive(*job, args.canyon), [(f, k) for f in folders for k in range(4)]))
         for name, imu in (("antennas alone", None), ("real IMU", "imu.csv"), ("with false turns", "false turns.csv")):

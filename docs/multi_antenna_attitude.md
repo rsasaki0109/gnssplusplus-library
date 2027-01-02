@@ -393,7 +393,7 @@ the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku)
 
 <video src="../imu_warning.mp4" poster="../imu_warning.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies above a town while the line frame of its computed attitude goes off by 8 degrees. The program warns that the IMU does not fit the antennas and time stands still. The flight is rewound, and with the IMU doubted a blue frame stays on the drone"></video>
 
-[Film](imu_warning.mp4) (22 s, no sound): the flight of that page at 30 m/s², all simulated. The program warns 12.5 s after the start; computed again with `--imu-check on`, the 95 % error is 1.9° instead of 9.9°
+[Film](imu_warning.mp4) (22 s, no sound): the flight of that page at 30 m/s², all simulated. The program warns 12.5 s after the start, by the rule it had then (now after 8.0 s); computed again with `--imu-check on`, the 95 % error is 1.9° instead of 9.9°
 (antennas only: 2.2°). One flight; the table below has twelve. Building shapes as above. Made with `scripts/promo/imu_warning/`.
 
 **Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
@@ -405,12 +405,12 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
 | | Antennas | With IMU | With IMU, `--imu-check on` | Warned |
 |---|---|---|---|---|
 | No vibration | 1.50° | 0.43° | 0.44° | 0 of 12 |
-| 15 m/s², IMU gives moments | 1.50° | 4.17° | 2.17° | 5 of 12 |
+| 15 m/s², IMU gives moments | 1.50° | 4.17° | 2.17° | 10 of 12 |
 | 30 m/s² | 1.50° | 8.05° | 1.58° | 12 of 12 |
 | 60 m/s² | 1.51° | 12.38° | 1.56° | 12 of 12 |
 | 30 m/s², IMU gives means | 1.50° | 0.42° | 0.43° | 0 of 12 |
 | Gyro 1 deg/s off once the rotors run | 1.50° | 0.74° | 0.96° | 0 of 12 |
-| 3 deg/s | 1.50° | 2.14° | 1.29° | 2 of 12 |
+| 3 deg/s | 1.50° | 2.14° | 1.29° | 4 of 12 |
 | 13 deg/s | 1.50° | 14.44° | 1.46° | 12 of 12 |
 
 - The samples of this IMU fall exactly on the GNSS epochs. With 12 other vehicles and samples 1 ms after them, as an IMU on its own clock has them, means at 30 m/s² give 0.44°,
@@ -421,14 +421,28 @@ so that the blades pass some 200 times a second in the faster parts (`scripts/an
   If another bias of the gyro explains the difference, it takes that one and trusts the IMU again: with 3 deg/s the error from 20 s on is within 0.81°.
 - **It is a safety net, not a cure.** At 15 m/s² the result is still worse than without the IMU, for the turns that are not there change their
   speed all the time and are no bias. With a gyro that is only 1 deg/s off it is a little worse than without the option.
-- **Without any option the program warns of an IMU that does not fit** (`multi-antenna` and `multi-antenna-live`, three antennas or more): once the gyro has contradicted
-  the antennas by more than the noise of both for 5 of the last 20 s. The attitude stays the same. Over 48 simulated flights of 40 s (the 12 above and `--first 501 --vehicles 36`) it told of no sound
-  IMU, of all 48 at 30 m/s² and of all with 13 deg/s, 15 to 25 s after the start as a rule, **but of only 32 of 48 at 15 m/s²** and 5 of 48 with 3 deg/s. So no warning is no proof: [check it on the ground](multi_antenna_hardware.md#did-it-work).
-- It also warns of an IMU whose axes are not those of the antennas: turned by 2 deg for 20 of 36 vehicles, by 3 deg for 35. It cannot say which of the reasons it is.
-- **The real IMU of a car** raised no false alarm in 29 parts of 3 minutes (PPC-Dataset; the four antennas that move with it are simulated), nor between simulated walls of 30 m. With a false
-  turn of 3 deg/s back and forth added it warned of 29 and 26 of 29 (`scripts/analysis/study_imu_misfit_car.py`).
-- It needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
-- It was tuned on 36 other vehicles: there 1.95° at 15 m/s² (antennas 1.92°), 0.92° at 1 deg/s and 1.59° at 3 deg/s.
+- **Without any option the program warns of an IMU that does not fit** (`multi-antenna` and `multi-antenna-live`, three antennas or more): once the attitude of the antennas
+  alone has been too far from the one predicted with the IMU, for 3 s on average. The attitude stays the same. How many of 48 other vehicles it warned of, 40 s each (`--first 901`),
+  after the rule had been fixed on 96 more and on other parts of the drives below:
+
+    | | Warned | Until 2027-01-02 |
+    |---|---|---|
+    | Sound IMU | 0 of 48 | 3 |
+    | 8 m/s², IMU gives moments | 16 | 12 |
+    | 10 m/s² | 31 | 18 |
+    | 15 m/s² | 41 | 34 |
+    | 30 m/s² | 46 | 46 |
+    | 3 deg/s | 26 | 6 |
+    | Axes of the IMU turned by 2 deg | 34 | 34 |
+
+    Mostly 10 to 15 s after the start. **No warning is no proof**, least of all in weak vibration: [check it on the ground](multi_antenna_hardware.md#did-it-work).
+    It cannot say which of the reasons it is. Before, the rule compared how far both had turned in 8 s; with `--imu-check on` it still does, as there the attitude keeps to the antennas,
+    and may then warn of a sound IMU (2 of 48).
+- **The real IMU of a car** raised no false alarm in 22 parts of 3 minutes that had not served to choose the rule (PPC-Dataset; the four antennas that move with it are simulated), nor
+  between simulated walls of 30 m. With a false turn of 3 deg/s back and forth added it warned of 17, and of 10 between the walls. **That is fewer than before (22 and 20)**: the slow
+  swing stays within the noise of these antennas, and with `--imu-check on` the old rule is there (`scripts/analysis/study_imu_misfit_car.py --later`).
+- The warning needs three antennas and does not go with `--reflections drop`: between walls the antennas may be the ones that are wrong.
+- The option was tuned on 36 other vehicles: there 1.95° at 15 m/s² (antennas 1.92°), 0.92° at 1 deg/s and 1.59° at 3 deg/s.
 - The levels are standard deviations of the accelerometer: [ArduPilot](https://ardupilot.org/copter/docs/common-measuring-vibration.html) calls less than
   30 m/s² normally acceptable and more than 60 m/s² nearly always a problem. The first bending of an [F450 arm](https://dergipark.org.tr/en/download/article-file/4811441)
   was computed at about 47 Hz. How far arms swing, the balance of the rotors, 1.5 kg and the shifts of the gyro are a choice.

@@ -51,6 +51,13 @@ constexpr double kBiasKnown = 0.012;    // rad/s, standard deviation: a rough on
 constexpr double kLeft = 0.1;           // of the excess, if it was a shift of the bias
 constexpr double kShiftAgainS = 20.0;   // sooner it corrects the last one,
 constexpr int kCorrected = 1;           // once: after that it is no shift
+// The IMU does not fit if the squared distance to the antennas, 3 on average if both are as good as they say, has a mean above
+// kMostGap over kGapS. Sound ones stay below (study_vibration.py, study_imu_misfit_car.py).
+constexpr double kGapS = 3.0;
+constexpr double kMostGap = 8.0;
+constexpr double kFitsAgainS = 20.0;
+// With check_imu the attitude stays near the antennas all the same. There it is the turn of the last seconds:
+constexpr double kMisfitS = 5.0;  // of
 constexpr double kMisfitWindowS = 20.0;
 constexpr double kSeenInformation = 100.0;  // rad^-2, of the axis the antennas see worst
 
@@ -354,6 +361,7 @@ void MultiAntennaInertial::bridgeGap(double seconds) {
     p_.block<3, 3>(3, 3) += std::pow(5.0 * std::min(seconds, 4.0), 2) * Eigen::Matrix3d::Identity();
     bridged_s_ = std::max(bridged_s_, seconds);
     seen_.reset();
+    gaps_.clear();
     watch_.clear();
     turn_check_.clear();
     velocity_check_.clear();
@@ -418,15 +426,23 @@ void MultiAntennaInertial::compareTurn(const MultiAntennaFix& fix, double interv
     seen_ = q;
     turned_.setIdentity();
     const double variance = fix.information.inverse().trace() * std::max(1.0, fix.chi2 / std::max(fix.dof, 1));
+    if (!config_.check_imu) {
+        compareAttitude(q, fix.information.inverse() * std::max(1.0, fix.chi2 / std::max(fix.dof, 1)), interval);
+        return;
+    }
     watch_.add(check_clock_, turned_off_, variance, 0.0, axes_, bg_);
     if (watch_.now(bg_) > config_.gyro_noise * config_.gyro_noise) {
         misfits_.emplace_back(check_clock_, std::clamp(interval, 0.0, 1.0));
     }
+    double misfit = 0.0;
     while (!misfits_.empty() && check_clock_ - misfits_.front().first > kMisfitWindowS) {
         misfits_.pop_front();
     }
-    if (!config_.check_imu) {
-        return;
+    for (const auto& [when, seconds] : misfits_) {
+        misfit += seconds;
+    }
+    if (misfit >= kMisfitS) {
+        misfit_time_ = check_clock_;
     }
     turn_check_.add(check_clock_, turned_off_, variance, 0.0, axes_, bg_);
     if (turn_check_.shifted(bg_, p_.block<3, 3>(6, 6))) {
@@ -438,13 +454,22 @@ void MultiAntennaInertial::compareTurn(const MultiAntennaFix& fix, double interv
     }
 }
 
-double MultiAntennaInertial::imuMisfit() const {
-    double seconds = 0.0;
-    for (const auto& [when, interval] : misfits_) {
-        seconds += check_clock_ - when <= kMisfitWindowS ? interval : 0.0;
+void MultiAntennaInertial::compareAttitude(const Eigen::Quaterniond& seen, const Eigen::Matrix3d& covariance, double interval) {
+    const Eigen::Vector3d gap = quaternionToRotationVector(q_.conjugate() * seen);
+    gaps_.push_back({check_clock_, std::clamp(interval, 0.0, 1.0), gap.dot((covariance + p_.topLeftCorner<3, 3>()).ldlt().solve(gap))});
+    while (check_clock_ - gaps_.front().time >= kGapS) {
+        gaps_.pop_front();
     }
-    return seconds;
+    double sum = 0.0;
+    for (const Gap& g : gaps_) {
+        sum += g.seconds * g.squared;
+    }
+    if (sum > kMostGap * kGapS) {
+        misfit_time_ = check_clock_;
+    }
 }
+
+bool MultiAntennaInertial::imuFits() const { return !misfit_time_ || check_clock_ - *misfit_time_ > kFitsAgainS; }
 
 void MultiAntennaInertial::restart(const MultiAntennaFix& alone, const GNSSTime& time) {
     const Eigen::Vector3d v = v_;
