@@ -142,7 +142,7 @@ inline bool parseMultiAntennaInertialOption(const std::string& option, const std
 /// Once, when the IMU has not fitted the antennas for a while. `checked`: with --imu-check on.
 inline void warnOfImu(const libgnss::attitude::MultiAntennaInertial& filter, const libgnss::GNSSTime& time, bool checked,
                       bool* warned) {
-    if (*warned || filter.imuMisfit() < libgnss::attitude::MultiAntennaInertial::kMisfitS) {
+    if (*warned || filter.imuFits()) {
         return;
     }
     *warned = true;
