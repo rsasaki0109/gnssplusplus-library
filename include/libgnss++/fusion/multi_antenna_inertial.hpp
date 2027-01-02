@@ -79,6 +79,8 @@ public:
     const Eigen::Matrix3d& biasCovariance() const { return bias_covariance_; }
     /// Variance per second that explains it, 0 if the noise does.
     double excess(double time) const;
+    /// The same of the last point alone, without what was found before it.
+    double now(const Eigen::Vector3d& bias) const { return points_.empty() ? 0.0 : misfit(0, bias); }
     void clear();
 
 private:
@@ -142,7 +144,8 @@ public:
     /// With check_imu: at how many epochs the IMU counted for less than its noise settings say.
     int doubted() const { return doubted_; }
     /// Three antennas or more, without drop_reflections: false once the attitude of the antennas alone has been too far from the
-    /// predicted one, and until that has not happened for 20 s. It has no effect on the attitude.
+    /// predicted one (with check_imu: once it has turned too differently), and until that has not happened for 20 s.
+    /// It has no effect on the attitude.
     bool imuFits() const;
     /// With drop_reflections: the satellites the last epoch did without.
     const std::vector<SatelliteId>& leftOut() const { return left_out_; }
@@ -225,6 +228,8 @@ private:
         double squared;  // in standard deviations
     };
     std::deque<Gap> gaps_;  // between the prediction and the antennas
+    IntegralCheck watch_;                            // the same with check_imu,
+    std::deque<std::pair<double, double>> misfits_;  // when, for how long
     std::optional<double> misfit_time_;
     Eigen::Quaterniond turned_ = Eigen::Quaterniond::Identity();  // by the gyroscope since the last attitude
     std::optional<Eigen::Quaterniond> seen_;                      // the last attitude of the antennas alone

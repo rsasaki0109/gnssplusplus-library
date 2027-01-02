@@ -431,6 +431,7 @@ TEST(MultiAntennaAttitudeTest, AnImuThatContradictsTheAntennasCountsForLess) {
     EXPECT_EQ(doubted, 0);
     EXPECT_FALSE(fits);  // it is told of
     const double checked = farthest(true, 8.0, &doubted);
+    EXPECT_FALSE(fits);  // doubted or not
     EXPECT_GT(doubted, 100);
     EXPECT_GT(believed, 8.0);
     EXPECT_LT(checked, 0.3 * believed);  // it takes a moment to show
