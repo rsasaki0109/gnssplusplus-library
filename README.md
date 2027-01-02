@@ -68,7 +68,7 @@ needed:
 mkdir -p output
 docker run --rm \
   -v "$PWD/output:/workspace/output" \
-  ghcr.io/rsasaki0109/gnssplusplus-library:v0.7.0 \
+  ghcr.io/rsasaki0109/gnssplusplus-library:v0.8.0 \
   demo --output-dir /workspace/output/self-contained-demo
 ```
 
@@ -99,7 +99,7 @@ inspection step. Installed builds expose the command as `gnss next`.
 ## Roll, pitch and heading of a vehicle
 
 `gnss fuse` combines RTK and an IMU into position and attitude, each with its
-uncertainty (newer than release v0.7.0; build from source):
+uncertainty:
 
 ```bash
 python3 apps/gnss.py fuse --data-dir <run-dir> --lever-arm x,y,z \
@@ -162,7 +162,7 @@ Build the complete exported library set before installing it:
 [public API header](include/libgnss++/gnss.hpp), and the
 [interface notes](docs/interfaces.md).
 
-See the [v0.7.0 release highlights](docs/releases/v0.7.0.md) and
+See the [v0.8.0 release highlights](docs/releases/v0.8.0.md) and
 [maintainer release runbook](docs/release_runbook.md) for distribution details.
 
 ## Results And Validation Status
