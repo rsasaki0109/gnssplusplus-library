@@ -391,6 +391,11 @@ the computed attitude as it is. Building shapes: MLIT Project PLATEAU (Shinjuku)
 
 [Try it in the browser](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html#imu=1&shake=30&t=20): one flight, with the vibration and the IMU as you set them.
 
+<video src="../imu_warning.mp4" poster="../imu_warning.jpg" controls muted playsinline preload="metadata" width="360" aria-label="A drone with four antennas flies above a town while the line frame of its computed attitude goes off by 8 degrees. The program warns that the IMU does not fit the antennas and time stands still. The flight is rewound, and with the IMU doubted a blue frame stays on the drone"></video>
+
+[Film](imu_warning.mp4) (22 s, no sound): the flight of that page at 30 m/s², all simulated. The program warns 12.5 s after the start; computed again with `--imu-check on`, the 95 % error is 1.9° instead of 9.9°
+(antennas only: 2.2°). One flight; the table below has twelve. Building shapes as above. Made with `scripts/promo/imu_warning/`.
+
 **Set the IMU to give the mean between its samples, or to filter below half its sample rate.** If it gives its state at one moment, vibration
 faster than that comes out as slow turns that are not there, and four antennas with such an IMU are worse than without.
 
