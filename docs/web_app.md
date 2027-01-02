@@ -122,6 +122,8 @@ or the mean between its samples, and whether the command doubts it (`--imu-check
 keeps the antennas alone for comparison. At 30 m/s² the error is within 9.9° for 95 % of the epochs with single moments, 1.9° where the IMU is doubted and 1.1°
 with means; the antennas alone stay within 2.2°. This is one flight and one set of rotors, the one nearest to the middle of eight;
 [Rotors that shake the IMU](multi_antenna_attitude.md#rotors-that-shake-the-imu) has twelve. The 0.1 mm or so by which the antennas shake is left out.
+Where the IMU contradicts the antennas the page says when the program [warned](multi_antenna_attitude.md#rotors-that-shake-the-imu), marks it in the chart of the error and
+offers to compute again with the IMU doubted, next to the result before. If the error is larger than with the antennas only and there was no warning, it says that, too.
 The address of the page keeps the settings ([30 m/s²](https://rsasaki0109.github.io/gnssplusplus-library/app/drone.html#imu=1&shake=30&t=20)), and
 the shaken IMU data can be saved.
 

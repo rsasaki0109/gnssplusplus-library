@@ -688,8 +688,11 @@ try {
   assert.match(page.url(), /imu=1/);
   await page.locator('#shake').fill('30'); // vibration that the samples of the IMU take for slow turns
   await solvedNow('^Within 9\\.\\d° for 95%');
-  await page.check('#doubt');
+  assert.match(await text('#warned-text'), /At \d+\.\d s the program warned that the IMU does not fit/);
+  await page.click('#warned-doubt');
   await solvedNow('^Within [12]\\.\\d° for 95%');
+  assert.match(await text('#warned-text'), /brought the error from 9\.\d° to [12]\.\d°/);
+  assert.ok(await page.isChecked('#doubt'));
   assert.match(await text('#detail'), /The IMU was doubted at \d+ of them/);
   assert.match(await text('#cmdline'), /--imu drone_imu_shaken\.csv --imu-check on/);
   await shot('web_app_drone_shake.png');
@@ -698,6 +701,7 @@ try {
   await page.click('[data-means="1"]');
   await solvedNow('^Within 1\\.\\d° for 95%');
   assert.match(page.url(), /shake=30&means=1/);
+  assert.equal(await page.isVisible('#warned'), false);
   await page.click('[data-sample="turn"]'); // the real recording has no truth
   await solvedNow('^A turn of about 90° comes out as 89\\.7°$');
   assert.match(await text('#detail'), /^Attitude at 80 of 81 epochs/);

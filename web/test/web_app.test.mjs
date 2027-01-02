@@ -46,7 +46,7 @@ import * as search from '../js/attitude_search.js';
 import { cellOutlines, coverage, judge, RINGS } from '../js/live_check.js';
 import { LiveFlight, quantile } from '../js/live_data.js';
 import { rotorShake } from '../js/rotor_shake.js';
-import { attitudeAt, CITY_SAMPLE, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, kindOf, parseFlight, parseLeft } from '../js/flight_data.js';
+import { attitudeAt, CITY_SAMPLE, DRONE_SAMPLE, errorSummary as attitudeErrors, headingChange, imuWarning, kindOf, parseFlight, parseLeft } from '../js/flight_data.js';
 import { buildMultiAntennaCommand } from '../js/commands.js';
 import { between, bodyAxes, buildDrive, difference, isAttitudeCsv, pairFiles, parseAttitudeCsv } from '../js/attitude_data.js';
 import { compareTracks, parseTruthCsv, RTK_COLORS, rtkColor, rtkStats } from '../js/simulatorview.js';
@@ -1631,6 +1631,11 @@ test('echo page: leaving out reflections', () => {
   assert.deepEqual([...left].map(([k, v]) => [k, [...v]]), [['G29', [26, 27]], ['E34', [26]]]);
   const scene = JSON.parse(readFileSync(new URL('../../tests/fixtures/multi_antenna_city/scene.json', import.meta.url), 'utf8'));
   assert.equal(scene.p.length, scene.R.length); assert.deepEqual(Object.keys(scene.ways), Object.keys(scene.sats)); assert.ok(Object.values(scene.ways).every((w) => w.length === 341));
+});
+
+test('drone page: the warning about the IMU', () => {
+  assert.equal(imuWarning('396 epochs\nWarning: the IMU does not fit the antennas, seen at TOW 187212.0: vibration that\n'), 187212);
+  assert.equal(imuWarning('396 epochs of 4 antennas: attitude at 379'), null);
 });
 
 test('live page: rows as they arrive', () => {

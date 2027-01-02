@@ -85,6 +85,8 @@ function state(f, i, j, share) {
 /** Scored from here on, as in scripts/analysis/compare_drone_attitude.py: the simulated take-off is at 3 s. */
 export const START_S = 5;
 
+/** When (s of GPS week) `gnss multi-antenna` found that the IMU does not fit the antennas, from what it printed, or null. */
+export function imuWarning(log) { const found = /IMU does not fit the antennas, seen at TOW ([\d.]+\d)/.exec(log); return found ? Number(found[1]) : null; }
 /** The angle (deg) between the result and `truth` from START_S on, at every epoch both have: { t, value, p50, p95, max }. */
 export function errorSummary(flight, truth) {
   const [t, value] = [[], []];
