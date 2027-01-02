@@ -689,9 +689,11 @@ try {
   await page.locator('#shake').fill('30'); // vibration that the samples of the IMU take for slow turns
   await solvedNow('^Within 9\\.\\d° for 95%');
   assert.match(await text('#warned-text'), /At \d+\.\d s the program warned that the IMU does not fit/);
+  const warnedAt = async () => /At (\d+\.\d) s/.exec(await text('#warned-text'))[1], first = await warnedAt();
   await page.click('#warned-doubt');
   await solvedNow('^Within [12]\\.\\d° for 95%');
   assert.match(await text('#warned-text'), /brought the error from 9\.\d° to [12]\.\d°/);
+  assert.equal(await warnedAt(), first);
   assert.ok(await page.isChecked('#doubt'));
   assert.match(await text('#detail'), /The IMU was doubted at \d+ of them/);
   assert.match(await text('#cmdline'), /--imu drone_imu_shaken\.csv --imu-check on/);
