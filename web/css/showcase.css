@@ -318,6 +318,11 @@ body.daylight {
 .shake .level input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .shake .level output { min-width: 5em; font-weight: 700; font-variant-numeric: tabular-nums; }
 .shake .check { display: flex; gap: 8px; align-items: center; margin: 12px 0 8px; }
+#warned { border-left: 4px solid #c2491d; padding: 2px 0 2px 12px; margin: 10px 0 14px; }
+#warned.missed { border-color: #8b8a86; }
+#warned .btn { margin: 0 6px 6px 0; }
+#warned p { margin: 0 0 8px; font-weight: 600; }
+#warned.missed p { font-weight: 400; }
 
 /* imu.html */
 .imu canvas.chart { height: 190px; cursor: crosshair; touch-action: pan-y; }

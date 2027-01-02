@@ -325,7 +325,7 @@ export function niceStep(range) {
  * { t, value, sigma, color, now }: sigma (or null) draws a 1-sigma band, now is the value
  * at `time` or null.
  */
-export function drawChart(canvas, { series, start, end, time, clock, unit = '°', floor = null, gap = (every) => 3 + every }) {
+export function drawChart(canvas, { series, start, end, time, clock, unit = '°', floor = null, gap = (every) => 3 + every, mark = null }) {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
   const [w, h] = [canvas.clientWidth, canvas.clientHeight];
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
@@ -379,6 +379,16 @@ export function drawChart(canvas, { series, start, end, time, clock, unit = '°'
   ctx.fillText(clock(0), box.left, h - 4);
   ctx.textAlign = 'right';
   ctx.fillText(clock(end - start), box.right, h - 4);
+  if (mark) { // { at, label }: a moment to point at
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x(mark.at), box.top);
+    ctx.lineTo(x(mark.at), box.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.strokeStyle = '#8b8a86';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -409,6 +419,18 @@ export function drawChart(canvas, { series, start, end, time, clock, unit = '°'
     }
   }
   ctx.restore();
+  if (mark) {
+    const left = x(mark.at) > (box.left + box.right) / 2; // the label on the wider side, on a patch over the lines
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = left ? 'right' : 'left';
+    const at = x(mark.at) + (left ? -6 : 6), wide = ctx.measureText(mark.label).width;
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#fffdf8';
+    ctx.fillRect(left ? at - wide - 3 : at - 3, box.top, wide + 6, 17);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = INK;
+    ctx.fillText(mark.label, at, box.top + 13);
+  }
   for (const { color, now } of lines) {
     if (now === null) continue;
     ctx.fillStyle = color;
